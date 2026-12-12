@@ -4,6 +4,7 @@ import {
   cancelActiveArc,
   fadeOutArc,
   forceNextAct,
+  mutateArc,
   removeRealHook,
   reweaveCurrentAct,
 } from '../storyArcEngine.js';
@@ -240,7 +241,7 @@ export function createArcReviewModal({
     });
 
     backdrop.querySelector('#fd_review_pacing')?.addEventListener('change', (e) => {
-      arc.pacingMode = e.target.value;
+      mutateArc(arc, (a) => { a.pacingMode = e.target.value; });
       saveChatState(host);
       onStateChanged?.();
       render();
@@ -286,11 +287,11 @@ export function createArcReviewModal({
     for (const ta of backdrop.querySelectorAll('[data-fd-edit-goal]')) {
       ta.addEventListener('input', () => {
         const idx = Number(ta.getAttribute('data-fd-edit-goal'));
-        if (arc.nodes?.[idx]) {
-          arc.nodes[idx].situationGoal = ta.value.slice(0, 85);
-          saveChatState(host);
-          onStateChanged?.();
-        }
+        mutateArc(arc, (a) => {
+          if (a.nodes?.[idx]) a.nodes[idx].situationGoal = ta.value.slice(0, 85);
+        });
+        saveChatState(host);
+        onStateChanged?.();
       });
     }
 

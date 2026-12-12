@@ -18,22 +18,29 @@ export function addRealHook(arc, text) {
   if (!arc) return false;
   const normalized = normalizeHookText(text);
   if (!normalized) return false;
-  arc.realHooks = Array.isArray(arc.realHooks) ? arc.realHooks : [];
-  if (arc.realHooks.some((h) => h.text === normalized)) return false;
-  arc.realHooks.push({ id: `H${nextHookSeq(arc)}`, text: normalized, used: false, enabled: true });
-  while (arc.realHooks.length > 5) {
-    const usedIdx = arc.realHooks.findIndex((h) => h.used);
-    if (usedIdx >= 0) arc.realHooks.splice(usedIdx, 1);
-    else arc.realHooks.shift();
-  }
+  const existing = Array.isArray(arc.realHooks) ? arc.realHooks : [];
+  if (existing.some((h) => h.text === normalized)) return false;
+  mutateArc(arc, (a) => {
+    a.realHooks = Array.isArray(a.realHooks) ? a.realHooks : [];
+    a.realHooks.push({ id: `H${nextHookSeq(a)}`, text: normalized, used: false, enabled: true });
+    while (a.realHooks.length > 5) {
+      const usedIdx = a.realHooks.findIndex((h) => h.used);
+      if (usedIdx >= 0) a.realHooks.splice(usedIdx, 1);
+      else a.realHooks.shift();
+    }
+  });
   return true;
 }
 
 export function removeRealHook(arc, hookId) {
   if (!arc || !Array.isArray(arc.realHooks)) return false;
-  const before = arc.realHooks.length;
-  arc.realHooks = arc.realHooks.filter((h) => h.id !== hookId);
-  return arc.realHooks.length !== before;
+  let changed = false;
+  mutateArc(arc, (a) => {
+    const before = a.realHooks.length;
+    a.realHooks = a.realHooks.filter((h) => h.id !== hookId);
+    changed = a.realHooks.length !== before;
+  });
+  return changed;
 }
 
 function markHookUsed(arc, hookId) {

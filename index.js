@@ -4,6 +4,7 @@ import { getMergedRuntimeData, loadBaseData } from './src/dataLoader.js';
 import { probeContext } from './src/contextProbe.js';
 import { detectInlineRoll, stripInlineRoll } from './src/inlineRollParser.js';
 import { createLifecycleController } from './src/lifecycle.js';
+import { abortArcTasks } from './src/storyArcEngine.js';
 import { clearDecisionPoolCache } from './src/singleTurnEngine.js';
 import { applyTheme } from './src/ui/themeManager.js';
 import { createStatusBadge } from './src/ui/statusBadge.js';
@@ -304,8 +305,9 @@ async function initFateDirector() {
 
     if (event_types.CHAT_CHANGED) {
       eventSource.on(event_types.CHAT_CHANGED, () => {
-        resetEphemeralState();
+        abortArcTasks('all', 'chat_changed');
         lifecycle.clearLiveCue('chat_changed');
+        resetEphemeralState();
         clearDecisionPoolCache();
         liveInlineRoll = null;
         closeMessageBadgePopover();
@@ -313,6 +315,7 @@ async function initFateDirector() {
         arcReviewModal?.close();
         statusBadge?.ensureMounted();
         refreshUI();
+        lifecycle.checkArcTimelineDrift();
         renderAllMessageBadges({
           host,
           globalSettings: getGlobalSettings(host),
@@ -372,6 +375,7 @@ async function initFateDirector() {
     if (event_types.MESSAGE_DELETED) {
       eventSource.on(event_types.MESSAGE_DELETED, () => {
         lifecycle.clearLiveCue('message_deleted');
+        lifecycle.checkArcTimelineDrift();
         liveInlineRoll = null;
         closeMessageBadgePopover();
         refreshUI();
@@ -382,6 +386,7 @@ async function initFateDirector() {
           onRefresh: refreshUI,
         });
         setTimeout(() => {
+          lifecycle.checkArcTimelineDrift();
           refreshUI();
           renderAllMessageBadges({
             host,
@@ -390,6 +395,19 @@ async function initFateDirector() {
             onRefresh: refreshUI,
           });
         }, 80);
+      });
+    }
+
+    if (event_types.MESSAGE_EDITED) {
+      eventSource.on(event_types.MESSAGE_EDITED, (msgId) => {
+        // 只刷新该楼层角标与 UI，不清空回合事务。
+        renderBadgeForMessageId(msgId, {
+          host,
+          globalSettings: getGlobalSettings(host),
+          chatState: getChatState(host),
+          onRefresh: refreshUI,
+        });
+        refreshUI();
       });
     }
 

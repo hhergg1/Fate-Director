@@ -1,0 +1,724 @@
+/**
+ * 显式回合事务机：IDLE → PREPARED → ATTACHED → COMMITTED | ABORTED。
+ * 替代散落的 pendingTurn 闭包：
+ * - 只“预订”资源，提交时才扣减；中断即无损回滚。
+ * - chatToken 指纹隔离跨聊天脏写。
+ * - 300ms 兜底回收僵尸事务。
+ */
+import { createDefaultBlocks } from '../../constants.js';
+import { getChatState, saveChatState, saveGlobalSettings, appendHistory, writeFloorSnapshot } from '../../storage.js';
+import { createStagedRoll, getDiceSettings, rollOnce, stageSwipeReroll } from '../../diceEngine.js';
+import { probeContext } from '../../contextProbe.js';
+import { recordDiagnostic } from '../../core/diagnostics.js';
+import {
+  advanceArcNode,
+  judgePacingAsync,
+  mutateArc,
+  createArcCursor,
+  ARC_BG_STATUS,
+} from '../../storyArcEngine.js';
+
+export const TURN_STATES = Object.freeze({
+  IDLE: 'IDLE',
+  PREPARED: 'PREPARED',
+  ATTACHED: 'ATTACHED',
+  COMMITTED: 'COMMITTED',
+  ABORTED: 'ABORTED',
+});
+
+const TERMINAL_STATES = new Set([TURN_STATES.COMMITTED, TURN_STATES.ABORTED]);
+
+/**
+ * 当前聊天身份指纹：优先 ST 的 chatId，其次角色/群组 + 首条消息指纹。
+ * 注意：不含 chat.length，避免生成中新增楼层导致同聊天误判。
+ */
+export function computeChatToken(host) {
+  const ctx = host?.getContext?.() || {};
+  const chatId = ctx.chatId;
+  if (chatId !== undefined && chatId !== null && chatId !== '') {
+    return `chat:${Array.isArray(chatId) ? chatId.join('/') : chatId}`;
+  }
+  const chat = Array.isArray(host?.chat) ? host.chat : [];
+  const first = chat[0];
+  const fingerprint = `${first?.name || ''}:${String(first?.mes || '').slice(0, 24)}`;
+  return `${ctx.groupId || ''}:${ctx.characterId ?? ''}:${ctx.name2 || ''}:${fingerprint}`;
+}
+
+function extractTextFromMessageContent(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+      .map((part) => part.text)
+      .join('\n');
+  }
+  return '';
+}
+
+function appendTailToMessageContent(content, addition) {
+  if (typeof content === 'string') {
+    const trimmed = content.replace(/\s+$/, '');
+    return trimmed ? `${trimmed}\n\n${addition}` : addition;
+  }
+  if (Array.isArray(content)) {
+    const cloned = content.map((part) => (part && typeof part === 'object' ? { ...part } : part));
+    for (let i = cloned.length - 1; i >= 0; i--) {
+      if (cloned[i] && cloned[i].type === 'text' && typeof cloned[i].text === 'string') {
+        const trimmed = cloned[i].text.replace(/\s+$/, '');
+        cloned[i].text = trimmed ? `${trimmed}\n\n${addition}` : addition;
+        return cloned;
+      }
+    }
+    cloned.push({ type: 'text', text: `\n\n${addition}` });
+    return cloned;
+  }
+  return addition;
+}
+
+function stripInlineFromContent(content, stripInlineRoll) {
+  if (typeof content === 'string') return stripInlineRoll(content).cleanText;
+  if (Array.isArray(content)) {
+    return content.map((part) => (
+      part && part.type === 'text' && typeof part.text === 'string'
+        ? { ...part, text: stripInlineRoll(part.text).cleanText }
+        : part
+    ));
+  }
+  return content;
+}
+
+function diceSnapshotDetail(dice) {
+  if (!dice) return null;
+  return {
+    roll: dice.roll,
+    tierLabel: dice.tierLabel || '',
+    tierShort: dice.tierShort || '',
+    tierColor: dice.tierColor || '',
+    visibility: dice.visibility === 'stealth' ? 'stealth' : 'visible',
+    directive: dice.directive || dice.tierCue || '',
+    anomalyText: dice.anomalyText || dice.anomaly || '',
+  };
+}
+
+export function createTurnTransactionManager({
+  host,
+  getRuntimeData,
+  getGlobalSettings = () => ({}),
+  onStateUpdated = null,
+  onLivePulse = null,
+  stripInlineRoll = (text) => ({ cleanText: text }),
+}) {
+  let current = null;
+  let sequence = 0;
+  let armedOneShotRoll = null;
+  let forceNextTrigger = false;
+  let endedCleanupTimer = null;
+
+  function cancelEndedCleanup() {
+    if (endedCleanupTimer) {
+      clearTimeout(endedCleanupTimer);
+      endedCleanupTimer = null;
+    }
+  }
+
+  function injectD0(cueText) {
+    try {
+      const promptType = host?.extension_prompt_types?.IN_CHAT ?? 1;
+      host?.setExtensionPrompt?.('fate_director_live_cue', cueText || '', promptType, 0, false);
+    } catch (err) {
+      recordDiagnostic({
+        scope: 'turnTransaction.injectD0',
+        level: 'warn',
+        code: 'D0_INJECT_FAILED',
+        message: err?.message || 'setExtensionPrompt failed',
+        detail: null,
+      });
+    }
+  }
+
+  // ---------- 骰子/强制触发的回合级预订状态 ----------
+  function getArmedRoll() {
+    return armedOneShotRoll;
+  }
+
+  function setArmedRoll(spec) {
+    armedOneShotRoll = spec || null;
+    if (spec) {
+      const chatState = getChatState(host);
+      if (chatState.stagedRoll) {
+        chatState.stagedRoll = null;
+        saveChatState(host);
+      }
+    }
+    onStateUpdated?.();
+    return armedOneShotRoll;
+  }
+
+  function clearArmedRoll() {
+    armedOneShotRoll = null;
+  }
+
+  function getForceNextTrigger() {
+    return forceNextTrigger;
+  }
+
+  function setForceNextTrigger(value) {
+    forceNextTrigger = Boolean(value);
+    onStateUpdated?.();
+    return forceNextTrigger;
+  }
+
+  function toggleForceNextTrigger() {
+    return setForceNextTrigger(!forceNextTrigger);
+  }
+
+  // ---------- 事务状态动作 ----------
+  function prepare(pipelineResult, context = {}) {
+    if (current && !TERMINAL_STATES.has(current.state)) abort('superseded');
+
+    const tx = {
+      turnId: `turn_${Date.now().toString(36)}_${++sequence}`,
+      state: TURN_STATES.PREPARED,
+      chatToken: computeChatToken(host),
+      userHash: context.userHash || '',
+      isGroup: Boolean(context.isGroup),
+      isSwipeOrRegen: Boolean(pipelineResult.isSwipeOrRegen),
+      injectionMode: context.injectionMode || 'user_tail',
+      cueText: pipelineResult.cueText || '',
+      stripInlineFromUserTail: Boolean(pipelineResult.stripInlineFromUserTail),
+      decision: pipelineResult.decision,
+      report: pipelineResult.report,
+      dailyActive: pipelineResult.dailyActive,
+      turnHistory: context.turnHistory || null,
+      reserved: { ...(pipelineResult.reservePlan || {}) },
+      endedCleanupTimer: null,
+      createdAt: Date.now(),
+    };
+    Object.defineProperties(tx, {
+      attached: { get: () => tx.state === TURN_STATES.ATTACHED, enumerable: false },
+      consumedStagedRollId: { get: () => tx.reserved.stagedRollId || null, enumerable: false },
+    });
+    current = tx;
+
+    if (tx.injectionMode === 'd0_system' && tx.cueText) {
+      injectD0(tx.cueText);
+      tx.state = TURN_STATES.ATTACHED;
+    }
+    onLivePulse?.();
+    onStateUpdated?.();
+    return tx;
+  }
+
+  function attachToPromptReady(eventData) {
+    const tx = current;
+    if (!eventData || eventData.dryRun === true || !tx) return { attached: false, reason: 'no_transaction' };
+    if (tx.state !== TURN_STATES.PREPARED) return { attached: false, reason: 'not_prepared' };
+    if (tx.injectionMode !== 'user_tail') return { attached: false, reason: 'not_user_tail' };
+    if (!tx.cueText) return { attached: false, reason: 'empty_cue' };
+    if (computeChatToken(host) !== tx.chatToken) {
+      abort('chat_token_mismatch');
+      return { attached: false, reason: 'chat_token_mismatch' };
+    }
+
+    const chat = eventData.chat;
+    if (!Array.isArray(chat) || chat.length === 0) return { attached: false, reason: 'empty_prompt_chat' };
+
+    let targetIdx = -1;
+    let fallbackUserIdx = -1;
+    for (let i = chat.length - 1; i >= 0; i--) {
+      const m = chat[i];
+      if (m && m.role === 'user') {
+        if (fallbackUserIdx === -1) fallbackUserIdx = i;
+        if (extractTextFromMessageContent(m.content).trim().length > 0) {
+          targetIdx = i;
+          break;
+        }
+      }
+    }
+    if (targetIdx === -1) targetIdx = fallbackUserIdx;
+    if (targetIdx === -1) return { attached: false, reason: 'no_user_message' };
+
+    const origMsg = chat[targetIdx];
+    const baseContent = tx.stripInlineFromUserTail
+      ? stripInlineFromContent(origMsg.content, stripInlineRoll)
+      : origMsg.content;
+    const nextContent = appendTailToMessageContent(baseContent, tx.cueText);
+    chat[targetIdx] = { ...origMsg, content: nextContent };
+    tx.state = TURN_STATES.ATTACHED;
+
+    const fullText = extractTextFromMessageContent(nextContent);
+    tx.report.deliveryCheck = {
+      attached: true,
+      channel: 'user_tail',
+      targetRole: 'user',
+      tailPreview: fullText.slice(-220),
+    };
+    const chatState = getChatState(host);
+    chatState.lastTurnReport = tx.report;
+    onStateUpdated?.();
+    return { attached: true, targetIdx };
+  }
+
+  function abort(reason = 'aborted') {
+    cancelEndedCleanup();
+    injectD0('');
+    const tx = current;
+    if (!tx) return { aborted: false, reason };
+    tx.state = TURN_STATES.ABORTED;
+    current = null;
+    return { aborted: true, reason, turnId: tx.turnId };
+  }
+
+  function markGenerationEnded() {
+    const tx = current;
+    if (!tx || TERMINAL_STATES.has(tx.state)) return;
+    cancelEndedCleanup();
+    endedCleanupTimer = setTimeout(() => {
+      endedCleanupTimer = null;
+      if (current !== tx) return;
+      recordDiagnostic({
+        scope: 'turnTransaction',
+        level: 'warn',
+        code: 'ZOMBIE_TURN',
+        message: 'Generation ended without commit; residual transaction aborted.',
+        detail: { turnId: tx.turnId, state: tx.state, chatToken: tx.chatToken },
+      });
+      abort('generation_ended_without_commit');
+      onStateUpdated?.();
+    }, 300);
+  }
+
+  function getTransactionState() {
+    return {
+      state: current?.state || TURN_STATES.IDLE,
+      turnId: current?.turnId || null,
+      chatToken: current?.chatToken || computeChatToken(host),
+      attached: current?.state === TURN_STATES.ATTACHED,
+    };
+  }
+
+  function getPendingTurn() {
+    return current;
+  }
+
+  // ---------- 提交 ----------
+  async function commit(msgIndex, msgObj = null) {
+    const chat = host?.chat || [];
+    let resolvedIndex = typeof msgIndex === 'number' && Number.isFinite(msgIndex)
+      ? msgIndex
+      : Number.isFinite(Number(msgIndex)) ? Number(msgIndex) : -1;
+    let msg = msgObj || (resolvedIndex >= 0 ? chat[resolvedIndex] : null);
+    if (!msg && Array.isArray(chat) && chat.length > 0) {
+      for (let i = chat.length - 1; i >= 0; i--) {
+        if (chat[i] && !chat[i].is_user && !chat[i].is_system) {
+          resolvedIndex = i;
+          msg = chat[i];
+          break;
+        }
+      }
+    }
+    if (!msg || msg.is_user || msg.is_system) return { committed: false, msgIndex: resolvedIndex };
+    const tx = current;
+    if (!tx || TERMINAL_STATES.has(tx.state)) return { committed: false, msgIndex: resolvedIndex };
+
+    cancelEndedCleanup();
+
+    const currentToken = computeChatToken(host);
+    if (currentToken !== tx.chatToken) {
+      recordDiagnostic({
+        scope: 'turnTransaction.commit',
+        level: 'warn',
+        code: 'CHAT_TOKEN_MISMATCH',
+        message: 'Late commit from another chat was rejected.',
+        detail: { turnId: tx.turnId, expected: tx.chatToken, actual: currentToken, msgIndex: resolvedIndex },
+      });
+      abort('chat_token_mismatch');
+      return { committed: false, reason: 'chat_token_mismatch', msgIndex: resolvedIndex };
+    }
+
+    tx.state = TURN_STATES.COMMITTED;
+    current = null;
+
+    const globalSettings = getGlobalSettings();
+    const chatState = getChatState(host);
+    const { decision, report } = tx;
+
+    if (report) chatState.lastTurnReport = report;
+    if (tx.isGroup && tx.userHash) chatState.lastGroupUserHash = tx.userHash;
+    if (tx.userHash) chatState.lastTurnLock = { userHash: tx.userHash, decision };
+    if (tx.turnHistory && tx.turnHistory.userHash === tx.userHash) {
+      const cardId = decision?.singleDecision?.cardId;
+      if (cardId) tx.turnHistory.triedCardIds.add(cardId);
+    }
+
+    // 统一消费预订资源（只有真正用到的才扣减）。
+    if (tx.reserved.hadArmedRoll) armedOneShotRoll = null;
+    if (tx.reserved.stagedRollId && chatState.stagedRoll?.id === tx.reserved.stagedRollId) {
+      chatState.stagedRoll = null;
+    }
+    if (tx.reserved.stagedCueId && chatState.stagedCue?.id === tx.reserved.stagedCueId) {
+      chatState.stagedCue = null;
+    } else if (tx.reserved.usedStagedCue) {
+      chatState.stagedCue = null;
+    }
+    if (tx.reserved.usedForce || forceNextTrigger) forceNextTrigger = false;
+    if (tx.reserved.usedSkipNextTurn || chatState.skipNextTurn) chatState.skipNextTurn = false;
+
+    if (chatState.snoozeTurns > 0) chatState.snoozeTurns = Math.max(0, chatState.snoozeTurns - 1);
+
+    const isHighHeat =
+      (chatState.blocks?.edge_tease && chatState.blocks.edge_tease !== 'off' && chatState.blocks.edge_tease !== 'blocked') ||
+      (chatState.blocks?.nsfw_play && chatState.blocks.nsfw_play !== 'off' && chatState.blocks.nsfw_play !== 'blocked');
+    if (isHighHeat && globalSettings.highHeatAutoRevert && chatState.highHeatTurnsLeft > 0) {
+      chatState.highHeatTurnsLeft -= 1;
+      if (chatState.highHeatTurnsLeft <= 0) {
+        chatState.blocks = chatState.previousCalmBlocks ? { ...chatState.previousCalmBlocks } : createDefaultBlocks();
+        chatState.activePresetId = chatState.previousCalmPresetId || 'daily';
+      }
+    }
+
+    if (Array.isArray(chatState.activeSeeds) && chatState.activeSeeds.length > 0) {
+      chatState.activeSeeds = chatState.activeSeeds.map((s) => ({ ...s, turnsLeft: s.turnsLeft - 1 }));
+    }
+
+    const st = decision?.singleDecision;
+    if (tx.dailyActive !== false && (!tx.isSwipeOrRegen || tx.reserved.usedStagedCue)) {
+      if (st?.triggered) {
+        chatState.emptyStreak = 0;
+        if (st.shuffleUpdate) {
+          const { moduleId, cardId, reset } = st.shuffleUpdate;
+          if (!chatState.shuffleBags || typeof chatState.shuffleBags !== 'object') chatState.shuffleBags = {};
+          if (reset) chatState.shuffleBags[moduleId] = [];
+          if (!Array.isArray(chatState.shuffleBags[moduleId])) chatState.shuffleBags[moduleId] = [];
+          if (!chatState.shuffleBags[moduleId].includes(cardId)) chatState.shuffleBags[moduleId].push(cardId);
+        }
+        if (st.consumedSeedId) chatState.activeSeeds = (chatState.activeSeeds || []).filter((s) => s.id !== st.consumedSeedId);
+        if (st.plantedSeed) chatState.activeSeeds = [...(chatState.activeSeeds || []), st.plantedSeed];
+        if (globalSettings.cooldownOnHighLevel && (st.level === 'L2' || st.level === 'L3')) chatState.cooldownTurns = 1;
+      } else {
+        if (chatState.cooldownTurns > 0) chatState.cooldownTurns = Math.max(0, chatState.cooldownTurns - 1);
+        else if (!tx.reserved.usedSkipNextTurn) chatState.emptyStreak = (chatState.emptyStreak || 0) + 1;
+      }
+    }
+
+    const arc = chatState.activeArc;
+    let arcSnapshotStep = '';
+    if (arc && !arc.paused && decision?.arcDecision && !tx.isSwipeOrRegen) {
+      const actNodes = arc.nodes?.length || 1;
+      if (arc.isFadingOut) {
+        arcSnapshotStep = `第${arc.actIndex || 1}幕 ${arc.currentNodeIndex + 1}/${actNodes}·收束`;
+        mutateArc(arc, (a) => { a.isFadingOut = true; });
+        chatState.activeArc = null;
+      } else {
+        const node = arc.nodes?.[arc.currentNodeIndex];
+        arcSnapshotStep = `第${arc.actIndex || 1}幕 ${arc.currentNodeIndex + 1}/${actNodes}`;
+        if (node && node.status === 'ready' && arc.bgStatus !== ARC_BG_STATUS.ROLLING_ACT) {
+          mutateArc(arc, (a) => {
+            const n = a.nodes?.[a.currentNodeIndex];
+            if (!n) return;
+            n.turnsSpent = (n.turnsSpent || 0) + 1;
+            a.totalTurnsSpent = (a.totalTurnsSpent || 0) + 1;
+            const planned = Math.max(0, Number(a.plannedTurns) || 0);
+            a.isFinalAct = planned > 0 && planned - a.totalTurnsSpent <= 8;
+          });
+
+          const arcCtx = {
+            chatState,
+            globalSettings,
+            host,
+            probe: probeContext(host),
+            getRuntimeData,
+          };
+          const runArcTask = (task) => {
+            Promise.resolve(task)
+              .then(() => {
+                saveChatState(host);
+                onStateUpdated?.();
+              })
+              .catch((err) => {
+                recordDiagnostic({
+                  scope: 'turnTransaction.arcTask',
+                  level: 'warn',
+                  code: 'ARC_TASK_FAILED',
+                  message: err?.message || 'arc task failed',
+                  detail: { arcId: arc.arcId },
+                });
+              });
+          };
+          const suggestedNums = String(node.suggestedTurns || '1-2').match(/\d+/g);
+          const suggestedMax = suggestedNums && suggestedNums.length ? Number(suggestedNums[suggestedNums.length - 1]) : 2;
+          const pacingMode = arc.pacingMode || 'fixed_turns';
+          if (pacingMode === 'fixed_turns') {
+            if (node.turnsSpent >= suggestedMax) runArcTask(advanceArcNode(arc, arcCtx));
+          } else if (pacingMode === 'ai_judge' || pacingMode === 'decision_judge') {
+            if (!arc.bgStatus || arc.bgStatus === ARC_BG_STATUS.IDLE) runArcTask(judgePacingAsync(arc, arcCtx));
+          }
+        }
+      }
+    }
+
+    const arcCursor = arc ? createArcCursor(chatState.activeArc || arc) : null;
+
+    if (decision?.cueText) {
+      const snapshotPayload = {
+        mode: decision.arcDecision ? 'arc' : st?.triggered ? st.kind : 'dice',
+        cardId: st?.cardId || '',
+        deck: st?.moduleId || '',
+        title: decision.arcDecision
+          ? (decision.arcDecision.fadingOut
+            ? decision.arcDecision.arcTitle || '故事链收束'
+            : `第${decision.arcDecision.actIndex || 1}幕·第${(decision.arcDecision.nodeIndex ?? 0) + 1}节·${decision.arcDecision.stage || '推进'}`)
+          : st?.title || (decision.diceDecision ? `命运 ${decision.diceDecision.roll}` : ''),
+        focus: st?.focus || '',
+        roll: decision.diceDecision?.roll ?? null,
+        tier: decision.diceDecision?.tierLabel || '',
+        tierShort: decision.diceDecision?.tierShort || '',
+        diceVisibility: decision.diceDecision?.visibility || '',
+        anomaly: decision.diceDecision?.anomalyText || decision.diceDecision?.anomaly || '',
+        dice: diceSnapshotDetail(decision.diceDecision),
+        arcStep: arcSnapshotStep,
+        arcCursor,
+        brief: decision.arcDecision
+          ? (decision.arcDecision.situationGoal
+            || (decision.arcDecision.eventVectors || []).map((v) => v.text).join(' ＋ ')
+            || '故事链局势推进')
+          : st?.cueText || decision.diceDecision?.tierCue || '',
+      };
+      const compact = writeFloorSnapshot(msg, snapshotPayload);
+      appendHistory(chatState, {
+        ts: Date.now(),
+        msgIndex: resolvedIndex,
+        status: 'injected',
+        charCount: report?.charCount || decision.cueText.length,
+        rawCue: decision.cueText,
+        deliveryCheck: report?.deliveryCheck || null,
+        ...compact,
+      });
+    } else {
+      appendHistory(chatState, {
+        ts: Date.now(),
+        msgIndex: resolvedIndex,
+        status: report?.status || 'skipped_prob',
+        title: report?.reasonText || '未触发',
+        charCount: 0,
+        rawCue: '',
+      });
+    }
+
+    // 每轮 Commit 后的自动预掷闭环。
+    if (chatState.diceAutoEveryTurn === true) {
+      const diceSettings = getDiceSettings(globalSettings);
+      if (diceSettings.visibilityMode === 'stealth') {
+        chatState.stagedRoll = null;
+      } else if (!chatState.stagedRoll) {
+        try {
+          const runtimeData = await getRuntimeData();
+          const lastDice = decision?.diceDecision;
+          const spec = {
+            mode: lastDice?.mode || 'normal',
+            modifier: Number(lastDice?.modifier || 0),
+            intent: lastDice?.intent || '',
+            scaleId: lastDice?.dialId || null,
+          };
+          const result = rollOnce(spec, chatState, runtimeData, globalSettings);
+          chatState.stagedRoll = createStagedRoll(result, { visibility: 'visible' });
+        } catch (err) {
+          recordDiagnostic({
+            scope: 'turnTransaction.preRollNextTurn',
+            level: 'warn',
+            code: 'PRE_ROLL_FAILED',
+            message: err?.message || 'pre-roll failed',
+            detail: null,
+          });
+        }
+      }
+    }
+
+    saveChatState(host);
+    onStateUpdated?.();
+    return { committed: true, msgIndex: resolvedIndex };
+  }
+
+  const getStagedRoll = () => getChatState(host)?.stagedRoll || null;
+  const getEffectiveArmedRoll = () => getStagedRoll() || armedOneShotRoll;
+
+  function clearStagedRoll() {
+    const chatState = getChatState(host);
+    chatState.stagedRoll = null;
+    chatState.lastTurnLock = null;
+    armedOneShotRoll = null;
+    saveChatState(host);
+    onStateUpdated?.();
+  }
+
+  async function stageDiceRoll(spec = {}) {
+    const globalSettings = getGlobalSettings(host);
+    const chatState = getChatState(host);
+    const settings = getDiceSettings(globalSettings);
+    const base = chatState.stagedRoll || armedOneShotRoll || {};
+    const merged = {
+      mode: spec.mode || base.mode || 'normal',
+      modifier: Number(spec.modifier ?? base.modifier ?? 0) || 0,
+      intent: String(spec.intent ?? base.intent ?? '').trim(),
+      scaleId: spec.scaleId || base.scaleId || null,
+    };
+
+    if (settings.visibilityMode === 'stealth') {
+      chatState.stagedRoll = null;
+      setArmedRoll({ ...merged, visibility: 'stealth', manualStaged: spec.manualStaged === true });
+      chatState.lastTurnLock = null;
+      saveChatState(host);
+      onStateUpdated?.();
+      return null;
+    }
+
+    const runtimeData = await getRuntimeData();
+    const result = rollOnce(merged, chatState, runtimeData, globalSettings);
+    const staged = createStagedRoll(result, { visibility: 'visible', manualStaged: spec.manualStaged === true });
+    chatState.stagedRoll = staged;
+    chatState.lastTurnLock = null;
+    armedOneShotRoll = null;
+    saveChatState(host);
+    onStateUpdated?.();
+    return staged;
+  }
+
+  const rerollStagedRoll = (spec = {}) => stageDiceRoll(spec);
+
+  async function setDiceVisibility(mode) {
+    const globalSettings = getGlobalSettings(host);
+    const chatState = getChatState(host);
+    globalSettings.dice = globalSettings.dice || {};
+    globalSettings.dice.visibilityMode = mode === 'stealth' ? 'stealth' : 'visible';
+    saveGlobalSettings(host);
+    if (globalSettings.dice.visibilityMode === 'stealth') {
+      if (chatState.stagedRoll) {
+        setArmedRoll({
+          mode: chatState.stagedRoll.mode,
+          modifier: chatState.stagedRoll.modifier,
+          intent: chatState.stagedRoll.intent,
+          scaleId: chatState.stagedRoll.scaleId,
+          visibility: 'stealth',
+        });
+        chatState.stagedRoll = null;
+        saveChatState(host);
+      }
+      onStateUpdated?.();
+      return null;
+    }
+    if (!chatState.stagedRoll && armedOneShotRoll) return stageDiceRoll(armedOneShotRoll);
+    if (globalSettings.dice.visibilityMode === 'visible' && chatState.diceAutoEveryTurn === true && !chatState.stagedRoll) {
+      return stageDiceRoll({ mode: 'normal', modifier: 0, intent: '' });
+    }
+    onStateUpdated?.();
+    return chatState.stagedRoll || null;
+  }
+
+  async function rerollLastDiceForSwipe() {
+    const chatState = getChatState(host);
+    const globalSettings = getGlobalSettings(host);
+    const staged = await stageSwipeReroll({ chatState, globalSettings });
+    if (staged) {
+      saveChatState(host);
+      onStateUpdated?.();
+    }
+    return staged;
+  }
+
+  function getDiceState() {
+    const globalSettings = getGlobalSettings(host);
+    const chatState = getChatState(host);
+    return {
+      visibility: getDiceSettings(globalSettings).visibilityMode,
+      autoEveryTurn: chatState.diceAutoEveryTurn === true,
+      staged: getStagedRoll(),
+      armed: armedOneShotRoll,
+      effective: getEffectiveArmedRoll(),
+    };
+  }
+
+  async function toggleArmedRoll() {
+    if (getEffectiveArmedRoll()) {
+      clearStagedRoll();
+      return null;
+    }
+    return stageDiceRoll({ mode: 'normal', modifier: 0, intent: '' });
+  }
+
+  async function toggleDiceAutoEveryTurn() {
+    const globalSettings = getGlobalSettings(host);
+    const chatState = getChatState(host);
+    const next = !(chatState.diceAutoEveryTurn === true);
+    chatState.diceAutoEveryTurn = next;
+    if (!next) {
+      chatState.stagedRoll = null;
+      armedOneShotRoll = null;
+      saveChatState(host);
+      onStateUpdated?.();
+      return { enabled: false, staged: null };
+    }
+    const visibility = getDiceSettings(globalSettings).visibilityMode;
+    if (visibility === 'stealth') {
+      chatState.stagedRoll = null;
+      saveChatState(host);
+      onStateUpdated?.();
+      return { enabled: true, staged: null, visibility };
+    }
+    let staged = chatState.stagedRoll || null;
+    if (!staged) {
+      const runtimeData = await getRuntimeData();
+      const result = rollOnce({ mode: 'normal', modifier: 0, intent: '' }, chatState, runtimeData, globalSettings);
+      staged = createStagedRoll(result, { visibility: 'visible' });
+      chatState.stagedRoll = staged;
+    }
+    chatState.lastTurnLock = null;
+    saveChatState(host);
+    onStateUpdated?.();
+    return { enabled: true, staged, visibility };
+  }
+
+  async function rerollTopbarDice() {
+    const chatState = getChatState(host);
+    const state = getDiceState();
+    const base = state.effective || {};
+    const staged = await stageDiceRoll({
+      mode: base.mode || 'normal',
+      modifier: Number(base.modifier || 0),
+      intent: base.intent || '',
+      scaleId: base.scaleId || null,
+      manualStaged: true,
+    });
+    chatState.lastTurnLock = null;
+    saveChatState(host);
+    onStateUpdated?.();
+    return staged || getEffectiveArmedRoll();
+  }
+
+
+  return {
+    prepare,
+    attachToPromptReady,
+    commit,
+    abort,
+    markGenerationEnded,
+    getPendingTurn,
+    getTransactionState,
+    getArmedRoll,
+    setArmedRoll,
+    clearArmedRoll,
+    getForceNextTrigger,
+    setForceNextTrigger,
+    toggleForceNextTrigger,
+    computeChatToken: () => computeChatToken(host),
+    getStagedRoll,
+    getEffectiveArmedRoll,
+    clearStagedRoll,
+    stageDiceRoll,
+    setDiceVisibility,
+    rerollLastDiceForSwipe,
+    getDiceState,
+    toggleArmedRoll,
+    toggleDiceAutoEveryTurn,
+    rerollTopbarDice,
+  };
+}

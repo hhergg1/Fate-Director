@@ -1,0 +1,415 @@
+/**
+ * 零副作用纯规划管线：只读 chatState / chat，产出结构化决策与报告。
+ * 不修改 chatState、不落盘、不改写 host.chat；所有“预订”动作由调用方在提交时执行。
+ */
+import { ALLOWED_GENERATION_TYPES } from '../../constants.js';
+import { planSingleTurnSmart } from '../../singleTurnEngine.js';
+import { getDiceSettings, roll1d100, stagedRollToDecision } from '../../diceEngine.js';
+import { composeCuePrompt } from '../../promptComposer.js';
+
+export const SKIP_REASON_TEXT = {
+  skipped_prob: '概率空抽',
+  skipped_cooldown: '冷静期休息',
+  skipped_snooze: '休眠中',
+  skipped_disabled: '总开关已暂停',
+  skipped_type: '非正常发送类型',
+  skipped_group_dedup: '群聊首条已触发',
+  skipped_empty: '当前池无可用卡',
+  skipped_manual: '已手动取消本轮注入',
+  skipped_off: '日常与故事链均已暂停',
+};
+
+export function mapSingleReasonToStatus(reason) {
+  if (reason === 'snoozed') return 'skipped_snooze';
+  if (reason === 'cooldown') return 'skipped_cooldown';
+  if (reason === 'empty_pool' || reason === 'empty_cards') return 'skipped_empty';
+  return 'skipped_prob';
+}
+
+export function diceReportFields(dice) {
+  if (!dice) return {};
+  return {
+    diceRoll: dice.roll,
+    diceTier: dice.tierLabel || '',
+    diceTierShort: dice.tierShort || '',
+    diceTierColor: dice.tierColor || '',
+    diceVisibility: dice.visibility === 'stealth' ? 'stealth' : 'visible',
+    diceDirective: dice.directive || dice.tierCue || '',
+    diceAnomaly: dice.anomalyText || dice.anomaly || '',
+  };
+}
+
+function emptyDecision() {
+  return { cueText: '', arcDecision: null, singleDecision: null, diceDecision: null };
+}
+
+function buildArcDecision(chatState) {
+  const arc = chatState?.activeArc;
+  if (!arc || arc.paused) return null;
+  const actNodes = arc.nodes?.length || 1;
+  if (arc.isFadingOut) {
+    return {
+      fadingOut: true,
+      arcId: arc.arcId,
+      arcTitle: arc.actTitle || arc.arcTitle,
+      actIndex: arc.actIndex || 1,
+      nodeIndex: arc.currentNodeIndex,
+      actNodes,
+      stage: '收束',
+    };
+  }
+  const node = arc.nodes?.[arc.currentNodeIndex];
+  if (!node) return null;
+  return {
+    fadingOut: false,
+    pending: arc.bgStatus === 'rolling_act' || node.status !== 'ready',
+    arcId: arc.arcId,
+    arcTitle: arc.actTitle || arc.arcTitle,
+    skeletonName: arc.skeletonName,
+    themePrompt: arc.themePrompt,
+    actIndex: arc.actIndex || 1,
+    nodeIndex: arc.currentNodeIndex,
+    actNodes,
+    stage: node.stage,
+    situationGoal: node.situationGoal || '',
+    eventVectors: node.eventVectors || [],
+    boundHookText: node.boundHookText || null,
+    exitCriteria: node.exitCriteria || '',
+    lastJudge: node.lastJudge || null,
+  };
+}
+
+function baseReserve(chatState, overrides = {}) {
+  return {
+    stagedRollId: null,
+    stagedCueId: null,
+    hadArmedRoll: false,
+    usedForce: false,
+    usedSkipNextTurn: Boolean(chatState?.skipNextTurn),
+    usedStagedCue: false,
+    ...overrides,
+  };
+}
+
+function skipResult({ status, reasonText, chatState, arcDailyMode, reservePlan, decision = emptyDecision(), turnIndex = 0, isSwipeOrRegen = false, dailyActive = false }) {
+  return {
+    status,
+    blocked: false,
+    skipReason: reasonText,
+    cueText: '',
+    decision,
+    report: {
+      status,
+      timestamp: Date.now(),
+      turnIndex,
+      reasonText,
+      summaryTitle: '',
+      charCount: 0,
+      rawCue: '',
+      deliveryCheck: null,
+      dailyDecisionMeta: decision?.singleDecision?.decisionMeta || null,
+    },
+    reservePlan,
+    usedForce: reservePlan.usedForce,
+    isSwipeOrRegen,
+    dailyActive,
+    arcDailyMode,
+  };
+}
+
+/**
+ * @returns {{status:string, blocked:boolean, skipReason:string, cueText:string, decision:object,
+ *   report:object, reservePlan:object, usedForce:boolean, isSwipeOrRegen:boolean,
+ *   dailyActive:boolean, arcDailyMode:string, stripInlineFromUserTail:boolean}}
+ */
+export async function runDecisionPipeline({
+  host,
+  chatState,
+  globalSettings,
+  runtimeData,
+  probe,
+  type,
+  inlineSpec = null,
+  armedOneShotRoll = null,
+  forceNextTrigger = false,
+  turnHistory = null,
+  rng = Math.random,
+}) {
+  const injectionMode = globalSettings?.injectionMode || 'user_tail';
+  const stripInlineFromUserTail = Boolean(inlineSpec);
+  const arcDailyMode = chatState?.arcDailyMode || 'coexist_full';
+  const isSwipeOrRegen = type === 'swipe' || type === 'regenerate';
+
+  if (!ALLOWED_GENERATION_TYPES.has(type)) {
+    return {
+      status: 'blocked',
+      blocked: true,
+      skipReason: `${SKIP_REASON_TEXT.skipped_type} (${type})`,
+      cueText: '',
+      decision: emptyDecision(),
+      report: {
+        status: 'skipped_type',
+        timestamp: Date.now(),
+        turnIndex: probe?.turnCount || 0,
+        reasonText: `${SKIP_REASON_TEXT.skipped_type} (${type})`,
+        summaryTitle: '',
+        charCount: 0,
+        rawCue: '',
+        deliveryCheck: null,
+      },
+      reservePlan: baseReserve(chatState),
+      usedForce: false,
+      isSwipeOrRegen,
+      dailyActive: false,
+      arcDailyMode,
+      stripInlineFromUserTail,
+    };
+  }
+
+  const stagedRoll = chatState?.stagedRoll || null;
+  const stagedDecision = stagedRoll && stagedRoll.roll != null ? stagedRollToDecision(stagedRoll) : null;
+  const autoDice = chatState?.diceAutoEveryTurn === true;
+  const autoSpec = autoDice ? { mode: 'normal', modifier: 0, intent: '' } : null;
+  const armedSpec = inlineSpec || armedOneShotRoll || null;
+  const effectiveRollSpec = armedSpec || (stagedDecision
+    ? { mode: stagedDecision.mode, modifier: stagedDecision.modifier, intent: stagedDecision.intent, scaleId: stagedDecision.dialId }
+    : autoSpec);
+  const preRolledDice = !inlineSpec && stagedDecision ? stagedDecision : null;
+  const hasDice = Boolean(effectiveRollSpec || preRolledDice || autoDice);
+
+  // 三引擎独立判定：总开关/休眠仅暂停日常与故事链，1d100 永远独立。
+  const masterAwake = globalSettings?.enabled !== false && !(chatState?.snoozeTurns > 0);
+  const arcActive = Boolean(masterAwake && globalSettings?.arcEnabled !== false && chatState?.activeArc && !chatState.activeArc.paused);
+  const arcMutesDaily = Boolean(arcActive && arcDailyMode === 'arc_only');
+  const groupDeduped = Boolean(
+    probe?.isGroup
+    && globalSettings?.groupFirstOnly
+    && !isSwipeOrRegen
+    && !effectiveRollSpec
+    && !chatState?.stagedCue
+    && probe?.lastUserHash
+    && chatState?.lastGroupUserHash === probe.lastUserHash,
+  );
+  const dailyActive = Boolean(
+    masterAwake
+    && chatState?.dailyEnabled !== false
+    && !chatState?.skipNextTurn
+    && !groupDeduped
+    && !arcMutesDaily,
+  );
+  const dailyFull = arcDailyMode === 'coexist_full';
+  const activeStaged = dailyActive ? (chatState?.stagedCue || null) : null;
+
+  // Swipe / 重生成联动：纯计算，不写回任何状态。
+  let swipeStagedCue = activeStaged;
+  let swipePreRolledDice = preRolledDice;
+  let swipeRollSpec = effectiveRollSpec;
+  const swipeRerollActive = Boolean(
+    globalSettings?.swipePolicy === 'reroll'
+    && isSwipeOrRegen
+    && !inlineSpec
+    && turnHistory
+    && turnHistory.userHash === probe?.lastUserHash,
+  );
+  if (swipeRerollActive) {
+    if (dailyActive) {
+      if (chatState?.stagedCue?.manualStaged === true) {
+        swipeStagedCue = chatState.stagedCue;
+      } else {
+        const excludes = [...(turnHistory.triedCardIds || [])];
+        if (chatState?.stagedCue?.cardId) excludes.push(chatState.stagedCue.cardId);
+        const fresh = await planSingleTurnSmart(chatState, globalSettings, runtimeData, probe, {
+          arcActive: Boolean(buildArcDecision(chatState)),
+          forceTrigger: true,
+          excludeCardIds: excludes,
+          dailyFull,
+          host,
+          force: true,
+        });
+        if (fresh?.triggered) {
+          swipeStagedCue = { singleDecision: fresh, cardId: fresh.cardId || '', title: fresh.title || '', rawCue: '' };
+        }
+      }
+    }
+    const wantDice = autoDice || turnHistory.originalRollMeta?.hadRoll === true;
+    if (wantDice) {
+      if (chatState?.stagedRoll?.manualStaged === true) {
+        swipePreRolledDice = stagedRollToDecision(chatState.stagedRoll);
+      } else {
+        const meta = turnHistory.originalRollMeta || {};
+        const spec = {
+          mode: meta.mode || 'normal',
+          modifier: Number(meta.modifier || 0),
+          intent: meta.intent || '',
+          scaleId: meta.scaleId || null,
+        };
+        swipePreRolledDice = roll1d100(spec, chatState, runtimeData, globalSettings, rng);
+      }
+      swipeRollSpec = null;
+    }
+  }
+  const hasSwipeDice = Boolean(swipeRollSpec || swipePreRolledDice);
+
+  if (!hasDice && !hasSwipeDice && !arcActive && !dailyActive) {
+    if (groupDeduped) {
+      return skipResult({
+        status: 'skipped_prob',
+        reasonText: SKIP_REASON_TEXT.skipped_group_dedup,
+        chatState,
+        arcDailyMode,
+        reservePlan: baseReserve(chatState),
+        turnIndex: probe?.turnCount || 0,
+        isSwipeOrRegen,
+      });
+    }
+    const status = globalSettings?.enabled === false
+      ? 'skipped_disabled'
+      : chatState?.snoozeTurns > 0
+        ? 'skipped_snooze'
+        : chatState?.skipNextTurn
+          ? 'skipped_manual'
+          : 'skipped_off';
+    return skipResult({
+      status,
+      reasonText: SKIP_REASON_TEXT[status] || '本轮机位为空',
+      chatState,
+      arcDailyMode,
+      reservePlan: baseReserve(chatState),
+      turnIndex: probe?.turnCount || 0,
+      isSwipeOrRegen,
+    });
+  }
+
+  let decision = null;
+  const usedForce = Boolean(forceNextTrigger);
+  const reuseLock = Boolean(
+    !swipeStagedCue
+    && !swipeRerollActive
+    && isSwipeOrRegen
+    && !inlineSpec
+    && !armedOneShotRoll
+    && (globalSettings?.swipePolicy || 'lock') === 'lock'
+    && chatState?.lastTurnLock
+    && chatState.lastTurnLock.userHash === probe?.lastUserHash
+    && chatState.lastTurnLock.decision
+    && chatState.lastTurnLock.decision.cueText
+    && (!chatState.lastTurnLock.decision.arcDecision || arcActive)
+    && (!chatState.lastTurnLock.decision.singleDecision || dailyActive),
+  );
+  if (reuseLock) {
+    decision = chatState.lastTurnLock.decision;
+  } else {
+    const arcDecision = arcActive ? buildArcDecision(chatState) : null;
+    const singleDecision = dailyActive
+      ? (swipeStagedCue?.singleDecision
+        ? swipeStagedCue.singleDecision
+        : await planSingleTurnSmart(chatState, globalSettings, runtimeData, probe, {
+          arcActive: Boolean(arcDecision),
+          forceTrigger: usedForce,
+          excludeCardIds: swipeStagedCue ? [] : null,
+          rng,
+          dailyFull,
+          host,
+          force: swipeRerollActive || Boolean(swipeStagedCue?.manualStaged),
+        }))
+      : null;
+
+    let diceDecision = swipePreRolledDice || (swipeRollSpec
+      ? roll1d100(swipeRollSpec, chatState, runtimeData, globalSettings, rng)
+      : null);
+    if (diceDecision && !diceDecision.visibility) {
+      diceDecision = { ...diceDecision, visibility: getDiceSettings(globalSettings).visibilityMode };
+    }
+
+    const cueText = composeCuePrompt({
+      arcDecision,
+      singleDecision,
+      diceDecision,
+      directiveStrength: globalSettings?.directiveStrength || 'standard',
+    });
+    decision = { cueText, arcDecision, singleDecision, diceDecision };
+  }
+
+  const reservePlan = baseReserve(chatState, {
+    stagedRollId: swipePreRolledDice ? (chatState?.stagedRoll?.id || null) : null,
+    stagedCueId: swipeStagedCue && chatState?.stagedCue && swipeStagedCue === chatState.stagedCue
+      ? (chatState.stagedCue.id || 'staged')
+      : null,
+    usedStagedCue: Boolean(swipeStagedCue),
+    hadArmedRoll: Boolean(armedSpec),
+    usedForce,
+  });
+
+  if (!decision.cueText) {
+    const status = mapSingleReasonToStatus(decision.singleDecision?.reason);
+    const isSilence = decision.singleDecision?.reason === 'decision_silence';
+    return {
+      status,
+      blocked: false,
+      skipReason: isSilence ? '决策智能静默：剧情紧凑，本轮不插嘴' : (SKIP_REASON_TEXT[status] || '概率空抽'),
+      cueText: '',
+      decision,
+      report: {
+        status,
+        timestamp: Date.now(),
+        turnIndex: probe?.turnCount || 0,
+        reasonText: isSilence ? '决策智能静默：剧情紧凑，本轮不插嘴' : (SKIP_REASON_TEXT[status] || '概率空抽'),
+        summaryTitle: '',
+        charCount: 0,
+        rawCue: '',
+        deliveryCheck: null,
+        dailyDecisionMeta: decision.singleDecision?.decisionMeta || null,
+      },
+      reservePlan,
+      usedForce,
+      isSwipeOrRegen,
+      dailyActive,
+      arcDailyMode,
+      stripInlineFromUserTail,
+    };
+  }
+
+  const summaryTitle = decision.arcDecision
+    ? (decision.arcDecision.fadingOut
+      ? `📖 ${decision.arcDecision.arcTitle || '故事链收束'}`
+      : `📖 第${decision.arcDecision.actIndex || 1}幕·第${(decision.arcDecision.nodeIndex ?? 0) + 1}节·${decision.arcDecision.stage || '推进'}`)
+    : decision.singleDecision?.triggered
+      ? `${decision.singleDecision.moduleIcon || '🃏'} ${decision.singleDecision.title}`
+      : decision.diceDecision ? `🎲 ${decision.diceDecision.roll} · ${decision.diceDecision.tierLabel}` : '✦ 命运微导演';
+
+  const deliveryCheck = injectionMode === 'd0_system'
+    ? { attached: true, channel: 'd0_system', targetRole: 'system', tailPreview: decision.cueText.slice(-220) }
+    : { attached: false, channel: 'user_tail', targetRole: 'user', tailPreview: '' };
+
+  const diceOnly = Boolean(decision.diceDecision && !decision.arcDecision && !decision.singleDecision?.triggered);
+  const report = {
+    status: 'injected',
+    timestamp: Date.now(),
+    turnIndex: probe?.turnCount || 0,
+    reasonText: diceOnly
+      ? (globalSettings?.enabled === false ? '独立掷骰（总开关暂停）' : '独立掷骰（日常/故事链未参与）')
+      : (decision.diceDecision ? '独立掷骰（随消息尾部附着）' : (swipeStagedCue ? '已采用预抽待命卡' : `模式：${injectionMode}`)),
+    summaryTitle,
+    charCount: decision.cueText.length,
+    rawCue: decision.cueText,
+    deliveryCheck,
+    arcDailyMode,
+    dailyDecisionMeta: decision.singleDecision?.decisionMeta || null,
+    ...diceReportFields(decision.diceDecision),
+  };
+
+  return {
+    status: 'injected',
+    blocked: false,
+    skipReason: '',
+    cueText: decision.cueText,
+    decision,
+    report,
+    reservePlan,
+    usedForce,
+    isSwipeOrRegen,
+    dailyActive,
+    arcDailyMode,
+    stripInlineFromUserTail,
+  };
+}

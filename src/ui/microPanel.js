@@ -452,6 +452,7 @@ export function createMicroPanel({
       const elapsed = Math.max(0, Math.floor((Date.now() - (creation.startedAt || Date.now())) / 1000));
       arcZoneHtml = `<div class="fd-arc-strip"><span class="fd-arc-strip-text">${escapeHtml(creation.phaseText || '🤖 AI 构思中')}（<span class="fd-num">${elapsed}s</span>）</span></div>`;
     } else if (arc) {
+      const drift = getEphemeralState('arcDrift');
       const actNodes = arc.nodes?.length || 1;
       const idx = Math.min((arc.currentNodeIndex || 0) + 1, actNodes);
       const node = arc.nodes?.[arc.currentNodeIndex] || arc.nodes?.[0];
@@ -498,6 +499,15 @@ export function createMicroPanel({
             <option value="arc_only" ${chatState.arcDailyMode === 'arc_only' ? 'selected' : ''}>链中静音</option>
           </select>
         </div>
+        ${drift?.drifted ? `
+          <div class="fd-arc-meta-line" style="gap:4px;flex-wrap:wrap;color:#fbbf24;">
+            <span>⚠️ 检测到删楼/分支回溯：可回退至第 ${drift.targetCursor?.actIndex || 1} 幕第 ${(drift.targetCursor?.nodeIndex || 0) + 1} 节</span>
+            <div style="display:flex;gap:3px;">
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_drift_rollback">一键回退</button>
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_drift_dismiss">忽略</button>
+            </div>
+          </div>
+        ` : ''}
         ${cancelArcConfirm ? `<div class="fd-arc-meta-line"><span>确认废弃当前故事链？</span><div style="display:flex;gap:4px;"><button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_cancel_yes">确定</button><button type="button" class="fd-btn fd-mini-chip" id="fd_arc_cancel_no">取消</button></div></div>` : ''}
       `;
     } else if (launcherOpen) {
@@ -1098,6 +1108,17 @@ export function createMicroPanel({
 
     el.querySelector('#fd_arc_cancel_btn')?.addEventListener('click', () => {
       cancelArcConfirm = !cancelArcConfirm;
+      render();
+    });
+
+    el.querySelector('#fd_arc_drift_rollback')?.addEventListener('click', () => {
+      lifecycle.rollbackArcToLatestFloor();
+      onStateChanged?.();
+      render();
+    });
+
+    el.querySelector('#fd_arc_drift_dismiss')?.addEventListener('click', () => {
+      lifecycle.dismissArcDrift();
       render();
     });
 

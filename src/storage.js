@@ -115,6 +115,10 @@ export function writeFloorSnapshot(msg, snapshot) {
   if (snapshot?.dice && typeof snapshot.dice === 'object') {
     msg.extra[EXT_KEY].diceFull = { ...snapshot.dice };
   }
+  // arcCursor 与 diceFull 同级附加，不挤占 buildCompactSnapshot 的 200 字节摘要预算。
+  if (snapshot?.arcCursor && typeof snapshot.arcCursor === 'object') {
+    msg.extra[EXT_KEY].arcCursor = { ...snapshot.arcCursor };
+  }
   return compact;
 }
 

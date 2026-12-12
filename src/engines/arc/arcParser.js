@@ -355,6 +355,15 @@ function parseActSpineResponse(rawText, eventCandidates, arc) {
       if (!fallback) break;
       chosen.push(fallback);
     }
+    // 候选池很小时允许跨节复用，但绝不产出空向量节点。
+    while (chosen.length < 2) {
+      const reused = pickRandom(
+        eventCandidates.filter((v) => v && !chosen.some((picked) => picked.id === v.id)),
+        Math.random,
+      );
+      if (!reused) break;
+      chosen.push(reused);
+    }
     if (chosen.length === 0) continue;
     for (const vec of chosen) usedInAct.add(vec.id);
 
