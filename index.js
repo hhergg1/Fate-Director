@@ -1,4 +1,5 @@
 import { getChatState, getGlobalSettings, saveGlobalSettings } from './src/storage.js';
+import { resetEphemeralState } from './src/core/store.js';
 import { getMergedRuntimeData, loadBaseData } from './src/dataLoader.js';
 import { probeContext } from './src/contextProbe.js';
 import { detectInlineRoll, stripInlineRoll } from './src/inlineRollParser.js';
@@ -303,6 +304,7 @@ async function initFateDirector() {
 
     if (event_types.CHAT_CHANGED) {
       eventSource.on(event_types.CHAT_CHANGED, () => {
+        resetEphemeralState();
         lifecycle.clearLiveCue('chat_changed');
         clearDecisionPoolCache();
         liveInlineRoll = null;

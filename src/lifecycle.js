@@ -9,6 +9,7 @@ import { stripInlineRoll } from './inlineRollParser.js';
 import { roll1d100, rollOnce, createStagedRoll, stagedRollToDecision, getDiceSettings, stageSwipeReroll, registerDiceRuntimeProvider, rerollDiceWithMeta } from './diceEngine.js';
 import { planSingleTurn, planSingleTurnSmart } from './singleTurnEngine.js';
 import { composeCuePrompt } from './promptComposer.js';
+import { reportError } from './core/diagnostics.js';
 import {
   advanceArcNode,
   judgePacingAsync,
@@ -318,10 +319,10 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
 
   function setRerollOnSwipe(value) {
     const globalSettings = getGlobalSettings(host);
-    globalSettings.rerollOnSwipe = value === true;
+    globalSettings.swipePolicy = value === true ? 'reroll' : 'lock';
     saveGlobalSettings(host);
     onStateUpdated?.();
-    return globalSettings.rerollOnSwipe;
+    return globalSettings.swipePolicy === 'reroll';
   }
 
   function setArcEngineMode(mode) {
@@ -484,7 +485,9 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     try {
       const promptType = host?.extension_prompt_types?.IN_CHAT ?? 1;
       host?.setExtensionPrompt?.(PROMPT_TAG, '', promptType, 0, false);
-    } catch { /* fail-safe */ }
+    } catch (err) {
+      reportError('lifecycle.clearLiveCue', err, { reason });
+    }
     if (PENDING_CLEAR_REASONS.has(reason)) {
       cancelPendingSweep();
       pendingTurn = null;
@@ -777,7 +780,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     let swipeStagedCue = activeStaged;
     let swipePreRolledDice = preRolledDice;
     let swipeRollSpec = effectiveRollSpec;
-    const rerollOnSwipe = globalSettings.rerollOnSwipe === true;
+    const rerollOnSwipe = globalSettings.swipePolicy === 'reroll';
     const swipeRerollActive = Boolean(
       rerollOnSwipe
       && isSwipeOrRegen
@@ -845,7 +848,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       && isSwipeOrRegen
       && !inlineSpec
       && !armedOneShotRoll
-      && globalSettings.swipeLock
+      && (globalSettings.swipePolicy || 'lock') === 'lock'
       && chatState.lastTurnLock
       && chatState.lastTurnLock.userHash === probe.lastUserHash
       && chatState.lastTurnLock.decision
@@ -1098,8 +1101,9 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
           };
           const result = rollOnce(spec, chatState, runtimeData, globalSettings);
           chatState.stagedRoll = createStagedRoll(result, { visibility: 'visible' });
-        } catch {
+        } catch (err) {
           // 预掷失败不阻塞正常 Commit，下一轮发送瞬间仍会兜底掷骰。
+          reportError('lifecycle.preRollNextTurn', err);
         }
       }
     }

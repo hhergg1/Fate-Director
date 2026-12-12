@@ -1,0 +1,340 @@
+/**
+ * 单一配置真相源（v3）。
+ * - GLOBAL_SETTINGS_SCHEMA  → extensionSettings.fate_director
+ * - CHAT_STATE_SCHEMA      → chatMetadata.fate_director
+ * 每个叶子声明 { default, normalize?, sensitive? }；迁移按 version 驱动且严格幂等。
+ */
+import {
+  DEFAULT_SAFE_RANDOM_POOL,
+  L2_POSITIONS,
+  MODULE_ORDER,
+  THEMES,
+  createDefaultBlocks,
+} from '../constants.js';
+
+export const SCHEMA_VERSION = 3;
+
+// ---------- 基础归一化器 ----------
+const asBool = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
+const asString = (value, fallback) => (typeof value === 'string' ? value : fallback);
+const asNumber = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
+const asInt = (min, max) => (value, fallback) => {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+};
+const asClampNum = (min, max) => (value, fallback) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+};
+const asEnum = (values) => (value, fallback) => (values.includes(value) ? value : fallback);
+const asArray = (value, fallback) => (Array.isArray(value) ? value : fallback);
+const asPlainObject = (value, fallback) => (value && typeof value === 'object' && !Array.isArray(value) ? value : fallback);
+const asObjectOrNull = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
+
+function deepClone(value) {
+  if (Array.isArray(value)) return value.map(deepClone);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = deepClone(v);
+    return out;
+  }
+  return value;
+}
+
+const THEME_IDS = THEMES.map((t) => t.id);
+const L2_POSITION_IDS = L2_POSITIONS.map((p) => p.id);
+const MODULE_IDS = MODULE_ORDER.map((m) => m.id);
+
+// ---------- Schema 遍历 ----------
+function isLeaf(node) {
+  return Boolean(node) && typeof node === 'object' && ('default' in node || 'normalize' in node || 'sensitive' in node);
+}
+
+function defaultValue(node) {
+  return typeof node.default === 'function' ? node.default() : deepClone(node.default);
+}
+
+function normalizeNode(value, node) {
+  if (isLeaf(node)) {
+    const fallback = defaultValue(node);
+    const normalized = node.normalize ? node.normalize(value, fallback) : (value === undefined || value === null ? fallback : value);
+    return normalized === undefined ? fallback : normalized;
+  }
+  const src = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const out = {};
+  for (const [key, child] of Object.entries(node)) out[key] = normalizeNode(src[key], child);
+  return out;
+}
+
+function forEachLeaf(node, cb, path = []) {
+  for (const [key, child] of Object.entries(node)) {
+    if (isLeaf(child)) cb(child, [...path, key]);
+    else forEachLeaf(child, cb, [...path, key]);
+  }
+}
+
+// ---------- 共享子 Schema ----------
+function normalizeBlocks(value, fallback) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
+  const out = { ...fallback };
+  for (const id of MODULE_IDS) {
+    if (['off', 'x1', 'x2', 'blocked'].includes(value[id])) out[id] = value[id];
+  }
+  return out;
+}
+
+const blocksLeaf = () => ({ default: createDefaultBlocks, normalize: normalizeBlocks });
+
+function normalizeShuffleBags(value, fallback) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
+  const out = {};
+  for (const [moduleId, bag] of Object.entries(value)) {
+    if (!MODULE_IDS.includes(moduleId) || !Array.isArray(bag)) continue;
+    out[moduleId] = bag.filter((id) => typeof id === 'string');
+  }
+  return out;
+}
+
+// ---------- activeArc 规范化（自 storage.js 迁移） ----------
+const normalizedArcObjects = new WeakSet();
+
+function normalizeActiveArcValue(arc) {
+  if (!arc || typeof arc !== 'object' || Array.isArray(arc)) return null;
+  if (normalizedArcObjects.has(arc)) return arc;
+  normalizedArcObjects.add(arc);
+
+  // 旧版纯向量微表情故事链（pickedVectors）与宏观局势模型不兼容，安全丢弃旧链。
+  const firstNode = Array.isArray(arc.nodes) ? arc.nodes[0] : null;
+  if (!firstNode || !Array.isArray(firstNode.eventVectors)) return null;
+
+  arc.realHooks = Array.isArray(arc.realHooks) ? arc.realHooks : [];
+  arc.plannedTurns = Math.max(0, Number(arc.plannedTurns ?? arc.totalTurns) || 0);
+  arc.totalTurns = arc.plannedTurns;
+  arc.totalTurnsSpent = Math.max(0, Number(arc.totalTurnsSpent) || 0);
+  arc.actIndex = Math.max(1, Number(arc.actIndex) || 1);
+  arc.actHistory = Array.isArray(arc.actHistory) ? arc.actHistory.filter((x) => typeof x === 'string').slice(-6) : [];
+  arc.usedEventIds = Array.isArray(arc.usedEventIds) ? arc.usedEventIds : [];
+  arc.actTitle = String(arc.actTitle || '');
+  arc.actPremise = String(arc.actPremise || '');
+  arc.alreadyHappened = String(arc.alreadyHappened || '');
+  arc.nodes = arc.nodes.map((node, idx) => ({
+    ...node,
+    index: idx + 1,
+    status: node.status === 'done' ? 'done' : 'ready',
+    turnsSpent: Math.max(0, Number(node.turnsSpent) || 0),
+    suggestedTurns: String(node.suggestedTurns || '1-2'),
+    eventVectors: Array.isArray(node.eventVectors) ? node.eventVectors : [],
+    situationGoal: String(node.situationGoal || ''),
+    exitCriteria: String(node.exitCriteria || ''),
+    lastJudge: node.lastJudge || null,
+  }));
+  arc.totalStages = arc.nodes.length;
+  arc.isFinalAct = Boolean(arc.isFinalAct) || (arc.plannedTurns > 0 && arc.plannedTurns - arc.totalTurnsSpent <= 8);
+  arc.pacingMode = ['ai_judge', 'fixed_turns', 'manual', 'decision_judge'].includes(arc.pacingMode) ? arc.pacingMode : 'fixed_turns';
+  arc.bgStatus = 'idle';
+  arc.bgStatusText = '';
+  arc.paused = arc.paused === true;
+  arc.isFadingOut = Boolean(arc.isFadingOut);
+  arc.debug = arc.debug && typeof arc.debug === 'object'
+    ? arc.debug
+    : { lastRawPreview: '', lastError: '' };
+  return arc;
+}
+
+// ---------- 全局设置 Schema ----------
+export const GLOBAL_SETTINGS_SCHEMA = {
+  version: { default: SCHEMA_VERSION, normalize: () => SCHEMA_VERSION },
+  enabled: { default: true, normalize: asBool },
+  injectionMode: { default: 'user_tail', normalize: asEnum(['user_tail', 'd0_system']) },
+  directiveStrength: { default: 'standard', normalize: asEnum(['gentle', 'standard', 'strong']) },
+  theme: { default: 'native', normalize: asEnum(THEME_IDS) },
+  l2Position: { default: 'header', normalize: asEnum(L2_POSITION_IDS) },
+  r18Lock: { default: true, normalize: asBool },
+  lockEdgeTease: { default: false, normalize: asBool },
+  swipePolicy: { default: 'lock', normalize: asEnum(['lock', 'reroll', 'free']) },
+  groupFirstOnly: { default: true, normalize: asBool },
+  triggerRate: { default: 70, normalize: asInt(0, 100) },
+  cooldownOnHighLevel: { default: true, normalize: asBool },
+  pityThreshold: { default: 2, normalize: asInt(1, 10) },
+  highHeatAutoRevert: { default: true, normalize: asBool },
+  highHeatRevertTurns: { default: 6, normalize: asInt(0, 30) },
+  ammoWeights: {
+    default: { card: 65, slot: 20, furnace: 15 },
+    normalize: (value, fallback) => ({
+      card: asInt(0, 100)(value?.card, fallback.card),
+      slot: asInt(0, 100)(value?.slot, fallback.slot),
+      furnace: asInt(0, 100)(value?.furnace, fallback.furnace),
+    }),
+  },
+  safeRandomPool: {
+    default: [...DEFAULT_SAFE_RANDOM_POOL],
+    normalize: (value, fallback) => (Array.isArray(value)
+      ? [...new Set(value.filter((id) => MODULE_IDS.includes(id)))]
+      : fallback),
+  },
+  arcEnabled: { default: true, normalize: asBool },
+  arcSingleTurnFreq: { default: 35, normalize: asInt(0, 100) },
+  arcContextTurns: { default: 20, normalize: asInt(0, 80) },
+  arcSpiceMix: { default: 'light', normalize: asEnum(['off', 'light', 'bold']) },
+  arcManualAdvance: { default: false, normalize: asBool },
+  arcFogOfWar: { default: true, normalize: asBool },
+  arcNodeMaxTurns: { default: 0, normalize: asInt(0, 30) },
+  diceDoubleAnomaly: { default: true, normalize: asBool },
+  hotkeysEnabled: { default: true, normalize: asBool },
+  firstHintDismissed: { default: false, normalize: asBool },
+  architect: {
+    maxTokens: { default: 0, normalize: asInt(0, 65536) },
+  },
+  writerApi: {
+    mode: { default: 'auto', normalize: asEnum(['auto', 'openai', 'gemini', 'st_profile', 'mechanical']) },
+    endpoint: { default: '', normalize: asString },
+    apiKey: { default: '', normalize: asString, sensitive: true },
+    model: { default: '', normalize: asString },
+    profileId: { default: '', normalize: asString },
+    customHeaders: { default: '', normalize: asString, sensitive: true },
+    corsProxy: { default: 'auto', normalize: asEnum(['auto', 'always', 'never']) },
+    timeoutMs: { default: 90000, normalize: asInt(0, 600000) },
+  },
+  blockedCardsGlobal: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((id) => typeof id === 'string') },
+  customCards: { default: [], normalize: asArray },
+  customDiceScales: { default: {}, normalize: asPlainObject },
+  dice: {
+    visibilityMode: { default: 'visible', normalize: asEnum(['visible', 'stealth']) },
+    followFlavor: { default: true, normalize: asBool },
+    defaultScaleId: { default: '', normalize: asString },
+  },
+  showInputTopbar: { default: true, normalize: asBool },
+  dailySelectorMode: { default: 'random', normalize: asEnum(['random', 'decision']) },
+  arcEngineMode: { default: 'dual_core', normalize: asEnum(['dual_core', 'decision_fast', 'llm_only', 'mechanical']) },
+  decision: {
+    enabled: { default: false, normalize: asBool },
+    protocol: { default: 'auto', normalize: asEnum(['auto', 'state', 'input', 'rerank']) },
+    baseUrl: { default: '', normalize: asString },
+    apiKey: { default: '', normalize: asString, sensitive: true },
+    model: { default: '', normalize: asString },
+    batchSize: { default: 50, normalize: asInt(4, 200) },
+    concurrency: { default: 2, normalize: asInt(1, 6) },
+    minIntervalMs: { default: 0, normalize: asInt(0, 10000) },
+    timeoutMs: { default: 4500, normalize: asInt(500, 60000) },
+    arcTimeoutMs: { default: 12000, normalize: asInt(1000, 120000) },
+    highHeatPolicy: { default: 'fallback_local', normalize: asEnum(['fallback_local', 'always_api']) },
+    temperature: { default: 0.85, normalize: asClampNum(0.1, 3) },
+    smartSilence: { default: true, normalize: asBool },
+    detectedProtocol: { default: null, normalize: (value) => (['state', 'input', 'rerank'].includes(value) ? value : null) },
+    detectedProtocolBaseUrl: { default: '', normalize: asString },
+  },
+};
+
+// ---------- 聊天级 Schema ----------
+export const CHAT_STATE_SCHEMA = {
+  version: { default: SCHEMA_VERSION, normalize: () => SCHEMA_VERSION },
+  blocks: blocksLeaf(),
+  activePresetId: { default: 'daily', normalize: asString },
+  previousCalmBlocks: blocksLeaf(),
+  previousCalmPresetId: { default: 'daily', normalize: asString },
+  highHeatTurnsLeft: { default: 0, normalize: asInt(0, 999) },
+  snoozeTurns: { default: 0, normalize: asInt(0, 999) },
+  blindMode: { default: false, normalize: asBool },
+  dialOverride: { default: 'auto', normalize: asString },
+  shuffleBags: { default: {}, normalize: normalizeShuffleBags },
+  cooldownTurns: { default: 0, normalize: asInt(0, 99) },
+  emptyStreak: { default: 0, normalize: asInt(0, 999) },
+  activeSeeds: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((s) => s && typeof s === 'object').slice(0, 2) },
+  activeArc: { default: null, normalize: (value) => normalizeActiveArcValue(value) },
+  likedCards: { default: {}, normalize: asPlainObject },
+  blockedCardsChat: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((id) => typeof id === 'string') },
+  history: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((e) => e && typeof e === 'object').slice(-30) },
+  stagedCue: { default: null, normalize: asObjectOrNull },
+  skipNextTurn: { default: false, normalize: asBool },
+  lastTurnReport: { default: null, normalize: asObjectOrNull },
+  lastTurnLock: { default: null, normalize: asObjectOrNull },
+  lastGroupUserHash: { default: '', normalize: asString },
+  stagedRoll: { default: null, normalize: asObjectOrNull },
+  diceAutoEveryTurn: { default: false, normalize: asBool },
+  dailyEnabled: { default: true, normalize: asBool },
+  arcDailyMode: { default: 'coexist_full', normalize: asEnum(['coexist_full', 'coexist_l1', 'arc_only']) },
+};
+
+// ---------- 工厂 ----------
+export function createDefaultGlobalSettings() {
+  return normalizeNode(undefined, GLOBAL_SETTINGS_SCHEMA);
+}
+
+export function createDefaultChatState() {
+  return normalizeNode(undefined, CHAT_STATE_SCHEMA);
+}
+
+// ---------- v2 → v3 迁移 ----------
+function asRecord(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? { ...value } : {};
+}
+
+/**
+ * 全局设置迁移：
+ * - swipeLock + rerollOnSwipe → swipePolicy（三态）
+ * - customDials → customDiceScales（不覆盖同名项）
+ * - 旧版 timeout / maxTokens 的一次性语义迁移（等价于 v2 的 Migrated 标记）
+ * - 死字段与瞬时字段由 Schema 白名单自然剔除
+ */
+export function migrateGlobalSettings(raw) {
+  const src = asRecord(raw);
+  const version = Number(src.version) || 2;
+  const pre = { ...src };
+
+  if (version < 3) {
+    if (pre.swipePolicy === undefined) {
+      pre.swipePolicy = pre.rerollOnSwipe === true ? 'reroll' : (pre.swipeLock === false ? 'free' : 'lock');
+    }
+
+    const mergedScales = { ...asRecord(pre.customDiceScales) };
+    for (const [id, scale] of Object.entries(asRecord(pre.customDials))) {
+      if (!mergedScales[id] && scale && typeof scale === 'object') mergedScales[id] = scale;
+    }
+    pre.customDiceScales = mergedScales;
+
+    const api = asRecord(pre.writerApi);
+    const timeout = Number(api.timeoutMs);
+    if (api.timeoutMs !== 0 && (!Number.isFinite(timeout) || timeout <= 45000)) {
+      pre.writerApi = { ...api, timeoutMs: 90000 };
+    }
+
+    const maxTokens = Number(pre.architect?.maxTokens);
+    if (!Number.isFinite(maxTokens) || [1600, 1800, 4096].includes(maxTokens)) {
+      pre.architect = { ...asRecord(pre.architect), maxTokens: 0 };
+    }
+  }
+
+  delete pre.swipeLock;
+  delete pre.rerollOnSwipe;
+  delete pre.customDials;
+
+  const result = normalizeNode(pre, GLOBAL_SETTINGS_SCHEMA);
+  result.version = SCHEMA_VERSION;
+  return result;
+}
+
+/**
+ * 聊天级迁移：规范化 activeArc，剔除不应落盘的 arcCreationStatus 等瞬时字段。
+ */
+export function migrateChatState(raw) {
+  const src = asRecord(raw);
+  const pre = { ...src };
+  delete pre.arcCreationStatus;
+  const result = normalizeNode(pre, CHAT_STATE_SCHEMA);
+  result.version = SCHEMA_VERSION;
+  return result;
+}
+
+// ---------- 导出脱敏 ----------
+export function sanitizeGlobalSettingsForExport(settings) {
+  const clone = deepClone(normalizeNode(settings, GLOBAL_SETTINGS_SCHEMA));
+  forEachLeaf(GLOBAL_SETTINGS_SCHEMA, (leaf, path) => {
+    if (!leaf.sensitive) return;
+    let cursor = clone;
+    for (let i = 0; i < path.length - 1; i += 1) cursor = cursor?.[path[i]];
+    if (cursor) cursor[path[path.length - 1]] = '';
+  });
+  return clone;
+}

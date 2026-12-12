@@ -127,7 +127,7 @@ export function createWorkbenchModal({
           </div>
         </div>
         <div class="fd-row">
-          <label><input type="checkbox" id="fd_wb_swipe_lock" ${gs.swipeLock !== false ? 'checked' : ''}> 重生成/Swipe 锁定本轮命运（防 SL）</label>
+          <label><input type="checkbox" id="fd_wb_swipe_lock" ${(gs.swipePolicy || 'lock') === 'lock' ? 'checked' : ''}> 重生成/Swipe 锁定本轮命运（防 SL）</label>
           <label><input type="checkbox" id="fd_wb_group_first" ${gs.groupFirstOnly !== false ? 'checked' : ''}> 群聊每轮仅首个回复角色触发</label>
         </div>
       </div>
@@ -324,13 +324,6 @@ export function createWorkbenchModal({
               <option value="off" ${gs.arcSpiceMix === 'off' ? 'selected' : ''}>关闭（纯稳妥契合）</option>
               <option value="light" ${(gs.arcSpiceMix || 'light') === 'light' ? 'selected' : ''}>轻度掺杂 1 个调剂模块（默认）</option>
               <option value="bold" ${gs.arcSpiceMix === 'bold' ? 'selected' : ''}>大胆混搭反差风味</option>
-            </select>
-          </label>
-          <label>剧情路线偏好
-            <select class="fd-input" id="fd_arc_flavor">
-              <option value="classic" ${gs.arcFlavor === 'classic' ? 'selected' : ''}>经典王道</option>
-              <option value="balanced" ${(gs.arcFlavor || 'balanced') === 'balanced' ? 'selected' : ''}>平衡混合（默认）</option>
-              <option value="subversive" ${gs.arcFlavor === 'subversive' ? 'selected' : ''}>惊喜反套路</option>
             </select>
           </label>
         </div>
@@ -647,7 +640,7 @@ export function createWorkbenchModal({
       saveGlobalSettings(host);
     });
     backdrop.querySelector('#fd_wb_swipe_lock')?.addEventListener('change', (e) => {
-      gs.swipeLock = e.target.checked;
+      gs.swipePolicy = e.target.checked ? 'lock' : 'free';
       saveGlobalSettings(host);
     });
     backdrop.querySelector('#fd_wb_group_first')?.addEventListener('change', (e) => {
@@ -725,7 +718,6 @@ export function createWorkbenchModal({
       const n = Number(e.target.value);
       gs.architect = gs.architect || {};
       gs.architect.maxTokens = Number.isFinite(n) ? Math.max(0, Math.min(65536, Math.floor(n))) : 0;
-      gs.architect.maxTokensMigrated = true;
       saveGlobalSettings(host);
     });
     backdrop.querySelector('#fd_api_profile')?.addEventListener('change', (e) => {
@@ -762,10 +754,6 @@ export function createWorkbenchModal({
     });
     backdrop.querySelector('#fd_arc_spice')?.addEventListener('change', (e) => {
       gs.arcSpiceMix = e.target.value;
-      saveGlobalSettings(host);
-    });
-    backdrop.querySelector('#fd_arc_flavor')?.addEventListener('change', (e) => {
-      gs.arcFlavor = e.target.value;
       saveGlobalSettings(host);
     });
 
@@ -1080,7 +1068,7 @@ export function createWorkbenchModal({
       const res = validateAndImportPack(importText, gs);
       if (res.ok) {
         gs.customCards = res.customCards;
-        gs.customDials = res.customDials;
+        gs.customDiceScales = res.customDiceScales;
         saveGlobalSettings(host);
         rebuildRuntimeData?.();
         onStateChanged?.();

@@ -6,6 +6,11 @@ import {
   buildSkeletonCatalog,
   buildModuleCatalog,
 } from './storyArcContext.js';
+import { parseCustomHeaders, requestLlmBypass, resolveTimeoutMs } from './core/transport.js';
+import { recordDiagnostic, reportError } from './core/diagnostics.js';
+
+// 兼容旧导入点：test-engines 等仍从本模块导入 parseCustomHeaders。
+export { parseCustomHeaders };
 
 const MICRO_DIM_IDS = new Set(['V05', 'V07', 'V08', 'V09']);
 const MACRO_DIM_IDS = new Set(['V01', 'V04', 'V10', 'V11']);
@@ -223,48 +228,18 @@ function tryParseLooseJson(rawText) {
     try {
       const parsed = JSON.parse(variant);
       if (parsed && typeof parsed === 'object') return parsed;
-    } catch {
-      // try next variant
+    } catch (err) {
+      // 控制流内的预期失败：记录 debug 级诊断，不打扰用户。
+      recordDiagnostic({
+        scope: 'storyArcEngine.tryParseLooseJson',
+        level: 'debug',
+        code: 'JSON_VARIANT',
+        message: err?.message || 'variant parse failed',
+        detail: { length: variant.length },
+      });
     }
   }
   return null;
-}
-
-export function parseCustomHeaders(raw) {
-  const result = {};
-  const text = String(raw || '').trim();
-  if (!text) return result;
-
-  if (text.startsWith('{')) {
-    try {
-      const obj = JSON.parse(text);
-      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-        for (const [k, v] of Object.entries(obj)) {
-          const key = String(k).trim();
-          const val = String(v ?? '').replace(/[\r\n]+/g, ' ').trim();
-          if (key && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key) && val !== '') {
-            result[key] = val;
-          }
-        }
-        return result;
-      }
-    } catch {
-      // fall through
-    }
-  }
-
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) continue;
-    const colonIdx = trimmed.indexOf(':');
-    if (colonIdx <= 0) continue;
-    const key = trimmed.slice(0, colonIdx).trim();
-    const val = trimmed.slice(colonIdx + 1).replace(/[\r\n]+/g, ' ').trim();
-    if (key && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key) && val !== '') {
-      result[key] = val;
-    }
-  }
-  return result;
 }
 
 export function listAvailableProfiles(host) {
@@ -280,8 +255,8 @@ export function listAvailableProfiles(host) {
         .filter((p) => p && p.id)
         .map((p) => ({ id: p.id, name: p.name || p.model || p.id, model: p.model || '' }));
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    reportError('storyArcEngine.listAvailableProfiles', err);
   }
   return [];
 }
@@ -351,22 +326,6 @@ function hasWriterApi(globalSettings, host) {
   return Boolean((api.profileId && host?.ConnectionManagerRequestService) || (api.endpoint && api.model));
 }
 
-function resolveTimeoutMs(globalSettings) {
-  const value = globalSettings?.writerApi?.timeoutMs;
-  if (value === undefined || value === null || value === '') return 90000;
-  const raw = Number(value);
-  if (!Number.isFinite(raw)) return 90000;
-  if (raw <= 0) return 0;
-  return Math.max(2000, Math.min(600000, raw));
-}
-
-function resolveMaxTokens(globalSettings, override = null) {
-  const explicit = Number(override);
-  if (Number.isFinite(explicit) && explicit > 0) return Math.floor(explicit);
-  const configured = Number(globalSettings?.architect?.maxTokens);
-  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 0;
-}
-
 function formatWriterError(err, timeoutMs) {
   if (!err) return '编剧调用失败';
   if (err.code === 'NO_API') return '未配置独立编剧API';
@@ -378,213 +337,8 @@ function formatWriterError(err, timeoutMs) {
   return String(err.message || '网络请求失败').slice(0, 60);
 }
 
-function formatCustomHeadersAsYaml(raw) {
-  const parsed = parseCustomHeaders(raw);
-  const entries = Object.entries(parsed);
-  if (entries.length === 0) return '';
-  return entries.map(([k, v]) => `${k}: ${JSON.stringify(String(v))}`).join('\n');
-}
-
-function applyStCsrfHeaders(headers, host) {
-  const out = { ...headers };
-  try {
-    const stHeaders = typeof host?.getRequestHeaders === 'function' ? host.getRequestHeaders() : null;
-    if (stHeaders && typeof stHeaders === 'object') {
-      for (const [k, v] of Object.entries(stHeaders)) {
-        if (k.toLowerCase() === 'x-csrf-token' && v) {
-          out[k] = v;
-        }
-      }
-    }
-  } catch { /* ignore */ }
-  return out;
-}
-
-function isNetworkOrCorsFailure(err) {
-  if (!err || err.name === 'AbortError') return false;
-  const msg = String(err.message || err).toLowerCase();
-  return err instanceof TypeError || msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('cors');
-}
-
-function buildCorsHintError(detail) {
-  const err = new Error(
-    `${detail}。请任选其一解决：① 在 SillyTavern 的 config.yaml 设置 enableCorsProxy: true 并重启酒馆；② 将接口配置进酒馆 Connection Profile 后改选「酒馆已配 Connection Profile」`,
-  );
-  err.code = 'CORS_BLOCKED';
-  return err;
-}
-
-async function sendWithCorsProxyFallback(f, url, { headers, body, signal }, host, corsProxyMode = 'auto') {
-  const proxyUrl = `/proxy/${encodeURIComponent(url)}`;
-  if (corsProxyMode === 'always') {
-    const proxyRes = await f(proxyUrl, { method: 'POST', headers: applyStCsrfHeaders(headers, host), body, signal });
-    if (proxyRes.status === 404 || proxyRes.status === 403) {
-      throw buildCorsHintError(`酒馆 /proxy/ 未开启或被拒绝 (HTTP ${proxyRes.status})`);
-    }
-    return { res: proxyRes, viaProxy: true };
-  }
-
-  try {
-    const res = await f(url, { method: 'POST', headers, body, signal });
-    return { res, viaProxy: false };
-  } catch (err) {
-    if (!isNetworkOrCorsFailure(err) || corsProxyMode === 'never') {
-      if (isNetworkOrCorsFailure(err)) throw buildCorsHintError('直连被浏览器跨域 (CORS) 或网络策略拦截 (Failed to fetch)');
-      throw err;
-    }
-    try {
-      const proxyRes = await f(proxyUrl, { method: 'POST', headers: applyStCsrfHeaders(headers, host), body, signal });
-      if (proxyRes.status === 404 || proxyRes.status === 403) {
-        throw buildCorsHintError(`浏览器跨域 (CORS) 拦截直连，且酒馆 /proxy/ 未开启 (HTTP ${proxyRes.status})`);
-      }
-      return { res: proxyRes, viaProxy: true };
-    } catch (proxyErr) {
-      if (proxyErr?.code === 'CORS_BLOCKED') throw proxyErr;
-      throw buildCorsHintError('浏览器跨域 (CORS) 拦截直连，且转发 /proxy/ 失败');
-    }
-  }
-}
-
-async function callBypassRaw({ systemPrompt, userPrompt, maxTokens = null, ignoreMaxTokenLimit = false }, globalSettings, host, fetchImpl) {
-  const api = globalSettings?.writerApi || {};
-  const timeoutMs = resolveTimeoutMs(globalSettings);
-  const effectiveMaxTokens = ignoreMaxTokenLimit ? 0 : resolveMaxTokens(globalSettings, maxTokens);
-  const mode = api.mode || 'auto';
-  const corsProxyMode = api.corsProxy || 'auto';
-
-  if (mode === 'mechanical') {
-    const err = new Error('mechanical_only');
-    err.code = 'MECHANICAL_ONLY';
-    throw err;
-  }
-
-  if ((mode === 'st_profile' || (mode === 'auto' && api.profileId)) && host?.ConnectionManagerRequestService?.sendRequest) {
-    const controller = new AbortController();
-    const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(new Error('timeout')), timeoutMs) : null;
-    try {
-      const yamlHeaders = formatCustomHeadersAsYaml(api.customHeaders);
-      const customOpts = {
-        stream: false,
-        extractData: true,
-        includePreset: true,
-        signal: controller.signal,
-      };
-      const overridePayload = yamlHeaders ? { custom_include_headers: yamlHeaders } : undefined;
-      const request = host.ConnectionManagerRequestService.sendRequest(
-        api.profileId,
-        [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        effectiveMaxTokens > 0 ? effectiveMaxTokens : undefined,
-        customOpts,
-        overridePayload,
-      );
-      const resp = timeoutMs > 0
-        ? await Promise.race([
-          request,
-          new Promise((_, reject) => {
-            controller.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
-          }),
-        ])
-        : await request;
-      const content = typeof resp === 'string' ? resp : resp?.content || resp?.choices?.[0]?.message?.content || '';
-      const profiles = listAvailableProfiles(host);
-      const matched = profiles.find((p) => p.id === api.profileId);
-      return { content, modelName: matched?.name || `Profile:${api.profileId}`, viaProxy: false };
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  if (!api.endpoint || !api.model) {
-    const err = new Error('no_api_configured');
-    err.code = 'NO_API';
-    throw err;
-  }
-
-  const f = fetchImpl || globalThis.fetch;
-  if (typeof f !== 'function') throw new Error('no_fetch_available');
-
-  const controller = new AbortController();
-  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(new Error('timeout')), timeoutMs) : null;
-
-  try {
-    const extraHeaders = parseCustomHeaders(api.customHeaders);
-    const isGemini = mode === 'gemini' || api.endpoint.includes('generativelanguage.googleapis.com');
-    if (isGemini) {
-      const base = api.endpoint.replace(/\/$/, '');
-      const url = base.includes(':generateContent')
-        ? base
-        : `${base}/models/${encodeURIComponent(api.model)}:generateContent`;
-      const generationConfig = { temperature: 0.75 };
-      if (effectiveMaxTokens > 0) generationConfig.maxOutputTokens = effectiveMaxTokens;
-      const { res, viaProxy } = await sendWithCorsProxyFallback(
-        f,
-        url,
-        {
-          headers: { 'Content-Type': 'application/json', ...(api.apiKey ? { 'x-goog-api-key': api.apiKey } : {}), ...extraHeaders },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig,
-          }),
-          signal: controller.signal,
-        },
-        host,
-        corsProxyMode,
-      );
-      if (!res.ok) {
-        const errBody = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
-        throw new Error(`HTTP_${res.status}${errBody ? ` ${errBody.slice(0, 120)}` : ''}`);
-      }
-      const json = await res.json();
-      const content = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      return { content, modelName: api.model, viaProxy };
-    } else {
-      const base = api.endpoint.replace(/\/$/, '');
-      const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-      const headers = { 'Content-Type': 'application/json', ...extraHeaders };
-      if (api.apiKey) headers.Authorization = `Bearer ${api.apiKey}`;
-      const body = {
-        model: api.model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        temperature: 0.75,
-      };
-      if (effectiveMaxTokens > 0) body.max_tokens = effectiveMaxTokens;
-      const { res, viaProxy } = await sendWithCorsProxyFallback(
-        f,
-        url,
-        {
-          headers,
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        },
-        host,
-        corsProxyMode,
-      );
-      if (!res.ok) {
-        const errBody = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
-        throw new Error(`HTTP_${res.status}${errBody ? ` ${errBody.slice(0, 120)}` : ''}`);
-      }
-      const json = await res.json();
-      const content = json?.choices?.[0]?.message?.content || '';
-      return { content, modelName: api.model, viaProxy };
-    }
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-/**
- * 统一建筑师调用：不传 max_tokens（配置为 0 时不限制）、单次 90s 默认超时、
- * 返回前执行 stripThinking，避免 <think> 污染标签解析。
- */
 async function callArchitectModel({ systemPrompt, userPrompt }, globalSettings, host, fetchImpl) {
-  const res = await callBypassRaw({ systemPrompt, userPrompt }, globalSettings, host, fetchImpl);
+  const res = await requestLlmBypass({ systemPrompt, userPrompt, globalSettings, host, fetchImpl });
   return {
     content: stripThinking(res.content || ''),
     rawContent: String(res.content || ''),
@@ -595,12 +349,14 @@ async function callArchitectModel({ systemPrompt, userPrompt }, globalSettings, 
 
 export async function testWriterConnection(globalSettings, host, fetchImpl = null) {
   const start = Date.now();
-  const res = await callBypassRaw(
-    { systemPrompt: '你是连通性测试助手，无论收到什么，都只回复两个字母：OK', userPrompt: '请只回复 OK', ignoreMaxTokenLimit: true },
+  const res = await requestLlmBypass({
+    systemPrompt: '你是连通性测试助手，无论收到什么，都只回复两个字母：OK',
+    userPrompt: '请只回复 OK',
+    ignoreMaxTokenLimit: true,
     globalSettings,
     host,
     fetchImpl,
-  );
+  });
   const hdrCount = Object.keys(parseCustomHeaders(globalSettings?.writerApi?.customHeaders)).length;
   return {
     ok: true,
@@ -1612,7 +1368,8 @@ export async function rollNextActWithAI(arc, ctx = {}) {
         avoidSkeletonId: arc.skeletonId || '',
         spiceMix: globalSettings.arcSpiceMix || 'light',
       });
-    } catch {
+    } catch (err) {
+      reportError('storyArcEngine.rollNextAct.decisionSetup', err);
       decisionSetup = null;
     }
   }
@@ -1685,7 +1442,8 @@ export async function rollNextActWithAI(arc, ctx = {}) {
     if (decisionSetup) {
       try {
         decisionCandidates = await filterEventLeverageWithDecision({ arc, runtimeData, probe, globalSettings, host: ctx.host, rng });
-      } catch {
+      } catch (err) {
+        reportError('storyArcEngine.rollNextAct.eventLeverage', err);
         decisionCandidates = null;
       }
     }
@@ -2116,7 +1874,8 @@ export async function createStoryArc({
         avoidSkeletonId: '',
         spiceMix: effectiveSpiceMix,
       });
-    } catch {
+    } catch (err) {
+      reportError('storyArcEngine.createStoryArc.decisionSetup', err);
       decisionSetup = null;
     }
   }
@@ -2233,7 +1992,8 @@ export async function createStoryArc({
     try {
       onProgress?.({ stage: 2, label: '🧠 2/3 决策模型精准筛事件杠杆' });
       decisionCandidates = await filterEventLeverageWithDecision({ arc, runtimeData, probe, globalSettings, host, rng });
-    } catch {
+    } catch (err) {
+      reportError('storyArcEngine.createStoryArc.eventLeverage', err);
       decisionCandidates = null;
     }
   }

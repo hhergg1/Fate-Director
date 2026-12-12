@@ -1,3 +1,5 @@
+import { reportError } from './core/diagnostics.js';
+
 function clamp(n, min, max) {
   return Math.max(min, Math.min(max, n));
 }
@@ -293,8 +295,8 @@ export function registerDiceRuntimeProvider(provider) {
 async function getDiceRuntimeData() {
   try {
     if (diceRuntimeProvider) return await diceRuntimeProvider();
-  } catch {
-    // ignore
+  } catch (err) {
+    reportError('diceEngine.getDiceRuntimeData', err);
   }
   return null;
 }

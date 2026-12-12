@@ -1,3 +1,5 @@
+import { reportError } from './core/diagnostics.js';
+
 export function probeContext(host, chatSnapshot) {
   const result = {
     turnCount: 0,
@@ -56,8 +58,9 @@ export function probeContext(host, chatSnapshot) {
         }
       }
     }
-  } catch {
-    // Strictly Fail-Open
+  } catch (err) {
+    // Strictly Fail-Open：探针失败不阻塞生成，但必须留下可诊断记录。
+    reportError('contextProbe.probeContext', err);
   }
 
   return result;

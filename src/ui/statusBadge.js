@@ -5,6 +5,7 @@ import {
   resolveDiceScaleId,
 } from '../diceEngine.js';
 import { closeMessageBadgePopover, openFatePopover } from './messageBadge.js';
+import { getEphemeralState } from '../core/store.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -341,7 +342,7 @@ export function createStatusBadge({
     const nodes = hasArc ? arc.nodes.length : 0;
     const node = hasArc ? (arc.nodes[arc.currentNodeIndex] || arc.nodes[0]) : null;
     const busy = Boolean(hasArc && ['rolling_act', 'judging', 'rerolling_node'].includes(arc.bgStatus));
-    const creating = Boolean(chatState.arcCreationStatus?.active);
+    const creating = Boolean(getEphemeralState('arcCreationStatus')?.active);
 
     let text = '📖 无故事链';
     if (!hasArc && creating) text = '📖 构思中…';

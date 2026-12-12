@@ -1,5 +1,6 @@
 import { DEFAULT_SAFE_RANDOM_POOL, MODULE_ORDER } from '../constants.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
+import { getEphemeralState, setEphemeralState } from '../core/store.js';
 import {
   getDiceSettings,
   listDiceScales,
@@ -255,17 +256,17 @@ export function createMicroPanel({
 
     launcherOpen = false;
     launcherDeepOpen = false;
-    chatState.arcCreationStatus = {
+    setEphemeralState('arcCreationStatus', {
       active: true,
       phaseText: '🤖 1/2 读上下文诊断选库',
       startedAt: Date.now(),
-    };
+    });
     onStateChanged?.();
     render();
 
     clearProgressTimer();
     progressTimer = setInterval(() => {
-      if (!chatState.arcCreationStatus?.active) {
+      if (!getEphemeralState('arcCreationStatus')?.active) {
         clearProgressTimer();
         return;
       }
@@ -286,17 +287,17 @@ export function createMicroPanel({
         contextTurns: ctxTurns,
         spiceMix: globalSettings.arcSpiceMix || 'light',
         onProgress: (p) => {
-          chatState.arcCreationStatus = {
+          setEphemeralState('arcCreationStatus', {
             active: true,
             phaseText: `🤖 ${p.label || '构思中'}`,
-            startedAt: chatState.arcCreationStatus?.startedAt || Date.now(),
-          };
+            startedAt: getEphemeralState('arcCreationStatus')?.startedAt || Date.now(),
+          });
           onStateChanged?.();
           if (isOpen) render();
         },
       });
       chatState.activeArc = arc;
-      chatState.arcCreationStatus = null;
+      setEphemeralState('arcCreationStatus', null);
       saveChatState(host);
       clearProgressTimer();
       onStateChanged?.();
@@ -307,7 +308,7 @@ export function createMicroPanel({
         render();
       }
     } catch (err) {
-      chatState.arcCreationStatus = null;
+      setEphemeralState('arcCreationStatus', null);
       clearProgressTimer();
       swipeTipText = `起链异常：${err.message || err}`;
       onStateChanged?.();
@@ -334,7 +335,7 @@ export function createMicroPanel({
     const isRandomMode = activeEntries.length === 0;
     const randomPool = new Set(globalSettings.safeRandomPool || DEFAULT_SAFE_RANDOM_POOL);
 
-    const presets = [...(runtimeData?.diceAndPresets?.presets || []), ...(globalSettings.favoritePresets || [])];
+    const presets = [...(runtimeData?.diceAndPresets?.presets || [])];
     const matchedPreset = presets.find((p) => p.id === chatState.activePresetId || p.name === chatState.activePresetId);
 
     const statusText = !globalSettings.enabled
@@ -443,12 +444,13 @@ export function createMicroPanel({
       </div>
     ` : '';
     const arc = chatState.activeArc;
-    const creatingArc = chatState.arcCreationStatus?.active;
+    const creatingArc = getEphemeralState('arcCreationStatus')?.active;
 
     let arcZoneHtml = '';
     if (creatingArc) {
-      const elapsed = Math.max(0, Math.floor((Date.now() - (chatState.arcCreationStatus.startedAt || Date.now())) / 1000));
-      arcZoneHtml = `<div class="fd-arc-strip"><span class="fd-arc-strip-text">${escapeHtml(chatState.arcCreationStatus.phaseText || '🤖 AI 构思中')}（<span class="fd-num">${elapsed}s</span>）</span></div>`;
+      const creation = getEphemeralState('arcCreationStatus') || {};
+      const elapsed = Math.max(0, Math.floor((Date.now() - (creation.startedAt || Date.now())) / 1000));
+      arcZoneHtml = `<div class="fd-arc-strip"><span class="fd-arc-strip-text">${escapeHtml(creation.phaseText || '🤖 AI 构思中')}（<span class="fd-num">${elapsed}s</span>）</span></div>`;
     } else if (arc) {
       const actNodes = arc.nodes?.length || 1;
       const idx = Math.min((arc.currentNodeIndex || 0) + 1, actNodes);
@@ -604,7 +606,7 @@ export function createMicroPanel({
           <div style="display:flex;gap:4px;">
             <button type="button" class="fd-btn fd-mini-chip${chatState.dailyEnabled !== false ? ' fd-btn-primary' : ''}" id="fd_btn_daily_toggle" title="日常微导演独立开关（与骰点、故事链互不误伤）">🃏 日常${chatState.dailyEnabled !== false ? '开' : '关'}</button>
             <button type="button" class="fd-btn fd-mini-chip${globalSettings.dailySelectorMode === 'decision' ? ' fd-btn-primary' : ''}" id="fd_daily_selector_mode" title="随机洗牌袋 ⇄ 决策模型智选">${globalSettings.dailySelectorMode === 'decision' ? '🧠 智选' : '🎲 随机'}</button>
-            <button type="button" class="fd-btn fd-mini-chip${globalSettings.rerollOnSwipe ? ' fd-btn-primary' : ''}" id="fd_reroll_on_swipe" title="开启后每次 Swipe/重生成自动重抽骰点与日常卡">${globalSettings.rerollOnSwipe ? '🔄 联动重抽·开' : '🔄 联动重抽·关'}</button>
+            <button type="button" class="fd-btn fd-mini-chip${globalSettings.swipePolicy === 'reroll' ? ' fd-btn-primary' : ''}" id="fd_reroll_on_swipe" title="开启后每次 Swipe/重生成自动重抽骰点与日常卡">${globalSettings.swipePolicy === 'reroll' ? '🔄 联动重抽·开' : '🔄 联动重抽·关'}</button>
             <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_stage_draw">${staged ? '🔄 换一张' : '🎲 预抽下轮'}</button>
             <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" id="fd_btn_skip_next">${chatState.skipNextTurn ? '🚫 已取消本轮(点恢复)' : '🚫 跳过本轮'}</button>
           </div>
@@ -726,7 +728,7 @@ export function createMicroPanel({
       }
     }, { passive: false });
 
-    const allPresets = [...(getRuntimeData()?.diceAndPresets?.presets || []), ...(getGlobalSettings().favoritePresets || [])];
+    const allPresets = [...(getRuntimeData()?.diceAndPresets?.presets || [])];
     for (const chip of el.querySelectorAll('[data-fd-preset]')) {
       chip.addEventListener('click', () => {
         const key = chip.getAttribute('data-fd-preset');
@@ -829,7 +831,7 @@ export function createMicroPanel({
     });
 
     el.querySelector('#fd_reroll_on_swipe')?.addEventListener('click', () => {
-      lifecycle.setRerollOnSwipe(!getGlobalSettings().rerollOnSwipe);
+      lifecycle.setRerollOnSwipe(getGlobalSettings().swipePolicy !== 'reroll');
       onStateChanged?.();
       render();
     });

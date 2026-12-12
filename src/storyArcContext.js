@@ -1,4 +1,5 @@
 import { checkItemEligibility } from './contextProbe.js';
+import { reportError } from './core/diagnostics.js';
 
 const DEFAULT_CONTEXT_BUDGET_CHARS = 4500;
 
@@ -139,8 +140,9 @@ export function readCharacterAnchors(host) {
       const byName = chars.find((c) => c.name === host.name2);
       profiles.push(formatChar(byName) || { name: String(host.name2), summary: '' });
     }
-  } catch {
-    // Fail-Open
+  } catch (err) {
+    // Fail-Open：锚点读取失败不阻塞故事链，但记录诊断。
+    reportError('storyArcContext.readCharacterAnchors', err);
   }
   return profiles;
 }

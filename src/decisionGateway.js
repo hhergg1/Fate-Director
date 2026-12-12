@@ -3,6 +3,8 @@
  * 零本地索引：只把「语境 state + 指令 instructions + 候选文本」发给判别模型，
  * 统一取回浮点分数组，供日常微导演 / 故事链双核 / 节拍裁判复用。
  */
+import { postJsonWithProxy } from './core/transport.js';
+import { recordDiagnostic } from './core/diagnostics.js';
 
 export const DECISION_DEFAULTS = {
   enabled: false,
@@ -134,41 +136,6 @@ export function extractDecisionScores(payload, expectedCount = 0) {
   return out.map((v) => (v === null ? 0 : v));
 }
 
-async function postJson(url, payload, { apiKey, timeoutMs, fetchImpl }) {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-  try {
-    const headers = { 'Content-Type': 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    const fetchFn = fetchImpl || (typeof fetch === 'function' ? fetch : null);
-    if (!fetchFn) throw new Error('当前环境不支持 fetch');
-    const res = await fetchFn(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-      signal: controller?.signal,
-    });
-    if (!res || !res.ok) {
-      const status = res?.status ?? '?';
-      let detail = '';
-      try {
-        const raw = await res.text();
-        detail = String(raw || '').slice(0, 180);
-      } catch { /* ignore */ }
-      throw new Error(`决策模型 HTTP ${status}${detail ? `：${detail}` : ''}`);
-    }
-    const json = await res.json();
-    if (json?.error) throw new Error(`决策模型返回错误：${json.error.message || json.error}`);
-    return json;
-  } catch (err) {
-    if (err?.name === 'AbortError') throw new Error(`决策模型超时（${timeoutMs}ms）`);
-    if (err instanceof TypeError) throw new Error(`决策模型网络/CORS 失败：${err.message}`);
-    throw err;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 function chunk(items, size) {
   const out = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -196,16 +163,27 @@ async function runWithThrottle(batches, { concurrency, minIntervalMs }, task) {
   return results.flat();
 }
 
-async function requestProtocol(protocol, { texts, state, instructions, cfg, timeoutMs, fetchImpl }) {
+async function requestProtocol(protocol, { texts, state, instructions, cfg, timeoutMs, fetchImpl, host = null }) {
   const url = buildDecisionEndpoint(cfg.baseUrl, protocol);
   const payload = buildPayload(protocol, { model: cfg.model, state, instructions, texts });
-  const json = await postJson(url, payload, { apiKey: cfg.apiKey, timeoutMs, fetchImpl });
+  const { json } = await postJsonWithProxy({
+    url,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
+    },
+    body: JSON.stringify(payload),
+    timeoutMs,
+    host,
+    corsProxyMode: 'auto',
+    fetchImpl,
+  });
   const scores = extractDecisionScores(json, texts.length);
   if (!scores) throw new Error('决策模型返回体无法解析出分数数组');
   return scores;
 }
 
-async function negotiateProtocol({ texts, state, instructions, cfg, timeoutMs, fetchImpl }) {
+async function negotiateProtocol({ texts, state, instructions, cfg, timeoutMs, fetchImpl, host = null }) {
   const byUrl = /\/rerank/i.test(cfg.baseUrl) ? 'rerank' : null;
   if (byUrl) return { protocol: byUrl };
   if (cfg.detectedProtocol) return { protocol: cfg.detectedProtocol };
@@ -213,11 +191,19 @@ async function negotiateProtocol({ texts, state, instructions, cfg, timeoutMs, f
   const sample = texts.slice(0, 2);
   for (const protocol of PROTOCOL_ORDER) {
     try {
-      const scores = await requestProtocol(protocol, { texts: sample, state, instructions, cfg, timeoutMs, fetchImpl });
+      const scores = await requestProtocol(protocol, { texts: sample, state, instructions, cfg, timeoutMs, fetchImpl, host });
       cfg.detectedProtocol = protocol;
       cfg.detectedProtocolBaseUrl = cfg.baseUrl;
       return { protocol, sampleScores: scores, sampleCount: sample.length };
     } catch (err) {
+      // 协议探测本身是控制流：记 debug 诊断而不是告警轰炸。
+      recordDiagnostic({
+        scope: 'decisionGateway.negotiateProtocol',
+        level: 'debug',
+        code: 'PROTOCOL_PROBE',
+        message: err?.message || 'probe failed',
+        detail: { protocol },
+      });
       lastErr = err;
     }
   }
@@ -252,7 +238,7 @@ export async function scoreCandidates({
   let protocol = cfg.protocol;
   let probeScores = null;
   if (cfg.protocol === 'auto') {
-    const negotiated = await negotiateProtocol({ texts, state, instructions, cfg, timeoutMs: effectiveTimeout, fetchImpl });
+    const negotiated = await negotiateProtocol({ texts, state, instructions, cfg, timeoutMs: effectiveTimeout, fetchImpl, host });
     protocol = negotiated.protocol;
     probeScores = negotiated.sampleScores;
     // 协议探测成功后持久化，避免刷新后重复探测（回调优先，其次 ST 设置保存）。
@@ -277,6 +263,7 @@ export async function scoreCandidates({
     cfg,
     timeoutMs: effectiveTimeout,
     fetchImpl,
+    host,
   }));
 
   return {

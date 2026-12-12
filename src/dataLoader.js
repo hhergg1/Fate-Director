@@ -42,7 +42,7 @@ export function clearDataCache() {
 
 export function getMergedRuntimeData(baseData, globalSettings) {
   const customCards = Array.isArray(globalSettings?.customCards) ? globalSettings.customCards : [];
-  const customDials = globalSettings?.customDials || {};
+  const customScales = globalSettings?.customDiceScales || {};
 
   const modules = baseData.singleTurnPool.modules.map((mod) => {
     const extras = customCards.filter((c) => c.moduleId === mod.id);
@@ -58,7 +58,7 @@ export function getMergedRuntimeData(baseData, globalSettings) {
   });
 
   const dials = { ...baseData.diceAndPresets.dials };
-  for (const [dialId, override] of Object.entries(customDials)) {
+  for (const [dialId, override] of Object.entries(customScales)) {
     if (dials[dialId] && override && Array.isArray(override.tiers)) {
       dials[dialId] = { ...dials[dialId], ...override };
     }

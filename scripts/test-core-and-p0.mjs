@@ -8,6 +8,18 @@ import { probeContext } from '../src/contextProbe.js';
 import { cleanMessageText } from '../src/storyArcContext.js';
 import { scoreCandidates, getDecisionConfig } from '../src/decisionGateway.js';
 import { testWriterConnection } from '../src/storyArcEngine.js';
+import { composeCuePrompt } from '../src/promptComposer.js';
+import { MAX_CUE_WITH_DICE_CHARS } from '../src/constants.js';
+import { migrateGlobalSettings, migrateChatState, SCHEMA_VERSION } from '../src/core/schema.js';
+import {
+  getGlobalSettings as getStoreGlobal,
+  getChatState as getStoreChat,
+  getEphemeralState,
+  setEphemeralState,
+  resetEphemeralState,
+} from '../src/core/store.js';
+import { postJsonWithProxy, TransportError } from '../src/core/transport.js';
+import { recordDiagnostic, getDiagnostics, clearDiagnostics, MAX_DIAGNOSTICS } from '../src/core/diagnostics.js';
 
 function createMockHost({ chat = [] } = {}) {
   const extensionPrompts = {};
@@ -277,4 +289,192 @@ test('P0-8 行内骰不原地修改 chat[i].mes，仅在出站副本剥离', asy
   await lifecycle.handleGenerateInterceptor(host.chat, 0, () => {}, 'normal');
   lifecycle.handleChatCompletionPromptReady(arrayData);
   assert.equal(arrayData.chat[0].content[0].text.includes('[r]'), false);
+});
+
+test('CORE-9 v2→v3 设置迁移：swipePolicy / customDials / 死字段 / 幂等', () => {
+  const combos = [
+    [{ swipeLock: true, rerollOnSwipe: false }, 'lock'],
+    [{ swipeLock: false, rerollOnSwipe: false }, 'free'],
+    [{ swipeLock: true, rerollOnSwipe: true }, 'reroll'],
+    [{ swipeLock: false, rerollOnSwipe: true }, 'reroll'],
+  ];
+  for (const [legacy, expected] of combos) {
+    const migrated = migrateGlobalSettings({ version: 2, ...legacy });
+    assert.equal(migrated.swipePolicy, expected, JSON.stringify(legacy));
+  }
+
+  const raw = {
+    version: 2,
+    swipeLock: true,
+    rerollOnSwipe: false,
+    arcFlavor: 'subversive',
+    arcOpenReviewAfterCreate: true,
+    favoritePresets: [{ id: 'x' }],
+    customDials: {
+      custom_a: { id: 'custom_a', name: '来自旧 customDials', tiers: [{ min: 1, max: 100, label: 'a' }] },
+      custom_c: { id: 'custom_c', name: 'C', tiers: [{ min: 1, max: 100, label: 'c' }] },
+    },
+    customDiceScales: { custom_a: { id: 'custom_a', name: '已存在，优先保留' } },
+    writerApi: { apiKey: 'k', timeoutMs: 30000, timeoutMigratedV2: true },
+    architect: { maxTokens: 1800, maxTokensMigrated: true },
+  };
+  const migrated = migrateGlobalSettings(raw);
+  assert.equal(migrated.version, SCHEMA_VERSION);
+  assert.equal(migrated.swipePolicy, 'lock');
+  assert.equal(migrated.customDiceScales.custom_a.name, '已存在，优先保留');
+  assert.equal(migrated.customDiceScales.custom_c.name, 'C');
+  assert.equal(migrated.customDials, undefined);
+  assert.equal(migrated.arcFlavor, undefined);
+  assert.equal(migrated.arcOpenReviewAfterCreate, undefined);
+  assert.equal(migrated.favoritePresets, undefined);
+  assert.equal(migrated.writerApi.timeoutMigratedV2, undefined);
+  assert.equal(migrated.architect.maxTokensMigrated, undefined);
+  assert.equal(migrated.arcNodeMaxTurns, 0);
+  assert.equal(migrated.writerApi.timeoutMs, 90000);
+
+  assert.deepEqual(migrateGlobalSettings(migrated), migrated, '全局迁移必须严格幂等');
+
+  const chatRaw = {
+    version: 2,
+    arcCreationStatus: { active: true },
+    blocks: { life_friction: 'x2' },
+    activeArc: {
+      arcId: 'a1',
+      plannedTurns: 10,
+      actIndex: 2,
+      realHooks: [],
+      usedEventIds: [],
+      nodes: [{ stage: '起势', status: 'ready', eventVectors: [{ id: 'v1' }], situationGoal: 'g', exitCriteria: 'e' }],
+    },
+  };
+  const chatMigrated = migrateChatState(chatRaw);
+  assert.equal(chatMigrated.version, SCHEMA_VERSION);
+  assert.equal(chatMigrated.arcCreationStatus, undefined);
+  assert.equal(chatMigrated.blocks.life_friction, 'x2');
+  assert.equal(chatMigrated.blocks.world_alive, 'x1', '缺失积木补默认');
+  assert.equal(chatMigrated.activeArc.totalTurns, 10);
+  assert.equal(chatMigrated.activeArc.nodes[0].index, 1);
+  const chatClone = JSON.parse(JSON.stringify(chatMigrated));
+  assert.deepEqual(migrateChatState(chatClone), chatMigrated, '聊天迁移必须幂等');
+});
+
+test('CORE-10 store 缓存只迁移一次，arcCreationStatus 仅存瞬时状态', () => {
+  const host = createMockHost();
+  const gs1 = getStoreGlobal(host);
+  const gs2 = getStoreGlobal(host);
+  assert.equal(gs1, gs2, '全局设置必须缓存同一引用');
+
+  // 若再次迁移，version 会被改写为 3 且 swipeLock 会被剔除；缓存命中则应原样保留。
+  gs1.version = 2;
+  gs1.swipeLock = false;
+  const gs3 = getStoreGlobal(host);
+  assert.equal(gs3.version, 2, '不得重复执行迁移');
+  assert.equal(gs3.swipeLock, false);
+  delete gs3.swipeLock;
+  gs3.version = SCHEMA_VERSION;
+
+  const cs1 = getStoreChat(host);
+  assert.equal(cs1, getStoreChat(host), '聊天状态必须缓存同一引用');
+
+  setEphemeralState('arcCreationStatus', { active: true, phaseText: 'x' });
+  assert.equal(getEphemeralState('arcCreationStatus').active, true);
+  assert.equal(host.chatMetadata.fate_director.arcCreationStatus, undefined, '瞬时状态不得写入元数据');
+  resetEphemeralState();
+  assert.equal(getEphemeralState('arcCreationStatus'), null);
+});
+
+test('CORE-11 transport：CORS 回退附 CSRF、超时归一、决策网关可用 /proxy/', async () => {
+  const host = createMockHost();
+  const calls = [];
+  const corsFetch = async (url, init) => {
+    calls.push({ url: String(url), headers: init.headers });
+    if (String(url).startsWith('https://')) throw new TypeError('Failed to fetch');
+    return { ok: true, status: 200, async json() { return { ok: 1 }; }, async text() { return ''; } };
+  };
+  const out = await postJsonWithProxy({
+    url: 'https://api.example.com/v1/chat',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+    timeoutMs: 1000,
+    host,
+    fetchImpl: corsFetch,
+  });
+  assert.equal(out.viaProxy, true);
+  assert.equal(calls[1].url, `/proxy/${encodeURIComponent('https://api.example.com/v1/chat')}`);
+  assert.equal(calls[1].headers['X-CSRF-Token'], 'csrf-test');
+
+  const hangingFetch = (url, init) => new Promise((resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+  });
+  await assert.rejects(
+    () => postJsonWithProxy({ url: 'https://api.example.com/v1/chat', headers: {}, body: '{}', timeoutMs: 30, fetchImpl: hangingFetch }),
+    (err) => err instanceof TransportError && err.code === 'TIMEOUT',
+  );
+
+  const gs = getGlobalSettings(host);
+  gs.decision = { ...gs.decision, enabled: true, protocol: 'auto', baseUrl: 'https://decision.example/v1', model: 'm' };
+  const decisionCalls = [];
+  const decisionFetch = async (url) => {
+    decisionCalls.push(String(url));
+    if (String(url).startsWith('https://')) throw new TypeError('Failed to fetch');
+    return { ok: true, status: 200, async json() { return { scores: [0.7, 0.2] }; }, async text() { return ''; } };
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = decisionFetch;
+  try {
+    const res = await scoreCandidates({ items: [{ text: 'a' }, { text: 'b' }], state: 's', instructions: 'i', globalSettings: gs, host });
+    assert.deepEqual(res.scores, [0.7, 0.2]);
+    assert.equal(decisionCalls.filter((u) => u.startsWith('/proxy/')).length, 1, '决策网关必须能走 /proxy/');
+    assert.equal(decisionCalls.length, 2, '一次直连失败 + 一次代理成功，且复用探测分数');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('CORE-12 diagnostics 环形缓冲严格限长 50 且可读取/清空', () => {
+  clearDiagnostics();
+  assert.equal(getDiagnostics().length, 0);
+  for (let i = 0; i < 60; i += 1) {
+    recordDiagnostic({ scope: 'test', code: `C${i}`, message: `msg-${i}` });
+  }
+  const all = getDiagnostics();
+  assert.equal(all.length, MAX_DIAGNOSTICS);
+  assert.equal(all.length, 50);
+  assert.equal(all[0].code, 'C10');
+  assert.equal(all[49].code, 'C59');
+  const last5 = getDiagnostics(5);
+  assert.equal(last5.length, 5);
+  assert.equal(last5[4].code, 'C59');
+  clearDiagnostics();
+  assert.equal(getDiagnostics().length, 0);
+});
+
+test('CORE-13 promptComposer：directiveStrength 对故事链生效且纪律尾注只出现一次', () => {
+  const arcDecision = {
+    actIndex: 1,
+    nodeIndex: 0,
+    actNodes: 4,
+    stage: '起势',
+    situationGoal: '把局势推向公开对峙',
+    eventVectors: [{ text: '信息差扩大' }],
+    exitCriteria: '双方摊牌',
+  };
+
+  // 单故事链：强度尾巴必须可见且随档位变化。
+  const arcGentle = composeCuePrompt({ arcDecision, directiveStrength: 'gentle' });
+  const arcStrong = composeCuePrompt({ arcDecision, directiveStrength: 'strong' });
+  assert.notEqual(arcGentle, arcStrong);
+  assert.equal(arcGentle.includes('柔和融入'), true);
+  assert.equal(arcStrong.includes('务必在本轮推进并兑现'), true);
+  assert.ok(arcGentle.length <= 260);
+
+  // 三引擎同发：纪律句只能收口一次，且总长不超硬上限。
+  const singleDecision = { triggered: true, focus: '眼神', title: '试探', cueText: '把情绪压进一句轻描淡写的反问里。' };
+  const diceDecision = { roll: 88, tierLabel: '神来之笔', tierCue: '出现戏剧性转机。', anomaly: '微光×铃响' };
+  for (const strength of ['gentle', 'standard', 'strong']) {
+    const cue = composeCuePrompt({ arcDecision, singleDecision, diceDecision, directiveStrength: strength });
+    assert.equal((cue.match(/严禁提及/g) || []).length, 1, `纪律句只能出现一次（${strength}）`);
+    assert.equal((cue.match(/代写玩家/g) || []).length, 1);
+    assert.ok(cue.length <= MAX_CUE_WITH_DICE_CHARS);
+  }
 });
