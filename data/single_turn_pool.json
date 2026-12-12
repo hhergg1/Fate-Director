@@ -1,0 +1,3920 @@
+{
+  "gravityDimensions": [
+    {
+      "id": "F01",
+      "name": "角色内在起意",
+      "weight": 16,
+      "guide": "变数源于在场角色自己的临时念头、走神、改主意或反差小举动"
+    },
+    {
+      "id": "F02",
+      "name": "玩家行动外溢",
+      "weight": 12,
+      "guide": "玩家刚说的话或做的动作，引发了意想不到的连锁反应或跑偏解读"
+    },
+    {
+      "id": "F03",
+      "name": "物理微阻力",
+      "weight": 10,
+      "guide": "变数来自空间、温度、光线、声响或手头物件的无害物理阻滞"
+    },
+    {
+      "id": "F04",
+      "name": "场外生态渗透",
+      "weight": 8,
+      "guide": "屏幕外的世界透进一口气（他人近况、外部动静、时令或远方风声）"
+    },
+    {
+      "id": "F05",
+      "name": "旧线记忆回声",
+      "weight": 8,
+      "guide": "轻巧呼应前文真实发生过的小约定、习惯或细节（`minTurn: 6`）",
+      "minTurn": 6
+    },
+    {
+      "id": "F06",
+      "name": "节奏空气拐点",
+      "weight": 8,
+      "guide": "不加新事件，单纯放慢留白、突然泄压或把正经话题轻巧拐弯"
+    },
+    {
+      "id": "F07",
+      "name": "群像镜头切换",
+      "weight": 7,
+      "guide": "若多人在场，先让非焦点角色间产生半拍独立互动（独处降级为 `F01`）"
+    },
+    {
+      "id": "F08",
+      "name": "感官微距聚焦",
+      "weight": 7,
+      "guide": "放缓外部推进，将镜头拉近到一处具体五感细节（声、温、味、触、光）"
+    },
+    {
+      "id": "F09",
+      "name": "权力主导微调",
+      "weight": 6,
+      "guide": "高低位短暂翻转、主动权易手、以退为进或规矩临时松动"
+    },
+    {
+      "id": "F10",
+      "name": "信息认知错位",
+      "weight": 6,
+      "guide": "漏口风、装傻试探、善意隐瞒露角、鸡同鸭讲或延迟反应"
+    },
+    {
+      "id": "F11",
+      "name": "防御破功瞬间",
+      "weight": 6,
+      "guide": "嘴硬与行动背离、体面架子微裂、被戳中软肋后的可爱找补"
+    },
+    {
+      "id": "F12",
+      "name": "交换与微两难",
+      "weight": 6,
+      "guide": "提出无害小赌约、附带小条件的恶魔交易、或面临轻度取舍"
+    }
+  ],
+  "modules": [
+    {
+      "id": "life_friction",
+      "num": "①",
+      "name": "物理微摩擦与环境落地",
+      "icon": "☕",
+      "color": "#6b9b8e",
+      "category": "daily",
+      "safeRandom": true,
+      "cards": [
+        {
+          "id": "life_friction_01",
+          "index": 1,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "感官预期小落差",
+          "text": "手头正在接触或享用的事物在温度、口感、重量或触感上略微偏离预期，引发角色极其自然的本能反应与随口吐槽。"
+        },
+        {
+          "id": "life_friction_02",
+          "index": 2,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "灯下黑的短暂寻找",
+          "text": "角色随口寻找某样常用之物，翻找半拍才发现就在自己触手可及处或正无意识拿在手里。"
+        },
+        {
+          "id": "life_friction_03",
+          "index": 3,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "环境气流或声响打断",
+          "text": "空间内突如其来的一点自然动静或气流变化，轻巧打断了原本流畅的半拍对话。"
+        },
+        {
+          "id": "life_friction_04",
+          "index": 4,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "分神导致的顺手拿错",
+          "text": "角色说话投入时无意识混淆了彼此手边的物件，刚要使用才猛然察觉（或等对方提醒）。"
+        },
+        {
+          "id": "life_friction_05",
+          "index": 5,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "微小物理磕碰或细微刺痛",
+          "text": "交接物品或移动姿态时产生一点无害的小磕碰、挂扯或细微刺痛，带出自然的停顿与轻笑。"
+        },
+        {
+          "id": "life_friction_06",
+          "index": 6,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "仪容与随身物的细微别扭",
+          "text": "身上某处配饰、衣角或发丝出现一点不影响大局的小凌乱，角色边说话边分心去整理。"
+        },
+        {
+          "id": "life_friction_07",
+          "index": 7,
+          "moduleId": "life_friction",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "外部气候或光线骤变",
+          "text": "周遭天色、光线明暗或天气状态突然发生转变，顺势改变室内氛围与接下来的停留节奏。"
+        },
+        {
+          "id": "life_friction_08",
+          "index": 8,
+          "moduleId": "life_friction",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "手头工具临时卡壳",
+          "text": "正在使用的物品出现无害小故障或打结卡顿，需要顺手搭把手或换个土办法凑合解决。"
+        },
+        {
+          "id": "life_friction_09",
+          "index": 9,
+          "moduleId": "life_friction",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "关键环节刚好缺一样",
+          "text": "正准备推进某件日常小事，做到一半才发现最关键的一样东西刚好用完或不在手边，被迫临时找替代品。"
+        },
+        {
+          "id": "life_friction_10",
+          "index": 10,
+          "moduleId": "life_friction",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "空间之外的声音串扰",
+          "text": "隔墙或远处传来一阵莫名其妙的生活底噪，角色停下话头偏头辨认了两秒。"
+        },
+        {
+          "id": "life_friction_11",
+          "index": 11,
+          "moduleId": "life_friction",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "强迫症级微小失衡",
+          "text": "注意到眼下环境里有一处极小的歪斜、晃动或分配不均，引发角色莫名认真的修正过程。"
+        },
+        {
+          "id": "life_friction_12",
+          "index": 12,
+          "moduleId": "life_friction",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "突如其来的气味抢戏",
+          "text": "空气中飘来一缕截然不同的气味（食物、花草、烟火或潮气），角色自然把话题顺着气味拐开。"
+        },
+        {
+          "id": "life_friction_13",
+          "index": 13,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "双手满载的短暂狼狈",
+          "text": "角色手里拿着的东西太多腾不出手、差点滑落一件，顺理成章制造出需要搭把手的契机。"
+        },
+        {
+          "id": "life_friction_14",
+          "index": 14,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "季节体感的具体渗透",
+          "text": "当下季节特有的冷暖、干燥或潮湿感落到具体的肢体小动作上，把画面牢牢钉在真实时空里。"
+        },
+        {
+          "id": "life_friction_15",
+          "index": 15,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "分量或效果远超预期",
+          "text": "眼前事物的实际分量、大小或呈现效果比预想中夸张了一截，角色盯着看了两秒露出微妙神情。"
+        },
+        {
+          "id": "life_friction_16",
+          "index": 16,
+          "moduleId": "life_friction",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "突如其来的生理小窘迫",
+          "text": "安静间隙里不合时宜地冒出一声轻困意、哈欠、打喷嚏或饥饿信号，瞬间戳破客套气氛。"
+        },
+        {
+          "id": "life_friction_17",
+          "index": 17,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "同时处理两件事顾此失彼",
+          "text": "角色试图一心二用，结果两边都稍微慢了半拍，露出一点接地气的手忙脚乱。"
+        },
+        {
+          "id": "life_friction_18",
+          "index": 18,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "物理摩擦引发的顺手照应",
+          "text": "因眼下一点微小的不便，角色极其自然地顺手帮对方（或让对方帮自己）解决掉。"
+        },
+        {
+          "id": "life_friction_19",
+          "index": 19,
+          "moduleId": "life_friction",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "空间布局带来的微妙不便",
+          "text": "座位距离、光线角度或障碍物刚好有点别扭，促使两人自然调整站位或坐姿。"
+        },
+        {
+          "id": "life_friction_20",
+          "index": 20,
+          "moduleId": "life_friction",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "粗糙生活感取代精致布景",
+          "text": "刻意留下一处不完美的小痕迹或未收拾干净的边角，让场景显得像真正有人住的活空间。"
+        }
+      ]
+    },
+    {
+      "id": "human_quirk",
+      "num": "②",
+      "name": "活人毛边与反差破功",
+      "icon": "🎭",
+      "color": "#7aa874",
+      "category": "daily",
+      "safeRandom": true,
+      "cards": [
+        {
+          "id": "human_quirk_01",
+          "index": 1,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "对微末琐事的莫名较真",
+          "text": "角色突然对一件毫无实际意义的小细节生出奇怪的坚持或胜负欲，一本正经地讨论半拍。"
+        },
+        {
+          "id": "human_quirk_02",
+          "index": 2,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "嘴硬露馅后的强行圆场",
+          "text": "不小心说漏嘴、念错词或出了极小洋相，立刻按自身性格故作镇定地找补或生硬岔开。"
+        },
+        {
+          "id": "human_quirk_03",
+          "index": 3,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "表面听讲实则走神",
+          "text": "看似在认真倾听或忙正事，其实注意力短暂被某个极幼稚或无聊的念头勾走，被察觉时慢半拍。"
+        },
+        {
+          "id": "human_quirk_04",
+          "index": 4,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "逻辑清奇的歪楼解读",
+          "text": "对玩家一句普通的话产生了极跳脱却莫名自洽的脑回路解读，顺着自己的思路认真往下聊。"
+        },
+        {
+          "id": "human_quirk_05",
+          "index": 5,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "藏不住的微小得意",
+          "text": "办成一件其实很小的事，努力绷着平日的架子却还是在眉梢或语气里漏出翘起来的得意。"
+        },
+        {
+          "id": "human_quirk_06",
+          "index": 6,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "选择性耳背与敷衍",
+          "text": "对不想接的麻烦话题装没听清反问，或用极敷衍的单音节糊弄过去，转头聊自己感兴趣的。"
+        },
+        {
+          "id": "human_quirk_07",
+          "index": 7,
+          "moduleId": "human_quirk",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "临时高低位翻转",
+          "text": "平时从容威严者在极琐碎的生活问题上意外吃瘪；或平时随性者在擅长领域突然拿出极认真的主导架势。"
+        },
+        {
+          "id": "human_quirk_08",
+          "index": 8,
+          "moduleId": "human_quirk",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "反差癖好不经意曝光",
+          "text": "无意间露出一角与平日气场反差极强的私下偏好、小收藏或奇怪习惯，不刻意解释留给玩家发现。"
+        },
+        {
+          "id": "human_quirk_09",
+          "index": 9,
+          "moduleId": "human_quirk",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "突发无意义歪点子",
+          "text": "角色临时兴起，冒出一个没什么正经用处但听起来很有意思的小提议，顺口想拉玩家一起胡闹片刻。"
+        },
+        {
+          "id": "human_quirk_10",
+          "index": 10,
+          "moduleId": "human_quirk",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "一本正经地胡说八道",
+          "text": "面对自己其实不懂或懒得解释的事，用极其笃定、符合身份的口吻现场编出一套像模像样的歪理。"
+        },
+        {
+          "id": "human_quirk_11",
+          "index": 11,
+          "moduleId": "human_quirk",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "临时反悔与合理摆烂",
+          "text": "原本定好的正经小计划，角色看着眼下的舒服状态突然改主意想偷懒，并理直气壮拉玩家入伙。"
+        },
+        {
+          "id": "human_quirk_12",
+          "index": 12,
+          "moduleId": "human_quirk",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "兴致勃勃传授奇怪技巧",
+          "text": "非要教玩家一样她自己极擅长（或自以为极有用）的小技巧，过程中既认真又容易自己先急眼。"
+        },
+        {
+          "id": "human_quirk_13",
+          "index": 13,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "奇怪的个人仪式感",
+          "text": "在某个极普通的日常动作上坚持着莫名其妙的个人规矩，被问起时理所当然地维护这套逻辑。"
+        },
+        {
+          "id": "human_quirk_14",
+          "index": 14,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "护食或护短的小独占欲",
+          "text": "面对自己格外偏爱的物件、位置或小事，下意识流露出一点孩子气的独占本能，反应过来又觉好笑。"
+        },
+        {
+          "id": "human_quirk_15",
+          "index": 15,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "延迟三秒才反应过来笑点",
+          "text": "对玩家刚才抛出的冷笑话或怪词当时面无表情，过了一两句突然反应过来，没忍住噗嗤笑出声。"
+        },
+        {
+          "id": "human_quirk_16",
+          "index": 16,
+          "moduleId": "human_quirk",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "无意识学舌或模仿",
+          "text": "在不经意间模仿了一下玩家（或某位熟人）常用的口癖或小动作，学完自己先愣一下。"
+        },
+        {
+          "id": "human_quirk_17",
+          "index": 17,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "刚立完规矩立刻真香打脸",
+          "text": "上一秒还义正词严地表示绝不这样，下一秒就被现实或诱惑轻巧攻破，试图假装没说过。"
+        },
+        {
+          "id": "human_quirk_18",
+          "index": 18,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "面对选择困难的反复横跳",
+          "text": "在两个微不足道的选项间纠结半天，最后用极其草率或看心情的方式一秒拍板。"
+        },
+        {
+          "id": "human_quirk_19",
+          "index": 19,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "毫无防备暴露微小弱点",
+          "text": "无意间暴露了自己其实很怕、很讨厌或完全搞不定某样极其无害的小事物。"
+        },
+        {
+          "id": "human_quirk_20",
+          "index": 20,
+          "moduleId": "human_quirk",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "突然忘了自己刚才想说什么",
+          "text": "聊到一半话到嘴边突然卡壳忘词，绞尽脑汁想起来后发现根本是件无关紧要的废话。"
+        }
+      ]
+    },
+    {
+      "id": "romance_sweet",
+      "num": "③",
+      "name": "慢热暧昧与纯爱拉扯",
+      "icon": "💕",
+      "color": "#d97a96",
+      "category": "emotion",
+      "safeRandom": true,
+      "context_req": [
+        "affinity_mid"
+      ],
+      "cards": [
+        {
+          "id": "romance_sweet_01",
+          "index": 1,
+          "moduleId": "romance_sweet",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "嘴硬手软的专属偏心",
+          "text": "嘴上语气平淡甚至带点轻吐槽，手上的细节动作却自然把最好的那份或最舒服的照应留给玩家。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_02",
+          "index": 2,
+          "moduleId": "romance_sweet",
+          "level": "L1",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "物理距离试探性越界半步",
+          "text": "借由极寻常的协助或观察，角色靠得比平时近了半步且没有立刻退开，空气安静一拍。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_03",
+          "index": 3,
+          "moduleId": "romance_sweet",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [
+            "memory"
+          ],
+          "title": "活记忆的默契回声",
+          "text": "绝不念回忆录，而是通过顺手避开雷区、提前备好偏好或省略主语的调侃，让“记在心上”藏进细节。",
+          "minTurn": 6,
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_04",
+          "index": 4,
+          "moduleId": "romance_sweet",
+          "level": "L1",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "视线撞个正着",
+          "text": "角色正看着玩家微微出神，察觉被注意到后，按性格或从容笑回去，或略显不自然地移开视线找借口。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_05",
+          "index": 5,
+          "moduleId": "romance_sweet",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "毫无见外感地共享私物",
+          "text": "极其自然地与玩家共用或分享自己正在使用的私人物件，传递出不言自明的亲近度。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_06",
+          "index": 6,
+          "moduleId": "romance_sweet",
+          "level": "L1",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "称呼尾音的微妙软化",
+          "text": "在独处或放松瞬间，角色脱口而出的称呼比平时更轻、更亲昵了一分，像不经意溜出来的偏爱。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_07",
+          "index": 7,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "带私心的双关试探",
+          "text": "借着玩笑、假设性问题或夸奖抛出一句藏着偏爱的轻撩，丢完球后静观玩家反应，不步步紧逼。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_08",
+          "index": 8,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "无伤大雅的可爱醋意",
+          "text": "听到玩家顺口提起他人或注意别处时，流露出符合性格的轻微不爽、口是心非或借故把注意力拉回。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_09",
+          "index": 9,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "独处时的小任性破功",
+          "text": "平日独立克制的角色在松弛独处时短暂卸下端着的样子，流露出一丝讨夸、求关注或理所当然的小依赖。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_10",
+          "index": 10,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "借故拖延分别时间",
+          "text": "明明事情已聊完，角色却顺手找了个极小的由头把独处时间悄悄拉长五分钟。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_11",
+          "index": 11,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "笨拙或直球的具体夸奖",
+          "text": "突然认真夸了玩家此刻某个极具体的小细节，夸完自己反倒先停顿半拍或略显不自然。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_12",
+          "index": 12,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "若有似无的边缘轻触",
+          "text": "并肩待着时，衣角、指背或肩线轻轻靠在一起，双方都默契地没有刻意挪开。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_13",
+          "index": 13,
+          "moduleId": "romance_sweet",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "极其自然的顺手理顺",
+          "text": "看到玩家身上有一处极细微的凌乱，角色伸手替其理顺，动作轻柔熟稔得像做过无数次。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_14",
+          "index": 14,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "排他的秘密小约定",
+          "text": "轻声提议一个只有两人知道、不告诉别人的小计划或小约定，语气里带着隐秘的雀跃。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_15",
+          "index": 15,
+          "moduleId": "romance_sweet",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "下意识的优先确认",
+          "text": "遇到任何好玩或新奇的事物，第一反应不是自己享用，而是转头确认玩家感不感兴趣。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_16",
+          "index": 16,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "欲言又止的半句留白",
+          "text": "话说了一半突然停住、轻笑摇头说“没什么”，把最让人心跳加速的想象空间留在空气里。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_17",
+          "index": 17,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "面对旁人误会的默契沉默",
+          "text": "察觉外界误会了两人的关系，角色没有第一时间急着澄清，甚至带着点纵容顺势默认半拍。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_18",
+          "index": 18,
+          "moduleId": "romance_sweet",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "把“我的”自然说成“我们的”",
+          "text": "聊天时不经意间流露出理所当然的归属感与未来规划，说完自己甚至没立刻察觉。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_19",
+          "index": 19,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "故意装傻逼对方把话说明",
+          "text": "听出了对方的暗示或好意，却故意装作没听懂反问一句，看对方怎么进一步表达。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        },
+        {
+          "id": "romance_sweet_20",
+          "index": 20,
+          "moduleId": "romance_sweet",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "破例且不再找公事借口",
+          "text": "平时对人严格守规矩，唯独对玩家再次破例，且这一次连敷衍的借口都懒得编了。",
+          "context_req": [
+            "affinity_mid"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ensemble_banter",
+      "num": "④",
+      "name": "群像化学与多边互动",
+      "icon": "🥂",
+      "color": "#6b96c4",
+      "category": "group",
+      "safeRandom": true,
+      "context_req": [
+        "multi_npc"
+      ],
+      "cards": [
+        {
+          "id": "ensemble_banter_01",
+          "index": 1,
+          "moduleId": "ensemble_banter",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "跳过玩家的半拍独立互动",
+          "text": "两位在场角色先自然接茬、低声嘀咕或交换眼神，留出真实的群像呼吸感。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_02",
+          "index": 2,
+          "moduleId": "ensemble_banter",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "熟人精准大实话拆台",
+          "text": "某角色刚端出架势或顺口吹了个小牛，另一位熟人用一句轻飘飘的大实话当场戳破。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_03",
+          "index": 3,
+          "moduleId": "ensemble_banter",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [
+            "memory"
+          ],
+          "title": "只有老友懂的陈年互损",
+          "text": "两位熟人用外人听不太懂的旧梗互呛一句，语气熟稔毫无恶意，自然展露她们自己的交情。",
+          "minTurn": 6,
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_04",
+          "index": 4,
+          "moduleId": "ensemble_banter",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "无需开口的无声默契",
+          "text": "一个抬眼示意，另一个就立刻领会顺手补位或把话头自然接过去。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_05",
+          "index": 5,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "风格迥异者的临时同盟",
+          "text": "平时不对付或画风不同的两位角色，在某个槽点上罕见达成默契，一唱一和联手调侃玩家一句。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_06",
+          "index": 6,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "为琐事轻度拌嘴把玩家晾一边",
+          "text": "角色们因无关痛痒的小分歧自顾自拌起嘴，反倒让玩家在旁边看戏或当裁判。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_07",
+          "index": 7,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "暗中默契分工",
+          "text": "一个负责打岔、拖延或照顾场面，另一个在细节处默不作声把事情办妥。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_08",
+          "index": 8,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "极其同步的互相甩锅",
+          "text": "出了个无伤大雅的小纰漏时，两位角色极其默契地同时把视线转向对方（或试图拉玩家下水）。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_09",
+          "index": 9,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "悄悄话被半听见",
+          "text": "两位角色凑在一起低声商量件小事，自以为声音很小，其实零星几个词飘进了玩家耳朵里。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_10",
+          "index": 10,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "替嘴硬同伴顺口翻译",
+          "text": "嘴硬或沉默型角色刚做了件体贴事却没解释，旁边的熟人笑着顺口替她点破半句。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_11",
+          "index": 11,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "突发小型站队投票",
+          "text": "围绕一个无聊的日常选择，在场众人迅速分成两派，齐刷刷看玩家把关键一票投给谁。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_12",
+          "index": 12,
+          "moduleId": "ensemble_banter",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [
+            "memory"
+          ],
+          "title": "互相抖落无害黑历史",
+          "text": "一位角色兴起顺嘴曝出另一位角色以前干过的可爱糗事，引发后者轻微炸毛或赶紧捂嘴。",
+          "minTurn": 6,
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_13",
+          "index": 13,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "局部人员短暂离场",
+          "text": "其中一位角色临时去处理杂务，留下短暂的两人独处空隙，气氛微妙地松弛了一分。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_14",
+          "index": 14,
+          "moduleId": "ensemble_banter",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "习以为常的互相照应",
+          "text": "一位角色极其自然地帮另一位打理细节，展示出无需刻意强调的深厚群体羁绊。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_15",
+          "index": 15,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "七嘴八舌导致传话走样",
+          "text": "大家接力讨论一件事，传到第三个人嘴里时已经被脑补得完全偏离原意。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_16",
+          "index": 16,
+          "moduleId": "ensemble_banter",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "冷静派被闹腾派顺手拉下水",
+          "text": "原本在旁边冷静泼冷水的人，被闹腾的同伴几句话带偏，不知不觉也跟着认真胡闹起来。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_17",
+          "index": 17,
+          "moduleId": "ensemble_banter",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "背后吐槽被正主听见",
+          "text": "某位角色刚悄悄跟玩家吐槽完另一位熟人的怪癖，一抬头发现正主就在不远处。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_18",
+          "index": 18,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "面对外人时的瞬间一致对外",
+          "text": "平时内部互相拆台，但只要提到外界刁难或评价，全员立刻展现出极强的护短凝聚力。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_19",
+          "index": 19,
+          "moduleId": "ensemble_banter",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "群体里最安静者的神来一笔",
+          "text": "平时话最少的人冷不丁冒出一句全场最精准的吐槽或一针见血的总结。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "ensemble_banter_20",
+          "index": 20,
+          "moduleId": "ensemble_banter",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "各自按独立日程进退",
+          "text": "非焦点角色自然沉浸于自己的事务、或有事先行告辞，让群体显得真实流动。",
+          "context_req": [
+            "multi_npc"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "world_alive",
+      "num": "⑤",
+      "name": "外部世界与生态呼吸",
+      "icon": "🍃",
+      "color": "#5fa897",
+      "category": "daily",
+      "safeRandom": true,
+      "cards": [
+        {
+          "id": "world_alive_01",
+          "index": 1,
+          "moduleId": "world_alive",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "远方传来的生活底噪",
+          "text": "空间之外传来短暂的自然或市井动静，自然引出半句闲聊。"
+        },
+        {
+          "id": "world_alive_02",
+          "index": 2,
+          "moduleId": "world_alive",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "顺嘴带出未在场熟人近况",
+          "text": "角色随口提起一位场外熟人最近干的离谱小事、新点子或趣闻，让世界保持独立运转。"
+        },
+        {
+          "id": "world_alive_03",
+          "index": 3,
+          "moduleId": "world_alive",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "无关生灵的短暂串场",
+          "text": "一只不怕人的小生灵短暂闯入视野，角色顺手逗弄或投喂两下调节气氛。"
+        },
+        {
+          "id": "world_alive_04",
+          "index": 4,
+          "moduleId": "world_alive",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "公共场合偶闻的离谱碎语",
+          "text": "附近路人飘来半句好笑又莫名其妙的闲谈，刚好成了现成槽点。"
+        },
+        {
+          "id": "world_alive_05",
+          "index": 5,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [
+            "memory"
+          ],
+          "title": "迟到的口信或转交之物",
+          "text": "之前托人捎带的东西或隔了些时日才到的消息，恰好在此时自然送达。",
+          "minTurn": 6
+        },
+        {
+          "id": "world_alive_06",
+          "index": 6,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "熟人借口顺道探头",
+          "text": "一位场外熟人因极小的理由在门口打断半拍、顺口聊两句又识趣离开，不强行抢戏。"
+        },
+        {
+          "id": "world_alive_07",
+          "index": 7,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "时令与周边的新鲜变化",
+          "text": "通过闲谈透出换季、附近筹备的活动或常去之处的微调，轻巧种下未来去处。"
+        },
+        {
+          "id": "world_alive_08",
+          "index": 8,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "来自外界的朴素小馈赠",
+          "text": "邻里或熟识之处的顺手分享、多塞的一份小东西，带来踏实的生活烟火气。"
+        },
+        {
+          "id": "world_alive_09",
+          "index": 9,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "越传越歪的离谱传闻",
+          "text": "外面不知从哪传开了一则关于熟悉之人或地点的离谱流言，真假参半槽点拉满。"
+        },
+        {
+          "id": "world_alive_10",
+          "index": 10,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "没赶上的微小巧合",
+          "text": "刚聊起某人或某事，就得知对方不久前刚好路过附近，留下一声轻巧惋惜。"
+        },
+        {
+          "id": "world_alive_11",
+          "index": 11,
+          "moduleId": "world_alive",
+          "level": "L3",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "远方传来的蹊跷风声",
+          "text": "口信或闲谈里夹杂着一则尚未直接波及当下、却隐约透着反常的远方动向。"
+        },
+        {
+          "id": "world_alive_12",
+          "index": 12,
+          "moduleId": "world_alive",
+          "level": "L3",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "附近突发的热闹聚会或市集",
+          "text": "周围临时聚起热闹活动，隐约传来的声响与灯光成了随时可以去凑热闹的选项。"
+        },
+        {
+          "id": "world_alive_13",
+          "index": 13,
+          "moduleId": "world_alive",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "角落里被注意到的细微生机",
+          "text": "留意到环境边角里一处随时间悄悄萌发的新变化，自然点缀时光流逝。"
+        },
+        {
+          "id": "world_alive_14",
+          "index": 14,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "措辞清奇的外部告示或邀请",
+          "text": "收到或看到一则画风脱线、条件古怪的寻物启事或活动通知。"
+        },
+        {
+          "id": "world_alive_15",
+          "index": 15,
+          "moduleId": "world_alive",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "外部秩序的微小变动",
+          "text": "某条惯常路线临时改动、或某个熟悉规矩微调，提醒玩家世界并非静止贴图。"
+        },
+        {
+          "id": "world_alive_16",
+          "index": 16,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "意外偶遇的萍水相逢过客",
+          "text": "遇到一位性格独特、毫无恶意的路人，短暂交谈几句留下有趣印象后各自前行。"
+        },
+        {
+          "id": "world_alive_17",
+          "index": 17,
+          "moduleId": "world_alive",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "远处飘来的气息勾起馋念或回忆",
+          "text": "顺风飘来的一缕外界气息，让角色忍不住望向外面并顺势歪楼。"
+        },
+        {
+          "id": "world_alive_18",
+          "index": 18,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "熟人托付的微小顺手差事",
+          "text": "一位不在场的熟人托付了一件不紧急但挺有意思的小事，接不接全凭兴致。"
+        },
+        {
+          "id": "world_alive_19",
+          "index": 19,
+          "moduleId": "world_alive",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "感受到外界喧嚣反衬此处安宁",
+          "text": "外面的忙碌与声音更衬托出此刻身处之地的舒适与珍贵。"
+        },
+        {
+          "id": "world_alive_20",
+          "index": 20,
+          "moduleId": "world_alive",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [
+            "memory"
+          ],
+          "title": "后台伏笔的自然微回流",
+          "text": "之前在别处发生过的无关紧要小事，以极其轻巧的方式在此刻泛起一圈回响。",
+          "minTurn": 6
+        }
+      ]
+    },
+    {
+      "id": "mystery_hook",
+      "num": "⑥",
+      "name": "探索好奇与轻度悬念",
+      "icon": "🔍",
+      "color": "#7e78b8",
+      "category": "drama",
+      "safeRandom": false,
+      "cards": [
+        {
+          "id": "mystery_hook_01",
+          "index": 1,
+          "moduleId": "mystery_hook",
+          "level": "L1",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "话里极细微的违和茬口",
+          "text": "某句随口带过的闲话或环境细节，与常理或先前印象存在一丝说不上来哪里不对的出入。"
+        },
+        {
+          "id": "mystery_hook_02",
+          "index": 2,
+          "moduleId": "mystery_hook",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "造型或用途不明的稀奇小物",
+          "text": "瞥见一件从未见过、逻辑古怪的小玩意，瞬间勾起角色的研究欲。"
+        },
+        {
+          "id": "mystery_hook_03",
+          "index": 3,
+          "moduleId": "mystery_hook",
+          "level": "L1",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "被下意识匆忙遮掩的东西",
+          "text": "转头瞬间瞥见某人迅速收起或盖住了某样事物，随即装作若无其事。"
+        },
+        {
+          "id": "mystery_hook_04",
+          "index": 4,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [
+            "memory"
+          ],
+          "title": "角落里意外滑落的陈年旧物",
+          "text": "移动物件时无意间抖落出一件不知谁留下的旧记录或小纪念品，透出一段往事。",
+          "minTurn": 6
+        },
+        {
+          "id": "mystery_hook_05",
+          "index": 5,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "无害却反常的环境微兆",
+          "text": "周遭出现一个无直接危险、却明显偏离日常规律的奇异小现象。"
+        },
+        {
+          "id": "mystery_hook_06",
+          "index": 6,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "条件古怪但不紧迫的小委托",
+          "text": "有人提出一个要求清奇、报酬有趣的小请求，完全没有催促感，全凭兴致决定。"
+        },
+        {
+          "id": "mystery_hook_07",
+          "index": 7,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "没留署名的神秘留物",
+          "text": "熟悉的地方多出一样包装仔细却没留名字的东西，只附着半句语焉不详的提示。"
+        },
+        {
+          "id": "mystery_hook_08",
+          "index": 8,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "意外撞见的隐蔽好去处",
+          "text": "绕路或闲逛时无意发现一处平时没人注意的安静角落或视野极佳之处。"
+        },
+        {
+          "id": "mystery_hook_09",
+          "index": 9,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "熟悉之物出现在完全错位的地方",
+          "text": "本该在特定人手里或特定场所的东西，莫名其妙出现在了毫不搭界的角落。"
+        },
+        {
+          "id": "mystery_hook_10",
+          "index": 10,
+          "moduleId": "mystery_hook",
+          "level": "L3",
+          "mood": "悬疑",
+          "subtags": [
+            "memory"
+          ],
+          "title": "两条旧线意外咬合",
+          "text": "两件前文真实发生过的无关小事，借由本轮一句无心之言突然拼出隐约因果。",
+          "minTurn": 6
+        },
+        {
+          "id": "mystery_hook_11",
+          "index": 11,
+          "moduleId": "mystery_hook",
+          "level": "L3",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "带着未知信息的来客",
+          "text": "一位握着玩家尚不知情之情报的角色现身，自然改写当前话题重心。"
+        },
+        {
+          "id": "mystery_hook_12",
+          "index": 12,
+          "moduleId": "mystery_hook",
+          "level": "L3",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "短暂平息的局部异动",
+          "text": "周遭光线、声响或法则出现转瞬即逝的反常波动，虽无危险却明确指向某处源头。"
+        },
+        {
+          "id": "mystery_hook_13",
+          "index": 13,
+          "moduleId": "mystery_hook",
+          "level": "L1",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "暗号般的生僻代称",
+          "text": "某人无意间说出一个陌生代号或旧称，说完立刻轻描淡写带过。"
+        },
+        {
+          "id": "mystery_hook_14",
+          "index": 14,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "被刻意抹去或缺失的关键一环",
+          "text": "查阅记录或回忆经过时，发现最关键的一段信息被人极其整齐地处理掉了。"
+        },
+        {
+          "id": "mystery_hook_15",
+          "index": 15,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "意外触动的隐蔽夹层或近路",
+          "text": "无意间挪动某处，发现了藏着旧玩意的暗格或一条省力的捷径。"
+        },
+        {
+          "id": "mystery_hook_16",
+          "index": 16,
+          "moduleId": "mystery_hook",
+          "level": "L3",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "同一件小事的矛盾版本",
+          "text": "从不同人口中听到的关于同一件事的描述，在关键时间或细节上完全对不上。"
+        },
+        {
+          "id": "mystery_hook_17",
+          "index": 17,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "失主反应过度的廉价失物",
+          "text": "一样看似毫无价值的东西不见了，当事人却流露出远超常理的紧张。"
+        },
+        {
+          "id": "mystery_hook_18",
+          "index": 18,
+          "moduleId": "mystery_hook",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "引起好奇心的奇怪规律",
+          "text": "注意到周围某个极其寻常的事物，正按照一种莫名其妙的规律在重复。"
+        },
+        {
+          "id": "mystery_hook_19",
+          "index": 19,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "看似偶发却露出人为痕迹",
+          "text": "一件原本被当成纯属巧合的小事，细看之下却藏着极其克制的人为干涉痕迹。"
+        },
+        {
+          "id": "mystery_hook_20",
+          "index": 20,
+          "moduleId": "mystery_hook",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "获得一块指向未知的拼图碎片",
+          "text": "解开一个小谜团后没有彻底结束，反而引出了一个更让人心痒的新问号。"
+        }
+      ]
+    },
+    {
+      "id": "dilemma_bargain",
+      "num": "⑦",
+      "name": "心理博弈与趣味两难",
+      "icon": "⚖️",
+      "color": "#8f74ab",
+      "category": "drama",
+      "safeRandom": false,
+      "cards": [
+        {
+          "id": "dilemma_bargain_01",
+          "index": 1,
+          "moduleId": "dilemma_bargain",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "临时起意的趣味小赌约",
+          "text": "角色兴起提出一个小打赌，赢家可提一个无伤大雅的小要求。"
+        },
+        {
+          "id": "dilemma_bargain_02",
+          "index": 2,
+          "moduleId": "dilemma_bargain",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "带着笑意的善意考验题",
+          "text": "抛出一个略带刁钻的二选一或小难题，看玩家怎么圆滑接招。"
+        },
+        {
+          "id": "dilemma_bargain_03",
+          "index": 3,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "恶魔交易（省力换小条件）",
+          "text": "愿意顺手帮玩家解决眼前小麻烦，但狡黠地附带一个有趣、不伤底线的小交换条件。"
+        },
+        {
+          "id": "dilemma_bargain_04",
+          "index": 4,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "善意隐瞒差点当场穿帮",
+          "text": "某人为了顾全面子或怕添麻烦而瞒着的小事露出破绽，看玩家顺势装傻还是拆穿。"
+        },
+        {
+          "id": "dilemma_bargain_05",
+          "index": 5,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "两个好去处的轻度撞车",
+          "text": "同时冒出两件各有吸引力的安排或两方相邀，需要当下做个轻巧取舍。"
+        },
+        {
+          "id": "dilemma_bargain_06",
+          "index": 6,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "愉快的讨价还价拉锯",
+          "text": "围绕某件小事的归属、分工或补偿，有来有回地较劲还价，过程比结果更好玩。"
+        },
+        {
+          "id": "dilemma_bargain_07",
+          "index": 7,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "秘密共享的试探边界",
+          "text": "犹豫半秒，决定把一件原本打算自己消化的心事透露一半，试探玩家态度。"
+        },
+        {
+          "id": "dilemma_bargain_08",
+          "index": 8,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "无害小违规的共犯邀请",
+          "text": "打算干一件无伤大雅的出格小事，顺手拉玩家入伙打掩护，瞬间建立共犯感。"
+        },
+        {
+          "id": "dilemma_bargain_09",
+          "index": 9,
+          "moduleId": "dilemma_bargain",
+          "level": "L3",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "原则底线与人情的轻擦碰",
+          "text": "顺手请求刚好擦到角色的个人原则或小忌讳，角色保持体面不翻脸，干脆亮明底线与条件。"
+        },
+        {
+          "id": "dilemma_bargain_10",
+          "index": 10,
+          "moduleId": "dilemma_bargain",
+          "level": "L3",
+          "mood": "悬疑",
+          "subtags": [],
+          "title": "话留三分的信息博弈",
+          "text": "既没撒谎也没全盘托出，把关键半句藏在潜台词里，把“追不追问”的球留在桌上。"
+        },
+        {
+          "id": "dilemma_bargain_11",
+          "index": 11,
+          "moduleId": "dilemma_bargain",
+          "level": "L3",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "立场分歧的体面交锋",
+          "text": "两人对同一件事看法相反，不吵架不人身攻击，各自站在自身立场认真过两招。"
+        },
+        {
+          "id": "dilemma_bargain_12",
+          "index": 12,
+          "moduleId": "dilemma_bargain",
+          "level": "L3",
+          "mood": "轻松",
+          "subtags": [
+            "memory"
+          ],
+          "title": "兑现旧人情债",
+          "text": "忽然翻出前文真实发生过的小人情或赌注，选在此刻慢悠悠提出要兑现。",
+          "minTurn": 6
+        },
+        {
+          "id": "dilemma_bargain_13",
+          "index": 13,
+          "moduleId": "dilemma_bargain",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "互换秘密的公平交易",
+          "text": "好奇玩家某件小事，爽快提出“我先交一个我的小秘密，作为交换你也得说一个”。"
+        },
+        {
+          "id": "dilemma_bargain_14",
+          "index": 14,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "限时趣味小挑战",
+          "text": "笑眯眯定下一个短时间内的趣味小目标，输了要接受无害且好笑的小惩罚。"
+        },
+        {
+          "id": "dilemma_bargain_15",
+          "index": 15,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "夹在中间的微妙传话",
+          "text": "拜托玩家帮忙向另一位熟人转达一件微妙小事，如何拿捏措辞全看玩家。"
+        },
+        {
+          "id": "dilemma_bargain_16",
+          "index": 16,
+          "moduleId": "dilemma_bargain",
+          "level": "L3",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "交出决定权的信任筹码",
+          "text": "把一件颇有分量的决定权暂时交到玩家手里，平静观察玩家如何处置。"
+        },
+        {
+          "id": "dilemma_bargain_17",
+          "index": 17,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "面子与实利的滑稽权衡",
+          "text": "角色在“维持帅气/优雅形象”和“拿到眼前实打实的好处”之间陷入肉眼可见的挣扎。"
+        },
+        {
+          "id": "dilemma_bargain_18",
+          "index": 18,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "接受好意与交出主动权",
+          "text": "对方给出极其诱人的照顾或助力，但明眼人都看得出背后藏着一点可爱的掌控欲。"
+        },
+        {
+          "id": "dilemma_bargain_19",
+          "index": 19,
+          "moduleId": "dilemma_bargain",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "故意放水与拒绝放水的拉扯",
+          "text": "一方为了哄对方开心暗中放水，另一方察觉后骄傲地要求堂堂正正重来。"
+        },
+        {
+          "id": "dilemma_bargain_20",
+          "index": 20,
+          "moduleId": "dilemma_bargain",
+          "level": "L2",
+          "mood": "严肃",
+          "subtags": [],
+          "title": "拆穿还是陪演的默契瞬间",
+          "text": "明知对方在演戏或套话，玩家握着“当场揭穿”或“将计就计配合”的双重选择权。"
+        }
+      ]
+    },
+    {
+      "id": "slice_vibe",
+      "num": "⑧",
+      "name": "留白治愈与空气滤镜",
+      "icon": "🫧",
+      "color": "#76b5c5",
+      "category": "daily",
+      "safeRandom": true,
+      "cards": [
+        {
+          "id": "slice_vibe_01",
+          "index": 1,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "毫不尴尬的短暂安静",
+          "text": "自然停下话头各忙各的，借由安静与微弱环境音写出“不用一直找话题也很舒服”的熟稔。"
+        },
+        {
+          "id": "slice_vibe_02",
+          "index": 2,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "分享一瞬间感官确幸",
+          "text": "忽然停顿一下，单纯指给玩家看一抹好看的光影、气息或味道，不附带任何多余抒情。"
+        },
+        {
+          "id": "slice_vibe_03",
+          "index": 3,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "走心但不煽情的半句感慨",
+          "text": "在极普通的日常间隙，顺口冒出一句带点个人阅历与温度的轻巧念头，点到即止。"
+        },
+        {
+          "id": "slice_vibe_04",
+          "index": 4,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "声光细节的慢镜头呼吸",
+          "text": "借微弱的物理声响或光线挪移，把一两秒的当下细节拉出惬意的空气感。"
+        },
+        {
+          "id": "slice_vibe_05",
+          "index": 5,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "毫无刻意的动作同步",
+          "text": "角色刚好在此时做出一个与眼下氛围严丝合缝共振的寻常动作，透出奇妙默契。"
+        },
+        {
+          "id": "slice_vibe_06",
+          "index": 6,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "暖洋洋的慵懒微倦",
+          "text": "舒适的光线或放松状态让角色语速自然放慢，带着一点懒洋洋的鼻音与松弛感。"
+        },
+        {
+          "id": "slice_vibe_07",
+          "index": 7,
+          "moduleId": "slice_vibe",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "放慢半拍的时段切换",
+          "text": "借由黄昏、夜色渐沉或雨声，氛围自然切入放空发呆的慢速频道。"
+        },
+        {
+          "id": "slice_vibe_08",
+          "index": 8,
+          "moduleId": "slice_vibe",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "一起干件彻底无聊的小事",
+          "text": "毫无目的地观察周围动静、整理零碎事物，把时间理直气壮地浪费在彼此身上。"
+        },
+        {
+          "id": "slice_vibe_09",
+          "index": 9,
+          "moduleId": "slice_vibe",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "卸下防备的小松懈",
+          "text": "平日克制周全的角色难得露出一点困倦、发呆或彻底放松的姿态，无声传递绝对信任。"
+        },
+        {
+          "id": "slice_vibe_10",
+          "index": 10,
+          "moduleId": "slice_vibe",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "暗光里的低声闲聊",
+          "text": "灯光柔和后的私密时段，白天不好意思提的琐碎念头在安静里自然流淌出来。"
+        },
+        {
+          "id": "slice_vibe_11",
+          "index": 11,
+          "moduleId": "slice_vibe",
+          "level": "L2",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "顺应时令的朴素仪式感",
+          "text": "顺应眼下季节做一件再寻常不过的应景小事，把季节的独特质感揉进互动。"
+        },
+        {
+          "id": "slice_vibe_12",
+          "index": 12,
+          "moduleId": "slice_vibe",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "触手可及的无声陪伴",
+          "text": "不打扰不催促，只是安安静静待在彼此触手可及的距离内，留出极舒适的呼吸空间。"
+        },
+        {
+          "id": "slice_vibe_13",
+          "index": 13,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "内外冷暖对比的安全感",
+          "text": "外界微凉或喧嚣，反衬出眼下方寸空间里的暖意与绝对安宁。"
+        },
+        {
+          "id": "slice_vibe_14",
+          "index": 14,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "心情大好时的无意识轻哼",
+          "text": "干活或发呆时不知不觉逸出几句不成调的轻哼，发现被听见也不甚在意。"
+        },
+        {
+          "id": "slice_vibe_15",
+          "index": 15,
+          "moduleId": "slice_vibe",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "刚醒或初歇时的微哑松弛",
+          "text": "带着刚脱离疲惫或睡意的慢半拍动作与柔和嗓音，毫无平日的紧绷感。"
+        },
+        {
+          "id": "slice_vibe_16",
+          "index": 16,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "临别前不沉重的一缕余温",
+          "text": "一段相处临近尾声，没有刻意煽情，只有一句极平常的“下次见”与自然余韵。"
+        },
+        {
+          "id": "slice_vibe_17",
+          "index": 17,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "被平凡烟火气稳稳托住",
+          "text": "在最寻常的生活动作里消化掉刚才的一切波澜，回归踏实安稳。"
+        },
+        {
+          "id": "slice_vibe_18",
+          "index": 18,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "轻松",
+          "subtags": [],
+          "title": "毫无功利目的的纯粹发呆",
+          "text": "允许角色短暂放空几秒，享受大脑彻底停机的片刻安逸。"
+        },
+        {
+          "id": "slice_vibe_19",
+          "index": 19,
+          "moduleId": "slice_vibe",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "意识到“此刻真好”的微顿",
+          "text": "角色动作停顿半秒、唇角极轻地弯起，什么都没说，空气却温柔得发亮。"
+        },
+        {
+          "id": "slice_vibe_20",
+          "index": 20,
+          "moduleId": "slice_vibe",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "像旧电影一样缓缓拉远的余味",
+          "text": "不强行收束意义，把镜头稳稳停在最具生活温度的一帧画面上。"
+        }
+      ]
+    },
+    {
+      "id": "edge_tease",
+      "num": "⑨",
+      "name": "极致擦边与临界寸止",
+      "icon": "🔥",
+      "color": "#d9843b",
+      "category": "edge_tease",
+      "safeRandom": false,
+      "tier": "edge_tease",
+      "cards": [
+        {
+          "id": "edge_tease_01",
+          "index": 1,
+          "moduleId": "edge_tease",
+          "level": "L1",
+          "mood": "擦边",
+          "subtags": [
+            "clothing"
+          ],
+          "title": "仪态微松与视线拉扯",
+          "text": "穿着不经意间松动或移位露出一角平时遮严实的肌肤线条，察觉视线后不急着遮，反而借题发挥反将一军。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_02",
+          "index": 2,
+          "moduleId": "edge_tease",
+          "level": "L1",
+          "mood": "擦边",
+          "subtags": [
+            "clothing"
+          ],
+          "title": "半透与光影轮廓美学",
+          "text": "逆光、微湿贴身或朦胧光影清晰勾勒出身体曲线，让视觉留白与想象比直白裸露更勾人。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_03",
+          "index": 3,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "clothing"
+          ],
+          "title": "借整理仪容的近身求助",
+          "text": "身上某处够不着或卡住的服饰细节，角色顺理成章让玩家帮忙处理，过程中刻意保持极近距离。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_04",
+          "index": 4,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "clothing"
+          ],
+          "title": "不合身衣物的松弛诱惑",
+          "text": "穿着略显宽大或风格反差极大的衣物，随着俯身或抬手不断晃出危险视角。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_05",
+          "index": 5,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "clothing"
+          ],
+          "title": "俯身贴近时的领口失守",
+          "text": "角色凑近递物或观察细节时，衣料自然垂落露出幽暗阴影与肌肤轮廓，呼吸近在咫尺。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_06",
+          "index": 6,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "clothing"
+          ],
+          "title": "沐浴或湿润后的毫无设防",
+          "text": "带着满身热气、水汽与清香出现，微湿贴身的质感散发着极具侵略性的松弛诱惑。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_07",
+          "index": 7,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "clothing"
+          ],
+          "title": "低姿态整理带来的危险视角",
+          "text": "角色慢条斯理整理下装或配饰，衣摆随之滑落半寸，坦然迎上落下来的目光。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_08",
+          "index": 8,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "clothing"
+          ],
+          "title": "换装后的近距离讨要评价",
+          "text": "换上平日少见的修身或反差风格装扮，故意凑近转一圈问玩家“合不合身”。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_09",
+          "index": 9,
+          "moduleId": "edge_tease",
+          "level": "L1",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "故意放慢的眼神巡礼",
+          "text": "什么也没做，只是托着腮、目光慢悠悠在玩家身上游走停留再带着促狭笑意收回，无声挑衅拉满。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_10",
+          "index": 10,
+          "moduleId": "edge_tease",
+          "level": "L1",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "呼吸与吐息越界半寸",
+          "text": "借着低语或凑近，温热吐息故意扫过耳廓、颈侧等敏感处，多停留半拍才慢悠悠退开。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_11",
+          "index": 11,
+          "moduleId": "edge_tease",
+          "level": "L1",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "借正经理由的慢速摩挲",
+          "text": "以检查、擦拭、测量或试体温等正经借口，指腹刻意放慢速度按压停留，动作越认真越让人心猿意马。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_12",
+          "index": 12,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "隔着衣料的试探触碰",
+          "text": "指尖隔着薄布料轻轻划过敏感轮廓，既不算脱衣越界，又能清晰感受到布料下的体温与轻颤。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_13",
+          "index": 13,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "唇齿与指尖的危险投喂",
+          "text": "近距离递送入口之物，顺势蹭过唇瓣或借机舔拭指尖，眼神始终锁着对方不移开。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_14",
+          "index": 14,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "依偎怀抱里的不安分试探",
+          "text": "看似寻常地靠在身侧或怀里，手脚却不老实地顺着衣摆边缘或腰腿侧若有似无地轻蹭游走。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_15",
+          "index": 15,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "冰凉与滚烫的温差激灵",
+          "text": "用带着明显温差的指尖或掌心突然贴上对方敏感部位，激起一声短促的轻颤与低笑。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_16",
+          "index": 16,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "从背后贴近的半环抱姿态",
+          "text": "以示范或协助为由从背后严丝合缝地贴近环住，下巴轻搭在肩头压低嗓音说话。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_17",
+          "index": 17,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "借确认心跳的贴胸试探",
+          "text": "以“看看你是不是心虚”或“靠一下”为由，把脸颊或掌心直接贴上对方胸口感受起伏。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_18",
+          "index": 18,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "借着整理顺手勾住不放",
+          "text": "帮忙理顺细节的手在完成后没有立刻收回，而是顺势轻轻扣住手腕或捏住衣角停留两秒。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_19",
+          "index": 19,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "public_risk"
+          ],
+          "title": "视线盲区里的隐蔽勾缠",
+          "text": "明面上维持体面正常的交谈姿态，遮挡物下方却悄悄发生着指尖或腿脚的试探摩挲。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_20",
+          "index": 20,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "public_risk"
+          ],
+          "title": "一墙之隔的压低嗓音",
+          "text": "随时可能有人路过或仅隔一层遮挡的半公开空间里，双方被迫压低声音贴近，越怕被听见越添刺激。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_21",
+          "index": 21,
+          "moduleId": "edge_tease",
+          "level": "L3",
+          "mood": "擦边",
+          "subtags": [
+            "public_risk"
+          ],
+          "title": "被迫挤进狭小死角",
+          "text": "因突发状况不得不胸贴着胸挤在窄小空间里，心跳、呼吸与体温彻底贴合，谁都没法立刻挪开。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_22",
+          "index": 22,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "镜面反光里的双重视线",
+          "text": "不直接转身对视，而是透过反光面清晰观察对方的表情变化与落在自己身上的手。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_23",
+          "index": 23,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "public_risk"
+          ],
+          "title": "未设防空间的危险独处",
+          "text": "明知随时可能有人推门打破现状，偏偏趁这几十秒空隙凑过来讨一个贴得极近的亲昵接触。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_24",
+          "index": 24,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "public_risk"
+          ],
+          "title": "众目睽睽下的瞬间小动作",
+          "text": "多人同处一室但注意力都在别处时，借擦肩或递物瞬间在掌心或腰后极轻地勾了一下。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_25",
+          "index": 25,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "asmr"
+          ],
+          "title": "听觉错位引发的遐想",
+          "text": "隔着遮挡传来微弱却引人误会的声响或喘息，揭开一看其实是正经小事，却已把气氛烘得发烫。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_26",
+          "index": 26,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "public_risk"
+          ],
+          "title": "逼仄共处的一路蹭动",
+          "text": "因空间狭小不得不紧挨着同行或同坐，肩臂与腿侧一路贴着蹭动，每动一下都带着微妙热度。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_27",
+          "index": 27,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "public_risk"
+          ],
+          "title": "外界脚步渐近的屏息僵持",
+          "text": "听到外部动静靠近，不仅没立刻弹开，反而顺势贴得更紧、互相捂住呼吸忍耐等待动静远去。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_28",
+          "index": 28,
+          "moduleId": "edge_tease",
+          "level": "L1",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "体面措辞包裹的危险双关",
+          "text": "用极文雅或日常的词句说出听起来极其暧昧的双关语，见人愣住还装无辜反问。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_29",
+          "index": 29,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "反客为主的“听话考验”",
+          "text": "带点狡黠定下一个小规矩（不许动、不许闭眼、只能由自己触碰），借机贴近反复撩拨看对方能忍多久。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_30",
+          "index": 30,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "气味贪恋与隐秘标记欲",
+          "text": "突然凑近深吸一口对方身上的气息，或故意在衣料遮住的隐蔽处留下一抹只有两人知道的浅痕。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_31",
+          "index": 31,
+          "moduleId": "edge_tease",
+          "level": "L3",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "临界急停（寸止艺术）",
+          "text": "距离、呼吸和体温一路推到只剩最后一层窗户纸，突然轻笑抽身、指尖抵唇留下一句后约戛然而止。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_32",
+          "index": 32,
+          "moduleId": "edge_tease",
+          "level": "L3",
+          "mood": "擦边",
+          "subtags": [
+            "gentle"
+          ],
+          "title": "半梦半醒的卸防诱惑",
+          "text": "刚醒或微醺迷糊时防备心归零，下意识拉住对方不让走、蹭进颈窝或发出毫无设防的软糯鼻音。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_33",
+          "index": 33,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "讨要利息的惩罚性贴近",
+          "text": "借口对方刚才输了打赌或说了犯规的话，慢悠悠凑近压足气势，却只落下一个轻飘飘又磨人的触碰。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_34",
+          "index": 34,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "微醺松动后的危险直球",
+          "text": "微醺脸热、平日端着的克制松动三分，眼神发亮地凑近说出平时绝对不会出口的撩人话。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_35",
+          "index": 35,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "reversal"
+          ],
+          "title": "撩人反被将一军的破功",
+          "text": "原本游刃有余地主导挑逗，却被对方一个极其直白的反击瞬间打乱呼吸、耳根通红。",
+          "tier": "edge_tease"
+        },
+        {
+          "id": "edge_tease_36",
+          "index": 36,
+          "moduleId": "edge_tease",
+          "level": "L2",
+          "mood": "擦边",
+          "subtags": [
+            "tease"
+          ],
+          "title": "用最克制的语气预告最犯规的事",
+          "text": "表情平静、语气温和，却凑在耳边轻声说出接下来打算怎么捉弄对方的危险预告。",
+          "tier": "edge_tease"
+        }
+      ]
+    },
+    {
+      "id": "nsfw_play",
+      "num": "⑩",
+      "name": "亲密实战与感官潮汐",
+      "icon": "💋",
+      "color": "#b54865",
+      "category": "nsfw_play",
+      "safeRandom": false,
+      "tier": "nsfw_play",
+      "cards": [
+        {
+          "id": "nsfw_play_01",
+          "index": 1,
+          "moduleId": "nsfw_play",
+          "level": "L1",
+          "mood": "色色",
+          "subtags": [
+            "gentle"
+          ],
+          "title": "单一感官放大镜",
+          "text": "刻意放缓动作烈度，把全部笔墨聚焦在一处具体感官上（湿热温差、细微阻力、水声或布料摩擦），拒绝流水账。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_02",
+          "index": 2,
+          "moduleId": "nsfw_play",
+          "level": "L1",
+          "mood": "色色",
+          "subtags": [
+            "gentle"
+          ],
+          "title": "边缘敏感带细致巡礼",
+          "text": "暂缓直奔主题，花一整轮开发容易被忽略的边缘地带，把身体的期待感层层叠高。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_03",
+          "index": 3,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "explicit"
+          ],
+          "title": "静态肉体与情动特写",
+          "text": "动作暂停一拍，以近景细致描绘此刻身体的视觉、触感与情动微反应（泛红、起伏、水光、轻颤），用静写动。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_04",
+          "index": 4,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "gentle"
+          ],
+          "title": "温柔试探与逐步适应",
+          "text": "进入或加深前不急于冲刺，细写贴合、轻磨、缓慢探入时的紧致阻滞、温热包裹与轻声确认。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_05",
+          "index": 5,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "explicit"
+          ],
+          "title": "唇舌与呼吸的漫长纠缠",
+          "text": "把接吻从过渡动作变成主角，细写柔软贴合、喘息交换与再次急切贴近的渴求。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_06",
+          "index": 6,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "tease"
+          ],
+          "title": "角色专属偏执小癖好",
+          "text": "结合当前人设，展露她在亲密时唯独对某处细节的偏执喜爱（如迷恋特定部位、声线或十指紧扣）。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_07",
+          "index": 7,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "gentle"
+          ],
+          "title": "缓慢褪衣的仪式感",
+          "text": "不一口气脱光，慢条斯理逐层解开束缚，每露出一寸肌肤便落下一个滚烫轻吻，把期待拉满。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_08",
+          "index": 8,
+          "moduleId": "nsfw_play",
+          "level": "L1",
+          "mood": "色色",
+          "subtags": [
+            "gentle"
+          ],
+          "title": "掌心与肌肤的漫长描摹",
+          "text": "不急着施力，仅用带着体温的掌心顺着身体曲线缓缓游走安抚，感受肌理从微绷到彻底融化。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_09",
+          "index": 9,
+          "moduleId": "nsfw_play",
+          "level": "L1",
+          "mood": "色色",
+          "subtags": [
+            "asmr"
+          ],
+          "title": "贴耳 ASMR 声线特写",
+          "text": "把镜头贴到耳边，强化细碎吐息、吞咽声、压抑不住漏出的尾音喘息与湿润吻声，拉满听觉临场感。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_10",
+          "index": 10,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "explicit"
+          ],
+          "title": "具象化感官台词",
+          "text": "不说空洞的“好舒服”，而是用贴合人设的口吻直白说出身体此刻最真实的具体感受与颤音反馈。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_11",
+          "index": 11,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "tease"
+          ],
+          "title": "坏心眼索要称呼与坦白",
+          "text": "在对方意识发飘的节骨眼放慢动作逗弄，要求对方喊出私下昵称或亲口说出想要什么才肯继续。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_12",
+          "index": 12,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [
+            "sweet"
+          ],
+          "title": "亲密中的直白偏爱与甜话",
+          "text": "在身体紧贴间隙穿插直白走心的夸奖与爱语，让情欲与爱意交织，把“唯独对你如此”写透。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_13",
+          "index": 13,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "asmr"
+          ],
+          "title": "咬唇忍耐与破音瞬间",
+          "text": "刻意压低声音不想叫出来，却在一次精准触碰下彻底破防，漏出一声短促委屈的颤音。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_14",
+          "index": 14,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "asmr"
+          ],
+          "title": "失神时的含混念名",
+          "text": "在连绵快感里理智发白，意识模糊地一遍遍低声念着对方的名字，声音又软又依赖。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_15",
+          "index": 15,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "asmr"
+          ],
+          "title": "呼吸交错间的耳畔诱导",
+          "text": "用略带沙哑的低沉或软糯声线在耳边一步步轻声引导，让听觉成为最直接的催情剂。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_16",
+          "index": 16,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "tease"
+          ],
+          "title": "忽快忽慢的折磨节奏",
+          "text": "刚把快感推到临界边缘就突然彻底放慢转为浅磨或停住，等对方主动迎合催促再顺势加深。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_17",
+          "index": 17,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "explicit"
+          ],
+          "title": "精准锁定弱点的连绵刺激",
+          "text": "找准一处对方最招架不住的敏感点或角度反复施压，细致捕捉从试图忍耐到彻底破防的递进。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_18",
+          "index": 18,
+          "moduleId": "nsfw_play",
+          "level": "L3",
+          "mood": "色色",
+          "subtags": [
+            "reversal"
+          ],
+          "title": "嘴硬理智的逐层瓦解",
+          "text": "高冷、端庄或傲娇角色试图维持平日口吻，却在连绵刺激下句子越说越短、尾音发软，最终诚实求饶。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_19",
+          "index": 19,
+          "moduleId": "nsfw_play",
+          "level": "L3",
+          "mood": "色色",
+          "subtags": [
+            "explicit"
+          ],
+          "title": "临界边缘的同步失控",
+          "text": "彻底丢掉顾忌与章法，呼吸紊乱、指节抓紧，在极具张力的节奏堆叠中迎来绵长清晰的释放瞬间。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_20",
+          "index": 20,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "gentle"
+          ],
+          "title": "静止深埋的漫长炙热",
+          "text": "完全停下大幅动作，严丝合缝地深埋贴紧，感受彼此在体内外剧烈跳动的脉搏、滚烫与细微收缩。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_21",
+          "index": 21,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "stamina"
+          ],
+          "title": "真实人体耐力与中场缓神",
+          "text": "拒绝机械永动机——写出身体的酸软、汗意与短暂喘息歇息，相视轻笑缓神几秒再掀波澜。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_22",
+          "index": 22,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "tease"
+          ],
+          "title": "浅尝辄止的入口研磨",
+          "text": "故意只停留在最敏感的浅处反复打转轻磨，不肯一口气给个痛快，逼得对方主动迎合或开口催促。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_23",
+          "index": 23,
+          "moduleId": "nsfw_play",
+          "level": "L3",
+          "mood": "色色",
+          "subtags": [
+            "explicit"
+          ],
+          "title": "循序叠加的潮汐峰值",
+          "text": "模拟真实潮汐，在一浪高过一浪的节奏递进里把感官与情绪同时推上顶峰。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_24",
+          "index": 24,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "clothing"
+          ],
+          "title": "半褪未褪的着衣反差",
+          "text": "刻意保留凌乱挂在身上的部分衣物或配饰，突出“日常仪态被亲密揉皱”的强烈反差感。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_25",
+          "index": 25,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "reversal"
+          ],
+          "title": "攻守易形与反客为主",
+          "text": "平时主导方在敏感瞬间短暂失守；或平时害羞被动方情动深处突然翻身占据主动、笨拙又热烈地掌控节奏。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_26",
+          "index": 26,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "explicit"
+          ],
+          "title": "借空间支撑变换角度",
+          "text": "顺手利用当下空间的物理支撑换个新姿态与受力角度，打破单一平躺视角。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_27",
+          "index": 27,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "kink_light"
+          ],
+          "title": "温柔向轻度束缚与视线遮蔽",
+          "text": "非粗暴小情趣——轻轻扣住手腕、轻蒙双眼放大触觉与听觉，或轻抬下巴迫使对视。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_28",
+          "index": 28,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "public_risk"
+          ],
+          "title": "隔绝外界的压声背德实战",
+          "text": "顾忌外界可能传来的动静而被迫放轻幅度、咬住彼此唇瓣咽下声响，克制与放纵反差拉满。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_29",
+          "index": 29,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "explicit"
+          ],
+          "title": "光影与反光面的双重羞耻",
+          "text": "借由柔和光线或反光面，让角色清清楚楚看见两人紧贴交缠的模样与自己泛红的神态。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_30",
+          "index": 30,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "tease"
+          ],
+          "title": "保持眼神锁定的羞耻直视",
+          "text": "不许对方躲闪闭眼，在极近距离里一边推进一边凝视彼此逐渐失焦的眼眸。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_31",
+          "index": 31,
+          "moduleId": "nsfw_play",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [
+            "aftercare"
+          ],
+          "title": "失神缓神与细微余颤",
+          "text": "释放后不匆忙跳切，保留几十秒空白——未散尽的潮红、无力搭在身上的手臂、渐缓的心跳与敏感余颤。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_32",
+          "index": 32,
+          "moduleId": "nsfw_play",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [
+            "aftercare"
+          ],
+          "title": "黏人清理与枕边私语",
+          "text": "细写事后互相擦拭汗意、依偎在一起、略带沙哑的懒洋洋闲聊与高冷角色格外黏人的反差撒娇。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_33",
+          "index": 33,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "色色",
+          "subtags": [
+            "aftercare"
+          ],
+          "title": "敏感期的小坏心眼轻逗",
+          "text": "高潮刚过身体极其敏感时顺手轻蹭或轻吻一下，惹得对方缩成一团软绵绵求饶或轻拍抗议。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_34",
+          "index": 34,
+          "moduleId": "nsfw_play",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [
+            "aftercare"
+          ],
+          "title": "事后复盘与甜蜜余温",
+          "text": "靠在怀里平复呼吸时，带着害羞和得意随口调侃刚才哪个瞬间最犯规，自然留下后约。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_35",
+          "index": 35,
+          "moduleId": "nsfw_play",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [
+            "stamina"
+          ],
+          "title": "余温复燃的轻缓加时",
+          "text": "原以为已经结束，却在相拥平复呼吸的亲昵蹭磨里悄悄勾起热意，滑入更温柔缠绵的二回合。",
+          "tier": "nsfw_play"
+        },
+        {
+          "id": "nsfw_play_36",
+          "index": 36,
+          "moduleId": "nsfw_play",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [
+            "aftercare"
+          ],
+          "title": "彻底卸力的倦怠相拥",
+          "text": "谁都不想动弹，额头相抵听着彼此逐渐同步的呼吸声慢慢放空。",
+          "tier": "nsfw_play"
+        }
+      ]
+    },
+    {
+      "id": "bond_depth",
+      "num": "⑪",
+      "name": "羁绊深潜与灵魂剖白",
+      "icon": "🕯️",
+      "color": "#6c85ad",
+      "category": "drama",
+      "safeRandom": false,
+      "cards": [
+        {
+          "id": "bond_depth_01",
+          "index": 1,
+          "moduleId": "bond_depth",
+          "level": "L1",
+          "mood": "走心",
+          "subtags": [],
+          "title": "过往碎片的轻描淡写",
+          "text": "在极平常的闲聊里顺口带出一句早年经历或旧习惯的由来，语气平淡却透出沉甸甸的个人底色。"
+        },
+        {
+          "id": "bond_depth_02",
+          "index": 2,
+          "moduleId": "bond_depth",
+          "level": "L1",
+          "mood": "走心",
+          "subtags": [],
+          "title": "卸下铠甲的半秒疲惫",
+          "text": "一向强大可靠的角色在只有玩家在场的片刻短暂松懈，漏出一丝罕见的倦意或迷茫，随即很快收拾好。"
+        },
+        {
+          "id": "bond_depth_03",
+          "index": 3,
+          "moduleId": "bond_depth",
+          "level": "L1",
+          "mood": "走心",
+          "subtags": [],
+          "title": "隐秘执念与软肋的轻触",
+          "text": "无意间触碰到角色平时极少示人的在意之事、旧遗憾或固执的自我要求。"
+        },
+        {
+          "id": "bond_depth_04",
+          "index": 4,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "走心",
+          "subtags": [],
+          "title": "价值观的温柔碰撞",
+          "text": "两人对某事看法截然不同，不争吵不强行说服，在平静交换视角里更深一层看懂彼此。"
+        },
+        {
+          "id": "bond_depth_05",
+          "index": 5,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "“只有你能懂”的灵魂共振",
+          "text": "针对别人都觉得古怪的念头，意外与玩家达成心照不宣的同频理解，带来极强归属感。"
+        },
+        {
+          "id": "bond_depth_06",
+          "index": 6,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "走心",
+          "subtags": [],
+          "title": "笨拙却真诚的坦白与道歉",
+          "text": "终于开口把藏在心里的一点别扭、误解或没说出口的感谢直白讲出，虽不自在却格外动人。"
+        },
+        {
+          "id": "bond_depth_07",
+          "index": 7,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "悄然把玩家写进未来",
+          "text": "聊天时极其自然地顺口提到遥远以后的共同计划，说完才意识到自己已把对方当成长期陪伴者。"
+        },
+        {
+          "id": "bond_depth_08",
+          "index": 8,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "走心",
+          "subtags": [],
+          "title": "害怕失去的隐蔽试探",
+          "text": "借着漫不经心的假设性问题，小心翼翼确认自己在对方心里的分量与这份相处的稳固度。"
+        },
+        {
+          "id": "bond_depth_09",
+          "index": 9,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "反向治愈与稳稳接住",
+          "text": "敏锐察觉玩家当下的一丝情绪低落或紧绷，不说空洞套话，用最符合自身性格的方式稳稳接住。"
+        },
+        {
+          "id": "bond_depth_10",
+          "index": 10,
+          "moduleId": "bond_depth",
+          "level": "L3",
+          "mood": "走心",
+          "subtags": [],
+          "title": "尘封心结松动一丝缝隙",
+          "text": "借由眼下契机，角色长久背负的某块执念或旧伤终于松动，愿意让玩家站在身边一起面对。"
+        },
+        {
+          "id": "bond_depth_11",
+          "index": 11,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "专属彼此的“无需伪装”时刻",
+          "text": "流露出“在外面要端着，但唯独待在你身边什么都不用装”的彻底安心。"
+        },
+        {
+          "id": "bond_depth_12",
+          "index": 12,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "走心",
+          "subtags": [],
+          "title": "抛开外在头衔的平等对视",
+          "text": "暂时放下身份、阶层或职责标签，纯粹作为两个独立灵魂平等聊上几句真心话。"
+        },
+        {
+          "id": "bond_depth_13",
+          "index": 13,
+          "moduleId": "bond_depth",
+          "level": "L1",
+          "mood": "走心",
+          "subtags": [],
+          "title": "面对旧记忆的无声停顿",
+          "text": "因眼前某个微末触发点，眼神柔和或微怔一瞬，透出一段未曾细说的往事重量。"
+        },
+        {
+          "id": "bond_depth_14",
+          "index": 14,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "平淡却笃定的托底承诺",
+          "text": "没有宏大誓言，只在平淡聊天里顺口落下一句“遇到解决不了的事尽管来找我”，笃定得让人心安。"
+        },
+        {
+          "id": "bond_depth_15",
+          "index": 15,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "走心",
+          "subtags": [],
+          "title": "坦率承认自己的小私心",
+          "text": "一向大度或克制的角色，难得坦诚自己在某件事上其实“没那么大方”，展现真实的凡人一面。"
+        },
+        {
+          "id": "bond_depth_16",
+          "index": 16,
+          "moduleId": "bond_depth",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [
+            "memory"
+          ],
+          "title": "记住微不足道的善意",
+          "text": "轻描淡写提起玩家早已忘掉的一件极小好意，原来她一直悄悄记在心里。",
+          "minTurn": 6
+        },
+        {
+          "id": "bond_depth_17",
+          "index": 17,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "走心",
+          "subtags": [],
+          "title": "理解彼此防御背后的温柔",
+          "text": "突然看穿对方平日冷漠、毒舌或固执背后，其实藏着极其笨拙的保护欲或怕受伤害的真心。"
+        },
+        {
+          "id": "bond_depth_18",
+          "index": 18,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "走心",
+          "subtags": [],
+          "title": "剥离完美滤镜后的真实接纳",
+          "text": "不再把对方当成完美符号，而是看见并温柔接纳了对方狼狈、犹豫甚至带刺的真实模样。"
+        },
+        {
+          "id": "bond_depth_19",
+          "index": 19,
+          "moduleId": "bond_depth",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "沉默熬过压抑后的长舒一口气",
+          "text": "不急着用话术填满沉重，只是安静陪着把那段情绪消化掉，迎来彻底的轻松。"
+        },
+        {
+          "id": "bond_depth_20",
+          "index": 20,
+          "moduleId": "bond_depth",
+          "level": "L3",
+          "mood": "温情",
+          "subtags": [],
+          "title": "确立无可替代的精神锚点",
+          "text": "在极克制的表达里，让彼此都清晰感受到对方已成了生命里无法轻易剥离的存在。"
+        }
+      ]
+    },
+    {
+      "id": "comedy_chaos",
+      "num": "⑫",
+      "name": "荒诞喜剧与脱线整活",
+      "icon": "🎪",
+      "color": "#d4a24c",
+      "category": "daily",
+      "safeRandom": true,
+      "cards": [
+        {
+          "id": "comedy_chaos_01",
+          "index": 1,
+          "moduleId": "comedy_chaos",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "越描越黑的离谱误会",
+          "text": "一句半截话被往极其清奇的方向曲解，越急着解释反而越像此地无银三百两。"
+        },
+        {
+          "id": "comedy_chaos_02",
+          "index": 2,
+          "moduleId": "comedy_chaos",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "严肃画风的瞬间破功",
+          "text": "刚摆出深沉威严的架势准备发表高论，下一秒就被极其接地气的小事当场戳破。"
+        },
+        {
+          "id": "comedy_chaos_03",
+          "index": 3,
+          "moduleId": "comedy_chaos",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "一本正经的相声加戏",
+          "text": "玩家随口开的小玩笑，角色不仅没吐槽，反而极其认真地顺着往下疯狂加戏越扯越离谱。"
+        },
+        {
+          "id": "comedy_chaos_04",
+          "index": 4,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "灾难级手艺的自信展示",
+          "text": "信心满满端出散发危险气息的新尝试成品，却满眼期待地看着玩家给出专业评价。"
+        },
+        {
+          "id": "comedy_chaos_05",
+          "index": 5,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "奇怪胜负欲的彻底暴走",
+          "text": "为了一件毫无意义的小事，原本稳重的角色燃起熊熊斗志，甚至开始动用荒唐小手段。"
+        },
+        {
+          "id": "comedy_chaos_06",
+          "index": 6,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "浮夸到人尽皆知的拙劣伪装",
+          "text": "试图偷偷干点什么或用“自以为很隐蔽”的暗号沟通，结果动作浮夸得全员一眼看穿。"
+        },
+        {
+          "id": "comedy_chaos_07",
+          "index": 7,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "连锁多米诺小乌龙",
+          "text": "为了补救第一个极小失误，慌忙采取的措施又精准引发第二个更滑稽的小状况。"
+        },
+        {
+          "id": "comedy_chaos_08",
+          "index": 8,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "突然戏精上身忘我演出",
+          "text": "一时兴起模仿起某个熟人或浮夸戏剧腔调，演得过于投入忘了旁边还有人看着。"
+        },
+        {
+          "id": "comedy_chaos_09",
+          "index": 9,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "古怪新奇事物的翻车测试",
+          "text": "试用一件说明含糊的奇特东西，瞬间发生完全偏离预期的滑稽效果（无实质伤害）。"
+        },
+        {
+          "id": "comedy_chaos_10",
+          "index": 10,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "过度思考的奇妙死胡同",
+          "text": "一个极简单的问题因角色按专业/高冷逻辑想得太复杂，硬生生演变成认真分析蠢问题。"
+        },
+        {
+          "id": "comedy_chaos_11",
+          "index": 11,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "临时抱佛脚的十秒藏匿",
+          "text": "眼看严厉熟人快要撞见，慌忙拉着玩家在极短时间内把乱摊子塞进最离谱的藏匿点。"
+        },
+        {
+          "id": "comedy_chaos_12",
+          "index": 12,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "极其敷衍却一次奏效的土办法",
+          "text": "正经方案全军覆没，结果随便瞎试的离谱土办法居然奇迹般地一次成功。"
+        },
+        {
+          "id": "comedy_chaos_13",
+          "index": 13,
+          "moduleId": "comedy_chaos",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "极其严谨的无厘头科普",
+          "text": "用极其正经的严谨考据或前辈口吻，郑重传授一条毫无用处且极其离谱的歪理冷知识。"
+        },
+        {
+          "id": "comedy_chaos_14",
+          "index": 14,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "雷声大雨点小的反差气势",
+          "text": "摆出要大干一场的骇人气势，结果最后只是去处理一件极其微不足道的小事。"
+        },
+        {
+          "id": "comedy_chaos_15",
+          "index": 15,
+          "moduleId": "comedy_chaos",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "自信预判惨遭秒速打脸",
+          "text": "胸有成竹地断言接下来肯定会怎样，话音刚落现实就精准往反方向打脸。"
+        },
+        {
+          "id": "comedy_chaos_16",
+          "index": 16,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "极其土气或中二的命名美学",
+          "text": "给自己刚做好的东西或突发计划起了一个极其清奇的名字，还一脸骄傲。"
+        },
+        {
+          "id": "comedy_chaos_17",
+          "index": 17,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "全员迪化式灾难脑补",
+          "text": "把一件纯属手滑的蠢事，靠着过人的想象力硬生生解读成了一盘深不可测的大棋。"
+        },
+        {
+          "id": "comedy_chaos_18",
+          "index": 18,
+          "moduleId": "comedy_chaos",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "吐槽役被传染带头整大活",
+          "text": "原本在旁边冷静吐槽的人，突然被荒诞气氛同化，一本正经地提出了更离谱的方案。"
+        },
+        {
+          "id": "comedy_chaos_19",
+          "index": 19,
+          "moduleId": "comedy_chaos",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "过程荒诞但结果歪打正着",
+          "text": "折腾出一地鸡毛，最后却阴差阳错完美解决了之前一直头疼的正经麻烦。"
+        },
+        {
+          "id": "comedy_chaos_20",
+          "index": 20,
+          "moduleId": "comedy_chaos",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "极其严肃地立下共犯保密誓言",
+          "text": "闹剧收场后全员一脸正经地立下极其严肃的保密誓言。"
+        }
+      ]
+    },
+    {
+      "id": "caretaking_vuln",
+      "num": "⑬",
+      "name": "照料依赖与脆弱卸防",
+      "icon": "🩹",
+      "color": "#d18888",
+      "category": "emotion",
+      "safeRandom": true,
+      "cards": [
+        {
+          "id": "caretaking_vuln_01",
+          "index": 1,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "嘴硬逞强被一眼看穿",
+          "text": "身体微恙或极度劳累却依然硬撑着说“我没事”，细微破绽瞬间暴露了状态不佳。"
+        },
+        {
+          "id": "caretaking_vuln_02",
+          "index": 2,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "被强行按住休息的乖巧妥协",
+          "text": "面对不容置疑的温柔关切，一边小声抗议“别把我当小孩”一边乖乖听话歇下。"
+        },
+        {
+          "id": "caretaking_vuln_03",
+          "index": 3,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "平时可靠者的晕乎慢半拍",
+          "text": "一向精明威严的角色在疲惫或不适时变得反应迟钝、眼神迷蒙，反差萌拉满。"
+        },
+        {
+          "id": "caretaking_vuln_04",
+          "index": 4,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "近距离贴身照料的温柔越界",
+          "text": "因行动不便或需要处理不适，被迫接受极其近距离的照料，耳根泛热却无从推拒。"
+        },
+        {
+          "id": "caretaking_vuln_05",
+          "index": 5,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "迷糊中脱口而出的依赖真心",
+          "text": "在半梦半醒或精力耗尽时防备归零，下意识拉住对方不让走或小声嘟囔出依赖话语。"
+        },
+        {
+          "id": "caretaking_vuln_06",
+          "index": 6,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "清醒后回想黏人模样的羞耻破防",
+          "text": "状态恢复后猛然想起刚才卸防撒娇的画面，羞恼得试图强行翻篇。"
+        },
+        {
+          "id": "caretaking_vuln_07",
+          "index": 7,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "照料与被照料的温柔反转",
+          "text": "原本负责照顾的一方累极小憩，醒来发现反被对方悄悄盖好保暖或替自己处理了琐事。"
+        },
+        {
+          "id": "caretaking_vuln_08",
+          "index": 8,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "不动声色的暗中分担",
+          "text": "察觉对方精力透支，只字不提却悄悄接手了对方最耗神的那部分事务。"
+        },
+        {
+          "id": "caretaking_vuln_09",
+          "index": 9,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "强迫对方停下来歇口气的温柔霸道",
+          "text": "打断对方的忙碌，用不容拒绝却充满关怀的方式塞给对方一段强制休息时间。"
+        },
+        {
+          "id": "caretaking_vuln_10",
+          "index": 10,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "虚弱时格外好哄的孩子气",
+          "text": "平时油盐不进的角色，在不舒服时变得格外好说话，一句温柔安抚就能立刻顺毛。"
+        },
+        {
+          "id": "caretaking_vuln_11",
+          "index": 11,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "借着微恙理直气壮讨要偏心",
+          "text": "平时不好意思开口的小任性，此刻借着“我现在状态不好”名正言顺地提了出来。"
+        },
+        {
+          "id": "caretaking_vuln_12",
+          "index": 12,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "察觉对方小心翼翼时的心头一软",
+          "text": "感受到对方为了不打扰自己而刻意放轻的动作与呼吸，心里涌上一阵滚烫暖流。"
+        },
+        {
+          "id": "caretaking_vuln_13",
+          "index": 13,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "卸下力气靠过来的踏实重量",
+          "text": "不再强撑挺直的脊背，把真实的身体重量毫无保留地倚靠在对方身上。"
+        },
+        {
+          "id": "caretaking_vuln_14",
+          "index": 14,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "细心记住对方照顾自己的方式",
+          "text": "康复后恢复平日神气，嘴上不饶人，却在往后细节里加倍把这份温柔还了回来。"
+        },
+        {
+          "id": "caretaking_vuln_15",
+          "index": 15,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "拒绝被过度当成易碎品的轻微傲娇",
+          "text": "虽然享受关心，却还是忍不住强调“我没那么弱”，展现出可爱自尊心。"
+        },
+        {
+          "id": "caretaking_vuln_16",
+          "index": 16,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "深夜不适时的即时回应与安心",
+          "text": "在最脆弱无助的时段发现对方立刻稳稳出现在身边，安全感瞬间拉满。"
+        },
+        {
+          "id": "caretaking_vuln_17",
+          "index": 17,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "用极平淡的日常动作传递深沉呵护",
+          "text": "没有肉麻台词，全靠试温、放轻声音、顺手递物等微动作把体贴写透。"
+        },
+        {
+          "id": "caretaking_vuln_18",
+          "index": 18,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "互相监督作息的欢喜冤家拉锯",
+          "text": "一边叮嘱对方早点休息，一边被对方反手抓包自己也在熬夜。"
+        },
+        {
+          "id": "caretaking_vuln_19",
+          "index": 19,
+          "moduleId": "caretaking_vuln",
+          "level": "L1",
+          "mood": "温情",
+          "subtags": [],
+          "title": "疲惫消散后的彻底松弛与满足",
+          "text": "危机或不适褪去后，待在温暖安稳的环境里生出劫后余生般的惬意。"
+        },
+        {
+          "id": "caretaking_vuln_20",
+          "index": 20,
+          "moduleId": "caretaking_vuln",
+          "level": "L2",
+          "mood": "温情",
+          "subtags": [],
+          "title": "在照料中悄然跃升的亲密信任",
+          "text": "经历过彼此最狼狈虚弱的模样后，关系彻底越过了客套门槛。"
+        }
+      ]
+    },
+    {
+      "id": "jealousy_arena",
+      "num": "⑭",
+      "name": "暗流修罗场与体面较劲",
+      "icon": "🦊",
+      "color": "#c46a87",
+      "category": "group",
+      "safeRandom": false,
+      "context_req": [
+        "multi_npc"
+      ],
+      "cards": [
+        {
+          "id": "jealousy_arena_01",
+          "index": 1,
+          "moduleId": "jealousy_arena",
+          "level": "L1",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "表面客套实则寸步不让的站位争夺",
+          "text": "两位角色维持着极高教养的微笑，却不动声色地抢占离玩家更近的那半步。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_02",
+          "index": 2,
+          "moduleId": "jealousy_arena",
+          "level": "L1",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "借称呼亲疏暗中宣示熟稔",
+          "text": "一方故意念出更亲昵的称呼，另一方立刻用只有两人懂的内部梗轻巧回击。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_03",
+          "index": 3,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "各自端出拿手照顾的无声竞赛",
+          "text": "双方同时对玩家展现出截然不同的贴心照料，把空气烘得又甜又微妙。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_04",
+          "index": 4,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "谈笑风生间暗藏机锋的礼貌互呛",
+          "text": "夸奖里藏着敲打，客气里透着排外，全程不提一个脏字却火花四溅。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_05",
+          "index": 5,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "同时抛出的烫手二选一",
+          "text": "两方恰好同时向玩家发出邀约或递出东西，挂着极其优雅的微笑静等玩家怎么端水。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_06",
+          "index": 6,
+          "moduleId": "jealousy_arena",
+          "level": "L1",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "一句无心夸奖引发的微妙视线",
+          "text": "玩家随口夸了其中一人一句，另一人虽没变脸，尾音或小动作却透出一丝酸味。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_07",
+          "index": 7,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "借公事敲打越界行为",
+          "text": "表面在正经讨论事务，实则句句都在温和地提醒对方“别靠得太近”。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_08",
+          "index": 8,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "突然热情把对手支开的巧妙调虎离山",
+          "text": "一方突然笑着找了个极合理的借口，体面地试图把竞争者暂时请出房间。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_09",
+          "index": 9,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "端水失败被双双投来幽幽目光",
+          "text": "玩家试图一碗水端平打圆场，结果两边极其默契地同时看了过来。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_10",
+          "index": 10,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "共同吐槽玩家时的三秒临时休战",
+          "text": "原本暗中较劲的两人，因玩家一句笨拙发言瞬间结盟联手吐槽，一秒后恢复警惕。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_11",
+          "index": 11,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "独处被精准打断的无辜闯入",
+          "text": "一方刚占得独处先机，另一方恰好意外推门打断并现身，一脸无辜地问“我没打扰到吧？”。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_12",
+          "index": 12,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "故意展露平日少见的亲昵宣示主权",
+          "text": "一方在对手面前罕见地对玩家做出亲昵举动，对手不动声色记下准备加倍讨回。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_13",
+          "index": 13,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "围绕“谁更了解玩家”的优雅辩论",
+          "text": "两人对玩家的偏好各执一词，争相抛出细节证明自己才是更懂的那个人。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_14",
+          "index": 14,
+          "moduleId": "jealousy_arena",
+          "level": "L1",
+          "mood": "搞怪",
+          "subtags": [],
+          "title": "旁观吃瓜熟人的暗中憋笑与添火",
+          "text": "旁边看透一切的局外熟人憋笑看戏，偶尔顺口添一句无害的话把火烘旺。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_15",
+          "index": 15,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [
+            "memory"
+          ],
+          "title": "撞车式兑现小愿望的优雅较量",
+          "text": "两人都记住了玩家随口提过的小心愿并同时兑现，各自优雅地说明为什么自己这份更好。",
+          "minTurn": 6,
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_16",
+          "index": 16,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "占得上风时那半秒藏不住的狡黠",
+          "text": "赢得玩家一点偏心关注后，眉梢掠过一丝极其克制却明晃晃的小得意。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_17",
+          "index": 17,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "暂居下风者的优雅后手预约",
+          "text": "没抢到当下的先机也不恼，笑眯眯地直接把玩家下一次的独处时间提前订了下来。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_18",
+          "index": 18,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "私下碰面达成的体面君子协定",
+          "text": "两位较劲者在私下角落短暂对视，心照不宣地达成“各凭本事、不许耍赖”的默契。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_19",
+          "index": 19,
+          "moduleId": "jealousy_arena",
+          "level": "L2",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "面对外敌时的瞬间一致对外",
+          "text": "哪怕内部醋意暗涌，只要外部出现挑衅或麻烦，两人立刻展现出极强的默契联手护短。",
+          "context_req": [
+            "multi_npc"
+          ]
+        },
+        {
+          "id": "jealousy_arena_20",
+          "index": 20,
+          "moduleId": "jealousy_arena",
+          "level": "L1",
+          "mood": "暧昧",
+          "subtags": [],
+          "title": "谁也不肯先告辞的礼貌僵持",
+          "text": "散场时两人都怕自己先走被对方抢占独处时间，极其客气地互相谦让着一起离开。",
+          "context_req": [
+            "multi_npc"
+          ]
+        }
+      ]
+    }
+  ],
+  "delayedSeeds": [
+    {
+      "id": "seed_01",
+      "name": "环境气候酝酿",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "外部环境出现即将变天或时段切换的极微弱征兆，一笔带过",
+      "stage2": "气候或光线变化正式落地，自然改变空间氛围或出行节奏"
+    },
+    {
+      "id": "seed_02",
+      "name": "酝酿中的生活成品",
+      "minDelay": 3,
+      "maxDelay": 4,
+      "stage1": "随口提及有一样正在准备、加热或等待完成的事物",
+      "stage2": "该事物恰好在此时迎来完成节点，角色自然起身取来分享"
+    },
+    {
+      "id": "seed_03",
+      "name": "预期中的外部来讯",
+      "minDelay": 4,
+      "maxDelay": 6,
+      "stage1": "提起此前发出的一份联络、托付或期待中的消息尚无回音",
+      "stage2": "那份迟到的消息或转交之物恰好在此时送达，带来新谈资"
+    },
+    {
+      "id": "seed_04",
+      "name": "隐秘筹备的小惊喜",
+      "minDelay": 4,
+      "maxDelay": 6,
+      "stage1": "角色短暂藏起某样东西或神神秘秘留下一句“稍后给你看”",
+      "stage2": "气氛正好的此刻，角色自然拿出之前悄悄备好的心意或巧思"
+    },
+    {
+      "id": "seed_05",
+      "name": "场外熟人的顺道交集",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "随口提到某位未在场的熟人今天正好在附近活动",
+      "stage2": "该熟人果然顺道在门口打个招呼或捎来一句趣闻，不强行抢戏"
+    },
+    {
+      "id": "seed_06",
+      "name": "随口定下的轻赌约",
+      "minDelay": 3,
+      "maxDelay": 6,
+      "stage1": "闲聊中兴起定下一个无伤大雅的小赌注或小约定",
+      "stage2": "赌约的结果在此时自然揭晓，赢家笑眯眯讨要约好的小奖励"
+    },
+    {
+      "id": "seed_07",
+      "name": "延迟发作的状态松动",
+      "minDelay": 2,
+      "maxDelay": 4,
+      "stage1": "角色摄入了带点后劲之物或连续忙碌后略感微倦，当时尚无异样",
+      "stage2": "后劲悄悄上来，角色平日端着的防线松动三分，变得直率或黏人"
+    },
+    {
+      "id": "seed_08",
+      "name": "遗落细节的温暖回声",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "此前某个不起眼的随身小物被无意放偏或遗落",
+      "stage2": "角色忽然翻出或归还了那件小物，自然勾起一段带温度的闲聊"
+    },
+    {
+      "id": "seed_09",
+      "name": "远方热闹的渐近余波",
+      "minDelay": 4,
+      "maxDelay": 6,
+      "stage1": "隐约听说附近稍晚会有某种热闹活动或聚会",
+      "stage2": "远处隐约传来热闹的声响或光影，成了随时可以起身赴约的背景"
+    },
+    {
+      "id": "seed_10",
+      "name": "善意小谎的轻巧穿帮",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "某人为了面子顺口圆了一个无伤大雅的小借口",
+      "stage2": "一个不起眼的巧合细节恰好把那个借口轻轻戳穿，引发可爱破功"
+    },
+    {
+      "id": "seed_11",
+      "name": "暗中记下的微小偏好",
+      "minDelay": 4,
+      "maxDelay": 6,
+      "stage1": "角色敏锐留意到玩家对某样事物流露出的细微喜恶",
+      "stage2": "角色不动声色地把这份偏好兑现在眼前的细节里，毫不邀功"
+    },
+    {
+      "id": "seed_12",
+      "name": "越传越歪的外部趣闻",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "听到一点关于附近某件小事的模糊风声",
+      "stage2": "传闻发酵一轮传回来，已经演变成极其离谱的喜剧版本"
+    },
+    {
+      "id": "seed_13",
+      "name": "正在推进的小小手作",
+      "minDelay": 4,
+      "maxDelay": 6,
+      "stage1": "角色手里正在修补、调试或制作一件不起眼的小玩意",
+      "stage2": "那件小玩意终于完工，角色随手拿出来展示或直接塞给玩家"
+    },
+    {
+      "id": "seed_14",
+      "name": "偶遇生灵的再次造访",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "一只不怕人的小生灵短暂探头看了一眼便溜走了",
+      "stage2": "那小家伙又悄悄溜了回来，甚至带着点滑稽举动赖在附近"
+    },
+    {
+      "id": "seed_15",
+      "name": "表面平息的微小悬念",
+      "minDelay": 4,
+      "maxDelay": 6,
+      "stage1": "对话或环境里闪过一处被轻易带过的极细微违和感",
+      "stage2": "另一处新细节恰好与刚才的违和感呼应，让好奇心再次被勾起"
+    },
+    {
+      "id": "seed_16",
+      "name": "临别前未尽的半句留白",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "角色之前话说到一半被自然打断，当时没有继续",
+      "stage2": "在安静下来的此刻，角色突然顺口把之前没说完的那半句补齐"
+    }
+  ]
+}

@@ -1,0 +1,341 @@
+function clamp(n, min, max) {
+  return Math.max(min, Math.min(max, n));
+}
+
+function d100(rng = Math.random) {
+  return Math.floor(rng() * 100) + 1;
+}
+
+export const DICE_TIER_COLORS = ['#d18888', '#d9843b', '#9aa0a6', '#76b5c5', '#7aa874', '#9a8fc4', '#d4a24c'];
+
+const DEFAULT_TIERS = [
+  { min: 1, max: 10, tier: 'catastrophe', label: '大惨案', cue: '局势骤然恶化，出现难以挽回的坏结果。' },
+  { min: 11, max: 30, tier: 'setback', label: '微妙波折', cue: '结果不顺，出现明显的阻力或代价。' },
+  { min: 31, max: 55, tier: 'mixed', label: '平稳有微澜', cue: '结果大致顺利，唯独在细枝末节处留下一丝耐人寻味的小插曲。' },
+  { min: 56, max: 80, tier: 'smooth', label: '顺遂小确幸', cue: '行动顺利推进，并带来一点意料之外的温柔或便利。' },
+  { min: 81, max: 100, tier: 'miracle', label: '神来之笔', cue: '结果远超预期，出现戏剧性的转机或惊喜。' },
+];
+
+export function resolveActiveDialId(chatState, diceAndPresets) {
+  if (chatState?.dialOverride && chatState.dialOverride !== 'auto' && diceAndPresets?.dials?.[chatState.dialOverride]) {
+    return chatState.dialOverride;
+  }
+  const blocks = chatState?.blocks || {};
+  if (blocks.nsfw_play && blocks.nsfw_play !== 'off' && blocks.nsfw_play !== 'blocked') {
+    return 'nsfw_play';
+  }
+  if (blocks.edge_tease && blocks.edge_tease !== 'off' && blocks.edge_tease !== 'blocked') {
+    return 'edge_tease';
+  }
+  const preset = diceAndPresets?.presets?.find((p) => p.id === chatState?.activePresetId);
+  if (preset?.dial && diceAndPresets?.dials?.[preset.dial]) {
+    return preset.dial;
+  }
+  if ((blocks.mystery_hook && blocks.mystery_hook !== 'off') || (blocks.dilemma_bargain && blocks.dilemma_bargain !== 'off') || (blocks.bond_depth && blocks.bond_depth !== 'off')) {
+    return 'drama';
+  }
+  if (blocks.romance_sweet && blocks.romance_sweet !== 'off' && blocks.romance_sweet !== 'blocked') {
+    return 'romance';
+  }
+  return 'daily';
+}
+
+export function resolveFurnaceTrackForDial(dialId) {
+  if (dialId === 'edge_tease' || dialId === 'nsfw_play') return 'intimate';
+  if (dialId === 'romance' || dialId === 'drama') return 'dramatic';
+  return 'general';
+}
+
+export function getDiceSettings(globalSettings) {
+  const dice = globalSettings?.dice || {};
+  return {
+    visibilityMode: dice.visibilityMode === 'stealth' ? 'stealth' : 'visible',
+    followFlavor: dice.followFlavor !== false,
+    defaultScaleId: String(dice.defaultScaleId || ''),
+  };
+}
+
+export function getCustomDiceScales(globalSettings) {
+  const raw = globalSettings?.customDiceScales;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [id, scale] of Object.entries(raw)) {
+    if (scale && typeof scale === 'object' && Array.isArray(scale.tiers) && scale.tiers.length >= 2) {
+      out[id] = { ...scale, id, isCustom: true };
+    }
+  }
+  return out;
+}
+
+export function listDiceScales(globalSettings, runtimeData) {
+  const builtIn = runtimeData?.diceAndPresets?.dials || {};
+  const custom = getCustomDiceScales(globalSettings);
+  const merged = {};
+  for (const [id, scale] of Object.entries(builtIn)) {
+    merged[id] = { ...scale, id, ...(custom[id] ? { ...custom[id], isCustom: true } : {}) };
+  }
+  for (const [id, scale] of Object.entries(custom)) {
+    if (!merged[id]) merged[id] = scale;
+  }
+  return Object.values(merged);
+}
+
+export function resolveDiceScaleId(chatState, runtimeData, globalSettings, overrideScaleId = null) {
+  const scales = listDiceScales(globalSettings, runtimeData);
+  const byId = Object.fromEntries(scales.map((scale) => [scale.id, scale]));
+  if (overrideScaleId && byId[overrideScaleId]) return overrideScaleId;
+  const settings = getDiceSettings(globalSettings);
+  if (settings.followFlavor) {
+    return resolveActiveDialId(chatState, { dials: byId, presets: runtimeData?.diceAndPresets?.presets || [] });
+  }
+  if (settings.defaultScaleId && byId[settings.defaultScaleId]) return settings.defaultScaleId;
+  return resolveActiveDialId(chatState, { dials: byId, presets: runtimeData?.diceAndPresets?.presets || [] });
+}
+
+export function resolveDiceScale(chatState, runtimeData, globalSettings, overrideScaleId = null) {
+  const scaleId = resolveDiceScaleId(chatState, runtimeData, globalSettings, overrideScaleId);
+  const scales = listDiceScales(globalSettings, runtimeData);
+  const scale = scales.find((item) => item.id === scaleId) || scales[0] || {
+    id: 'daily', name: '轻日常', icon: '🍵', tiers: DEFAULT_TIERS,
+  };
+  return { scale, scaleId: scale.id || scaleId || 'daily' };
+}
+
+export function shortTierLabel(label) {
+  const text = String(label || '').replace(/[\s（）()【】\[\]·、,，。:：]/g, '');
+  return text.slice(0, 2) || '判定';
+}
+
+function normalizeTiers(scale) {
+  return (scale?.tiers || [])
+    .filter((tier) => tier && Number.isFinite(Number(tier.min)) && Number.isFinite(Number(tier.max)))
+    .map((tier) => ({ ...tier, min: clamp(Number(tier.min), 1, 100), max: clamp(Number(tier.max), 1, 100) }))
+    .sort((a, b) => a.min - b.min || a.max - b.max);
+}
+
+export function rollWithScale(scale, rollSpec = {}, globalSettings = {}, rng = Math.random, runtimeData = null) {
+  const mode = rollSpec?.mode || 'normal';
+  const modifier = Number(rollSpec?.modifier || 0);
+  const intent = String(rollSpec?.intent || '').trim();
+
+  const r1 = d100(rng);
+  const r2 = mode === 'adv' || mode === 'dis' ? d100(rng) : null;
+
+  let baseRoll = r1;
+  if (mode === 'adv') baseRoll = Math.max(r1, r2);
+  else if (mode === 'dis') baseRoll = Math.min(r1, r2);
+
+  const finalRoll = clamp(baseRoll + modifier, 1, 100);
+  const tiers = normalizeTiers(scale);
+  const matchedTier = tiers.find((t) => finalRoll >= t.min && finalRoll <= t.max) || tiers[2] || {
+    min: 26, max: 55, tier: 'mixed', label: '平稳有微澜', cue: '结果大致顺利，唯独在细枝末节处留下一丝耐人寻味的小插曲。',
+  };
+
+  let anomaly = null;
+  if (globalSettings?.diceDoubleAnomaly !== false && finalRoll % 11 === 0) {
+    const trackName = resolveFurnaceTrackForDial(scale?.id);
+    const track = runtimeData?.furnaceAndSlots?.furnace?.[trackName] || runtimeData?.furnaceAndSlots?.furnace?.general;
+    if (track?.action?.length && track?.image?.length) {
+      const w1 = track.action[Math.floor(rng() * track.action.length)];
+      const w2 = track.image[Math.floor(rng() * track.image.length)];
+      anomaly = `${w1}×${w2}`;
+    }
+  }
+
+  return {
+    roll: finalRoll,
+    rawRolls: r2 !== null ? [r1, r2] : [r1],
+    mode,
+    modifier,
+    intent,
+    dialId: scale?.id || 'daily',
+    dialName: scale?.name || '轻日常',
+    dialIcon: scale?.icon || '🍵',
+    tier: matchedTier.tier,
+    tierLabel: matchedTier.label,
+    tierShort: shortTierLabel(matchedTier.label),
+    tierColor: matchedTier.color || scale?.color || '#7aa874',
+    tierCue: matchedTier.cue,
+    directive: matchedTier.cue,
+    anomaly,
+    anomalyText: anomaly || '',
+  };
+}
+
+export function roll1d100(rollSpec, chatState, runtimeData, globalSettings, rng = Math.random) {
+  const { scale, scaleId } = resolveDiceScale(chatState, runtimeData, globalSettings, rollSpec?.scaleId || null);
+  const result = rollWithScale(scale, rollSpec, globalSettings, rng, runtimeData);
+  result.dialId = scaleId;
+  return result;
+}
+
+export function rollOnce(rollSpec, chatState, runtimeData, globalSettings, rng = Math.random) {
+  return roll1d100(rollSpec, chatState, runtimeData, globalSettings, rng);
+}
+
+export function createStagedRoll(rollResult, overrides = {}) {
+  const visibility = overrides.visibility === 'stealth' ? 'stealth' : 'visible';
+  return {
+    id: overrides.id || `dice_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`,
+    roll: rollResult?.roll ?? null,
+    rawRolls: Array.isArray(rollResult?.rawRolls) ? [...rollResult.rawRolls] : [],
+    mode: rollResult?.mode || 'normal',
+    modifier: Number(rollResult?.modifier || 0),
+    intent: String(rollResult?.intent || ''),
+    scaleId: rollResult?.dialId || 'daily',
+    scaleName: rollResult?.dialName || '轻日常',
+    scaleIcon: rollResult?.dialIcon || '🍵',
+    tierId: rollResult?.tier || 'mixed',
+    tierLabel: rollResult?.tierLabel || '平稳有微澜',
+    tierShort: rollResult?.tierShort || shortTierLabel(rollResult?.tierLabel),
+    tierColor: rollResult?.tierColor || '#7aa874',
+    directive: rollResult?.directive || rollResult?.tierCue || '',
+    anomalyText: rollResult?.anomalyText || rollResult?.anomaly || '',
+    visibility,
+    manualStaged: overrides.manualStaged === true,
+    createdAt: Date.now(),
+  };
+}
+
+export function stagedRollToDecision(staged) {
+  if (!staged) return null;
+  return {
+    roll: staged.roll,
+    rawRolls: staged.rawRolls,
+    mode: staged.mode,
+    modifier: staged.modifier,
+    intent: staged.intent,
+    dialId: staged.scaleId,
+    dialName: staged.scaleName,
+    dialIcon: staged.scaleIcon,
+    tier: staged.tierId,
+    tierLabel: staged.tierLabel,
+    tierShort: staged.tierShort,
+    tierColor: staged.tierColor,
+    tierCue: staged.directive,
+    directive: staged.directive,
+    anomaly: staged.anomalyText || null,
+    anomalyText: staged.anomalyText || '',
+    visibility: staged.visibility,
+  };
+}
+
+export function validateDiceScale(scale) {
+  const messages = [];
+  const tiers = Array.isArray(scale?.tiers) ? scale.tiers : [];
+  if (tiers.length < 2) messages.push('至少需要 2 个档位');
+  if (tiers.length > 12) messages.push('最多允许 12 个档位');
+  for (const tier of tiers) {
+    const min = Number(tier.min);
+    const max = Number(tier.max);
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max > 100 || min > max) {
+      messages.push(`档位「${tier.label || '未命名'}」的点数区间不合法`);
+    }
+  }
+  const sorted = [...tiers].sort((a, b) => Number(a.min) - Number(b.min));
+  let cursor = 1;
+  for (const tier of sorted) {
+    const min = Number(tier.min);
+    const max = Number(tier.max);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) continue;
+    if (min > cursor) messages.push(`警告：${cursor}~${min - 1} 未被任何档位覆盖`);
+    else if (min < cursor) messages.push(`警告：${min}~${Math.min(cursor - 1, max)} 存在区间重叠`);
+    cursor = Math.max(cursor, max + 1);
+  }
+  if (cursor <= 100) messages.push(`警告：${cursor}~100 未被任何档位覆盖`);
+  return { ok: messages.length === 0, messages };
+}
+
+export function autoAlignDiceScale(scale) {
+  const tiers = Array.isArray(scale?.tiers) && scale.tiers.length >= 2 ? scale.tiers.slice(0, 12) : DEFAULT_TIERS;
+  const count = Math.max(2, Math.min(12, tiers.length));
+  const base = Math.floor(100 / count);
+  const remainder = 100 % count;
+  let cursor = 1;
+  return {
+    ...scale,
+    tiers: tiers.map((tier, idx) => {
+      const size = base + (idx < remainder ? 1 : 0);
+      const min = cursor;
+      const max = cursor + size - 1;
+      cursor = max + 1;
+      return { ...tier, min, max };
+    }),
+  };
+}
+
+export function newCustomDiceScale(id, name = '自定义刻度') {
+  return {
+    id,
+    name,
+    icon: '🎲',
+    isCustom: true,
+    tiers: DEFAULT_TIERS.map((tier) => ({ ...tier })),
+  };
+}
+
+export function cloneDiceScale(scale, id, name) {
+  return {
+    ...scale,
+    id,
+    name: name || `${scale?.name || '刻度'}副本`,
+    isCustom: true,
+    tiers: (scale?.tiers || DEFAULT_TIERS).map((tier) => ({ ...tier })),
+  };
+}
+
+let diceRuntimeProvider = null;
+
+export function registerDiceRuntimeProvider(provider) {
+  diceRuntimeProvider = typeof provider === 'function' ? provider : null;
+}
+
+async function getDiceRuntimeData() {
+  try {
+    if (diceRuntimeProvider) return await diceRuntimeProvider();
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+/**
+ * Swipe/重生成联动重抽：沿用原骰的优劣势/修正值/意图，重新掷一颗并解除 Swipe 锁。
+ */
+export function rerollDiceWithMeta(meta, chatState, runtimeData, globalSettings, rng = Math.random) {
+  const spec = {
+    mode: meta?.mode || 'normal',
+    modifier: Number(meta?.modifier || 0),
+    intent: meta?.intent || '',
+    scaleId: meta?.scaleId || null,
+  };
+  const result = roll1d100(spec, chatState, runtimeData, globalSettings, rng);
+  const visibility = getDiceSettings(globalSettings).visibilityMode;
+  const staged = createStagedRoll(result, { visibility });
+  if (chatState) {
+    chatState.stagedRoll = staged;
+    chatState.lastTurnLock = null;
+  }
+  return staged;
+}
+
+/**
+ * 发后重roll：解除 Swipe 锁，重新掷一颗新点数进入 stagedRoll，点酒馆重生成即生效。
+ */
+export async function stageSwipeReroll({ chatState, globalSettings }) {
+  const prev = chatState?.lastTurnLock?.decision?.diceDecision;
+  if (!prev) return null;
+  const runtimeData = await getDiceRuntimeData();
+  const spec = {
+    mode: prev.mode || 'normal',
+    modifier: Number(prev.modifier || 0),
+    intent: prev.intent || '',
+    scaleId: prev.dialId || null,
+  };
+  const result = roll1d100(spec, chatState, runtimeData, globalSettings);
+  const visibility = getDiceSettings(globalSettings).visibilityMode;
+  const staged = createStagedRoll(result, { visibility });
+  chatState.stagedRoll = staged;
+  chatState.lastTurnLock = null;
+  return staged;
+}

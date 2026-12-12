@@ -1,0 +1,408 @@
+{
+  "dials": {
+    "daily": {
+      "id": "daily",
+      "name": "轻日常",
+      "icon": "🍵",
+      "tiers": [
+        {
+          "min": 1,
+          "max": 5,
+          "tier": "crit_fail",
+          "label": "大翻车/意外喜剧",
+          "cue": "事情以滑稽无害的方式彻底出糗或反向偏离预期，但毫无真实伤害，化作好笑的生活插曲。"
+        },
+        {
+          "min": 6,
+          "max": 25,
+          "tier": "fail",
+          "label": "轻微受阻/可爱小波折",
+          "cue": "遇上一点接地气的小卡壳、嘴硬露馅或慢半拍窘境，需要顺手找补或搭把手。"
+        },
+        {
+          "min": 26,
+          "max": 55,
+          "tier": "mixed",
+          "label": "平稳有微澜",
+          "cue": "结果大致顺利，唯独在细枝末节处留下一丝耐人寻味的小插曲或微妙停顿。"
+        },
+        {
+          "min": 56,
+          "max": 85,
+          "tier": "success",
+          "label": "顺遂小确幸",
+          "cue": "顺手推进得恰好合心意，还附带一点意料之外的轻松愉悦或贴心照应。"
+        },
+        {
+          "min": 86,
+          "max": 95,
+          "tier": "great",
+          "label": "惊艳超常",
+          "cue": "表现格外利落漂亮，让在场者不由得刮目相看、露出一瞬间的惊喜反应。"
+        },
+        {
+          "min": 96,
+          "max": 100,
+          "tier": "crit_success",
+          "label": "命运高光/绝佳巧合",
+          "cue": "天时地利与人意严丝合缝咬合，撞出令人会心一笑的绝妙高光时刻。"
+        }
+      ]
+    },
+    "romance": {
+      "id": "romance",
+      "name": "恋爱暧昧",
+      "icon": "💕",
+      "tiers": [
+        {
+          "min": 1,
+          "max": 5,
+          "tier": "crit_fail",
+          "label": "羞耻破功/可爱翻车",
+          "cue": "原本想帅气或从容表达心意，却一秒破功露馅、语无伦次或闹出让人耳根通红的小乌龙。"
+        },
+        {
+          "min": 6,
+          "max": 25,
+          "tier": "fail",
+          "label": "轻微错拍/嘴硬卡壳",
+          "cue": "试探稍微失手半拍或被对方一句反问堵住，气氛反而生出微妙又可爱的拉扯感。"
+        },
+        {
+          "min": 26,
+          "max": 55,
+          "tier": "mixed",
+          "label": "微温试探有留白",
+          "cue": "信号准确递了出去，对方虽未直接挑明却心照不宣地接住了暗流。"
+        },
+        {
+          "min": 56,
+          "max": 85,
+          "tier": "success",
+          "label": "心动命中/温柔偏心",
+          "cue": "举动恰到好处戳中对方心坎，换来藏不住的柔和眼神与不经意的偏爱回馈。"
+        },
+        {
+          "min": 86,
+          "max": 95,
+          "tier": "great",
+          "label": "直球撩动/防线松动",
+          "cue": "不经意的举动产生远超预期的撩动效果，让对方平日维持的矜持瞬间松动。"
+        },
+        {
+          "min": 96,
+          "max": 100,
+          "tier": "crit_success",
+          "label": "灵魂共振/极致心动",
+          "cue": "视线、气氛与时机在毫厘间完美共振，留下一幕足以被铭记许久的心动瞬间。"
+        }
+      ]
+    },
+    "edge_tease": {
+      "id": "edge_tease",
+      "name": "极致擦边",
+      "icon": "🔥",
+      "tiers": [
+        {
+          "min": 1,
+          "max": 5,
+          "tier": "crit_fail",
+          "label": "临界失守/反被拿捏",
+          "cue": "原本打算游刃有余撩拨对方，却被对方一个反杀瞬间攻守易形，自己先乱了呼吸。"
+        },
+        {
+          "min": 6,
+          "max": 25,
+          "tier": "fail",
+          "label": "意外打断/悬而未决",
+          "cue": "正要贴近的瞬间被外界小动静或自身微窘打断，热度未散反增焦灼悬念。"
+        },
+        {
+          "min": 26,
+          "max": 55,
+          "tier": "mixed",
+          "label": "有来有回/势均力敌",
+          "cue": "试探与克制恰好打成平手，空气温度缓缓升高却依然稳稳悬在红线之外。"
+        },
+        {
+          "min": 56,
+          "max": 85,
+          "tier": "success",
+          "label": "精准试探/呼吸微乱",
+          "cue": "不着痕迹地踩中对方敏感边缘，换来一声被极力压住的轻颤或失神停顿。"
+        },
+        {
+          "min": 86,
+          "max": 95,
+          "tier": "great",
+          "label": "寸止满分/张力拉丝",
+          "cue": "只差半寸便要越界的距离拿捏得滴水不漏，把对方的克制逼到临界边缘。"
+        },
+        {
+          "min": 96,
+          "max": 100,
+          "tier": "crit_success",
+          "label": "危险共犯/极限蛊惑",
+          "cue": "在极具张力的氛围下完成一次毫无破绽的极限越界试探，空气烫得发颤。"
+        }
+      ]
+    },
+    "nsfw_play": {
+      "id": "nsfw_play",
+      "name": "亲密色色",
+      "icon": "💋",
+      "tiers": [
+        {
+          "min": 1,
+          "max": 5,
+          "tier": "crit_fail",
+          "label": "敏感破防/瞬间软脚",
+          "cue": "刺激精准撞上最招架不住的弱点，平日的从容或主导感一秒瓦解，只剩失控轻颤。"
+        },
+        {
+          "min": 6,
+          "max": 25,
+          "tier": "fail",
+          "label": "耐力告急/呼吸失序",
+          "cue": "略微急切或笨拙的小插曲惹来轻笑与喘息错拍，真实的人体反应反而更添粘腻感。"
+        },
+        {
+          "min": 26,
+          "max": 55,
+          "tier": "mixed",
+          "label": "细腻贴合/缓步升温",
+          "cue": "动作与呼吸稳稳咬合节拍，感官热度如同潮汐一样一层层耐心叠加。"
+        },
+        {
+          "min": 56,
+          "max": 85,
+          "tier": "success",
+          "label": "契合入微/情动深处",
+          "cue": "精准踩中彼此最偏爱的角度与力道，引发藏不住的尾音轻哼与本能缠紧。"
+        },
+        {
+          "min": 86,
+          "max": 95,
+          "tier": "great",
+          "label": "防线崩塌/沉沦失神",
+          "cue": "连绵的感官冲击彻底融化理智自持，平日绝不示人的柔软与依赖悉数倾泻。"
+        },
+        {
+          "min": 96,
+          "max": 100,
+          "tier": "crit_success",
+          "label": "潮汐巅峰/身心共鸣",
+          "cue": "感官与爱意在顶峰完全交融，迎来令人彻底失神、余颤绵长的极致高光时刻。"
+        }
+      ]
+    },
+    "drama": {
+      "id": "drama",
+      "name": "冒险正剧",
+      "icon": "🎭",
+      "tiers": [
+        {
+          "min": 1,
+          "max": 5,
+          "tier": "crit_fail",
+          "label": "致命破绽/局势急转",
+          "cue": "判断出现严重误算或关键防线露出破绽，引出突发危机与紧迫压力（绝不强行抹杀角色）。"
+        },
+        {
+          "min": 6,
+          "max": 25,
+          "tier": "fail",
+          "label": "计划受阻/付出代价",
+          "cue": "行动遭遇预期之外的阻力或规则反制，虽未彻底失败却必须付出额外代价或临时改道。"
+        },
+        {
+          "min": 26,
+          "max": 55,
+          "tier": "mixed",
+          "label": "险中求稳/留有隐患",
+          "cue": "勉强达成眼下阶段性目的，但留下了一处暗藏后患或有待解决的微弱缺口。"
+        },
+        {
+          "min": 56,
+          "max": 85,
+          "tier": "success",
+          "label": "稳健推进/占得先机",
+          "cue": "判断精准且执行利落，顺利破开眼前的阻碍并握住下一拍的主动权。"
+        },
+        {
+          "min": 86,
+          "max": 95,
+          "tier": "great",
+          "label": "奇谋破局/惊艳逆转",
+          "cue": "敏锐抓住对手忽略的细微漏洞，以小博大打出极具戏剧张力的漂亮反制。"
+        },
+        {
+          "min": 96,
+          "max": 100,
+          "tier": "crit_success",
+          "label": "命运眷顾/名场面定乾坤",
+          "cue": "前期埋下的线索与当下决断在毫厘间完美咬合，一举扭转大局定格高光。"
+        }
+      ]
+    }
+  },
+  "presets": [
+    {
+      "id": "daily",
+      "name": "日常",
+      "icon": "🍵",
+      "dial": "daily",
+      "weights": {
+        "life_friction": 1,
+        "human_quirk": 1,
+        "world_alive": 1,
+        "slice_vibe": 1
+      }
+    },
+    {
+      "id": "romance",
+      "name": "暧昧",
+      "icon": "💕",
+      "dial": "romance",
+      "weights": {
+        "romance_sweet": 2,
+        "slice_vibe": 1,
+        "human_quirk": 1,
+        "caretaking_vuln": 1
+      }
+    },
+    {
+      "id": "edge_tease",
+      "name": "擦边",
+      "icon": "🔥",
+      "dial": "edge_tease",
+      "weights": {
+        "edge_tease": 2,
+        "romance_sweet": 1
+      }
+    },
+    {
+      "id": "nsfw_play",
+      "name": "色色",
+      "icon": "💋",
+      "dial": "nsfw_play",
+      "weights": {
+        "nsfw_play": 2,
+        "edge_tease": 1
+      }
+    },
+    {
+      "id": "ensemble",
+      "name": "群像",
+      "icon": "🥂",
+      "dial": "daily",
+      "weights": {
+        "ensemble_banter": 2,
+        "comedy_chaos": 1,
+        "world_alive": 1,
+        "jealousy_arena": 1
+      }
+    },
+    {
+      "id": "comedy",
+      "name": "乐子",
+      "icon": "🎪",
+      "dial": "daily",
+      "weights": {
+        "comedy_chaos": 2,
+        "human_quirk": 1,
+        "life_friction": 1
+      }
+    },
+    {
+      "id": "mystery",
+      "name": "悬念",
+      "icon": "🔍",
+      "dial": "drama",
+      "weights": {
+        "mystery_hook": 2,
+        "dilemma_bargain": 1,
+        "bond_depth": 1,
+        "world_alive": 1
+      }
+    },
+    {
+      "id": "random_all",
+      "name": "全随机",
+      "icon": "🌀",
+      "dial": "daily",
+      "isFullRandom": true,
+      "weights": {}
+    }
+  ],
+  "map14to28": {
+    "life_friction": [
+      "M01",
+      "M02"
+    ],
+    "human_quirk": [
+      "M02",
+      "M06"
+    ],
+    "romance_sweet": [
+      "M10",
+      "M11",
+      "M12"
+    ],
+    "ensemble_banter": [
+      "M08"
+    ],
+    "world_alive": [
+      "M01",
+      "M05",
+      "M23"
+    ],
+    "mystery_hook": [
+      "M21",
+      "M24",
+      "M25"
+    ],
+    "dilemma_bargain": [
+      "M20",
+      "M26",
+      "M28"
+    ],
+    "slice_vibe": [
+      "M01",
+      "M03"
+    ],
+    "edge_tease": [
+      "M15",
+      "M16"
+    ],
+    "nsfw_play": [
+      "M17",
+      "M18"
+    ],
+    "bond_depth": [
+      "M13",
+      "M28"
+    ],
+    "comedy_chaos": [
+      "M06",
+      "M07"
+    ],
+    "caretaking_vuln": [
+      "M14",
+      "M03"
+    ],
+    "jealousy_arena": [
+      "M09"
+    ]
+  },
+  "safeRandomDefaultIds": [
+    "life_friction",
+    "human_quirk",
+    "romance_sweet",
+    "ensemble_banter",
+    "world_alive",
+    "slice_vibe",
+    "comedy_chaos",
+    "caretaking_vuln"
+  ]
+}

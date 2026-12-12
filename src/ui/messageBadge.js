@@ -1,0 +1,343 @@
+import { readFloorSnapshot, saveChatState, saveGlobalSettings } from '../storage.js';
+import { stageSwipeReroll } from '../diceEngine.js';
+
+let singletonPopover = null;
+let undoTimers = new Map();
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function getHeaderTarget(mesEl, positionMode) {
+  if (!mesEl) return null;
+  if (positionMode === 'footer') {
+    return mesEl.querySelector('.mes_block') || mesEl;
+  }
+  return (
+    mesEl.querySelector('.mes_block .ch_name .flex1') ||
+    mesEl.querySelector('.mes_block .ch_name') ||
+    mesEl.querySelector('.mes_block .mes_header') ||
+    mesEl.querySelector('.mes_block .mes_text') ||
+    null
+  );
+}
+
+function closePopover() {
+  if (singletonPopover) {
+    singletonPopover.style.display = 'none';
+  }
+}
+
+function positionPopover(pop, anchorEl) {
+  if (!pop || !anchorEl) return;
+  const rect = anchorEl.getBoundingClientRect();
+  const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+  const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+  const margin = 8;
+
+  pop.style.maxHeight = 'none';
+  const probeRect = pop.getBoundingClientRect();
+  const spaceBelow = vh - rect.bottom - margin;
+  const spaceAbove = rect.top - margin;
+  const openBelow = rect.top < vh * 0.55 && (spaceBelow >= 180 || spaceBelow >= spaceAbove);
+
+  if (openBelow) {
+    pop.style.maxHeight = `${Math.max(180, spaceBelow)}px`;
+    pop.style.top = `${Math.round(rect.bottom + 6)}px`;
+  } else {
+    pop.style.maxHeight = `${Math.max(180, spaceAbove)}px`;
+    const popRect = pop.getBoundingClientRect();
+    pop.style.top = `${Math.round(Math.max(margin, rect.top - popRect.height - 6))}px`;
+  }
+
+  const popWidth = probeRect.width || pop.getBoundingClientRect().width || 280;
+  const left = Math.min(Math.max(margin, rect.left), vw - popWidth - margin);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.overflowY = 'auto';
+}
+
+function ensureSingletonPopover() {
+  if (typeof document === 'undefined') return null;
+  if (singletonPopover && document.body.contains(singletonPopover)) return singletonPopover;
+
+  singletonPopover = document.createElement('div');
+  singletonPopover.className = 'fd-l2-popover fd-portal-root';
+  singletonPopover.style.display = 'none';
+  singletonPopover.setAttribute('data-fd-theme', document.documentElement.getAttribute('data-fd-theme') || 'native');
+  document.body.appendChild(singletonPopover);
+
+  document.addEventListener('click', (e) => {
+    if (!singletonPopover || singletonPopover.style.display === 'none') return;
+    // 弹层内按钮常触发 innerHTML 重渲染：事件冒泡到此节点时原 target 已脱链，
+    // 必须忽略脱链 target，否则会把刚重新打开的弹层立刻关掉。
+    if (!e.target || !e.target.isConnected) return;
+    if (singletonPopover.contains(e.target)) return;
+    if (e.target.closest?.('.fd-l2-badge')) return;
+    if (e.target.closest?.('.fd-mes-controls')) return;
+    if (e.target.closest?.('.fd-empty-entry')) return;
+    closePopover();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closePopover();
+  });
+
+  return singletonPopover;
+}
+
+export function openFatePopover({ anchorEl, title, bodyHtml = '', actionsHtml = '', onMount }) {
+  const pop = ensureSingletonPopover();
+  if (!pop) return null;
+
+  pop.setAttribute('data-fd-theme', document.documentElement.getAttribute('data-fd-theme') || 'native');
+  pop.innerHTML = `
+    <div class="fd-l2-pop-head">
+      <span>${escapeHtml(title || '命运微导')}</span>
+      <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-pop-close="1" title="关闭">✕</button>
+    </div>
+    <div class="fd-l2-pop-body">${bodyHtml}</div>
+    ${actionsHtml ? `<div class="fd-l2-pop-actions">${actionsHtml}</div>` : ''}
+  `;
+  pop.style.display = 'flex';
+  positionPopover(pop, anchorEl);
+  pop.querySelector('[data-fd-pop-close]')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    closePopover();
+  });
+  onMount?.(pop, { close: closePopover });
+  return pop;
+}
+
+function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chatState, onRefresh }) {
+  const pop = ensureSingletonPopover();
+  if (!pop || !snapshot) return;
+
+  pop.setAttribute('data-fd-theme', document.documentElement.getAttribute('data-fd-theme') || 'native');
+  const cardId = snapshot.cardId || '';
+  const hasCardId = Boolean(cardId && !cardId.startsWith('arc:') && !cardId.startsWith('dice:'));
+  const diceDetail = (snapshot.diceFull && typeof snapshot.diceFull === 'object')
+    ? snapshot.diceFull
+    : (snapshot.dice && typeof snapshot.dice === 'object' ? snapshot.dice : null);
+  const diceStealth = (snapshot.diceVisibility || diceDetail?.visibility) === 'stealth';
+  const rollInfo = snapshot.roll != null
+    ? (diceStealth
+      ? `<div><strong>命运判定：</strong>🙈 无感盲掷（点「重roll点数」可重新暗掷）</div>`
+      : `<div><strong>命运判定：</strong><span class="fd-num">${snapshot.roll}/100</span> · ${escapeHtml(snapshot.tierShort || snapshot.tier || '')}${diceDetail?.anomaly ? ' ✨异变' : (snapshot.anomaly ? ' ✨异变' : '')}</div>
+        ${snapshot.tier ? `<div class="fd-muted-note">档位：${escapeHtml(snapshot.tier)}</div>` : ''}
+        ${diceDetail?.directive ? `<div class="fd-muted-note">档位指令：${escapeHtml(diceDetail.directive)}</div>` : ''}
+        ${diceDetail?.anomaly ? `<div class="fd-muted-note">异变词：${escapeHtml(diceDetail.anomaly)}</div>` : ''}`)
+    : '';
+  const arcInfo = snapshot.arcStep
+    ? `<div><strong>故事链节点：</strong>${escapeHtml(snapshot.arcStep)}</div>`
+    : '';
+
+  pop.innerHTML = `
+    <div class="fd-l2-pop-head">
+      <span>🎭 ${escapeHtml(snapshot.title || '命运微导')}</span>
+      <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-pop-close="1" title="关闭">✕</button>
+    </div>
+    <div class="fd-l2-pop-body">
+      ${snapshot.mode === 'dice' ? '<div class="fd-muted-note">🎲 独立掷骰（随消息尾部附着，不受总开关/故事链影响）</div>' : ''}
+      ${snapshot.focus ? `<div><strong>引力维度：</strong>${escapeHtml(snapshot.focus)}</div>` : ''}
+      ${snapshot.deck ? `<div><strong>来源：</strong>${escapeHtml(snapshot.deck)}</div>` : ''}
+      ${arcInfo}
+      ${rollInfo}
+      ${snapshot.brief ? `<div style="margin-top:4px;color:var(--fd-text-muted);">${escapeHtml(snapshot.brief)}</div>` : ''}
+      <div class="fd-muted-note" id="fd-pop-dice-reroll-status"></div>
+    </div>
+    <div class="fd-l2-pop-actions">
+      ${snapshot.roll != null ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-reroll-dice="1">🔄 重roll点数</button>` : ''}
+      ${hasCardId ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-like="${escapeHtml(cardId)}">💗 多来点</button>` : ''}
+      ${hasCardId ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-block-chat="${escapeHtml(cardId)}">🚫 本档屏蔽</button>` : ''}
+      ${hasCardId ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-block-perm="${escapeHtml(cardId)}">⛔ 永久屏蔽</button>` : ''}
+    </div>
+  `;
+
+  pop.style.display = 'flex';
+  positionPopover(pop, anchorEl);
+
+  pop.querySelector('[data-fd-pop-close]')?.addEventListener('click', () => closePopover());
+
+  pop.querySelector('[data-fd-pop-reroll-dice]')?.addEventListener('click', async () => {
+    const statusEl = pop.querySelector('#fd-pop-dice-reroll-status');
+    try {
+      const staged = await stageSwipeReroll({ chatState, globalSettings });
+      if (!staged) {
+        if (statusEl) statusEl.textContent = '本轮没有可重roll的命运骰。';
+        return;
+      }
+      saveChatState(host);
+      const stealth = staged.visibility === 'stealth';
+      if (statusEl) {
+        statusEl.textContent = stealth
+          ? '已重roll（无感态隐藏点数），点酒馆重生成即可生效。'
+          : `已重roll：🎲 ${staged.roll}/100 · ${staged.tierLabel}，点酒馆重生成即生效。`;
+      }
+      onRefresh?.();
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `重roll失败：${err.message || err}`;
+    }
+  });
+
+  pop.querySelector('[data-fd-pop-like]')?.addEventListener('click', (e) => {
+    const id = e.currentTarget.getAttribute('data-fd-pop-like');
+    if (!id) return;
+    chatState.likedCards = chatState.likedCards || {};
+    chatState.likedCards[id] = 1.6;
+    saveChatState(host, chatState);
+    e.currentTarget.textContent = '💗 已加权 ×1.6';
+    onRefresh?.();
+  });
+
+  pop.querySelector('[data-fd-pop-block-chat]')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    const id = btn.getAttribute('data-fd-pop-block-chat');
+    if (!id) return;
+
+    if (btn.getAttribute('data-fd-pending-undo') === '1') {
+      clearTimeout(undoTimers.get(id));
+      undoTimers.delete(id);
+      chatState.blockedCardsChat = (chatState.blockedCardsChat || []).filter((x) => x !== id);
+      saveChatState(host);
+      btn.removeAttribute('data-fd-pending-undo');
+      btn.textContent = '🚫 本档屏蔽';
+      onRefresh?.();
+      return;
+    }
+
+    if (!Array.isArray(chatState.blockedCardsChat)) chatState.blockedCardsChat = [];
+    if (!chatState.blockedCardsChat.includes(id)) chatState.blockedCardsChat.push(id);
+    saveChatState(host);
+    btn.setAttribute('data-fd-pending-undo', '1');
+    btn.textContent = '已屏蔽 · 撤销';
+    onRefresh?.();
+
+    const t = setTimeout(() => {
+      undoTimers.delete(id);
+      if (btn && btn.isConnected) {
+        btn.removeAttribute('data-fd-pending-undo');
+        btn.textContent = '✓ 已在本档屏蔽';
+        btn.disabled = true;
+      }
+    }, 4000);
+    undoTimers.set(id, t);
+  });
+
+  pop.querySelector('[data-fd-pop-block-perm]')?.addEventListener('click', (e) => {
+    const id = e.currentTarget.getAttribute('data-fd-pop-block-perm');
+    if (!id) return;
+    if (!Array.isArray(globalSettings.blockedCardsGlobal)) globalSettings.blockedCardsGlobal = [];
+    if (!globalSettings.blockedCardsGlobal.includes(id)) globalSettings.blockedCardsGlobal.push(id);
+    saveGlobalSettings(host);
+    e.currentTarget.textContent = '⛔ 已永久屏蔽';
+    e.currentTarget.disabled = true;
+    onRefresh?.();
+  });
+}
+
+export function getLatestMessageId() {
+  if (typeof document === 'undefined') return -1;
+  const nodes = document.querySelectorAll('.mes[mesid]');
+  let bestId = -1;
+  for (const el of nodes) {
+    const id = Number(el.getAttribute('mesid'));
+    if (Number.isInteger(id) && id >= 0 && id > bestId) bestId = id;
+  }
+  return bestId;
+}
+
+export function renderBadgeForMessageId(msgId, { host, globalSettings, chatState, onRefresh }) {
+  if (typeof document === 'undefined') return;
+  const numericId = Number(msgId);
+  const mesEl = document.querySelector(`.mes[mesid="${msgId}"]`);
+  if (!mesEl) return;
+
+  // 最新一楼由 statusBadge 挂载交互控制条，不再显示旧静态 L2 角标。
+  const latestId = getLatestMessageId();
+  if (numericId === latestId && globalSettings.showInputTopbar !== false) {
+    mesEl.querySelector('.fd-l2-badge')?.remove();
+    return;
+  }
+
+  const ctx = host?.getContext?.() || {};
+  const chat = ctx.chat || [];
+  const msg = chat[numericId];
+
+  const existing = mesEl.querySelector('.fd-l2-badge');
+  const posMode = globalSettings.l2Position || 'header';
+  const snap = readFloorSnapshot(msg);
+
+  if (!snap || posMode === 'silent') {
+    existing?.remove();
+    return;
+  }
+
+  const target = getHeaderTarget(mesEl, posMode);
+  if (!target) return;
+
+  if (existing) existing.remove();
+
+  const badge = document.createElement('span');
+  badge.className = `fd-l2-badge${posMode === 'dot' ? ' fd-l2-dot' : ''}`;
+  badge.setAttribute('data-fd-theme', document.documentElement.getAttribute('data-fd-theme') || 'native');
+
+  const diceStealth = (snap.diceVisibility || snap.dice?.visibility) === 'stealth';
+  if (posMode === 'dot') {
+    badge.title = 'Fate Director 触发详情（点击查看）';
+  } else if (chatState.blindMode || diceStealth) {
+    badge.textContent = snap.roll != null ? '🎲' : '🎭 盲盒';
+    badge.title = diceStealth ? '无感盲掷（点击查看/重roll）' : '盲抽模式已开启（点击揭晓详情）';
+    if (diceStealth) badge.style.opacity = '0.55';
+  } else {
+    if (snap.roll != null) {
+      badge.textContent = snap.tierShort ? `${snap.roll}·${snap.tierShort}` : `${snap.roll}`;
+      badge.style.color = snap.dice?.color || '';
+      badge.title = `命运 ${snap.roll}/100 · ${snap.tier || ''}（点击查看详情/重roll）`;
+    } else {
+      const pieces = [];
+      if (snap.arcStep) pieces.push(snap.arcStep);
+      if (snap.title) pieces.push(snap.title);
+      badge.textContent = pieces.join(' · ') || '命运';
+      badge.title = '点击查看本轮 Fate Director 详情';
+    }
+  }
+
+  badge.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openPopoverForSnapshot({
+      anchorEl: badge,
+      snapshot: snap,
+      host,
+      globalSettings,
+      chatState,
+      onRefresh,
+    });
+  });
+
+  if (target.classList?.contains('mes_text')) {
+    target.insertAdjacentElement('beforebegin', badge);
+  } else {
+    target.appendChild(badge);
+  }
+}
+
+export function renderAllMessageBadges({ host, globalSettings, chatState, onRefresh }) {
+  if (typeof document === 'undefined') return;
+  const mesNodes = document.querySelectorAll('.mes[mesid]');
+  for (const el of mesNodes) {
+    const id = Number(el.getAttribute('mesid'));
+    if (Number.isInteger(id) && id >= 0) {
+      renderBadgeForMessageId(id, { host, globalSettings, chatState, onRefresh });
+    }
+  }
+}
+
+export function closeMessageBadgePopover() {
+  closePopover();
+}

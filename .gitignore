@@ -1,0 +1,21 @@
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Dependencies / build output (this project is zero-build, but keep the net)
+node_modules/
+dist/
+build/
+
+# Logs and temp files
+*.log
+*.tmp
+*.bak
+npm-debug.log*
+
+# Editor / local env
+.vscode/
+.idea/
+.env
+.env.*

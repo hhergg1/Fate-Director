@@ -1,0 +1,422 @@
+import { getChatState, getGlobalSettings, saveGlobalSettings } from './src/storage.js';
+import { getMergedRuntimeData, loadBaseData } from './src/dataLoader.js';
+import { probeContext } from './src/contextProbe.js';
+import { detectInlineRoll, stripInlineRoll } from './src/inlineRollParser.js';
+import { createLifecycleController } from './src/lifecycle.js';
+import { clearDecisionPoolCache } from './src/singleTurnEngine.js';
+import { applyTheme } from './src/ui/themeManager.js';
+import { createStatusBadge } from './src/ui/statusBadge.js';
+import {
+  closeMessageBadgePopover,
+  renderAllMessageBadges,
+  renderBadgeForMessageId,
+} from './src/ui/messageBadge.js';
+import { createMicroPanel } from './src/ui/microPanel.js';
+import { createWorkbenchModal } from './src/ui/workbenchModal.js';
+import { createArcReviewModal } from './src/ui/arcReviewModal.js';
+
+function createHostProxy() {
+  const getCtx = () => globalThis.SillyTavern?.getContext?.() || {};
+  return {
+    getContext: getCtx,
+    get chat() { return getCtx().chat; },
+    get chatMetadata() { return getCtx().chatMetadata; },
+    get extensionSettings() { return getCtx().extensionSettings; },
+    get extensionPrompts() { return getCtx().extensionPrompts; },
+    get extension_prompt_types() { return getCtx().extension_prompt_types; },
+    get setExtensionPrompt() { return getCtx().setExtensionPrompt; },
+    get saveSettingsDebounced() { return getCtx().saveSettingsDebounced; },
+    get saveMetadata() { return getCtx().saveMetadata; },
+    get getRequestHeaders() { return getCtx().getRequestHeaders; },
+    get groupId() { return getCtx().groupId; },
+    get groups() { return getCtx().groups; },
+    get characters() { return getCtx().characters; },
+    get characterId() { return getCtx().characterId; },
+    get name1() { return getCtx().name1; },
+    get name2() { return getCtx().name2; },
+    get ConnectionManagerRequestService() { return getCtx().ConnectionManagerRequestService; },
+  };
+}
+
+const host = createHostProxy();
+let baseData = null;
+let runtimeData = null;
+let liveInlineRoll = null;
+let inputDebounceTimer = null;
+
+async function ensureRuntimeData() {
+  if (!baseData) {
+    baseData = await loadBaseData();
+  }
+  const gs = getGlobalSettings(host);
+  runtimeData = getMergedRuntimeData(baseData, gs);
+  return runtimeData;
+}
+
+function rebuildRuntimeData() {
+  if (!baseData) return;
+  runtimeData = getMergedRuntimeData(baseData, getGlobalSettings(host));
+}
+
+let statusBadge = null;
+let microPanel = null;
+let workbenchModal = null;
+let arcReviewModal = null;
+
+function refreshUI() {
+  const gs = getGlobalSettings(host);
+  const cs = getChatState(host);
+  applyTheme(gs.theme);
+  statusBadge?.update({
+    globalSettings: gs,
+    chatState: cs,
+    armedRoll: lifecycle.getArmedRoll(),
+    liveInlineRoll,
+    runtimeData,
+    lastReport: lifecycle.getLastTurnReport(),
+  });
+  microPanel?.render();
+  arcReviewModal?.render();
+}
+
+const lifecycle = createLifecycleController({
+  host,
+  getRuntimeData: ensureRuntimeData,
+  onStateUpdated: refreshUI,
+  onLivePulse: () => statusBadge?.triggerPulse(),
+});
+
+// Register interceptor synchronously so SillyTavern always resolves manifest.generate_interceptor
+globalThis.fateDirectorInterceptor = async function fateDirectorInterceptor(chat, contextSize, abort, type) {
+  try {
+    await ensureRuntimeData();
+    return await lifecycle.handleGenerateInterceptor(chat, contextSize, abort, type);
+  } catch (err) {
+    console.warn('[FateDirector] Interceptor fail-open:', err);
+  }
+};
+
+function preCaptureInlineRollFromInput() {
+  if (typeof document === 'undefined') return;
+  const ta = document.querySelector('#send_textarea');
+  if (!ta || typeof ta.value !== 'string') return;
+  const { cleanText, rollSpec } = stripInlineRoll(ta.value);
+  if (rollSpec) {
+    ta.value = cleanText;
+    lifecycle.setArmedRoll(rollSpec);
+    liveInlineRoll = null;
+    refreshUI();
+  }
+}
+
+function attachDomListeners() {
+  if (typeof document === 'undefined') return;
+
+  document.addEventListener('input', (e) => {
+    const target = e.target;
+    if (!target || target.id !== 'send_textarea') return;
+    clearTimeout(inputDebounceTimer);
+    inputDebounceTimer = setTimeout(() => {
+      liveInlineRoll = detectInlineRoll(target.value);
+      refreshUI();
+    }, 80);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (e.target?.closest?.('#send_but')) {
+      preCaptureInlineRollFromInput();
+    }
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target?.id === 'send_textarea' && e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+      preCaptureInlineRollFromInput();
+      return;
+    }
+
+    const gs = getGlobalSettings(host);
+    if (gs.hotkeysEnabled === false || !e.altKey) return;
+    const key = String(e.key || '').toLowerCase();
+    if (key === 'd') {
+      e.preventDefault();
+      microPanel?.toggle(statusBadge?.getAnchorElement());
+    } else if (key === 'r') {
+      e.preventDefault();
+      lifecycle.toggleArmedRoll();
+      refreshUI();
+    }
+  }, true);
+}
+
+async function initFateDirector() {
+  const ctx = host.getContext();
+  if (!ctx) return;
+
+  await ensureRuntimeData();
+  const gs = getGlobalSettings(host);
+  applyTheme(gs.theme);
+
+  workbenchModal = createWorkbenchModal({
+    host,
+    lifecycle,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    rebuildRuntimeData,
+    onStateChanged: () => {
+      refreshUI();
+      renderAllMessageBadges({
+        host,
+        globalSettings: getGlobalSettings(host),
+        chatState: getChatState(host),
+        onRefresh: refreshUI,
+      });
+    },
+  });
+
+  arcReviewModal = createArcReviewModal({
+    host,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    getProbe: () => probeContext(host),
+    onOpenWriterConfig: () => workbenchModal?.open('arc'),
+    onStateChanged: refreshUI,
+  });
+
+  microPanel = createMicroPanel({
+    host,
+    lifecycle,
+    getProbe: () => probeContext(host),
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    onStateChanged: refreshUI,
+    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'overview'),
+    onOpenArcReview: () => arcReviewModal?.open(),
+  });
+
+  statusBadge = createStatusBadge({
+    onTogglePanel: (anchor) => microPanel?.toggle(anchor),
+    onToggleDiceAuto: async () => {
+      await lifecycle.toggleDiceAutoEveryTurn();
+      refreshUI();
+    },
+    onRerollDice: async () => {
+      await lifecycle.rerollTopbarDice();
+      refreshUI();
+    },
+    onToggleDaily: async () => {
+      await lifecycle.toggleDailyEnabled();
+      refreshUI();
+    },
+    onRerollDaily: async () => {
+      await lifecycle.rerollDailyCue();
+      refreshUI();
+    },
+    onToggleArc: async () => {
+      await lifecycle.toggleArcPaused();
+      refreshUI();
+    },
+    onRerollArc: async () => {
+      await lifecycle.rerollCurrentArcNode();
+      refreshUI();
+    },
+    onOpenArcReview: () => arcReviewModal?.open(),
+    onOpenArcPanel: (anchor) => microPanel?.openLauncher(anchor || statusBadge?.getAnchorElement()),
+    onSetDiceVisibility: async (mode) => {
+      await lifecycle.setDiceVisibility(mode);
+      refreshUI();
+    },
+    onStageDice: async (spec) => {
+      await lifecycle.stageDiceRoll(spec);
+      refreshUI();
+    },
+    onToggleSkip: () => {
+      lifecycle.toggleSkipNextTurn();
+      refreshUI();
+    },
+    onSetArcDailyMode: (mode) => {
+      lifecycle.setArcDailyMode(mode);
+      refreshUI();
+    },
+    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'overview'),
+  });
+
+  attachDomListeners();
+  statusBadge.ensureMounted();
+  refreshUI();
+  renderAllMessageBadges({
+    host,
+    globalSettings: gs,
+    chatState: getChatState(host),
+    onRefresh: refreshUI,
+  });
+
+  const { eventSource, event_types } = ctx;
+  if (eventSource && event_types) {
+    const promptReadyHandler = (eventData) => {
+      lifecycle.handleChatCompletionPromptReady(eventData);
+    };
+    if (typeof eventSource.makeLast === 'function' && event_types.CHAT_COMPLETION_PROMPT_READY) {
+      eventSource.makeLast(event_types.CHAT_COMPLETION_PROMPT_READY, promptReadyHandler);
+    } else if (event_types.CHAT_COMPLETION_PROMPT_READY) {
+      eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, promptReadyHandler);
+    }
+
+    if (event_types.MESSAGE_RECEIVED) {
+      eventSource.on(event_types.MESSAGE_RECEIVED, async (msgId) => {
+        const res = await lifecycle.commitReceivedMessage(msgId);
+        liveInlineRoll = null;
+        if (res?.committed && res.msgIndex >= 0) {
+          renderBadgeForMessageId(res.msgIndex, {
+            host,
+            globalSettings: getGlobalSettings(host),
+            chatState: getChatState(host),
+            onRefresh: refreshUI,
+          });
+        }
+        refreshUI();
+        renderAllMessageBadges({
+          host,
+          globalSettings: getGlobalSettings(host),
+          chatState: getChatState(host),
+          onRefresh: refreshUI,
+        });
+      });
+    }
+
+    if (event_types.GENERATION_ENDED) {
+      eventSource.on(event_types.GENERATION_ENDED, () => {
+        lifecycle.clearLiveCue('ended');
+      });
+    }
+
+    if (event_types.GENERATION_STOPPED) {
+      eventSource.on(event_types.GENERATION_STOPPED, () => {
+        lifecycle.clearLiveCue('stopped');
+        refreshUI();
+      });
+    }
+
+    if (event_types.CHAT_CHANGED) {
+      eventSource.on(event_types.CHAT_CHANGED, () => {
+        lifecycle.clearLiveCue('chat_changed');
+        clearDecisionPoolCache();
+        liveInlineRoll = null;
+        closeMessageBadgePopover();
+        microPanel?.close();
+        arcReviewModal?.close();
+        statusBadge?.ensureMounted();
+        refreshUI();
+        renderAllMessageBadges({
+          host,
+          globalSettings: getGlobalSettings(host),
+          chatState: getChatState(host),
+          onRefresh: refreshUI,
+        });
+        // 酒馆切换聊天后 DOM 可能晚一拍刷新，补一次同步确保最新楼层控制条正确迁移。
+        setTimeout(() => {
+          statusBadge?.ensureMounted();
+          refreshUI();
+          renderAllMessageBadges({
+            host,
+            globalSettings: getGlobalSettings(host),
+            chatState: getChatState(host),
+            onRefresh: refreshUI,
+          });
+        }, 80);
+      });
+    }
+
+    if (event_types.MESSAGE_RENDERED) {
+      eventSource.on(event_types.MESSAGE_RENDERED, (msgId) => {
+        renderBadgeForMessageId(msgId, {
+          host,
+          globalSettings: getGlobalSettings(host),
+          chatState: getChatState(host),
+          onRefresh: refreshUI,
+        });
+        refreshUI();
+        renderAllMessageBadges({
+          host,
+          globalSettings: getGlobalSettings(host),
+          chatState: getChatState(host),
+          onRefresh: refreshUI,
+        });
+      });
+    }
+
+    if (event_types.MESSAGE_SWIPED) {
+      eventSource.on(event_types.MESSAGE_SWIPED, (msgId) => {
+        renderBadgeForMessageId(msgId, {
+          host,
+          globalSettings: getGlobalSettings(host),
+          chatState: getChatState(host),
+          onRefresh: refreshUI,
+        });
+        refreshUI();
+        renderAllMessageBadges({
+          host,
+          globalSettings: getGlobalSettings(host),
+          chatState: getChatState(host),
+          onRefresh: refreshUI,
+        });
+      });
+    }
+
+    if (event_types.MESSAGE_DELETED) {
+      eventSource.on(event_types.MESSAGE_DELETED, () => {
+        lifecycle.clearLiveCue('message_deleted');
+        liveInlineRoll = null;
+        closeMessageBadgePopover();
+        refreshUI();
+        renderAllMessageBadges({
+          host,
+          globalSettings: getGlobalSettings(host),
+          chatState: getChatState(host),
+          onRefresh: refreshUI,
+        });
+        setTimeout(() => {
+          refreshUI();
+          renderAllMessageBadges({
+            host,
+            globalSettings: getGlobalSettings(host),
+            chatState: getChatState(host),
+            onRefresh: refreshUI,
+          });
+        }, 80);
+      });
+    }
+
+    if (event_types.APP_READY) {
+      eventSource.on(event_types.APP_READY, () => {
+        statusBadge?.ensureMounted();
+        refreshUI();
+        renderAllMessageBadges({
+          host,
+          globalSettings: getGlobalSettings(host),
+          chatState: getChatState(host),
+          onRefresh: refreshUI,
+        });
+      });
+    }
+  }
+
+  saveGlobalSettings(host);
+}
+
+if (typeof window !== 'undefined') {
+  const jq = window.jQuery || window.$;
+  if (typeof jq === 'function') {
+    jq(() => {
+      initFateDirector().catch((err) => console.error('[FateDirector] Init error:', err));
+    });
+  } else if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      initFateDirector().catch((err) => console.error('[FateDirector] Init error:', err));
+    });
+  } else {
+    initFateDirector().catch((err) => console.error('[FateDirector] Init error:', err));
+  }
+}
