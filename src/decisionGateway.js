@@ -163,7 +163,7 @@ async function runWithThrottle(batches, { concurrency, minIntervalMs }, task) {
   return results.flat();
 }
 
-async function requestProtocol(protocol, { texts, state, instructions, cfg, timeoutMs, fetchImpl, host = null }) {
+async function requestProtocol(protocol, { texts, state, instructions, cfg, timeoutMs, fetchImpl, host = null, signal = null }) {
   const url = buildDecisionEndpoint(cfg.baseUrl, protocol);
   const payload = buildPayload(protocol, { model: cfg.model, state, instructions, texts });
   const { json } = await postJsonWithProxy({
@@ -177,13 +177,14 @@ async function requestProtocol(protocol, { texts, state, instructions, cfg, time
     host,
     corsProxyMode: 'auto',
     fetchImpl,
+    signal,
   });
   const scores = extractDecisionScores(json, texts.length);
   if (!scores) throw new Error('决策模型返回体无法解析出分数数组');
   return scores;
 }
 
-async function negotiateProtocol({ texts, state, instructions, cfg, timeoutMs, fetchImpl, host = null }) {
+async function negotiateProtocol({ texts, state, instructions, cfg, timeoutMs, fetchImpl, host = null, signal = null }) {
   const byUrl = /\/rerank/i.test(cfg.baseUrl) ? 'rerank' : null;
   if (byUrl) return { protocol: byUrl };
   if (cfg.detectedProtocol) return { protocol: cfg.detectedProtocol };
@@ -191,7 +192,7 @@ async function negotiateProtocol({ texts, state, instructions, cfg, timeoutMs, f
   const sample = texts.slice(0, 2);
   for (const protocol of PROTOCOL_ORDER) {
     try {
-      const scores = await requestProtocol(protocol, { texts: sample, state, instructions, cfg, timeoutMs, fetchImpl, host });
+      const scores = await requestProtocol(protocol, { texts: sample, state, instructions, cfg, timeoutMs, fetchImpl, host, signal });
       cfg.detectedProtocol = protocol;
       cfg.detectedProtocolBaseUrl = cfg.baseUrl;
       return { protocol, sampleScores: scores, sampleCount: sample.length };
@@ -223,6 +224,7 @@ export async function scoreCandidates({
   fetchImpl = null,
   host = null,
   onProtocolDetected = null,
+  signal = null,
 }) {
   const startedAt = Date.now();
   const texts = (items || [])
@@ -238,7 +240,7 @@ export async function scoreCandidates({
   let protocol = cfg.protocol;
   let probeScores = null;
   if (cfg.protocol === 'auto') {
-    const negotiated = await negotiateProtocol({ texts, state, instructions, cfg, timeoutMs: effectiveTimeout, fetchImpl, host });
+    const negotiated = await negotiateProtocol({ texts, state, instructions, cfg, timeoutMs: effectiveTimeout, fetchImpl, host, signal });
     protocol = negotiated.protocol;
     probeScores = negotiated.sampleScores;
     // 协议探测成功后持久化，避免刷新后重复探测（回调优先，其次 ST 设置保存）。
@@ -264,6 +266,7 @@ export async function scoreCandidates({
     timeoutMs: effectiveTimeout,
     fetchImpl,
     host,
+    signal,
   }));
 
   return {

@@ -100,11 +100,12 @@ function normalizeShuffleBags(value, fallback) {
 // ---------- activeArc 规范化（自 storage.js 迁移） ----------
 const normalizedArcObjects = new WeakSet();
 
-function normalizeActiveArcValue(arc) {
+export function normalizeActiveArc(arc) {
   if (!arc || typeof arc !== 'object' || Array.isArray(arc)) return null;
   if (normalizedArcObjects.has(arc)) return arc;
   normalizedArcObjects.add(arc);
 
+  arc.revision = Math.max(1, Number(arc.revision) || 1);
   // 旧版纯向量微表情故事链（pickedVectors）与宏观局势模型不兼容，安全丢弃旧链。
   const firstNode = Array.isArray(arc.nodes) ? arc.nodes[0] : null;
   if (!firstNode || !Array.isArray(firstNode.eventVectors)) return null;
@@ -242,7 +243,7 @@ export const CHAT_STATE_SCHEMA = {
   cooldownTurns: { default: 0, normalize: asInt(0, 99) },
   emptyStreak: { default: 0, normalize: asInt(0, 999) },
   activeSeeds: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((s) => s && typeof s === 'object').slice(0, 2) },
-  activeArc: { default: null, normalize: (value) => normalizeActiveArcValue(value) },
+  activeArc: { default: null, normalize: (value) => normalizeActiveArc(value) },
   likedCards: { default: {}, normalize: asPlainObject },
   blockedCardsChat: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((id) => typeof id === 'string') },
   history: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((e) => e && typeof e === 'object').slice(-30) },

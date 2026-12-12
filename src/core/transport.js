@@ -135,10 +135,25 @@ export async function postJsonWithProxy({
   const fetchFn = fetchImpl || (typeof fetch === 'function' ? fetch : null);
   if (!fetchFn) throw new TransportError('当前环境不支持 fetch', { code: 'NO_API' });
 
-  const hasExternalSignal = Boolean(signal);
-  const controller = !hasExternalSignal && typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
-  const effectiveSignal = signal || controller?.signal;
+  // 外部 signal（如故事链任务取消）与内部超时必须同时生效，等价于 AbortSignal.any。
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let externallyAborted = false;
+  let timedOut = false;
+  const onExternalAbort = () => {
+    externallyAborted = true;
+    controller?.abort();
+  };
+  if (signal && controller) {
+    if (signal.aborted) onExternalAbort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer = controller && timeoutMs > 0
+    ? setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs)
+    : null;
+  const effectiveSignal = controller?.signal || signal || undefined;
 
   try {
     const { res, viaProxy } = await sendWithCorsProxyFallback(
@@ -176,15 +191,17 @@ export async function postJsonWithProxy({
   } catch (err) {
     if (err instanceof TransportError) throw err;
     if (err?.name === 'AbortError') {
+      const abortedByCaller = externallyAborted || (!timedOut && Boolean(signal?.aborted));
       throw new TransportError(
-        hasExternalSignal ? '请求已取消' : `请求超时（${timeoutMs}ms）`,
-        { code: hasExternalSignal ? 'ABORTED' : 'TIMEOUT', detail: err?.message || '' },
+        abortedByCaller ? '请求已取消' : `请求超时（${timeoutMs}ms）`,
+        { code: abortedByCaller ? 'ABORTED' : 'TIMEOUT', detail: err?.message || '' },
       );
     }
     if (isNetworkOrCorsFailure(err)) throw buildCorsHintError('网络请求失败 (Failed to fetch)');
     throw new TransportError(String(err?.message || err), { code: 'HTTP_ERROR', detail: String(err?.stack || '').slice(0, 300) });
   } finally {
     if (timer) clearTimeout(timer);
+    if (signal && controller) signal.removeEventListener('abort', onExternalAbort);
   }
 }
 
