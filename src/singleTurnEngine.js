@@ -524,6 +524,7 @@ async function ensureDecisionPool({ chatState, globalSettings, runtimeData, prob
     state,
     instructions: DECISION_INSTRUCTIONS,
     globalSettings,
+    host,
   });
 
   const scored = entries.map((entry, idx) => ({ ...entry, score: Number(res.scores[idx]) || 0 }));

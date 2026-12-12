@@ -515,15 +515,15 @@ async function callBypassRaw({ systemPrompt, userPrompt, maxTokens = null, ignor
     if (isGemini) {
       const base = api.endpoint.replace(/\/$/, '');
       const url = base.includes(':generateContent')
-        ? `${base}${api.apiKey ? `?key=${encodeURIComponent(api.apiKey)}` : ''}`
-        : `${base}/models/${encodeURIComponent(api.model)}:generateContent${api.apiKey ? `?key=${encodeURIComponent(api.apiKey)}` : ''}`;
+        ? base
+        : `${base}/models/${encodeURIComponent(api.model)}:generateContent`;
       const generationConfig = { temperature: 0.75 };
       if (effectiveMaxTokens > 0) generationConfig.maxOutputTokens = effectiveMaxTokens;
       const { res, viaProxy } = await sendWithCorsProxyFallback(
         f,
         url,
         {
-          headers: { 'Content-Type': 'application/json', ...extraHeaders },
+          headers: { 'Content-Type': 'application/json', ...(api.apiKey ? { 'x-goog-api-key': api.apiKey } : {}), ...extraHeaders },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -719,10 +719,67 @@ function parseArcInitResponse(rawText, catalogs = {}) {
   };
 }
 
+function parseActSpineJson(json, eventCandidates, arc) {
+  const used = new Set();
+  const pickVectors = () => {
+    const fresh = eventCandidates.filter((v) => v && v.id && !used.has(v.id));
+    const picked = sampleUnique(fresh, 2, Math.random);
+    const fallback = picked.length > 0 ? picked : sampleUnique(eventCandidates, 2, Math.random);
+    for (const vec of fallback) used.add(vec.id);
+    return fallback.slice(0, 2).map((v) => ({ id: v.id, moduleId: v.moduleId, text: v.text }));
+  };
+
+  const nodes = json.nodes.slice(0, 4).map((node, idx) => {
+    const stage = cleanField(node?.stage || node?.name || `第${idx + 1}节`).slice(0, 12) || `第${idx + 1}节`;
+    const goal = cleanField(node?.situationCue || node?.dramaticGoal || node?.goal || node?.hiddenTitle || '');
+    const exit = cleanField(node?.exitHint || node?.exit || node?.exitCriteria || '');
+    const targetTurns = Number(node?.targetTurns);
+    return {
+      index: idx + 1,
+      stage,
+      status: 'ready',
+      turnsSpent: 0,
+      suggestedTurns: Number.isFinite(targetTurns) && targetTurns > 0 ? `1-${Math.min(9, Math.floor(targetTurns))}` : '1-2',
+      situationGoal: safeTextCap(goal || `${stage}：推动局势产生明确的外部变化与关系位移`),
+      eventVectors: pickVectors(),
+      boundHookText: null,
+      exitCriteria: safeTextCap(exit || '出现可观测的局势推进信号，可进入下一节'),
+      lastJudge: null,
+    };
+  });
+
+  const aiTitle = cleanField(json.arcTitle || json.actTitle || json.title || '').slice(0, 14);
+  const premise = cleanField(
+    json.corePremise
+    || json.actPremise
+    || (Array.isArray(json.actOutline) ? json.actOutline.join(' / ') : ''),
+  );
+  const hookTexts = (Array.isArray(json.hooks) ? json.hooks : [])
+    .map(normalizeHookText)
+    .filter(Boolean)
+    .slice(0, 3);
+
+  return {
+    actTitle: aiTitle || arc.actTitle || '新的一幕',
+    aiArcTitle: aiTitle,
+    actPremise: safeTextCap(premise || '局势向前滚动'),
+    hookTexts,
+    nodes,
+  };
+}
+
 function parseActSpineResponse(rawText, eventCandidates, arc) {
   const stripped = stripThinking(rawText);
   if (stripped.trim().length < 15) {
     throw makeParseError('本幕脊梁返回为空或过短', 'TAG_EMPTY', rawText);
+  }
+
+  // 兼容模型直接返回 JSON 的情况：与标签格式映射到同一内部结构。
+  if (!/<node\b/i.test(stripped)) {
+    const json = tryParseLooseJson(stripped);
+    if (json && Array.isArray(json.nodes) && json.nodes.length > 0) {
+      return parseActSpineJson(json, eventCandidates, arc);
+    }
   }
 
   const hookTexts = [];
@@ -796,8 +853,10 @@ function parseActSpineResponse(rawText, eventCandidates, arc) {
     throw makeParseError(`本幕脊梁解析失败：仅提取到 ${nodes.length} 个有效节点`, 'TAG_PARSE', stripped);
   }
 
+  const aiArcTitle = cleanField(extractTag(stripped, 'arc_title')).slice(0, 14);
   return {
-    actTitle: (cleanField(extractTag(stripped, 'arc_title')) || arc.actTitle || '新的一幕').slice(0, 14),
+    actTitle: aiArcTitle || arc.actTitle || '新的一幕',
+    aiArcTitle,
     actPremise: safeTextCap(cleanField(extractTag(stripped, 'act_premise')) || '局势向前滚动'),
     hookTexts,
     nodes,
@@ -1243,6 +1302,7 @@ function applyActSpine(arc, spine, isFinalAct) {
     lastJudge: null,
   }));
   arc.actTitle = spine.actTitle || arc.actTitle || '新的一幕';
+  if (spine.aiArcTitle) arc.arcTitle = spine.aiArcTitle;
   arc.actPremise = spine.actPremise || arc.actPremise || '';
   arc.nodes = nodes;
   arc.currentNodeIndex = 0;
@@ -1362,6 +1422,7 @@ async function runDecisionJudge(arc, ctx, node, expectedTurn, globalSettings) {
     state,
     instructions: '判断故事链节拍下一步动作（STAY / ADVANCE / WRAP 三选一）；并额外评估真实伏笔是否值得顺手回收。只按语义契合度打分。',
     globalSettings,
+    host: ctx.host,
     timeoutMs: cfg.arcTimeoutMs,
   });
 
@@ -1933,6 +1994,7 @@ async function selectArcSetupWithDecision({
     state,
     instructions: DECISION_ARC_SETUP_INSTRUCTIONS,
     globalSettings,
+    host,
     timeoutMs: cfg.arcTimeoutMs,
   });
 
@@ -2009,6 +2071,7 @@ async function filterEventLeverageWithDecision({ arc, runtimeData, probe, global
     state,
     instructions: DECISION_LEVERAGE_INSTRUCTIONS,
     globalSettings,
+    host,
     timeoutMs: cfg.arcTimeoutMs,
   });
 

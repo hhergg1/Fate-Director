@@ -313,11 +313,10 @@ export function readFloorSnapshot(msg) {
 }
 
 export function exportEngineConfig(globalSettings) {
-  const { customCards, customDials, ...engineOnly } = globalSettings;
-  // 决策模型 API Key 仅保存在本地，导出时永远剥离。
-  if (engineOnly.decision && typeof engineOnly.decision === 'object') {
-    engineOnly.decision = { ...engineOnly.decision, apiKey: '' };
-  }
+  const { customCards, customDiceScales, ...engineOnly } = globalSettings;
+  // 所有密钥与自定义标头仅保存在本地，导出时永远剥离；导入空值时保留本地原值。
+  engineOnly.writerApi = { ...(engineOnly.writerApi || {}), apiKey: '', customHeaders: '' };
+  engineOnly.decision = { ...(engineOnly.decision || {}), apiKey: '' };
   return {
     schema: 'fate-director-config-v1',
     exportedAt: new Date().toISOString(),
@@ -330,7 +329,7 @@ export function exportCustomPack(globalSettings) {
     schema: 'fate-director-pack-v1',
     exportedAt: new Date().toISOString(),
     customCards: globalSettings.customCards || [],
-    customDials: globalSettings.customDials || {},
+    customDiceScales: globalSettings.customDiceScales || {},
   };
 }
 
@@ -374,17 +373,21 @@ export function validateAndImportConfig(rawText, globalSettings) {
   }
 
   const preservedCards = globalSettings.customCards || [];
-  const preservedDials = globalSettings.customDials || {};
+  const preservedScales = globalSettings.customDiceScales || {};
   const defaults = createDefaultGlobalSettings();
   const next = ensureDefaultsInPlace(JSON.parse(JSON.stringify(c)), defaults);
   next.customCards = preservedCards;
-  next.customDials = preservedDials;
+  next.customDiceScales = preservedScales;
   next.showInputTopbar = typeof c.showInputTopbar === 'boolean'
     ? c.showInputTopbar
     : globalSettings?.showInputTopbar !== false;
+  next.writerApi = next.writerApi || {};
+  next.writerApi.apiKey = c.writerApi?.apiKey || globalSettings?.writerApi?.apiKey || '';
+  next.writerApi.customHeaders = c.writerApi?.customHeaders || globalSettings?.writerApi?.customHeaders || '';
   next.decision = next.decision || {};
-  next.decision.apiKey = globalSettings?.decision?.apiKey || '';
+  next.decision.apiKey = c.decision?.apiKey || globalSettings?.decision?.apiKey || '';
   next.decision.detectedProtocol = globalSettings?.decision?.detectedProtocol || null;
+  next.decision.detectedProtocolBaseUrl = globalSettings?.decision?.detectedProtocolBaseUrl || '';
   return { ok: true, merged: next };
 }
 
@@ -420,9 +423,13 @@ export function validateAndImportPack(rawText, globalSettings) {
   if (payload.customDials !== undefined && (typeof payload.customDials !== 'object' || Array.isArray(payload.customDials))) {
     return { ok: false, error: 'customDials 必须为对象', line: 1 };
   }
+  const rawScales = payload.customDiceScales !== undefined ? payload.customDiceScales : payload.customDials;
+  if (rawScales !== undefined && (typeof rawScales !== 'object' || rawScales === null || Array.isArray(rawScales))) {
+    return { ok: false, error: 'customDiceScales 必须为对象', line: 1 };
+  }
   return {
     ok: true,
     customCards: validatedCards,
-    customDials: payload.customDials || globalSettings.customDials || {},
+    customDiceScales: rawScales || globalSettings.customDiceScales || {},
   };
 }

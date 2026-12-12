@@ -2,8 +2,42 @@ import { checkItemEligibility } from './contextProbe.js';
 
 const DEFAULT_CONTEXT_BUDGET_CHARS = 4500;
 
+const CUE_MARKERS = [
+  '[本轮导演指令',
+  '[本轮日常微火花',
+  '[故事链导演指令',
+  '[故事链宏观导演',
+  '[命运判定结果',
+];
+
+/**
+ * 按行剥离 Fate Director 注入块：从任一 cue 起始标记开始，直到
+ * 「含‘严禁’且以全角/半角右括号收尾」的纪律行、空行或文本结束。
+ * 这样可同时兼容新旧格式（含标题内部自带括号的故事链宏观导演头）。
+ */
+function stripCueBlocks(text) {
+  const lines = String(text).split('\n');
+  const kept = [];
+  let skipping = false;
+  for (const line of lines) {
+    if (!skipping && CUE_MARKERS.some((marker) => line.trimStart().startsWith(marker))) {
+      skipping = true;
+    }
+    if (!skipping) {
+      kept.push(line);
+      continue;
+    }
+    const trimmedEnd = line.trimEnd();
+    if (trimmedEnd === '' || (/[）)]$/.test(trimmedEnd) && trimmedEnd.includes('严禁'))) {
+      skipping = false;
+    }
+  }
+  return kept.join('\n');
+}
+
 export function cleanMessageText(raw) {
-  let text = String(raw || '');
+  let text = stripCueBlocks(String(raw || ''));
+  text = text.replace(/<director_cue>[\s\S]*?<\/director_cue>/gi, '');
   text = text
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<details>[\s\S]*?<\/details>/gi, '')

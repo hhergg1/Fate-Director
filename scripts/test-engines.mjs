@@ -371,7 +371,8 @@ test('9. 故事链 API 超时/失败无感机械降级且保留主题词', async
   });
   assert.equal(arc.engineType, 'mechanical');
   assert.ok(arc.fallbackReason.includes('502'));
-  assert.ok(arc.nodes.some((n) => n.situationCue.includes('圣诞节派对')));
+  assert.ok(arc.arcTitle.includes('圣诞节派对'));
+  assert.ok(arc.nodes.length > 0 && arc.nodes.every((n) => typeof n.situationGoal === 'string'));
 });
 
 test('10. 配置与卡包 Schema 解耦导入导出校验', () => {

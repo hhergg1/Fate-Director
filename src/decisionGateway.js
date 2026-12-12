@@ -19,6 +19,7 @@ export const DECISION_DEFAULTS = {
   temperature: 0.85,
   smartSilence: true,
   detectedProtocol: null,
+  detectedProtocolBaseUrl: '',
 };
 
 const PROTOCOL_ORDER = ['state', 'input', 'rerank'];
@@ -47,7 +48,12 @@ export function getDecisionConfig(globalSettings) {
   }
   if (!['auto', ...PROTOCOL_ORDER].includes(cfg.protocol)) cfg.protocol = 'auto';
   if (cfg.detectedProtocol && !PROTOCOL_ORDER.includes(cfg.detectedProtocol)) cfg.detectedProtocol = null;
-  cfg.baseUrl = String(cfg.baseUrl || '').trim();
+  cfg.baseUrl = String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
+  // detectedProtocol 与 baseUrl 强绑定：换了端点必须重新协商，避免把旧协议打到新服务上。
+  if (cfg.detectedProtocol && cfg.detectedProtocolBaseUrl !== cfg.baseUrl) {
+    cfg.detectedProtocol = null;
+    cfg.detectedProtocolBaseUrl = '';
+  }
   cfg.apiKey = String(cfg.apiKey || '');
   cfg.model = String(cfg.model || '').trim();
   cfg.batchSize = clampInt(cfg.batchSize, 4, 200, 50);
@@ -201,14 +207,16 @@ async function requestProtocol(protocol, { texts, state, instructions, cfg, time
 
 async function negotiateProtocol({ texts, state, instructions, cfg, timeoutMs, fetchImpl }) {
   const byUrl = /\/rerank/i.test(cfg.baseUrl) ? 'rerank' : null;
-  if (byUrl) return byUrl;
-  if (cfg.detectedProtocol) return cfg.detectedProtocol;
+  if (byUrl) return { protocol: byUrl };
+  if (cfg.detectedProtocol) return { protocol: cfg.detectedProtocol };
   let lastErr = null;
+  const sample = texts.slice(0, 2);
   for (const protocol of PROTOCOL_ORDER) {
     try {
-      await requestProtocol(protocol, { texts, state, instructions, cfg, timeoutMs, fetchImpl });
+      const scores = await requestProtocol(protocol, { texts: sample, state, instructions, cfg, timeoutMs, fetchImpl });
       cfg.detectedProtocol = protocol;
-      return protocol;
+      cfg.detectedProtocolBaseUrl = cfg.baseUrl;
+      return { protocol, sampleScores: scores, sampleCount: sample.length };
     } catch (err) {
       lastErr = err;
     }
@@ -227,6 +235,8 @@ export async function scoreCandidates({
   globalSettings,
   timeoutMs = null,
   fetchImpl = null,
+  host = null,
+  onProtocolDetected = null,
 }) {
   const startedAt = Date.now();
   const texts = (items || [])
@@ -239,9 +249,25 @@ export async function scoreCandidates({
   if (!cfg.baseUrl) throw new Error('决策模型未配置 Base URL');
   const effectiveTimeout = clampInt(timeoutMs ?? cfg.timeoutMs, 300, 120000, cfg.timeoutMs);
 
-  const protocol = cfg.protocol === 'auto'
-    ? await negotiateProtocol({ texts, state, instructions, cfg, timeoutMs: effectiveTimeout, fetchImpl })
-    : (cfg.detectedProtocol || cfg.protocol);
+  let protocol = cfg.protocol;
+  let probeScores = null;
+  if (cfg.protocol === 'auto') {
+    const negotiated = await negotiateProtocol({ texts, state, instructions, cfg, timeoutMs: effectiveTimeout, fetchImpl });
+    protocol = negotiated.protocol;
+    probeScores = negotiated.sampleScores;
+    // 协议探测成功后持久化，避免刷新后重复探测（回调优先，其次 ST 设置保存）。
+    if (typeof onProtocolDetected === 'function') onProtocolDetected(protocol, cfg.baseUrl);
+    else if (host?.saveSettingsDebounced) host.saveSettingsDebounced();
+    // 候选本来就 ≤2 时，探测请求已经拿到了全部分数，不再重复发一次全量包。
+    if (texts.length <= 2 && Array.isArray(probeScores)) {
+      return {
+        scores: probeScores.slice(0, texts.length),
+        durationMs: Date.now() - startedAt,
+        protocolUsed: protocol,
+        supportsSilenceGate: protocol !== 'rerank',
+      };
+    }
+  }
 
   const batches = chunk(texts, cfg.batchSize);
   const scores = await runWithThrottle(batches, cfg, (batch) => requestProtocol(protocol, {

@@ -71,6 +71,21 @@ function extractTextFromMessageContent(content) {
   return '';
 }
 
+/**
+ * 仅在出站副本上剥离行内骰标签，绝不回写 SillyTavern 的 chat[i].mes。
+ */
+function stripInlineFromContent(content) {
+  if (typeof content === 'string') return stripInlineRoll(content).cleanText;
+  if (Array.isArray(content)) {
+    return content.map((part) => (
+      part && part.type === 'text' && typeof part.text === 'string'
+        ? { ...part, text: stripInlineRoll(part.text).cleanText }
+        : part
+    ));
+  }
+  return content;
+}
+
 function appendTailToMessageContent(content, addition) {
   if (typeof content === 'string') {
     const trimmed = content.replace(/\s+$/, '');
@@ -433,12 +448,47 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     if (chatState && typeof chatState === 'object') chatState.lastTurnReport = report;
   }
 
+  const PENDING_CLEAR_REASONS = new Set(['stopped', 'chat_changed', 'blocked_type', 'message_deleted']);
+  let pendingSweepTimer = null;
+
+  function cancelPendingSweep() {
+    if (pendingSweepTimer) {
+      clearTimeout(pendingSweepTimer);
+      pendingSweepTimer = null;
+    }
+  }
+
+  /**
+   * GENERATION_ENDED 之后兜底：正常路径下 MESSAGE_RECEIVED 会同步消费 pendingTurn；
+   * 若 300ms 后仍未消费（主生成异常结束/被其他扩展吞掉），清理残留并记录诊断，
+   * 防止旧 cue 泄漏进下一次（可能是 quiet 摘要）请求。
+   */
+  function sweepPendingTurnAfterGenerationEnd() {
+    cancelPendingSweep();
+    const captured = pendingTurn;
+    if (!captured) return;
+    pendingSweepTimer = setTimeout(() => {
+      pendingSweepTimer = null;
+      if (pendingTurn !== captured) return;
+      pendingTurn = null;
+      console.warn('[FateDirector] Generation ended without MESSAGE_RECEIVED; residual pendingTurn cleared.', {
+        userHash: captured.userHash,
+        isSwipeOrRegen: captured.isSwipeOrRegen,
+        attached: captured.attached === true,
+      });
+      onStateUpdated?.();
+    }, 300);
+  }
+
   function clearLiveCue(reason = '') {
     try {
       const promptType = host?.extension_prompt_types?.IN_CHAT ?? 1;
       host?.setExtensionPrompt?.(PROMPT_TAG, '', promptType, 0, false);
     } catch { /* fail-safe */ }
-    if (reason === 'stopped' || reason === 'chat_changed') pendingTurn = null;
+    if (PENDING_CLEAR_REASONS.has(reason)) {
+      cancelPendingSweep();
+      pendingTurn = null;
+    }
     if (reason === 'chat_changed') turnHistory = null;
   }
 
@@ -613,6 +663,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   function handleChatCompletionPromptReady(eventData) {
     if (!eventData || eventData.dryRun === true) return;
     if (!pendingTurn || !pendingTurn.cueText) return;
+    if (pendingTurn.attached) return;
 
     const globalSettings = getGlobalSettings(host);
     if ((globalSettings.injectionMode || 'user_tail') !== 'user_tail') return;
@@ -634,8 +685,12 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     if (targetIdx === -1) return;
 
     const origMsg = eventData.chat[targetIdx];
-    const nextContent = appendTailToMessageContent(origMsg.content, pendingTurn.cueText);
+    const baseContent = pendingTurn.stripInlineFromUserTail
+      ? stripInlineFromContent(origMsg.content)
+      : origMsg.content;
+    const nextContent = appendTailToMessageContent(baseContent, pendingTurn.cueText);
     eventData.chat[targetIdx] = { ...origMsg, content: nextContent };
+    pendingTurn.attached = true;
 
     const fullText = extractTextFromMessageContent(nextContent);
     const deliveryCheck = { attached: true, channel: 'user_tail', targetRole: 'user', tailPreview: fullText.slice(-220) };
@@ -665,19 +720,12 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const injectionMode = globalSettings.injectionMode || 'user_tail';
 
     let inlineSpec = null;
+    let stripInlineFromUserTail = false;
     if (probe.lastUserIndex >= 0 && Array.isArray(chat) && chat[probe.lastUserIndex]) {
-      const userMsg = chat[probe.lastUserIndex];
-      const stripped = stripInlineRoll(userMsg.mes || '');
+      const stripped = stripInlineRoll(chat[probe.lastUserIndex].mes || '');
       if (stripped.rollSpec) {
         inlineSpec = stripped.rollSpec;
-        userMsg.mes = stripped.cleanText;
-        probe.lastUserText = stripped.cleanText;
-        try {
-          if (typeof document !== 'undefined') {
-            const mesEl = document.querySelector(`.mes[mesid="${probe.lastUserIndex}"] .mes_text`);
-            if (mesEl && mesEl.textContent?.includes(stripped.rollSpec.raw)) mesEl.textContent = stripped.cleanText;
-          }
-        } catch { /* ignore */ }
+        stripInlineFromUserTail = true;
       }
     }
 
@@ -781,7 +829,8 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       pendingTurn = {
         userHash: probe.lastUserHash, isGroup: probe.isGroup, isSwipeOrRegen,
         usedArmedRoll: false, usedStagedRoll: false, usedSkipNextTurn: Boolean(chatState.skipNextTurn), usedStagedCue: false,
-        dailyActive, cueText: '', injectionMode,
+        dailyActive, cueText: '', injectionMode, attached: false,
+        stripInlineFromUserTail, consumedStagedRollId: null,
         decision: { cueText: '', arcDecision: null, singleDecision: null, diceDecision: null },
         report,
       };
@@ -827,7 +876,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       const isSilence = decision.singleDecision?.reason === 'decision_silence';
       const report = { status, timestamp: Date.now(), turnIndex: probe.turnCount, reasonText: isSilence ? '决策智能静默：剧情紧凑，本轮不插嘴' : (SKIP_REASON_TEXT[status] || '概率空抽'), summaryTitle: '', charCount: 0, rawCue: '', deliveryCheck: null, dailyDecisionMeta: decision.singleDecision?.decisionMeta || null };
       recordTurnReport(chatState, report);
-      pendingTurn = { userHash: probe.lastUserHash, isGroup: probe.isGroup, isSwipeOrRegen, usedArmedRoll: Boolean(armedSpec), usedStagedRoll: Boolean(!reuseLock && swipePreRolledDice), usedForce, usedSkipNextTurn: Boolean(chatState.skipNextTurn), usedStagedCue: Boolean(swipeStagedCue), dailyActive, cueText: '', injectionMode, decision, report };
+      pendingTurn = { userHash: probe.lastUserHash, isGroup: probe.isGroup, isSwipeOrRegen, usedArmedRoll: Boolean(armedSpec), usedStagedRoll: Boolean(!reuseLock && swipePreRolledDice), usedForce, usedSkipNextTurn: Boolean(chatState.skipNextTurn), usedStagedCue: Boolean(swipeStagedCue), dailyActive, cueText: '', injectionMode, decision, report, attached: false, stripInlineFromUserTail, consumedStagedRollId: null };
       onStateUpdated?.();
       return;
     }
@@ -866,12 +915,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     recordTurnReport(chatState, report);
     console.log(`[FateDirector] Interceptor fired | type=${type || 'normal'} | mode=${injectionMode} | status=injected | chars=${decision.cueText.length}`);
 
-    pendingTurn = { userHash: probe.lastUserHash, isGroup: probe.isGroup, isSwipeOrRegen, usedArmedRoll: Boolean(armedSpec), usedStagedRoll: Boolean(!reuseLock && swipePreRolledDice), usedForce, usedSkipNextTurn: Boolean(chatState.skipNextTurn), usedStagedCue: Boolean(swipeStagedCue), dailyActive, cueText: decision.cueText, injectionMode, decision, report };
-    if ((!reuseLock && swipePreRolledDice) || armedSpec) {
-      chatState.stagedRoll = null;
-      armedOneShotRoll = null;
-      saveChatState(host);
-    }
+    pendingTurn = { userHash: probe.lastUserHash, isGroup: probe.isGroup, isSwipeOrRegen, usedArmedRoll: Boolean(armedSpec), usedStagedRoll: Boolean(!reuseLock && swipePreRolledDice), usedForce, usedSkipNextTurn: Boolean(chatState.skipNextTurn), usedStagedCue: Boolean(swipeStagedCue), dailyActive, cueText: decision.cueText, injectionMode, decision, report, attached: false, stripInlineFromUserTail, consumedStagedRollId: swipePreRolledDice ? chatState.stagedRoll?.id || null : null };
     onLivePulse?.();
     onStateUpdated?.();
   }
@@ -894,6 +938,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
 
     const pending = pendingTurn;
     pendingTurn = null;
+    cancelPendingSweep();
 
     const globalSettings = getGlobalSettings(host);
     const chatState = getChatState(host);
@@ -907,7 +952,10 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       if (cardId) turnHistory.triedCardIds.add(cardId);
     }
 
-    if (pending.usedArmedRoll || armedOneShotRoll) armedOneShotRoll = null;
+    if (pending.usedArmedRoll) armedOneShotRoll = null;
+    if (pending.consumedStagedRollId && chatState.stagedRoll?.id === pending.consumedStagedRollId) {
+      chatState.stagedRoll = null;
+    }
     if (pending.usedForce || forceNextTrigger) forceNextTrigger = false;
     if (pending.usedSkipNextTurn || chatState.skipNextTurn) chatState.skipNextTurn = false;
     if (pending.usedStagedCue) chatState.stagedCue = null;
@@ -987,7 +1035,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
             if (node.turnsSpent >= suggestedMax) {
               runArcTask(advanceArcNode(arc, arcCtx));
             }
-          } else if (pacingMode === 'ai_judge') {
+          } else if (pacingMode === 'ai_judge' || pacingMode === 'decision_judge') {
             if (!arc.bgStatus || arc.bgStatus === 'idle') {
               runArcTask(judgePacingAsync(arc, arcCtx));
             }
@@ -1063,7 +1111,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
 
   return {
     handleGenerateInterceptor, handleChatCompletionPromptReady, commitReceivedMessage,
-    clearLiveCue, dryRunPreview,
+    clearLiveCue, sweepPendingTurnAfterGenerationEnd, dryRunPreview,
     getArmedRoll, setArmedRoll, toggleArmedRoll,
     getStagedRoll, clearStagedRoll, stageDiceRoll, rerollStagedRoll,
     setDiceVisibility, rerollLastDiceForSwipe, getDiceState,

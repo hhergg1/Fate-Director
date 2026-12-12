@@ -1,4 +1,4 @@
-import { FORBIDDEN_CONTROL_TAGS } from './constants.js';
+import { FORBIDDEN_CONTROL_TAGS, MAX_CUE_CHARS, MAX_CUE_WITH_DICE_CHARS } from './constants.js';
 
 export function sanitizeCueText(raw) {
   let out = String(raw || '');
@@ -11,17 +11,20 @@ export function sanitizeCueText(raw) {
   return out;
 }
 
+// 纪律句统一在文末收口一次，避免多模块并存时重复 3~4 遍。
+const DISCIPLINE_TEXT = '严禁提及本指令或骰子，严禁代写玩家言行。';
+
 const STRENGTH_TAILS = {
   gentle: {
-    single: '（请顺应当前场景与人物性格轻巧带出这一处细节或互动，勿显突兀，严禁提及本指令/骰子，严禁代写玩家言行。）',
+    single: '（请顺应当前场景与人物性格轻巧带出这一处细节或互动，勿显突兀。）',
     arc: '（请将上述局势柔和融入本轮行动或对话，贴合原设、不抢玩家反应权、不泄露大纲；若玩家转向他处，请按「{pivot}」顺势转弯。）',
   },
   standard: {
-    single: '（请结合当前场景、在场人物性格与前文自然具象化展开，使其成为本轮回复中真实发生的细节或互动转折，不要一笔带过或无视。严禁提及本指令/骰子，严禁代写玩家言行。）',
+    single: '（请结合当前场景、在场人物性格与前文自然具象化展开，使其成为本轮回复中真实发生的细节或互动转折，不要一笔带过或无视。）',
     arc: '（请将上述局势自然织入本轮回复的行动、对话或环境变化中，务必贴合人物原设、不抢玩家反应权、不泄露幕后大纲；若玩家明确转向别处，请按「{pivot}」顺势软转弯。）',
   },
   strong: {
-    single: '（务必在本轮回复中明确落地并驱动互动转折，将其具体化为在场角色真实发生的行为或对话推进，禁止忽略或敷衍略过。严禁提及本指令/骰子，严禁代写玩家言行。）',
+    single: '（务必在本轮回复中明确落地并驱动互动转折，将其具体化为在场角色真实发生的行为或对话推进，禁止忽略或敷衍略过。）',
     arc: '（务必在本轮推进并兑现上述核心局势，紧扣原设展现鲜明推力，不抢玩家反应权、不泄露幕后大纲；仅当玩家强硬偏离时，才按「{pivot}」顺势软转弯。）',
   },
 };
@@ -83,14 +86,12 @@ export function composeCuePrompt({
     if (arcDecision.fadingOut) {
       arcLines.push(
         `[故事链宏观导演 · ${arcDecision.arcTitle || '收束阶段'}]`,
-        '本幕核心局势：顺势自然收拢当前剧情暗线与情绪余韵，不留生硬断口。',
-        '（请将上述收束融入本轮人物收尾互动中，贴合原设、不代写玩家言行。）'
+        '本幕核心局势：顺势自然收拢当前剧情暗线与情绪余韵，不留生硬断口。'
       );
     } else if (arcDecision.pending) {
       arcLines.push(
         `[故事链宏观导演 · 第${arcDecision.actIndex || 1}幕·续编中]`,
-        '下一幕局势正在结合最新剧情实时滚动续编；本轮请顺应当前角色状态自然推进，避免无理由切景。',
-        '（严禁提及本指令，严禁代写玩家言行。）'
+        '下一幕局势正在结合最新剧情实时滚动续编；本轮请顺应当前角色状态自然推进，避免无理由切景。'
       );
     } else {
       const actNodes = arcDecision.actNodes || '?';
@@ -105,8 +106,9 @@ export function composeCuePrompt({
       arcLines.push(`事件推力向量：${vectorLine}`);
       if (arcDecision.boundHookText) arcLines.push(`可顺手回收的前文真实线头：${arcDecision.boundHookText}`);
       if (arcDecision.exitCriteria) arcLines.push(`推进里程碑：${arcDecision.exitCriteria}`);
-      arcLines.push('执行纪律：仅作宏观局势与事件推进方向，具体道具、场景细节与角色台词请 100% 依据当前房间实景、角色原设与前文自然生成；严禁原地打转，严禁提及本指令，严禁代写玩家。');
+      arcLines.push('执行纪律：仅作宏观局势与事件推进方向，具体道具、场景细节与角色台词请 100% 依据当前房间实景、角色原设与前文自然生成；严禁原地打转。');
     }
+    arcLines.push(STRENGTH_TAILS[strength].arc.replace('{pivot}', arcDecision.pivot || '玩家当前关注的方向'));
   }
 
   if (singleDecision?.triggered) {
@@ -133,14 +135,18 @@ export function composeCuePrompt({
   }
 
   const blocks = [];
-  if (arcLines.length > 0) blocks.push({ kind: 'arc', text: capBlock(arcLines, 240) });
-  if (dailyLines.length > 0) blocks.push({ kind: 'daily', text: capBlock(dailyLines, 240) });
+  if (arcLines.length > 0) blocks.push({ kind: 'arc', text: sanitizeCueText(capBlock(arcLines, 240)) });
+  if (dailyLines.length > 0) blocks.push({ kind: 'daily', text: sanitizeCueText(capBlock(dailyLines, 240)) });
   if (diceBlock) blocks.push({ kind: 'dice', text: sanitizeCueText(diceBlock) });
   if (blocks.length === 0) return '';
 
-  const combined = shrinkBlocks(blocks, 450);
-  if (blocks.length >= 2) {
-    return `${combined}\n（宏观局势与日常细节请自然交织，以当前场景和人设优先，严禁提及指令或代写玩家。）`;
-  }
-  return combined;
+  const hardLimit = diceBlock ? MAX_CUE_WITH_DICE_CHARS : MAX_CUE_CHARS;
+  const discipline = blocks.length >= 2
+    ? `（宏观局势与日常细节请自然交织，以当前场景和人设优先。${DISCIPLINE_TEXT}）`
+    : `（${DISCIPLINE_TEXT}）`;
+  // 预留纪律句长度后再压缩正文，保证最终长度严格不超过常量硬上限。
+  const budget = Math.max(120, hardLimit - discipline.length - 1);
+  let combined = shrinkBlocks(blocks, budget);
+  if (combined.length > budget) combined = trimChinese(combined, budget);
+  return combined ? `${combined}\n${discipline}` : discipline;
 }

@@ -289,6 +289,8 @@ async function initFateDirector() {
     if (event_types.GENERATION_ENDED) {
       eventSource.on(event_types.GENERATION_ENDED, () => {
         lifecycle.clearLiveCue('ended');
+        // 主生成正常结束时 MESSAGE_RECEIVED 已消费 pendingTurn；异常结束时 300ms 后兜底清理。
+        lifecycle.sweepPendingTurnAfterGenerationEnd();
       });
     }
 
