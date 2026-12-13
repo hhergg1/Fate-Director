@@ -236,12 +236,25 @@
   border-left: 1px solid var(--fd-ctrl-border, rgba(255, 255, 255, 0.18));
 }
 .fd-mes-roll {
-  width: 27px;
+  width: 20px;
+  height: 20px;
+  align-self: center;
   padding: 0;
   border-left: 1px solid var(--fd-ctrl-border, rgba(255, 255, 255, 0.18));
   color: var(--fd-ctrl-muted, rgba(236, 238, 244, 0.66));
+  font-size: 10px;
 }
 .fd-mes-roll:hover { color: var(--fd-ctrl-text, #eceef4); }
+.fd-mes-cancel {
+  width: 20px;
+  height: 20px;
+  align-self: center;
+  padding: 0;
+  border-left: 1px solid var(--fd-ctrl-border, rgba(255, 255, 255, 0.18));
+  color: var(--fd-ctrl-muted, rgba(236, 238, 244, 0.66));
+  font-size: 10px;
+}
+.fd-mes-cancel:hover { color: #fca5a5; background: rgba(239, 68, 68, 0.18); }
 .fd-mes-dim { color: var(--fd-ctrl-muted, rgba(236, 238, 244, 0.66)); }
 .fd-mes-off { opacity: 0.78; }
 
@@ -296,6 +309,28 @@
 .fd-mes-warn-dot.fd-mes-warn-edge { background: #d9843b; }
 .fd-mes-warn-dot.fd-mes-warn-nsfw { background: #e05b8a; }
 
+/* 顶栏轻提示：fixed 只用 top 定位，绝不写 bottom / inset。 */
+.fd-toast {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483000;
+  max-width: calc(100vw - 24px);
+  padding: 6px 12px;
+  border: 1px solid var(--fd-ctrl-border, rgba(255, 255, 255, 0.18));
+  border-radius: 999px;
+  background: rgba(18, 19, 26, 0.94);
+  color: #eceef4;
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
 /* 空存档兜底入口（仅 0 条消息时临时出现） */
 .fd-empty-entry {
   appearance: none;
@@ -342,9 +377,10 @@
 .fd-pop-select { width: 100%; margin-top: 3px; }
 
 @media (max-width: 600px) {
-  .fd-mes-controls { gap: 4px; margin-left: 4px; }
-  .fd-mes-view { max-width: 104px; padding: 0 5px; }
+  .fd-mes-controls { gap: 4px; margin-left: 4px; flex-wrap: wrap; max-width: 100%; }
+  .fd-mes-view { max-width: 88px; padding: 0 5px; }
   .fd-mes-seg { font-size: 11px; }
+  .fd-mes-roll, .fd-mes-cancel { width: 18px; height: 18px; }
 }
 
 .fd-l1-panel {
@@ -538,7 +574,7 @@
     min-height: 40px;
   }
 
-  .fd-mes-controls { flex-wrap: nowrap; }
+  .fd-mes-controls { flex-wrap: wrap; max-width: 100%; }
 
   /* 卡片行内的微型操作保持可点，但不撑高整行；30px 仍高于 WCAG 2.5.8 的 24px 下限。 */
   .fd-modal .fd-card-row-actions .fd-btn,
@@ -1048,6 +1084,7 @@
 }
 .fd-node-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: var(--fd-font-sm); font-weight: 600; }
 .fd-node-body { display: flex; flex-direction: column; gap: 5px; font-size: var(--fd-font-xs); }
+.fd-node-draft-row { display: flex; flex-direction: column; gap: 4px; padding: 5px 6px; border: 1px dashed var(--fd-accent); border-radius: 7px; }
 .fd-node-stage { font-size: 10.5px; color: var(--fd-text-muted); }
 .fd-node-done { opacity: 0.66; padding: 5px 9px; }
 .fd-node-current { border-left-color: var(--fd-accent); background: var(--fd-accent-soft); }
@@ -1206,3 +1243,43 @@
 .fd-armed-card-cue { font-size: 10.5px; line-height: 1.45; color: var(--fd-text-muted); }
 .fd-armed-card-actions { display: flex; gap: 4px; justify-content: flex-end; }
 .fd-mes-armed { font-weight: 700; }
+
+/* ---------- 跨 Tab 置顶「下轮已挂起」完整预览：日常 / 骰子各自独立 ---------- */
+.fd-armed-zone { display: flex; flex-direction: column; gap: 4px; }
+.fd-armed-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
+  border: 1px dashed var(--fd-accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fd-accent) 7%, transparent);
+}
+.fd-armed-preview[data-fd-armed-kind="dice"] { border-color: rgba(251, 191, 36, 0.7); }
+.fd-armed-preview-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 10.5px;
+}
+.fd-armed-preview-title { font-weight: 700; color: var(--fd-text); }
+.fd-armed-preview-tag {
+  padding: 0 5px;
+  border: 1px solid var(--fd-border);
+  border-radius: 999px;
+  color: var(--fd-text-muted);
+  font-size: 9.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.fd-armed-preview-actions { display: inline-flex; gap: 3px; margin-left: auto; }
+.fd-armed-preview-cue {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--fd-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.fd-armed-preview-lens { font-size: 10px; line-height: 1.4; color: var(--fd-text-muted); }
+.fd-armed-preview-busy { font-size: 10px; color: var(--fd-text-muted); }

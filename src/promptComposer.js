@@ -82,7 +82,7 @@ function buildArcBlock(arc) {
   const vectors = (arc.eventVectors || []).map((v) => v.text).filter(Boolean);
   const core = [
     `[故事链宏观导演 · 第${arc.actIndex || 1}幕·第${nodeLabel}节（${arc.stage || '推进'}）]`,
-    `本节局势目标：${arc.situationGoal || '推动局势产生明确的外部变化与关系位移'}`,
+    `本节局势目标：${arc.situationGoal || (vectors.length ? `围绕「${vectors[0]}」推进，引出「${vectors[1] || '后续变化'}」` : '推动局势产生明确的外部变化与关系位移')}`,
     `事件推力向量：${vectors.length ? vectors.join(' ＋ ') : '以当前局势与关系张力自然推进'}`,
   ];
   if (arc.exitCriteria) core.push(`推进里程碑：${arc.exitCriteria}`);

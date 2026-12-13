@@ -14,6 +14,7 @@ import {
   extendNodeTurns,
   fadeOutArc,
   reweaveCurrentAct,
+  resolveActNodeCount,
 } from '../storyArcEngine.js';
 import { isDecisionAvailable } from '../decisionGateway.js';
 import { t } from '../core/i18n.js';
@@ -139,6 +140,9 @@ export function createMicroPanel({
   let launcherContextTurns = null;
   let launcherCustomTurns = 12;
   let launcherTurns = '12';
+  // null = 尚未初始化：首次打开起链卡时从全局设置读取上次记忆。
+  let launcherBeatCount = null;
+  let launcherCustomBeat = 6;
   let cancelArcConfirm = false;
   let reweaveConfirm = false;
   let swipeTipText = '';
@@ -402,7 +406,7 @@ export function createMicroPanel({
     render();
   }
 
-  async function handleStartArc(turns) {
+  async function handleStartArc(turns, beatCount = 'auto') {
     if (getEphemeralState('arcCreationStatus')?.active) return;
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
@@ -412,6 +416,9 @@ export function createMicroPanel({
     const chosenMods = [...launcherModules];
     const openReviewAfter = launcherOpenReview;
     const ctxTurns = launcherContextTurns ?? globalSettings.arcContextTurns ?? 20;
+    // 记忆用户最近一次节点数选择：起链与之后的工作台 / 续幕共用同一份配置。
+    globalSettings.arcBeatCount = normalizeBeatChoice(beatCount) === 'auto' ? 'auto' : normalizeBeatChoice(beatCount);
+    saveGlobalSettings(host);
 
     launcherDeepOpen = false;
     rememberedTab = 'arc';
@@ -441,6 +448,7 @@ export function createMicroPanel({
         probe: getProbe?.(),
         host,
         totalTurns: turns,
+        beatCount: normalizeBeatChoice(beatCount),
         userPitch: pitch,
         customModuleIds: chosenMods.length ? chosenMods : null,
         contextTurns: ctxTurns,
@@ -555,7 +563,8 @@ export function createMicroPanel({
         ? `<span class="fd-preview-chip fd-active">演算中 · 已挂起 ${armedInfo.stealth ? '暗骰' : armedInfo.roll}</span>`
         : cancelChip('dice', label));
     }
-    if (chatState.stagedCue) chips.push(cancelChip('cue', '待命：下轮卡'));
+    // 已挂起具体日常卡时，绝不再并列渲染「待命：下轮卡」，否则两颗胶囊互相打架。
+    if (chatState.stagedCue && !armedDaily) chips.push(cancelChip('cue', '待命：下轮卡'));
 
     if (chatState.dailyEnabled !== false) chips.push(chip('vibe', '', t('l1.preview.daily')));
     else chips.push(chip('vibe', 'fd-muted', t('l1.preview.dailyOff')));
@@ -575,6 +584,55 @@ export function createMicroPanel({
     }
 
     return `<div class="fd-next-preview" title="${t('l1.preview.clickHint')}"><span class="fd-next-preview-label">${t('l1.preview.label')}</span>${chips.join('')}</div>`;
+  }
+
+  /**
+   * 跨 Tab 置顶的「下轮已挂起」完整预览区：
+   * - 无任何挂起项时整体返回空串，不占任何高度；
+   * - 日常与骰子同时挂起时上下并列，各自独立重抽 / 取消；
+   * - 玩家主动挂起的内容全程可见（含在途回合），与「系统自动抽取防剧透」严格区分。
+   */
+  function buildArmedPreviewHtml({ armedDaily, armedInfo, inFlight }) {
+    if (!armedDaily && !armedInfo) return '';
+    const busyNote = inFlight
+      ? '<div class="fd-armed-preview-busy">⏳ 本轮演算中 · 已使用挂起；此处改动只影响下一轮</div>'
+      : '';
+
+    const dailyCard = armedDaily
+      ? `
+        <div class="fd-armed-preview" data-fd-armed-kind="daily">
+          <div class="fd-armed-preview-head">
+            <span class="fd-armed-preview-title">🎴 下轮日常 · <strong>${escapeHtml(armedDaily.title || '已挂起')}</strong></span>
+            <span class="fd-armed-preview-tag">${escapeHtml(armedDaily.moduleIcon || '🃏')} ${escapeHtml(armedDaily.moduleName || '')}${armedDaily.intensity ? ` · ${escapeHtml(armedDaily.intensity)}` : ''}</span>
+            <span class="fd-armed-preview-actions">
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_preview_daily_reroll">🔄 重抽</button>
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_preview_daily_cancel">✕ 取消</button>
+            </span>
+          </div>
+          <div class="fd-armed-preview-cue">${escapeHtml(armedDaily.cue || '')}</div>
+          ${armedDaily.lens?.name ? `<div class="fd-armed-preview-lens">🎯 副透镜 · ${escapeHtml(armedDaily.lens.name)}${armedDaily.lens.guide ? `：${escapeHtml(armedDaily.lens.guide)}` : ''}</div>` : ''}
+        </div>`
+      : '';
+
+    const diceCard = armedInfo
+      ? `
+        <div class="fd-armed-preview" data-fd-armed-kind="dice">
+          <div class="fd-armed-preview-head">
+            <span class="fd-armed-preview-title">🎲 下轮命运骰 · <strong style="color:${escapeHtml(armedInfo.tierColor || 'inherit')};">${armedInfo.stealth ? '暗骰' : `${armedInfo.roll} ${escapeHtml(armedInfo.tierShort || '')}`}</strong></span>
+            <span class="fd-armed-preview-tag">${escapeHtml(armedInfo.scaleIcon || '🎲')} ${escapeHtml(armedInfo.scaleName || '')}${armedInfo.stealth ? '' : ` · ${escapeHtml(armedInfo.tierLabel || '')}`}</span>
+            <span class="fd-armed-preview-actions">
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_preview_dice_reroll">🔄 重掷</button>
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_preview_dice_cancel">✕ 取消</button>
+            </span>
+          </div>
+          <div class="fd-armed-preview-cue">${armedInfo.stealth
+            ? '🙈 暗骰：点数与 Cue 在落地后揭晓（明暗只影响展示，不影响判定）'
+            : escapeHtml(armedInfo.directive || '当前刻度暂无额外 Cue，按档位自然演出。')}</div>
+          ${armedInfo.stealth ? '' : `<div class="fd-armed-preview-lens">🎯 ${escapeHtml(armedInfo.tierLabel || '')}${armedInfo.intent ? ` · 意图「${escapeHtml(armedInfo.intent)}」` : ''} · 切换刻度盘时此处实时同步</div>`}
+        </div>`
+      : '';
+
+    return `<div class="fd-armed-zone" id="fd_armed_zone">${busyNote}${dailyCard}${diceCard}</div>`;
   }
 
   function buildNoticesHtml({ globalSettings, chatState, drift, heatActive }) {
@@ -721,7 +779,10 @@ export function createMicroPanel({
           ` : `
             <div class="fd-row">
               <span class="fd-muted-note">${t('l1.daily.stagedEmpty')}</span>
-              ${armedDaily ? '' : `<button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_btn_arm_daily">🎴 手抽下轮卡</button>`}
+              <div style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end;">
+                <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_btn_arm_daily">${armedDaily ? '🔄 重抽下轮卡' : '🎴 手抽下轮卡'}</button>
+                ${armedDaily ? '<button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_btn_cancel_armed_daily">✕ 取消挂起</button>' : ''}
+              </div>
             </div>
           `}
         </div>
@@ -743,6 +804,30 @@ export function createMicroPanel({
   }
 
   // ---------- Tab 2：故事链 ----------
+
+  /** 起链节点数：'auto' 或 1..20 的整数；非法输入一律安全回落自动。 */
+  function normalizeBeatChoice(value) {
+    if (value === 'auto' || value == null || value === '') return 'auto';
+    const n = Math.floor(Number(value));
+    return Number.isFinite(n) && n >= 1 ? Math.min(20, n) : 'auto';
+  }
+
+  /** 节点数控件当前真正代表的值（自定义时读输入框）。 */
+  function launcherBeatValue() {
+    if (launcherBeatCount === 'custom') return normalizeBeatChoice(launcherCustomBeat);
+    return normalizeBeatChoice(launcherBeatCount);
+  }
+
+  /** 当前「篇幅」选择对应的计划轮数（0 = ∞ 连载）。 */
+  function launcherPlannedTurns() {
+    const raw = launcherTurns === 'custom' ? String(launcherCustomTurns ?? '').trim() : String(launcherTurns);
+    return raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0));
+  }
+
+  /** 起链摘要用：严格复用运行时的同一套节数解析，保证所见即所得。 */
+  function resolveLauncherNodeCount(plannedTurns) {
+    return resolveActNodeCount(Math.max(0, Number(plannedTurns) || 0), 0, launcherBeatValue());
+  }
 
   function buildArcTab({ globalSettings, chatState, runtimeData, drift }) {
     const arc = chatState.activeArc;
@@ -891,6 +976,15 @@ export function createMicroPanel({
     // 未开链：优雅开拍卡片
     const ctxVal = launcherContextTurns ?? globalSettings.arcContextTurns ?? 20;
     const all28 = runtimeData?.storyArcVectors?.modules || [];
+    // 节点数：首次打开从全局设置恢复上次选择；非预设值自动落到「自定义」。
+    if (launcherBeatCount == null) {
+      const saved = normalizeBeatChoice(globalSettings.arcBeatCount);
+      if (saved === 'auto') launcherBeatCount = 'auto';
+      else if ([3, 5, 8].includes(saved)) launcherBeatCount = String(saved);
+      else { launcherBeatCount = 'custom'; launcherCustomBeat = saved; }
+    }
+    const plannedTurns = launcherPlannedTurns();
+    const nodeCount = resolveLauncherNodeCount(plannedTurns);
     const turnsSeg = renderSegmented({
       name: 'arc-turns',
       value: launcherTurns,
@@ -915,6 +1009,19 @@ export function createMicroPanel({
         { value: 'bold', label: '大胆' },
       ],
     });
+    const beatSeg = renderSegmented({
+      name: 'arc-beats',
+      value: launcherBeatCount,
+      attrName: 'data-fd-launch-beats',
+      size: 'sm',
+      options: [
+        { value: 'auto', label: '自动' },
+        { value: '3', label: '3节' },
+        { value: '5', label: '5节' },
+        { value: '8', label: '8节' },
+        { value: 'custom', label: '自定义' },
+      ],
+    });
     const seedsLine = Array.isArray(chatState.activeSeeds) && chatState.activeSeeds.length
       ? `<div class="fd-tab-hint">⏳ 活跃延迟伏笔 ${chatState.activeSeeds.length} 条（最近 ${Math.min(...chatState.activeSeeds.map((s) => s.turnsLeft ?? 1))} 轮后回响）</div>`
       : '';
@@ -934,7 +1041,17 @@ export function createMicroPanel({
               <input type="number" min="0" class="fd-input" id="fd_arc_custom_turns" value="${escapeHtml(launcherCustomTurns)}" placeholder="0=∞">
               <span class="fd-muted-note">0 或留空 = ∞ 无限连载</span>
             </div>` : ''}
-          <button type="button" class="fd-btn fd-btn-primary fd-w-full" id="fd_arc_start">🎬 ${t('l1.arc.start')}</button>
+          <div class="fd-tab-hint">节点数</div>
+          ${beatSeg}
+          ${launcherBeatCount === 'custom' ? `
+            <div class="fd-row">
+              <input type="number" min="1" max="20" class="fd-input" id="fd_arc_custom_beat" value="${escapeHtml(launcherCustomBeat)}" placeholder="1-20">
+              <span class="fd-muted-note">1–20 节（软护栏）</span>
+            </div>` : ''}
+          <div class="fd-tab-hint fd-num" id="fd_arc_beat_summary">${plannedTurns > 0
+            ? `共 ${nodeCount} 节 · 约 ${plannedTurns} 轮（平均 ${(plannedTurns / Math.max(1, nodeCount)).toFixed(1)} 轮/节）`
+            : `连载模式 · 每幕 ${nodeCount} 节`}</div>
+          <button type="button" class="fd-btn fd-btn-primary fd-w-full" id="fd_arc_start">${t('l1.arc.start')}</button>
           ${seedsLine}
 
           <details class="fd-expert-fold" ${launcherDeepOpen ? 'open' : ''}>
@@ -1022,11 +1139,10 @@ export function createMicroPanel({
                </div>`}
         </div>`
       : '';
-    const pendingHtml = armedInfo
-      ? ''
-      : `
+    const pendingHtml = `
       <div class="fd-row" style="justify-content:flex-start;gap:4px;flex-wrap:wrap;">
-        <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_arm_dice">${t('l1.dice.preRoll')}</button>
+        <button type="button" class="fd-btn fd-mini-chip${armedInfo ? ' fd-btn-primary' : ''}" id="fd_btn_arm_dice">${armedInfo ? '🔄 重掷下轮骰' : '🎲 手掷下轮骰'}</button>
+        ${armedInfo ? '<button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_btn_cancel_armed_dice">✕ 取消挂起</button>' : ''}
       </div>`;
 
     return `
@@ -1296,6 +1412,7 @@ export function createMicroPanel({
       <div class="fd-l1-top">
         ${buildHeaderHtml({ globalSettings, chatState })}
         ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedDaily })}
+        ${buildArmedPreviewHtml({ armedDaily, armedInfo, inFlight })}
         ${buildNoticesHtml({ globalSettings, chatState, drift, heatActive })}
       </div>
       ${buildTabsHtml(engineActivity)}
@@ -1382,9 +1499,9 @@ export function createMicroPanel({
         e.stopPropagation();
         const kind = chip.getAttribute('data-fd-cancel');
         if (kind === 'force') lifecycle.setForceNextTrigger(false);
-        else if (kind === 'dice') lifecycle.clearStagedRoll();
+        else if (kind === 'dice') lifecycle.cancelArmedRoll();
         else if (kind === 'cue') lifecycle.discardStagedCue();
-        else if (kind === 'daily-armed') lifecycle.clearArmedDailyCue();
+        else if (kind === 'daily-armed') lifecycle.cancelArmedDaily();
         else if (kind === 'skip' && getChatState().skipNextTurn) lifecycle.toggleSkipNextTurn();
         onStateChanged?.();
         render();
@@ -1518,7 +1635,7 @@ export function createMicroPanel({
 
     // 已挂起的下轮日常卡：手抽 / 原地重抽 / 取消。全部走零副作用预览。
     el.querySelector('#fd_btn_arm_daily')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      await lifecycle.armNextDailyCue();
+      await lifecycle.armNextDailyCue({ excludeCardId: lifecycle.getArmedDailyCue()?.cardId || null });
       onStateChanged?.();
       render();
     }));
@@ -1528,7 +1645,27 @@ export function createMicroPanel({
       render();
     }));
     el.querySelector('#fd_armed_daily_cancel')?.addEventListener('click', () => {
-      lifecycle.clearArmedDailyCue();
+      lifecycle.cancelArmedDaily();
+      onStateChanged?.();
+      render();
+    });
+
+    // 跨 Tab 置顶挂起卡：重抽 / 重掷 / 取消三处入口共用同一条统一清理路径。
+    el.querySelector('#fd_preview_daily_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await lifecycle.rerollArmedDailyCue();
+      onStateChanged?.();
+      render();
+    }));
+    el.querySelector('#fd_preview_daily_cancel')?.addEventListener('click', () => {
+      lifecycle.cancelArmedDaily();
+      onStateChanged?.();
+      render();
+    });
+    el.querySelector('#fd_preview_dice_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await applyDiceSpec({});
+    }));
+    el.querySelector('#fd_preview_dice_cancel')?.addEventListener('click', () => {
+      lifecycle.cancelArmedRoll();
       onStateChanged?.();
       render();
     });
@@ -1591,14 +1728,27 @@ export function createMicroPanel({
       });
     }
 
+    for (const btn of el.querySelectorAll('[data-fd-launch-beats]')) {
+      btn.addEventListener('click', () => {
+        launcherBeatCount = btn.getAttribute('data-fd-launch-beats') || 'auto';
+        render();
+      });
+    }
+
     el.querySelector('#fd_arc_custom_turns')?.addEventListener('input', (e) => {
       launcherCustomTurns = e.target.value;
+      render();
+    });
+
+    el.querySelector('#fd_arc_custom_beat')?.addEventListener('input', (e) => {
+      launcherCustomBeat = e.target.value;
+      render();
     });
 
     el.querySelector('#fd_arc_start')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       const raw = launcherTurns === 'custom' ? String(launcherCustomTurns ?? '').trim() : String(launcherTurns);
       const turns = raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0));
-      await handleStartArc(turns);
+      await handleStartArc(turns, launcherBeatValue());
     }, '⏳ 构思中…'));
 
     for (const btn of el.querySelectorAll('[data-fd-ctx-turns]')) {
@@ -1796,11 +1946,18 @@ export function createMicroPanel({
     };
 
     el.querySelector('#fd_btn_arm_dice')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      if (lifecycle.getArmedRoll() || lifecycle.getDiceState()?.staged) lifecycle.clearStagedRoll();
-      else await applyDiceSpec({});
+      await applyDiceSpec({});
+    }));
+    el.querySelector('#fd_btn_cancel_armed_dice')?.addEventListener('click', () => {
+      lifecycle.cancelArmedRoll();
       onStateChanged?.();
       render();
-    }));
+    });
+    el.querySelector('#fd_btn_cancel_armed_daily')?.addEventListener('click', () => {
+      lifecycle.cancelArmedDaily();
+      onStateChanged?.();
+      render();
+    });
 
     el.querySelector('#fd_dice_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await applyDiceSpec({});
@@ -1811,7 +1968,7 @@ export function createMicroPanel({
       await applyDiceSpec({});
     }));
     el.querySelector('#fd_armed_cancel')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      lifecycle.clearStagedRoll();
+      lifecycle.cancelArmedRoll();
       onStateChanged?.();
       render();
     }));

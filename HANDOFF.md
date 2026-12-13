@@ -231,3 +231,17 @@ node scripts/check-imports.mjs
 - **AI 编剧协同**：算法底稿随 Prompt 下发（要求同等节数），`N > 6` 时追加精简字数纪律；`reconcileSpineDraft()` 少则补、多则截，整幕绝不因节数失败。
 - **AI 裁判 O(1)**：裁判 Prompt 恒定只含当前节目标 + 下一节拍位 + 最近 2 轮，12 节长幕也不膨胀（D9 断言）。
 - **幕间休整**：一幕收束后写入 `arcCooldownRemaining`，每提交一轮减 1，归零前不自动起新幕；「换条新幕」手动续幕直接清零。
+
+### 7.10 UX 闭环：顶栏就近归属、跨 Tab 挂起预览、起链节点数、审稿室 AI 增补
+- **顶栏就近归属**：删除倒数第二个孤立的全局手抽组；骰子胶囊与日常胶囊各自内置 `🔄`（手掷 / 手抽）与 `✕`（仅挂起时出现），故事链胶囊保持纯净，`🎨` 永远最右。
+- **点击隔离**：胶囊内 `🔄` / `✕` 全部 `stopPropagation()`，点按钮绝不误触展开；点胶囊文字主体则打开 / 切换到对应微面板 Tab。
+- **统一清理函数**：`cancelArmedDaily()` 同时清空 `armedDailyCue` 与 `forceNextTrigger`；`cancelArmedRoll()` 清空内存挂起骰 + 持久化待命骰。顶栏、状态栏、预览卡三处同帧恢复。
+- **身份化核销**：挂起槽新增 `armedId`，`reservePlan` 记录 `armedRollId` / `armedDailyId`；演算中重抽或取消后，旧回合提交只核销它当时真正用掉的那一份，绝不静默吞掉新挂起。
+- **状态栏去重**：已挂起具体日常卡时只渲染 `下轮已挂起 · <短卡名> ×`，绝不并列 `待命：下轮卡 ×`；`force` 胶囊仅在无具体卡时独立显示。
+- **跨 Tab 置顶预览区**：`#fd_armed_zone` 位于状态行与 Tab 栏之间，无挂起时零高度；日常与骰子各自展示完整 Cue / 当前刻度 Cue，并各自带重抽与取消；双挂起并列互不覆盖。
+- **起链节点数**：微面板「开启故事链」在「篇幅」下新增「节点数」（自动 / 3 / 5 / 8 / 自定义 1~20）+ 实时摘要「共 N 节 · 约 T 轮」；起链时直接传入 `createStoryArc({ beatCount })` 并记忆到 `arcBeatCount`。
+- **节数截断根治**：`applyActSpine()`、`parseActSpineResponse()`、`parseActSpineJson()` 原先硬编码 4 节上限，已统一放宽到 20 节硬上限，手动选择 5/8/12/20 节不再被悄悄截断。
+- **审稿室单节增补**：`draftSingleArcNode()` 读取本幕主题 / 骨架 / 前后节 / 近期上下文 / 用户提示，有编剧走 AI，无编剧或失败自动降级为归一化进度 + 幕内防重复集合的向量算法节点；`＋ 添加节点` 先落完整占位节并立即打开生成行，按钮按编剧可用性显示「✨ AI 生成」或「🎲 词库生成」，请求期间 loading 防连点。
+- **保存校准**：`normalizeArcNodes()` 过滤空壳节、补齐 `id/title/goal/status/budgetTurns/turnsSpent`、按剩余轮数重分配待演预算（每节保底 1 轮）并同步 `totalTurns / totalStages / currentNodeIndex`；「💾 保存并校准」显式执行，增删 / 生成后也会自动执行。
+- **决策裁判联动**：新增节点被推进后，O(1) 裁判窗口只读该节目标 + 下一节预览（D14 / P4-11 断言）。
+- **验证**：`node scripts/check-imports.mjs`（36 模块）；`node --test scripts/test-*.mjs`（**141/141**）；无头 Chrome 探针在 1280×800 与 375×812 实测顶栏零溢出（375 下 `maxChildRight=355 < 375`）、跨 Tab 挂起卡正文完整且取消后同帧清空、起链卡同时具备「篇幅 + 节点数」且 🎬 只出现一次。

@@ -50,7 +50,8 @@ function markHookUsed(arc, hookId) {
 }
 
 function applyActSpine(arc, spine, isFinalAct) {
-  const nodes = (spine.nodes || []).slice(0, 4).map((node, idx) => ({
+  // 节数由 arcBeatCount 决定（1~20）：这里只做硬上限保护，绝不再截断为用户所选之外的数量。
+  const nodes = (spine.nodes || []).slice(0, 20).map((node, idx) => ({
     ...node,
     index: idx + 1,
     status: 'ready',

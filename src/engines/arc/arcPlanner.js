@@ -14,13 +14,13 @@ import { reportError } from '../../core/diagnostics.js';
 import {
   pickRandom, sampleUnique, stripThinking, normalizeHookText,
   safeTextCap, cleanField, splitList, makeParseError,
-  parseArcInitResponse, parseActSpineResponse, parsePacingJudgeResponse,
+  parseArcInitResponse, parseActSpineResponse, parseSingleNodeDraft, parsePacingJudgeResponse,
 } from './arcParser.js';
 import {
   FALLBACK_BEATS,
-  STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT,
+  STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_SINGLE_NODE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT,
   DECISION_ARC_SETUP_INSTRUCTIONS, DECISION_LEVERAGE_INSTRUCTIONS,
-  buildInitPrompt, buildActSpinePrompt, buildJudgePrompt,
+  buildInitPrompt, buildActSpinePrompt, buildSingleNodePrompt, buildJudgePrompt,
 } from './arcPrompts.js';
 import {
   addRealHook, applyActSpine, markBoundHookUsed,
@@ -211,6 +211,11 @@ function hasWriterApi(globalSettings, host) {
   if (api.mode === 'mechanical') return false;
   if (api.mode === 'st_profile') return Boolean(api.profileId);
   return Boolean((api.profileId && host?.ConnectionManagerRequestService) || (api.endpoint && api.model));
+}
+
+/** UI 用的只读探针：审稿室据此决定按钮显示「AI 生成」还是「词库生成」。 */
+export function isWriterConfigured(globalSettings, host) {
+  return hasWriterApi(globalSettings, host);
 }
 
 function formatWriterError(err, timeoutMs) {
@@ -610,6 +615,241 @@ function buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, ex
   return shuffleInPlace(combined, rng).map((v) => ({ id: v.id, moduleId: v.moduleId, text: v.text }));
 }
 
+/**
+ * 单节向量算法底稿：按插入位置的归一化进度 p 选拍位，幕内严格防重复。
+ * 即使 AI 完全不可用，也必定产出可读、可判定、非空壳的完整节点。
+ */
+function buildSingleNodeAlgorithmic({
+  arc, index, totalNodes, band, candidates, runtimeData = null, rng = Math.random,
+}) {
+  const modules = runtimeData?.storyArcVectors?.modules || [];
+  const moduleNames = Object.fromEntries(modules.map((m) => [m.id, m.name]));
+  const familyByModule = new Map(modules.map((m) => [m.id, m.family]));
+  const affinityTable = runtimeData?.storyArcVectors?.beatRoleAffinity || null;
+  const affinity = resolveBeatAffinity(affinityTable, index, totalNodes);
+
+  const used = new Set((arc.nodes || []).flatMap((n) => (n.eventVectors || []).map((v) => v.id)));
+  const pool = (candidates || []).filter((v) => v && !used.has(v.id));
+  const source = pool.length > 0 ? pool : (candidates || []);
+  const picked = sampleUniqueWeighted(
+    source,
+    Math.min(2, source.length),
+    (v) => {
+      const hint = candidateDimHint(v, familyByModule);
+      return band.dims.includes(hint) || affinity.includes(hint) ? 2.5 : 1;
+    },
+    rng,
+  );
+  for (const vec of picked) used.add(vec.id);
+
+  const seenInBand = (arc.nodes || []).filter((_, i) => {
+    const pos = i < index ? i : i + 1;
+    return beatBandOf(totalNodes > 1 ? pos / (totalNodes - 1) : 0.5).key === band.key;
+  }).length;
+  const stage = beatTextFor(band, arc.skeletonBeats || FALLBACK_BEATS, seenInBand);
+
+  const moduleId = (index % 5 === 2 && (arc.spiceModule || arc.spiceModuleId))
+    ? (arc.spiceModule || arc.spiceModuleId)
+    : (arc.mainModule || arc.primaryModuleIds?.[0] || '');
+  const moduleLabel = moduleNames[moduleId] || moduleId || '当前剧情';
+  const vTexts = picked.map((v) => truncateChars(v.text, 14));
+  const goalCore = vTexts.length
+    ? `${band.label}·${stage}：先把「${vTexts[0]}」摆上台面，再让${moduleLabel}接住${vTexts[1] ? `「${vTexts[1]}」` : '后续变化'}，形成可观测的局势位移`
+    : `${band.label}·${stage}：让${moduleLabel}在自然互动中露出第一处可被观察到的方向偏移`;
+  const isLast = index >= totalNodes - 1;
+
+  return {
+    id: `node_${Date.now().toString(36)}_${index + 1}_${Math.floor(rng() * 1e6).toString(36)}`,
+    index: index + 1,
+    stage,
+    title: stage,
+    status: 'ready',
+    turnsSpent: 0,
+    suggestedTurns: '1-2',
+    budgetTurns: 2,
+    situationGoal: safeTextCap(goalCore, 70),
+    goal: safeTextCap(goalCore, 70),
+    eventVectors: picked.map((v) => ({ id: v.id, moduleId: v.moduleId, text: v.text })),
+    boundHookText: null,
+    exitCriteria: safeTextCap(isLast
+      ? (arc.isFinalAct ? '本幕核心局势完成收束，出现自然收尾信号' : `${band.exit}，并留下下一幕钩子`)
+      : band.exit, 60),
+    lastJudge: null,
+    source: 'algorithm',
+  };
+}
+
+/**
+ * 审稿室「添加 / 补全 / 重写」单节的唯一入口：
+ * - 有可用 AI 编剧：结合本幕主题、前后节、近期上下文与用户提示生成，再与算法底稿合并校验；
+ * - 无 AI / 超时 / 解析失败：无感降级为归一化进度 + 幕内防重复集合的向量算法节点，绝不留空壳。
+ */
+export async function draftSingleArcNode({
+  activeArc,
+  insertIndex = null,
+  userHint = '',
+  recentContext = '',
+  gs = null,
+  globalSettings = null,
+  runtimeData = null,
+  host = null,
+  probe = null,
+  fetchImpl = null,
+  rng = Math.random,
+  signal = null,
+  useAI = true,
+} = {}) {
+  const arc = activeArc;
+  if (!arc || typeof arc !== 'object') return null;
+  const settings = gs || globalSettings || {};
+  const nodes = Array.isArray(arc.nodes) ? arc.nodes : [];
+  const index = Math.max(0, Math.min(nodes.length, Number.isInteger(insertIndex) ? insertIndex : nodes.length));
+  const totalNodes = nodes.length + 1;
+  const p = totalNodes > 1 ? index / (totalNodes - 1) : 0.5;
+  const band = beatBandOf(p);
+  const rtd = runtimeData || await resolveRuntimeData({ runtimeData, getRuntimeData: () => null });
+  const candidates = buildEventCandidates({
+    arc,
+    runtimeData: rtd,
+    probe: resolveProbe({ probe }),
+    globalSettings: settings,
+    rng,
+    moduleCount: 14,
+    macroCount: 4,
+  });
+
+  // 算法底稿永远先算：既是降级结果，也是 AI 结果的校验参照。
+  const algorithmNode = buildSingleNodeAlgorithmic({ arc, index, totalNodes, band, candidates, runtimeData: rtd, rng });
+  if (!useAI || !hasWriterApi(settings, host)) return algorithmNode;
+
+  try {
+    const cleanedContextText = String(recentContext || '').trim()
+      || extractCleanedContext(host?.chat, 4, 1600).text;
+    const userPrompt = buildSingleNodePrompt({
+      arc,
+      insertIndex: index,
+      totalNodes,
+      prevNode: nodes[index - 1] || null,
+      nextNode: nodes[index] || null,
+      cleanedContextText,
+      userHint: String(userHint || '').trim(),
+      eventCandidates: candidates,
+      bandLabel: band.label,
+    });
+    const res = await callArchitectModel(
+      { systemPrompt: STAGE_SINGLE_NODE_SYSTEM_PROMPT, userPrompt },
+      settings,
+      host,
+      fetchImpl,
+      signal,
+    );
+    if (signal?.aborted) return algorithmNode;
+    const parsed = parseSingleNodeDraft(res.content, candidates, algorithmNode);
+    return {
+      ...algorithmNode,
+      ...parsed,
+      title: parsed.stage,
+      goal: parsed.situationGoal,
+      source: 'ai',
+      modelName: res.modelName || '',
+      fallbackReason: '',
+    };
+  } catch (err) {
+    return {
+      ...algorithmNode,
+      fallbackReason: formatWriterError(err, resolveTimeoutMs(settings)),
+    };
+  }
+}
+
+/**
+ * 审稿室保存时的结构校准：过滤空壳节、补齐完整字段、按剩余轮数重分配预算。
+ * 只处理当前节及之后的待演区，指针与已演历史绝不错乱。
+ */
+export function normalizeArcNodes(arc, { totalTurns = null } = {}) {
+  if (!arc || !Array.isArray(arc.nodes)) return { removed: 0, reallocated: 0, pending: 0, remaining: 0 };
+  const currentIdx = Math.max(0, Math.min(Number(arc.currentNodeIndex) || 0, Math.max(0, arc.nodes.length - 1)));
+  let removed = 0;
+  let removedBeforeCurrent = 0;
+  const kept = [];
+  arc.nodes.forEach((node, idx) => {
+    if (!node || typeof node !== 'object') {
+      removed += 1;
+      if (idx < currentIdx) removedBeforeCurrent += 1;
+      return;
+    }
+    const isCurrent = idx === currentIdx;
+    const hasGoal = String(node.situationGoal || node.goal || '').trim().length > 0;
+    const hasVectors = Array.isArray(node.eventVectors) && node.eventVectors.length > 0;
+    // 当前节与已演节永远保留；其余空壳节一律清掉。
+    if (!isCurrent && node.status !== 'done' && !hasGoal && !hasVectors) {
+      removed += 1;
+      if (idx < currentIdx) removedBeforeCurrent += 1;
+      return;
+    }
+    kept.push(node);
+  });
+  if (kept.length === 0) return { removed, reallocated: 0, pending: 0, remaining: 0 };
+  arc.nodes = kept;
+  arc.currentNodeIndex = Math.min(Math.max(0, currentIdx - removedBeforeCurrent), kept.length - 1);
+
+  const planned = totalTurns != null
+    ? Math.max(0, Math.floor(Number(totalTurns) || 0))
+    : Math.max(0, Number(arc.plannedTurns) || 0);
+  if (totalTurns != null) { arc.plannedTurns = planned; }
+  arc.totalTurns = planned;
+  const remaining = planned > 0 ? Math.max(0, planned - (Number(arc.totalTurnsSpent) || 0)) : 0;
+
+  const pendingIdx = [];
+  arc.nodes.forEach((node, idx) => {
+    node.index = idx + 1;
+    node.id = node.id || `node_${idx + 1}_${String(arc.arcId || 'arc').slice(-6)}`;
+    node.stage = String(node.stage || node.title || `第${idx + 1}节`).slice(0, 24);
+    node.title = node.stage;
+    node.situationGoal = String(node.situationGoal || node.goal || '').trim();
+    node.goal = node.situationGoal;
+    node.eventVectors = Array.isArray(node.eventVectors) ? node.eventVectors : [];
+    node.exitCriteria = node.exitCriteria || '出现可观测的局势推进信号，可进入下一节';
+    node.lastJudge = node.lastJudge || null;
+    node.turnsSpent = Math.max(0, Number(node.turnsSpent) || 0);
+    node.status = node.status === 'done' ? 'done' : 'ready';
+    node.suggestedTurns = node.suggestedTurns || '1-2';
+    if (node.status !== 'done') pendingIdx.push(idx);
+  });
+
+  // 预算重分配：每节保底 1 轮，剩余轮数按原权重分配，绝不把待演节饿死。
+  let reallocated = 0;
+  if (pendingIdx.length > 0 && planned > 0) {
+    const extras = Math.max(0, remaining - pendingIdx.length);
+    const weights = pendingIdx.map((idx) => {
+      const nums = String(arc.nodes[idx].suggestedTurns || '').match(/\d+/g);
+      const w = nums && nums.length ? Number(nums[nums.length - 1]) : 2;
+      return Math.max(1, Number(w) || 2);
+    });
+    const weightSum = weights.reduce((a, b) => a + b, 0) || 1;
+    let allocatedExtra = 0;
+    pendingIdx.forEach((idx, i) => {
+      const share = i === pendingIdx.length - 1
+        ? extras - allocatedExtra
+        : Math.floor((extras * weights[i]) / weightSum);
+      const extra = Math.max(0, share);
+      allocatedExtra += extra;
+      const node = arc.nodes[idx];
+      const budget = 1 + extra;
+      node.budgetTurns = budget;
+      node.suggestedTurns = `1-${Math.min(9, budget)}`;
+      reallocated += 1;
+    });
+  } else {
+    for (const idx of pendingIdx) {
+      arc.nodes[idx].budgetTurns = Math.max(1, Number(arc.nodes[idx].budgetTurns) || 2);
+    }
+  }
+  arc.totalStages = arc.nodes.length;
+  arc.updatedAt = Date.now();
+  return { removed, reallocated, pending: pendingIdx.length, remaining };
+}
+
 export async function initArcWithAI({
   chatState, globalSettings, runtimeData, probe, host, themePrompt, contextLayers,
   preferredModuleIds, customSkeletonId, spiceMix, fetchImpl, rng, signal = null,
@@ -707,7 +947,7 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
   const rng = ctx.rng || Math.random;
   const isFinalAct = ctx.isFinalActOverride === undefined ? Boolean(arc.isFinalAct) : Boolean(ctx.isFinalActOverride);
   const actIndex = Number(ctx.actIndexOverride) > 0 ? Number(ctx.actIndexOverride) : (arc.actIndex || 1);
-  const actNodeCount = resolveActNodeCount(arc.plannedTurns, arc.totalTurnsSpent, globalSettings?.arcBeatCount);
+  const actNodeCount = resolveActNodeCount(arc.plannedTurns, arc.totalTurnsSpent, ctx.beatCountOverride ?? arc.beatCount ?? globalSettings?.arcBeatCount);
   const eventCandidates = Array.isArray(ctx.eventCandidatesOverride) && ctx.eventCandidatesOverride.length > 0
     ? ctx.eventCandidatesOverride
     : buildEventCandidates({
@@ -1073,7 +1313,7 @@ export async function rollNextActWithAI(arc, ctx = {}) {
 
   try {
     let decisionCandidates = null;
-    const nextActNodeCount = resolveActNodeCount(arc.plannedTurns, arc.totalTurnsSpent, globalSettings?.arcBeatCount);
+    const nextActNodeCount = resolveActNodeCount(arc.plannedTurns, arc.totalTurnsSpent, arc.beatCount ?? globalSettings?.arcBeatCount);
     if (decisionSetup) {
       try {
         decisionCandidates = await filterEventLeverageWithDecision({ arc: promptArc, runtimeData, probe, globalSettings, host: ctx.host, rng, signal: task.signal });
@@ -1398,7 +1638,7 @@ async function filterEventLeverageWithDecision({ arc, runtimeData, probe, global
 export async function createStoryArc({
   chatState, globalSettings, runtimeData, probe: probeInput, host,
   totalTurns = 5, userPitch = '', customModuleIds = null, customSkeletonId = null,
-  contextTurns = null, spiceMix = null, pacingMode = null,
+  contextTurns = null, spiceMix = null, pacingMode = null, beatCount = null,
   onProgress = null, fetchImpl = null, rng = Math.random,
 }) {
   const probe = probeInput || {
@@ -1410,7 +1650,8 @@ export async function createStoryArc({
   const contextLayers = contextTurns ?? globalSettings?.arcContextTurns ?? DEFAULT_CONTEXT_LAYERS;
   const effectiveSpiceMix = spiceMix ?? globalSettings?.arcSpiceMix ?? 'light';
   const plannedTurns = Math.max(0, Math.floor(Number(totalTurns) || 0));
-  const actNodeCount = resolveActNodeCount(plannedTurns, 0, globalSettings?.arcBeatCount);
+  const effectiveBeatCount = beatCount ?? globalSettings?.arcBeatCount ?? 'auto';
+  const actNodeCount = resolveActNodeCount(plannedTurns, 0, effectiveBeatCount);
   const hasApi = hasWriterApi(globalSettings, host);
   const arcEngineMode = resolveArcEngineMode(globalSettings, host);
   const useDecision = arcEngineMode === 'dual_core' || arcEngineMode === 'decision_fast';
@@ -1511,6 +1752,8 @@ export async function createStoryArc({
     realHooks: buildHooksFromTexts(init.hookTexts),
     plannedTurns,
     totalTurns: plannedTurns,
+    // 节点数是本链的稳定配置：续幕 / 重构 / 审稿室都读同一份，绝不中途漂移。
+    beatCount: effectiveBeatCount,
     totalTurnsSpent: 0,
     actIndex: 1,
     actHistory: [],
@@ -1616,6 +1859,7 @@ export async function regenerateArcWithFreshVectors(arc, ctx = {}) {
     customSkeletonId: null,
     contextTurns: arc.contextLayers || null,
     pacingMode: arc.pacingMode || null,
+    beatCount: arc.beatCount ?? null,
   });
 }
 

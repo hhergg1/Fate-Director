@@ -10,12 +10,14 @@ import { clearDataCache, getMergedRuntimeData, loadBaseData } from '../src/dataL
 import { createLifecycleController } from '../src/lifecycle.js';
 import { getChatState, getGlobalSettings } from '../src/storage.js';
 import { previewNextDailyCue } from '../src/singleTurnEngine.js';
-import { capMetadataObject, migrateChatState, migrateGlobalSettings } from '../src/core/schema.js';
+import { capMetadataObject, migrateChatState, migrateGlobalSettings, normalizeActiveArc } from '../src/core/schema.js';
 import { invalidateChatStateCache } from '../src/core/store.js';
-import { formatArcCapsule, resolveManualRollMode } from '../src/scheduling.js';
+import { formatArcCapsule } from '../src/scheduling.js';
 import {
   advanceArcNode,
   buildScaledArcSkeleton,
+  draftSingleArcNode,
+  normalizeArcNodes,
   planBeatLayout,
   reconcileSpineDraft,
   resolveActNodeCount,
@@ -151,12 +153,6 @@ test('D3 切聊清空挂起、删楼保留挂起', async () => {
 });
 
 test('D4 顶栏职责与胶囊文案', () => {
-  assert.equal(resolveManualRollMode({ chatState: { dailyEnabled: true }, globalSettings: {} }), 'daily');
-  assert.equal(resolveManualRollMode({ chatState: { dailyEnabled: true }, globalSettings: { enabled: false } }), 'hidden');
-  assert.equal(resolveManualRollMode({ chatState: { dailyEnabled: false, diceAutoEveryTurn: true }, globalSettings: {} }), 'dice');
-  assert.equal(resolveManualRollMode({ chatState: { dailyEnabled: false, diceAutoEveryTurn: false }, globalSettings: {} }), 'hidden');
-  assert.equal(resolveManualRollMode({ chatState: { dailyEnabled: false }, globalSettings: {}, armedRoll: { roll: 42 } }), 'dice');
-
   assert.equal(formatArcCapsule({ hasArc: true, idx: 3, nodes: 8, stage: '交锋' }), '📖 3/8 交锋');
   assert.equal(formatArcCapsule({ hasArc: true, idx: 3, nodes: 8, stage: '交锋', fog: true }), '📖 3/8');
   assert.equal(formatArcCapsule({ hasArc: true, idx: 3, nodes: 8, rest: 2 }), '📖 休整 2 轮');
@@ -297,6 +293,12 @@ test('D10 新字段旧档兼容、钳位与幂等迁移', () => {
   const once = migrateGlobalSettings({ arcBeatCount: 7, arcIntermissionTurns: 4 });
   assert.deepEqual(migrateGlobalSettings(once), once, '迁移必须幂等');
 
+  // 故事链自身的节点数配置：旧档缺失回落 auto，越界钳位，坏值回落 auto。
+  assert.equal(normalizeActiveArc({ nodes: [{ eventVectors: [] }] }).beatCount, 'auto');
+  assert.equal(normalizeActiveArc({ nodes: [{ eventVectors: [] }], beatCount: 42 }).beatCount, 20);
+  assert.equal(normalizeActiveArc({ nodes: [{ eventVectors: [] }], beatCount: 0 }).beatCount, 'auto');
+  assert.equal(normalizeActiveArc({ nodes: [{ eventVectors: [] }], beatCount: 'x' }).beatCount, 'auto');
+
   // 全部调度字段取满时依然极小：远低于 capMetadataObject 的 4KB 兜底。
   const fat = migrateChatState({
     phaseCursors: { nsfw_play: 20, edge_tease: 20, combat_tactic: 20 },
@@ -354,4 +356,130 @@ test('D11 幕间休整：一幕收束后写入冷却，归零前绝不起新幕'
   assert.equal(arc.actIndex, actBefore, '休整期内不得滚动新幕');
   assert.equal(arc.nodes.length, nodesBefore);
   assert.equal(chatState.arcCooldownRemaining, 1);
+});
+
+// ---------------------------------------------------------------- 审稿室单节增补
+
+function makeReviewArc() {
+  return {
+    arcId: 'arc_review_t',
+    revision: 1,
+    actIndex: 1,
+    actTitle: '第一幕·雨夜车站',
+    arcTitle: '雨夜车站',
+    themePrompt: '雨夜车站的旧识重逢',
+    skeletonBeats: ['起势', '承接', '转折', '高潮', '余韵'],
+    mainModule: 'M01',
+    spiceModuleId: null,
+    plannedTurns: 12,
+    totalTurns: 12,
+    totalTurnsSpent: 2,
+    isFinalAct: false,
+    currentNodeIndex: 0,
+    nodes: [
+      { index: 1, stage: '起势', status: 'done', turnsSpent: 2, situationGoal: '前节目标：在站台认出旧识', eventVectors: [{ id: 'v1', moduleId: 'M01', text: '旧识出现' }], exitCriteria: '认出对方' },
+      { index: 2, stage: '推进', status: 'ready', turnsSpent: 0, situationGoal: '后节目标：检票口的阻拦', eventVectors: [{ id: 'v2', moduleId: 'M02', text: '检票阻拦' }], exitCriteria: '通过检票口' },
+    ],
+  };
+}
+
+test('D12 draftSingleArcNode：AI 结合前后节与上下文；失败 / 无编剧无感降级向量算法', async () => {
+  const { gs, host, runtimeData } = await setup();
+  const arc = makeReviewArc();
+  gs.writerApi = { mode: 'direct', endpoint: 'https://writer.test/v1', model: 'm' };
+
+  let captured = '';
+  const fetchImpl = async (_url, init) => {
+    captured = String(init?.body || '');
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { choices: [{ message: { content: '<node_draft><stage>变数</stage><vectors>E1 | E2</vectors><goal>前一节的旧识在检票口被拦下，主角必须在暴露与帮忙之间做出选择。</goal><exit>检票口冲突表面化</exit></node_draft>' } }] };
+      },
+      async text() { return ''; },
+    };
+  };
+
+  const aiNode = await draftSingleArcNode({
+    activeArc: arc, insertIndex: 1, userHint: '让旧识也被拦住', recentContext: '玩家：我回头看见她。',
+    globalSettings: gs, runtimeData, host, fetchImpl, rng: mulberry32(3),
+  });
+  assert.equal(aiNode.source, 'ai');
+  assert.ok(aiNode.situationGoal.includes('检票口'));
+  assert.equal(aiNode.eventVectors.length, 2);
+  assert.ok(aiNode.exitCriteria);
+  assert.ok(captured.includes('前一节') && captured.includes('后一节'), 'Prompt 必须带前后节摘要');
+  assert.ok(captured.includes('让旧识也被拦住'), 'Prompt 必须带用户提示');
+  assert.ok(captured.includes('我回头看见她'), 'Prompt 必须带近期上下文');
+
+  const failed = await draftSingleArcNode({
+    activeArc: arc, insertIndex: 1, globalSettings: gs, runtimeData, host,
+    fetchImpl: async () => { throw new Error('boom'); }, rng: mulberry32(4),
+  });
+  assert.equal(failed.source, 'algorithm', 'AI 失败必须无感降级');
+  assert.ok(failed.situationGoal && failed.eventVectors.length > 0 && failed.exitCriteria, '降级也必须产出完整可读节点');
+  assert.ok(failed.fallbackReason, '降级原因必须可见');
+
+  const noWriter = await draftSingleArcNode({
+    activeArc: arc, insertIndex: 1, globalSettings: { writerApi: { mode: 'mechanical' } },
+    runtimeData, host, rng: mulberry32(5),
+  });
+  assert.equal(noWriter.source, 'algorithm');
+  assert.ok(noWriter.situationGoal.length > 0 && noWriter.stage.length > 0);
+});
+
+test('D13 normalizeArcNodes：过滤空壳、补齐字段、按剩余轮数重分配预算', () => {
+  const arc = {
+    arcId: 'arc_norm_t', plannedTurns: 20, totalTurns: 20, totalTurnsSpent: 5, currentNodeIndex: 1,
+    nodes: [
+      { stage: '已演', status: 'done', turnsSpent: 2, situationGoal: 'g1', eventVectors: [{ id: 'a' }], suggestedTurns: '1-2' },
+      { stage: '当前', status: 'ready', turnsSpent: 3, situationGoal: 'g2', eventVectors: [{ id: 'b' }], suggestedTurns: '1-2' },
+      { stage: '待演A', status: 'pending', situationGoal: 'g3', eventVectors: [{ id: 'c' }], suggestedTurns: '1-3' },
+      {},
+      { stage: '待演B', status: 'ready', situationGoal: 'g4', eventVectors: [{ id: 'd' }], suggestedTurns: '1-5' },
+    ],
+  };
+  const res = normalizeArcNodes(arc);
+  assert.equal(res.removed, 1, '空壳节必须被过滤');
+  assert.equal(arc.nodes.length, 4);
+  assert.equal(arc.nodes[2].status, 'ready', 'pending 必须归一为可演状态');
+  assert.ok(arc.nodes.every((n) => n.id && n.title && n.goal && n.status && n.turnsSpent != null), '完整字段必须补齐');
+  assert.equal(arc.totalStages, 4);
+  assert.equal(arc.totalTurns, 20);
+  assert.equal(arc.currentNodeIndex, 1, '指针绝不错乱');
+  const pending = arc.nodes.slice(1);
+  assert.ok(pending.every((n) => n.budgetTurns >= 1), '每节保底 1 轮');
+  assert.equal(pending.reduce((sum, n) => sum + n.budgetTurns, 0), 15, '剩余 15 轮必须被完整分配');
+
+  // 当前节之前的空壳节被清掉时，指针必须同步左移，绝不错位。
+  const arc2 = {
+    currentNodeIndex: 3,
+    nodes: [
+      {},
+      { situationGoal: 'a', eventVectors: [{ id: 'a' }] },
+      { situationGoal: 'b', eventVectors: [{ id: 'b' }] },
+      { situationGoal: 'c', eventVectors: [{ id: 'c' }] },
+    ],
+  };
+  normalizeArcNodes(arc2);
+  assert.equal(arc2.nodes.length, 3);
+  assert.equal(arc2.currentNodeIndex, 2, '删除当前节之前的空壳后指针必须左移');
+  assert.equal(arc2.nodes[2].situationGoal, 'c', '当前节身份绝不能被错位替换');
+});
+
+test('D14 决策裁判 O(1) 窗口：推进到审稿室新增节点后只读该节 + 下一节预览', () => {
+  const arc = makeReviewArc();
+  arc.nodes.push({
+    index: 3, stage: '新节点', status: 'ready', turnsSpent: 0,
+    situationGoal: '新节点目标：在候车厅被陌生人递上一张旧车票',
+    eventVectors: [{ id: 'v3', moduleId: 'M03', text: '陌生人递票' }],
+    exitCriteria: '接过车票并发现日期不对', suggestedTurns: '1-2', lastJudge: null,
+  });
+  arc.currentNodeIndex = 2;
+  const node = arc.nodes[2];
+  const prompt = buildJudgePrompt({ arc, node, nextStage: '余韵', cleanedContextText: '最近两轮正文' });
+  assert.ok(prompt.includes(node.situationGoal), '裁判必须读到新节点目标');
+  assert.ok(prompt.includes('余韵'), '必须带下一节预览');
+  assert.equal(prompt.includes('前节目标'), false, '绝不能回读远端已演节点');
 });

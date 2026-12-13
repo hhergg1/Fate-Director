@@ -32,7 +32,7 @@ export function stripThinking(rawText) {
   const unclosed = text.search(/<(?:think|thought)\b[^>]*>/i);
   if (unclosed !== -1) {
     const after = text.slice(unclosed);
-    const target = after.match(/<(arc_init|node_weave|pacing_judge)\b/i);
+    const target = after.match(/<(arc_init|node_weave|node_draft|act_spine|pacing_judge)\b/i);
     if (target && typeof target.index === 'number') {
       text = after.slice(target.index);
     } else {
@@ -261,19 +261,21 @@ function parseActSpineJson(json, eventCandidates, arc) {
     return fallback.slice(0, 2).map((v) => ({ id: v.id, moduleId: v.moduleId, text: v.text }));
   };
 
-  const nodes = json.nodes.slice(0, 4).map((node, idx) => {
+  const nodes = json.nodes.slice(0, 20).map((node, idx) => {
     const stage = cleanField(node?.stage || node?.name || `第${idx + 1}节`).slice(0, 12) || `第${idx + 1}节`;
     const goal = cleanField(node?.situationCue || node?.dramaticGoal || node?.goal || node?.hiddenTitle || '');
     const exit = cleanField(node?.exitHint || node?.exit || node?.exitCriteria || '');
     const targetTurns = Number(node?.targetTurns);
+    // 兜底目标必须来自真实向量方向，绝不写成放之四海皆准的空话。
+    const vectors = pickVectors();
     return {
       index: idx + 1,
       stage,
       status: 'ready',
       turnsSpent: 0,
       suggestedTurns: Number.isFinite(targetTurns) && targetTurns > 0 ? `1-${Math.min(9, Math.floor(targetTurns))}` : '1-2',
-      situationGoal: safeTextCap(goal || `${stage}：推动局势产生明确的外部变化与关系位移`),
-      eventVectors: pickVectors(),
+      situationGoal: safeTextCap(goal || `${stage}：围绕「${vectors[0]?.text || '当前局势'}」推进，引出「${vectors[1]?.text || '后续变化'}」`),
+      eventVectors: vectors,
       boundHookText: null,
       exitCriteria: safeTextCap(exit || '出现可观测的局势推进信号，可进入下一节'),
       lastJudge: null,
@@ -328,7 +330,7 @@ function parseActSpineResponse(rawText, eventCandidates, arc) {
   const usedInAct = new Set();
   const nodeRe = /<node\b[^>]*>([\s\S]*?)(?:<\/node>|(?=<node\b)|(?=<\/act_spine>)|$)/gi;
   let match;
-  while ((match = nodeRe.exec(stripped)) !== null && nodes.length < 4) {
+  while ((match = nodeRe.exec(stripped)) !== null && nodes.length < 20) {
     const block = match[1] || '';
     const index = nodes.length + 1;
     const stage = (cleanField(extractTag(block, 'stage')) || `第${index}节`).slice(0, 12);
@@ -364,7 +366,10 @@ function parseActSpineResponse(rawText, eventCandidates, arc) {
     for (const vec of chosen) usedInAct.add(vec.id);
 
     let goal = cleanField(extractTag(block, 'goal'));
-    if (goal.length < 10) goal = `${stage}：推动局势产生明确的外部变化与关系位移`;
+    // 兜底不留空话：直接用本节真实选中的向量拼出方向。
+    if (goal.length < 10) {
+      goal = `${stage}：围绕「${chosen[0]?.text || '当前局势'}」推进，引出「${chosen[1]?.text || '后续变化'}」`;
+    }
     let exitCriteria = cleanField(extractTag(block, 'exit'));
     if (!exitCriteria) exitCriteria = '出现可观测的局势推进信号，可进入下一节';
 
@@ -390,8 +395,8 @@ function parseActSpineResponse(rawText, eventCandidates, arc) {
     });
   }
 
-  if (nodes.length < 2) {
-    throw makeParseError(`本幕脊梁解析失败：仅提取到 ${nodes.length} 个有效节点`, 'TAG_PARSE', stripped);
+  if (nodes.length < 1) {
+    throw makeParseError('本幕脊梁解析失败：没有提取到任何有效节点', 'TAG_PARSE', stripped);
   }
 
   const aiArcTitle = cleanField(extractTag(stripped, 'arc_title')).slice(0, 14);
@@ -421,8 +426,53 @@ function parsePacingJudgeResponse(rawText, fallbackDecision) {
   return { decision, reason, newHook };
 }
 
+/**
+ * 单节草稿解析：AI 只负责措辞，节数与向量合法性由这里兜底。
+ * 解析失败抛结构化错误，调用方会无感降级到向量算法节点。
+ */
+function parseSingleNodeDraft(rawText, eventCandidates = [], fallback = {}) {
+  const stripped = stripThinking(rawText);
+  if (stripped.trim().length < 5) {
+    throw makeParseError('单节草稿返回为空或过短', 'TAG_EMPTY', rawText);
+  }
+  const stage = cleanField(extractTag(stripped, 'stage')).slice(0, 12) || fallback.stage || '推进';
+  const goal = cleanField(extractTag(stripped, 'goal'));
+  const exit = cleanField(extractTag(stripped, 'exit'));
+  const vectorsRaw = extractTag(stripped, 'vectors');
+
+  const pickedIndexes = [];
+  for (const item of String(vectorsRaw).matchAll(/E(\d{1,2})/gi)) {
+    const idx = Number(item[1]);
+    if (idx >= 1 && idx <= eventCandidates.length && !pickedIndexes.includes(idx)) pickedIndexes.push(idx);
+  }
+  const chosen = pickedIndexes.slice(0, 2).map((idx) => eventCandidates[idx - 1]).filter(Boolean);
+  const usedIds = new Set(chosen.map((v) => v.id));
+  for (const vec of fallback.eventVectors || []) {
+    if (chosen.length >= 2) break;
+    if (!vec?.id || usedIds.has(vec.id)) continue;
+    chosen.push(vec);
+    usedIds.add(vec.id);
+  }
+  for (const vec of sampleUnique(eventCandidates.filter((v) => v && !usedIds.has(v.id)), 2 - chosen.length, Math.random)) {
+    chosen.push(vec);
+  }
+
+  if (!goal && chosen.length === 0 && !exit) {
+    throw makeParseError('单节草稿未包含任何可用字段', 'TAG_PARSE', stripped);
+  }
+  const vectorText = chosen.map((v) => v.text).filter(Boolean).join('、');
+  const goalText = goal || fallback.situationGoal
+    || `${stage}：围绕「${vectorText || '当前局势'}」推进，制造可观测的关系或局面位移`;
+  return {
+    stage,
+    situationGoal: safeTextCap(goalText, 160),
+    eventVectors: chosen.slice(0, 2).map((v) => ({ id: v.id, moduleId: v.moduleId, text: v.text })),
+    exitCriteria: safeTextCap(exit || fallback.exitCriteria || '出现可观测的局势推进信号，可进入下一节', 120),
+  };
+}
+
 // 跨模块共享的纯工具（原 storyArcEngine 内部私有）。
 export { pickRandom, sampleUnique, normalizeHookText, cleanField, safeTextCap, splitList, makeParseError };
 
 // 供 planner / 门面复用的解析器。
-export { tryParseLooseJson, parseHooks, parseArcInitResponse, parseActSpineJson, parseActSpineResponse, parsePacingJudgeResponse };
+export { tryParseLooseJson, parseHooks, parseArcInitResponse, parseActSpineJson, parseActSpineResponse, parseSingleNodeDraft, parsePacingJudgeResponse };

@@ -30,17 +30,17 @@ const STAGE_INIT_SYSTEM_PROMPT = `你是沉浸式 Roleplay 的【场记与选库
 4. 若用户指定了主题，骨架与模块必须优先服务该主题的自然落地。
 5. 若角色气质严肃/优雅/体面，避免把明显违背角色体面或智商的搞笑词强塞；M02 活人毛边仅作低优先级日常调味，优先选能推动空间转移、信息交锋、人际事件的高推力 M 模块。`;
 
-const STAGE_ACT_SPINE_SYSTEM_PROMPT = `你是顶级动画与长线 Roleplay 的【宏观剧情架构师】。你的任务是为当前这一幕规划 4 节（短剧可为 3 节）极具推进力的「宏观局势脊梁」。
+const STAGE_ACT_SPINE_SYSTEM_PROMPT = `你是顶级动画与长线 Roleplay 的【宏观剧情架构师】。你的任务是为当前这一幕规划极具推进力的「宏观局势脊梁」，节数以【本幕目标节数】为准（默认 4 节，短剧可为 3 节，长幕可更多）。
 
 【六条铁律】
 1. **只定局势位移，严禁写同人剧本**：每一节的 <goal> 只定义“要把局势从什么状态推向什么状态、引入什么外部变量或互动杠杆”；绝对禁止凭空发明不存在的具体道具/衣物/食物，绝对禁止替任何角色写一句具体台词，绝对禁止代写玩家动作。把 100% 的具象描写权留给主模型！
 2. **禁止开倒车**：严格避开 <already_happened> 中已经发生过的桥段，第 1 节必须直接承接当前最新状态往下推（例如小谎已经撒完，第 1 节就直接推进到走出当前空间或面对外部追问，绝不重新“埋下第一个小谎”）。
-3. **强因果链与空间/情绪流动**：4 节之间必须有清晰的状态跃迁（如：打破原地打转 → 外部/群像催化升级 → 冲突或喜剧撞车高点 → 退潮回温与留钩），拒绝 4 节全在同一个房间原地调情。
+3. **强因果链与空间/情绪流动**：各节之间必须有清晰的状态跃迁（如：打破原地打转 → 外部/群像催化升级 → 冲突或喜剧撞车高点 → 退潮回温与留钩），拒绝所有节都在同一个房间原地调情。
 4. **精选事件杠杆**：每节从给定的 E1~E20 候选词中精选 2 个最能撬动局势的编号（<vectors>E3 | E14</vectors>），不要拿模块大名充数。
 5. **明确可判定的过节判据**：每节 <exit> 必须写清一个客观可观测的推进里程碑（如“离开当前房间进入公共区并与熟人碰面”），供后续节拍裁判精准判断是否过节。
-6. **终幕/连载区分**：若标记为最终幕，第 4 节需收束核心主题；若为无限连载/非终幕，第 4 节在完成本幕情绪回温的同时留出自然衔接下一幕的余地。
+6. **终幕/连载区分**：若标记为最终幕，最后一节需收束核心主题；若为无限连载/非终幕，最后一节在完成本幕情绪回温的同时留出自然衔接下一幕的余地。
 
-严格按以下标签输出（含 3~4 个 <node> 块）：
+严格按以下标签输出（<node> 块数量必须等于【本幕目标节数】）：
 <act_spine>
 <arc_title>本幕短名（≤14字）</arc_title>
 <act_premise>本幕核心局势走向（≤60字）</act_premise>
@@ -52,6 +52,22 @@ const STAGE_ACT_SPINE_SYSTEM_PROMPT = `你是顶级动画与长线 Roleplay 的�
 <exit>≤60字明确可判定的过节里程碑</exit>
 </node>
 </act_spine>`;
+
+const STAGE_SINGLE_NODE_SYSTEM_PROMPT = `你是长线 Roleplay 的【单节导演】。只为一个指定节拍写一份承上启下的「局势目标」。
+
+【四条铁律】
+1. 只定局势位移：不写具体道具 / 衣物 / 食物，不替角色写台词，不代写玩家动作。
+2. 必须承上启下：<goal> 要能自然接住前一节的落点，并为后一节留出可推进的缺口。
+3. <vectors> 只能从给定的 E 编号里选 2 个，禁止自造词或拿模块大名充数。
+4. <exit> 必须是客观可观测的过节里程碑，供后续裁判精准判断。
+
+严格按标签输出（禁止 JSON / Markdown 围栏 / 任何解释）：
+<node_draft>
+<stage>本节阶段名（≤10字）</stage>
+<vectors>E3 | E14</vectors>
+<goal>40~80字宏观局势推进命题（零道具、零台词、零代写玩家，写成完整句子）</goal>
+<exit>≤40字明确可判定的过节里程碑</exit>
+</node_draft>`;
 
 const STAGE_JUDGE_SYSTEM_PROMPT = `你是 Roleplay 的【精准节拍裁判】。对照当前节的 <exitCriteria> 里程碑，仅阅读最新 2 轮正文，判断故事链下一步动作：
 - STAY：里程碑尚未达成，当前局势推进还没演透，适合继续留在本节。
@@ -123,8 +139,8 @@ function buildActSpinePrompt({
     `【本链未用完的真实伏笔池】:\n${hookLines}`,
     `【真实事件杠杆候选池 E1~E20（必须从这里选编号，禁止自造词/模块名充数）】:\n${eventLines || 'E1 | 暂无可用候选'}`,
     `【选定骨架「${arc.skeletonName || arc.skeletonId || '自然推进'}」拍位】: ${(arc.skeletonBeats || FALLBACK_BEATS).join(' → ')}`,
-    arc.mainModule ? `【本幕主模块】: ${arc.mainModule}（基调，约占 3~4 拍）` : '',
-    arc.spiceModule || arc.spiceModuleId ? `【本幕调味模块】: ${arc.spiceModule || arc.spiceModuleId}（只占 1~2 拍，制造反差）` : '',
+    arc.mainModule ? `【本幕主模块】: ${arc.mainModule}（基调，占多数拍位）` : '',
+    arc.spiceModule || arc.spiceModuleId ? `【本幕调味模块】: ${arc.spiceModule || arc.spiceModuleId}（约三成拍位，制造反差）` : '',
     arc.twistModifier
       ? `【本幕骨架突变器】: ${arc.twistModifier.name}（作用于第 ${(arc.twistModifier.beats || []).join(' / ')} 拍）——${arc.twistModifier.directive}`
       : '',
@@ -138,6 +154,36 @@ function buildActSpinePrompt({
       ? '【额外任务·真实伏笔】: 请顺手从最近真实对话中捞 0~3 条已经发生、尚未消化完的真实线头，用「 | 」分隔写在 <hooks>真实线头1 | 真实线头2</hooks>（无则填 none）。严禁编造未出现过的事件。'
       : '',
     `【最近真实对话（只用于判断承接，不要照抄）】:\n${cleanedContextText || '（暂无）'}`,
+  ].filter(Boolean).join('\n\n');
+}
+
+function summarizeNodeForPrompt(node, label) {
+  if (!node) return `${label}: （暂无，本节位于边界）`;
+  const vectors = (node.eventVectors || []).map((v) => v.text).filter(Boolean).join(' ＋ ');
+  return `${label}: ${node.stage || node.title || '未命名'} ｜ 目标：${node.situationGoal || node.goal || '（空）'}${vectors ? ` ｜ 向量：${vectors}` : ''}`;
+}
+
+function buildSingleNodePrompt({
+  arc, insertIndex = 0, totalNodes = 1, prevNode = null, nextNode = null,
+  cleanedContextText = '', userHint = '', eventCandidates = [], bandLabel = '',
+}) {
+  const eventLines = (eventCandidates || [])
+    .map((v, idx) => `E${idx + 1} | [${v.moduleId}] ${v.text}`)
+    .join('\n');
+  const progress = totalNodes > 1 ? insertIndex / (totalNodes - 1) : 0.5;
+  return [
+    arc?.themePrompt ? `【核心主题】: ${arc.themePrompt}` : '【核心主题】: 延续当前剧情自然发展',
+    `【当前幕】: 第 ${arc?.actIndex || 1} 幕「${arc?.actTitle || arc?.arcTitle || '未命名'}」 · 共 ${totalNodes} 节`,
+    `【本节位置】: 第 ${insertIndex + 1}/${totalNodes} 节 · 归一化进度 ${(progress * 100).toFixed(0)}% · 叙事拍位「${bandLabel || '推进'}」`,
+    `【骨架拍位】: ${(arc?.skeletonBeats || FALLBACK_BEATS).join(' → ')}`,
+    arc?.mainModule ? `【本幕主模块】: ${arc.mainModule}` : '',
+    (arc?.spiceModule || arc?.spiceModuleId) ? `【本幕调味模块】: ${arc.spiceModule || arc.spiceModuleId}` : '',
+    arc?.twistModifier ? `【本幕骨架突变器】: ${arc.twistModifier.name}——${arc.twistModifier.directive}` : '',
+    summarizeNodeForPrompt(prevNode, '【前一节】'),
+    summarizeNodeForPrompt(nextNode, '【后一节】'),
+    userHint ? `【用户对这一节的具体想法（必须优先满足）】: ${userHint}` : '【用户对这一节的具体想法】: （未填写，自由发挥）',
+    `【真实事件杠杆候选池 E1~E${(eventCandidates || []).length}（只能选编号）】:\n${eventLines || 'E1 | 暂无可用候选'}`,
+    `【最近真实对话（只用于承接，不要照抄）】:\n${cleanedContextText || '（暂无）'}`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -177,5 +223,5 @@ const DECISION_LEVERAGE_INSTRUCTIONS = [
 ].join('\n');
 
 // 供 planner / parser 复用的常量。
-export { FALLBACK_BEATS, STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT, DECISION_ARC_SETUP_INSTRUCTIONS, DECISION_LEVERAGE_INSTRUCTIONS };
-export { buildInitPrompt, buildActSpinePrompt, buildJudgePrompt };
+export { FALLBACK_BEATS, STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_SINGLE_NODE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT, DECISION_ARC_SETUP_INSTRUCTIONS, DECISION_LEVERAGE_INSTRUCTIONS };
+export { buildInitPrompt, buildActSpinePrompt, buildSingleNodePrompt, buildJudgePrompt };

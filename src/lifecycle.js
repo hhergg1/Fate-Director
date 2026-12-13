@@ -49,6 +49,8 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   const toggleArmedRoll = () => turn.toggleArmedRoll();
   const getArmedDailyCue = () => turn.getArmedDailyCue();
   const clearArmedDailyCue = () => turn.clearArmedDailyCue();
+  const cancelArmedDaily = () => turn.cancelArmedDaily();
+  const cancelArmedRoll = () => turn.cancelArmedRoll();
 
   /**
    * 手抽 / 重抽下一轮日常卡：纯预览（零副作用）后写入内存挂起槽。
@@ -58,12 +60,19 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const runtimeData = await getRuntimeData();
     const chatState = getChatState(host);
     const globalSettings = getGlobalSettings(host);
+    // 单一事实来源：手抽一旦成功，旧的持久化待命卡立即让位，避免两颗「下轮卡」胶囊并存。
+    const hadStagedCue = Boolean(chatState.stagedCue);
+    if (hadStagedCue) chatState.stagedCue = null;
     const cue = previewNextDailyCue(chatState, globalSettings, runtimeData, {
       excludeCardId,
       probe: probeContext(host),
       arcActive: Boolean(chatState.activeArc && !chatState.activeArc.paused),
     });
-    if (!cue) return null;
+    if (!cue) {
+      if (hadStagedCue) saveChatState(host);
+      return null;
+    }
+    if (hadStagedCue) saveChatState(host);
     return turn.setArmedDailyCue(cue);
   }
 
@@ -516,7 +525,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     handleGenerateInterceptor, handleChatCompletionPromptReady, commitReceivedMessage,
     clearLiveCue, sweepPendingTurnAfterGenerationEnd, dryRunPreview,
     getArmedRoll, setArmedRoll, toggleArmedRoll,
-    getArmedDailyCue, clearArmedDailyCue, armNextDailyCue, rerollArmedDailyCue,
+    getArmedDailyCue, clearArmedDailyCue, cancelArmedDaily, cancelArmedRoll, armNextDailyCue, rerollArmedDailyCue,
     getStagedRoll, clearStagedRoll, stageDiceRoll, rerollStagedRoll,
     setDiceVisibility, rerollLastDiceForSwipe, getDiceState,
     toggleDiceAutoEveryTurn, rerollTopbarDice,

@@ -12,9 +12,12 @@ import { saveChatState } from '../storage.js';
 import {
   addRealHook,
   cancelActiveArc,
+  draftSingleArcNode,
   fadeOutArc,
   forceNextAct,
+  isWriterConfigured,
   mutateArc,
+  normalizeArcNodes,
   removeRealHook,
   reweaveCurrentAct,
 } from '../storyArcEngine.js';
@@ -50,6 +53,10 @@ export function createArcReviewModal({
   let revealedNodes = new Set();
   let escapeUnsubscribe = null;
   let actionInFlight = false;
+  // 单节 AI 增补：正在编辑哪一节、是否在飞、上一轮结果提示。
+  let draftingNodeIndex = null;
+  let nodeDraftBusy = false;
+  let nodeDraftMessage = '';
 
   function close() {
     escapeUnsubscribe?.();
@@ -60,6 +67,9 @@ export function createArcReviewModal({
     hookInput = '';
     revealAll = false;
     revealedNodes = new Set();
+    draftingNodeIndex = null;
+    nodeDraftBusy = false;
+    nodeDraftMessage = '';
     backdrop?.remove();
     backdrop = null;
   }
@@ -104,6 +114,13 @@ export function createArcReviewModal({
     };
   }
 
+  /** 结构校准必须走 mutateArc：既重排预算，也递增 revision 让在飞异步任务失效。 */
+  function calibrateArc(arc) {
+    let result = null;
+    mutateArc(arc, (a) => { result = normalizeArcNodes(a); });
+    return result || { removed: 0, reallocated: 0, pending: 0, remaining: 0 };
+  }
+
   /** 节拍模式分段控制器：决策模型不可用时禁用「决策裁判」而不是报错。 */
   function pacingSegmentedHtml(pacingMode, decisionAvailable) {
     const items = PACING_OPTIONS.map((opt) => {
@@ -136,7 +153,7 @@ export function createArcReviewModal({
    *  - 当前：高亮，展示向量胶囊、上次裁判理由徽章、可逐键编辑 goal / exitCriteria；
    *  - 未演：战争迷雾开启时只给「揭开此节」，揭开后与当前节同样可读可编辑。
    */
-  function timelineNodeHtml(node, idx, arc, actNodes, globalSettings) {
+  function timelineNodeHtml(node, idx, arc, actNodes, globalSettings, writerReady = false) {
     const currentIdx = Number.isInteger(arc.currentNodeIndex) ? arc.currentNodeIndex : 0;
     const isDone = idx < currentIdx || node.status === 'done';
     const isCurrent = !isDone && idx === currentIdx;
@@ -166,6 +183,7 @@ export function createArcReviewModal({
         <span class="fd-node-stage">第 ${idx + 1}/${actNodes} 节 · ${stage}</span>
         ${statusPill}
         ${isFogged ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-reveal-node="${idx}">👁️ 揭开此节</button>` : ''}
+        ${!isDone && !isFogged ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-ai-node="${idx}">${writerReady ? '✨ AI 生成本节' : '🎲 词库生成本节'}</button>` : ''}
         ${!isDone && actNodes > 1 ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-delete-node="${idx}">× 删除</button>` : ''}
       </div>
     `;
@@ -199,6 +217,15 @@ export function createArcReviewModal({
     return `
       <div class="${classes.join(' ')}">
         ${headHtml}
+        ${draftingNodeIndex === idx ? `
+          <div class="fd-node-draft-row">
+            <input type="text" class="fd-input" id="fd_node_hint_input" maxlength="120" placeholder="一句想法（可留空）：这一节你想看到什么？">
+            <div class="fd-row" style="justify-content:flex-end;gap:4px;">
+              <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_node_hint_generate" ${nodeDraftBusy ? 'disabled' : ''}>${nodeDraftBusy ? '⏳ 生成中…' : writerReady ? '✨ 生成' : '🎲 词库生成'}</button>
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_node_hint_cancel">取消</button>
+            </div>
+            ${nodeDraftMessage ? `<div class="fd-muted-note">${escapeHtml(nodeDraftMessage)}</div>` : ''}
+          </div>` : ''}
         <div class="fd-node-body">
           <div class="fd-muted-note">事件推力向量</div>
           <div class="fd-row">${vectorsHtml}</div>
@@ -251,6 +278,7 @@ export function createArcReviewModal({
     }
 
     const isAi = arc.engineType === 'ai';
+    const writerReady = isWriterConfigured(globalSettings, host);
     const engineBadge = arc.decisionFast
       ? `<span class="fd-btn fd-btn-primary fd-mini-chip">🧠 纯决策极速链</span>`
       : isAi
@@ -292,7 +320,7 @@ export function createArcReviewModal({
       : '';
 
     const nodesHtml = (arc.nodes || []).length
-      ? (arc.nodes || []).map((node, idx) => timelineNodeHtml(node, idx, arc, actNodes, globalSettings)).join('')
+      ? (arc.nodes || []).map((node, idx) => timelineNodeHtml(node, idx, arc, actNodes, globalSettings, writerReady)).join('')
       : '<div class="fd-muted-note">本幕暂无分镜节点。</div>';
 
     const debugHtml = hasDebugContent && showDebug
@@ -333,7 +361,7 @@ export function createArcReviewModal({
           <div class="fd-section-card">
             <div class="fd-section-title">🎞️ 分镜时间轴</div>
             <div class="fd-timeline">${nodesHtml}</div>
-            ${actNodes < 20 ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_add_beat" style="margin-top:4px;">＋ 添加一节</button>` : `<div class="fd-muted-note">已达单幕 20 节软上限。</div>`}
+            ${actNodes < 20 ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_add_beat" style="margin-top:4px;">＋ 添加节点</button>` : `<div class="fd-muted-note">已达单幕 20 节软上限。</div>`}
           </div>
           ${hookPoolHtml(arc)}
           ${busyMessage ? `<div class="fd-success-box">${escapeHtml(busyMessage)}</div>` : ''}
@@ -345,6 +373,7 @@ export function createArcReviewModal({
             <button type="button" class="fd-btn" id="fd_review_force_next">⏭ 提前滚入下一幕</button>
           </div>
           <div class="fd-review-actions-right">
+            <button type="button" class="fd-btn fd-btn-primary" id="fd_review_normalize">💾 保存并校准</button>
             <button type="button" class="fd-btn" id="fd_review_fade">🌊 顺势淡出</button>
             <button type="button" class="fd-btn fd-btn-warn" id="fd_review_cancel">🗑️ 立即取消故事链</button>
           </div>
@@ -451,26 +480,108 @@ export function createArcReviewModal({
       lockAction(btn, async () => {
         const nodes = arc.nodes || [];
         if (nodes.length >= 20) { busyMessage = '单幕最多 20 节。'; render(); return; }
-        const last = nodes[nodes.length - 1] || {};
+        const insertAt = nodes.length;
+        // 先用纯向量算法落一个完整占位节（零网络），并立即打开 AI 输入行。
+        const draft = await draftSingleArcNode({
+          activeArc: arc,
+          insertIndex: insertAt,
+          globalSettings,
+          runtimeData: getRuntimeData(),
+          host,
+          probe: getProbe?.(),
+          useAI: false,
+        });
+        if (!draft) { busyMessage = '向量候选不足，无法新增节点。'; render(); return; }
         mutateArc(arc, (a) => {
-          a.nodes.push({
-            index: a.nodes.length + 1,
-            stage: '追加节',
-            status: 'ready',
-            turnsSpent: 0,
-            suggestedTurns: '1-2',
-            situationGoal: last.situationGoal || '延续当前局势继续推进，制造新的关系张力或外部变量',
-            eventVectors: Array.isArray(last.eventVectors) ? last.eventVectors.slice(0, 2) : [],
-            boundHookText: null,
-            exitCriteria: '出现可观测的局势推进信号，可进入下一节',
-            lastJudge: null,
-          });
+          a.nodes.push(draft);
           a.totalStages = a.nodes.length;
         });
+        draftingNodeIndex = insertAt;
+        nodeDraftMessage = '';
+        revealedNodes.add(insertAt);
+        const res = calibrateArc(arc);
+        busyMessage = `已添加第 ${arc.nodes.length} 节（待演 ${res.pending} 节 · 剩余 ${res.remaining} 轮预算）`;
         saveChatState(host);
         onStateChanged?.();
         render();
+      }, '⏳ 生成占位节…');
+    });
+
+    // 单节 AI 生成 / 补全 / 重写：有编剧走 AI，无编剧自动降级向量算法。
+    for (const btn of backdrop.querySelectorAll('[data-fd-ai-node]')) {
+      btn.addEventListener('click', () => {
+        draftingNodeIndex = Number(btn.getAttribute('data-fd-ai-node'));
+        nodeDraftMessage = '';
+        revealedNodes.add(draftingNodeIndex);
+        render();
       });
+    }
+
+    backdrop.querySelector('#fd_node_hint_cancel')?.addEventListener('click', () => {
+      draftingNodeIndex = null;
+      nodeDraftMessage = '';
+      render();
+    });
+
+    backdrop.querySelector('#fd_node_hint_generate')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      const idx = draftingNodeIndex;
+      if (idx == null || nodeDraftBusy) return;
+      const hint = String(backdrop.querySelector('#fd_node_hint_input')?.value || '').trim();
+      lockAction(btn, async () => {
+        nodeDraftBusy = true;
+        render();
+        try {
+          const draft = await draftSingleArcNode({
+            activeArc: arc,
+            insertIndex: idx,
+            userHint: hint,
+            globalSettings,
+            runtimeData: getRuntimeData(),
+            host,
+            probe: getProbe?.(),
+          });
+          if (!draft) {
+            nodeDraftMessage = '生成失败：没有可用向量。';
+            return;
+          }
+          mutateArc(arc, (a) => {
+            const target = a.nodes?.[idx];
+            if (!target) return;
+            target.stage = draft.stage;
+            target.title = draft.stage;
+            target.situationGoal = draft.situationGoal;
+            target.goal = draft.situationGoal;
+            target.eventVectors = draft.eventVectors;
+            target.exitCriteria = draft.exitCriteria;
+            target.suggestedTurns = draft.suggestedTurns || target.suggestedTurns || '1-2';
+            target.budgetTurns = draft.budgetTurns || target.budgetTurns;
+            target.id = target.id || draft.id;
+          });
+          nodeDraftMessage = draft.source === 'ai'
+            ? '✅ AI 编剧已生成，可继续微调'
+            : `🎲 已用向量算法生成${draft.fallbackReason ? `（${draft.fallbackReason}）` : ''}`;
+          busyMessage = nodeDraftMessage;
+          draftingNodeIndex = null;
+          calibrateArc(arc);
+          saveChatState(host);
+          onStateChanged?.();
+        } finally {
+          nodeDraftBusy = false;
+        }
+        render();
+      }, '⏳ 生成中…');
+    });
+
+    backdrop.querySelector('#fd_review_normalize')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      lockAction(btn, async () => {
+        const res = calibrateArc(arc);
+        saveChatState(host);
+        busyMessage = `已校准：${arc.nodes.length} 节 · 待演 ${res.pending} 节 · 剩余 ${res.remaining} 轮（每节保底 1 轮）`;
+        onStateChanged?.();
+        render();
+      }, '⏳ 校准中…');
     });
 
     for (const btn of backdrop.querySelectorAll('[data-fd-delete-node]')) {

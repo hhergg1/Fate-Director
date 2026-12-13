@@ -220,54 +220,43 @@ async function initFateDirector() {
 
   statusBadge = createStatusBadge({
     onTogglePanel: (anchor) => microPanel?.toggle(anchor),
+    onOpenPanelTab: (anchor, tab) => microPanel?.open(anchor, tab),
     onToggleDiceAuto: async () => {
       await lifecycle.toggleDiceAutoEveryTurn();
       refreshUI();
     },
     onRerollDice: async () => {
-      await lifecycle.rerollTopbarDice();
+      const staged = await lifecycle.rerollTopbarDice();
       refreshUI();
+      return staged;
     },
     onManualDailyRoll: async () => {
       // 手抽 / 重抽：已有挂起卡时排除它，保证每次点击必换新卡。
-      await lifecycle.armNextDailyCue({ excludeCardId: lifecycle.getArmedDailyCue()?.cardId || null });
+      const cue = await lifecycle.armNextDailyCue({ excludeCardId: lifecycle.getArmedDailyCue()?.cardId || null });
+      refreshUI();
+      return cue;
+    },
+    onCancelArmedDaily: () => {
+      lifecycle.cancelArmedDaily();
       refreshUI();
     },
     onToggleDaily: async () => {
       await lifecycle.toggleDailyEnabled();
       refreshUI();
     },
-    onRerollDaily: async () => {
-      await lifecycle.rerollDailyCue();
-      refreshUI();
-    },
     onToggleArc: async () => {
       await lifecycle.toggleArcPaused();
       refreshUI();
     },
-    onOpenArcReview: () => arcReviewModal?.open(),
     onOpenArcPanel: (anchor) => microPanel?.openLauncher(anchor || statusBadge?.getAnchorElement()),
-    onSetDiceVisibility: async (mode) => {
-      await lifecycle.setDiceVisibility(mode);
-      refreshUI();
-    },
-    onStageDice: async (spec) => {
-      await lifecycle.stageDiceRoll(spec);
-      refreshUI();
-    },
     onClearDice: () => {
-      lifecycle.clearStagedRoll();
-      refreshUI();
-    },
-    onToggleSkip: () => {
-      lifecycle.toggleSkipNextTurn();
+      lifecycle.cancelArmedRoll();
       refreshUI();
     },
     onSetArcDailyMode: (mode) => {
       lifecycle.setArcDailyMode(mode);
       refreshUI();
     },
-    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'rules'),
   });
 
   settingsDrawer = createSettingsDrawer({

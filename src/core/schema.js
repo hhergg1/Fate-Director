@@ -200,6 +200,11 @@ export function normalizeActiveArc(arc) {
   arc.realHooks = Array.isArray(arc.realHooks) ? arc.realHooks : [];
   arc.plannedTurns = Math.max(0, Number(arc.plannedTurns ?? arc.totalTurns) || 0);
   arc.totalTurns = arc.plannedTurns;
+  // 节点数配置：旧档没有该字段时保持 'auto'，行为与旧逻辑 100% 等价。
+  const beatNum = Math.floor(Number(arc.beatCount));
+  arc.beatCount = arc.beatCount === 'auto' || arc.beatCount == null || !Number.isFinite(beatNum) || beatNum < 1
+    ? 'auto'
+    : Math.min(20, beatNum);
   arc.totalTurnsSpent = Math.max(0, Number(arc.totalTurnsSpent) || 0);
   arc.actIndex = Math.max(1, Number(arc.actIndex) || 1);
   arc.actHistory = Array.isArray(arc.actHistory) ? arc.actHistory.filter((x) => typeof x === 'string').slice(-6) : [];

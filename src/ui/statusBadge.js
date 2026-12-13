@@ -1,14 +1,9 @@
 import { MODULE_ORDER } from '../constants.js';
-import {
-  describeArmedRoll,
-  getDiceSettings,
-  listDiceScales,
-  resolveDiceScaleId,
-} from '../diceEngine.js';
-import { closeMessageBadgePopover, openFatePopover } from './messageBadge.js';
-import { escapeHtml, findLatestChatMessage } from './dom.js';
+import { describeArmedRoll } from '../diceEngine.js';
+import { closeMessageBadgePopover } from './messageBadge.js';
+import { findLatestChatMessage } from './dom.js';
 import { getEphemeralState } from '../core/store.js';
-import { formatArcCapsule, resolveManualRollMode } from '../scheduling.js';
+import { formatArcCapsule } from '../scheduling.js';
 
 function clampText(value, max) {
   const chars = Array.from(String(value ?? '').replace(/\s+/g, ' ').trim());
@@ -34,25 +29,22 @@ function stopEvent(e) {
 
 export function createStatusBadge({
   onTogglePanel,
+  onOpenPanelTab,
   onToggleDiceAuto,
   onRerollDice,
   onManualDailyRoll,
   onToggleDaily,
-  onRerollDaily,
   onToggleArc,
-  onOpenArcReview,
   onOpenArcPanel,
-  onSetDiceVisibility,
-  onStageDice,
   onClearDice,
-  onToggleSkip,
-  onOpenWorkbench,
+  onCancelArmedDaily,
   onSetArcDailyMode,
 }) {
   let lastArgs = null;
   let latestBar = null;
   let emptyBtn = null;
   let pulseTimer = null;
+  let toastTimer = null;
   const busyMap = {};
 
   // ---------- 最新楼层三引擎交互控制条 ----------
@@ -89,18 +81,61 @@ export function createStatusBadge({
     viewBtn.className = 'fd-mes-seg fd-mes-view';
     viewBtn.addEventListener('click', (e) => {
       stopEvent(e);
-      if (key === 'dice') openDicePopover(viewBtn);
-      else if (key === 'daily') openDailyPopover(viewBtn);
-      else {
+      if (key === 'arc') {
         const hasArc = Boolean(lastArgs?.chatState?.activeArc?.nodes?.length);
-        if (hasArc) onOpenArcReview?.();
-        else onOpenArcPanel?.(viewBtn);
+        if (!hasArc) {
+          onOpenArcPanel?.(viewBtn);
+          return;
+        }
       }
+      // 胶囊文字主体只负责「打开 / 切换到对应 Tab」，绝不顺带重抽。
+      onOpenPanelTab?.(viewBtn, key === 'daily' ? 'vibe' : key);
     });
 
     group.appendChild(sw);
     group.appendChild(viewBtn);
-    return { group, sw, dot, view: viewBtn };
+
+    // 重抽与取消就近归属：按钮必须在自己的胶囊内部，绝不再做全局孤立按钮。
+    let rollBtn = null;
+    let cancelBtn = null;
+    if (key === 'dice' || key === 'daily') {
+      rollBtn = document.createElement('button');
+      rollBtn.type = 'button';
+      rollBtn.className = 'fd-mes-seg fd-mes-roll';
+      rollBtn.textContent = '🔄';
+      rollBtn.addEventListener('click', async (e) => {
+        stopEvent(e);
+        if (key === 'dice') {
+          const res = await runAction('topbar-dice-roll', onRerollDice);
+          if (res) {
+            showToast(res.visibility === 'stealth' || res.roll == null
+              ? '🎲 下轮已挂起：暗骰'
+              : `🎲 下轮已挂起：${res.roll} ${res.tierShort || ''}`.trim());
+          }
+        } else {
+          const res = await runAction('topbar-daily-roll', onManualDailyRoll);
+          if (res) showToast(`🃏 下轮已挂起：${res.title || '已抽到新卡'}`);
+        }
+      });
+
+      cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'fd-mes-seg fd-mes-cancel';
+      cancelBtn.textContent = '✕';
+      cancelBtn.addEventListener('click', async (e) => {
+        stopEvent(e);
+        if (key === 'dice') {
+          await runAction('topbar-dice-cancel', onClearDice);
+          showToast('已取消下轮挂起骰点');
+        } else {
+          await runAction('topbar-daily-cancel', onCancelArmedDaily);
+          showToast('已取消下轮挂起日常卡');
+        }
+      });
+      group.appendChild(rollBtn);
+      group.appendChild(cancelBtn);
+    }
+    return { group, sw, dot, view: viewBtn, roll: rollBtn, cancel: cancelBtn };
   }
 
   function createLatestBar() {
@@ -130,46 +165,42 @@ export function createStatusBadge({
       onTogglePanel?.(palette);
     });
 
-    // 唯一的「手抽 / 手掷下轮」按钮：职责随日常 / 骰子状态切换，与故事链彻底解绑。
-    const manualGroup = document.createElement('div');
-    manualGroup.className = 'fd-mes-group fd-mes-manual';
-    const manual = document.createElement('button');
-    manual.type = 'button';
-    manual.className = 'fd-mes-seg fd-mes-roll';
-    manual.textContent = '🔄';
-    manual.addEventListener('click', (e) => {
-      stopEvent(e);
-      const mode = resolveManualRollMode({
-        chatState: lastArgs?.chatState || {},
-        globalSettings: lastArgs?.globalSettings || {},
-        armedRoll: lastArgs?.armedRoll,
-      });
-      if (mode === 'daily') runAction('manual-daily', onManualDailyRoll);
-      else if (mode === 'dice') runAction('manual-dice', onRerollDice);
-    });
-    manualGroup.appendChild(manual);
-
+    // 三引擎胶囊各自就近承载自己的重抽 / 取消；不再保留任何全局孤立手抽按钮。
     el.appendChild(dice.group);
     el.appendChild(daily.group);
     el.appendChild(arc.group);
-    el.appendChild(manualGroup);
     el.appendChild(palette);
 
-    return { el, dice, daily, arc, manual, manualGroup, palette, warnDot };
+    return { el, dice, daily, arc, palette, warnDot };
   }
 
   async function runAction(key, fn) {
-    if (!fn || busyMap[key]) return;
+    if (!fn || busyMap[key]) return undefined;
     busyMap[key] = true;
     applyLatestBar();
+    let result;
     try {
-      await fn();
+      result = await fn();
     } catch (err) {
       console.warn('[FateDirector] Control action failed:', err);
     } finally {
       busyMap[key] = false;
       applyLatestBar();
     }
+    return result;
+  }
+
+  /** 顶栏轻提示：fixed 定位只用 top，绝不写 bottom / inset。 */
+  function showToast(text) {
+    if (!text || typeof document === 'undefined' || !document.body) return;
+    document.querySelectorAll?.('.fd-toast').forEach?.((node) => node.remove());
+    const node = document.createElement('div');
+    node.className = 'fd-toast';
+    node.setAttribute('role', 'status');
+    node.textContent = String(text);
+    document.body.appendChild(node);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => node.remove(), 2000);
   }
 
   // 酒馆会把 #message_template 的 innerHTML 克隆进每一层消息：
@@ -403,6 +434,14 @@ export function createStatusBadge({
     latestBar.dice.view.style.color = diceView.color || '';
     latestBar.dice.view.classList.toggle('fd-mes-dim', !diceView.active && !diceView.color);
     latestBar.dice.view.classList.toggle('fd-mes-armed', Boolean(diceView.armed));
+    if (latestBar.dice.roll) {
+      latestBar.dice.roll.title = diceView.armed ? '重掷下轮骰（必换新点数）' : '手掷下轮骰';
+      latestBar.dice.roll.classList.toggle('fd-mes-armed', Boolean(diceView.armed));
+    }
+    if (latestBar.dice.cancel) {
+      latestBar.dice.cancel.style.display = diceView.armed ? '' : 'none';
+      latestBar.dice.cancel.title = '取消下轮挂起骰点';
+    }
 
     const dailyView = resolveDailyView(lastArgs);
     latestBar.daily.dot.className = `fd-mes-dot${dailyView.active ? ' fd-mes-dot-on' : ''}`;
@@ -411,12 +450,14 @@ export function createStatusBadge({
     setSegmentText(latestBar.daily.view, 'daily-view', dailyView.text);
     latestBar.daily.view.classList.toggle('fd-mes-dim', !dailyView.active);
     latestBar.daily.view.classList.toggle('fd-mes-armed', Boolean(dailyView.armed));
-
-    // 纯故事链模式（日常与骰子全关）或总开关关闭时，直接隐藏手抽按钮。
-    const manualMode = resolveManualRollMode({ chatState, globalSettings, armedRoll: lastArgs?.armedRoll });
-    latestBar.manualGroup.style.display = manualMode === 'hidden' ? 'none' : '';
-    latestBar.manual.title = manualMode === 'daily' ? '手抽 / 重抽下一轮日常卡' : '手掷 / 重掷下一轮命运骰';
-    latestBar.manual.classList.toggle('fd-mes-armed', Boolean(chatState.stagedRoll || lastArgs?.armedRoll || lastArgs?.armedDailyCue));
+    if (latestBar.daily.roll) {
+      latestBar.daily.roll.title = dailyView.armed ? '重抽下轮日常卡（必换新卡）' : '手抽下轮日常卡';
+      latestBar.daily.roll.classList.toggle('fd-mes-armed', Boolean(dailyView.armed));
+    }
+    if (latestBar.daily.cancel) {
+      latestBar.daily.cancel.style.display = dailyView.armed ? '' : 'none';
+      latestBar.daily.cancel.title = '取消下轮挂起日常卡';
+    }
 
     const arcView = resolveArcView(lastArgs);
     latestBar.arc.dot.className = `fd-mes-dot${arcView.active ? ' fd-mes-dot-on' : ''}`;
@@ -435,174 +476,6 @@ export function createStatusBadge({
         : '';
     latestBar.warnDot.style.display = heat ? 'block' : 'none';
     latestBar.warnDot.className = `fd-mes-warn-dot${heat === 'nsfw' ? ' fd-mes-warn-nsfw' : heat === 'edge' ? ' fd-mes-warn-edge' : ''}`;
-  }
-
-  // ---------- 查看弹层（与历史 L2 共用单例 Popover） ----------
-
-  function diceSpecFromState(args, overrides = {}) {
-    const staged = args.chatState?.stagedRoll || args.armedRoll || {};
-    return {
-      mode: overrides.mode ?? staged.mode ?? 'normal',
-      modifier: Number(overrides.modifier ?? staged.modifier ?? 0) || 0,
-      intent: overrides.intent ?? staged.intent ?? '',
-      scaleId: overrides.scaleId ?? staged.scaleId ?? null,
-    };
-  }
-
-  function decisionMetaLine(meta) {
-    if (!meta) return '';
-    if (meta.silence) {
-      return '<div class="fd-pop-line">🧠 本轮判断为「不宜插话」，不打扰剧情</div>';
-    }
-    if (meta.source === 'decision') {
-      const score = Number(meta.score || 0).toFixed(2);
-      const sentinel = Number(meta.sentinel || 0).toFixed(2);
-      const secs = ((Number(meta.durationMs) || 0) / 1000).toFixed(1);
-      return `<div class="fd-pop-line">🧠 AI 智能挑选 · 得分 ${score}（静默线 ${sentinel}）· ${secs}s · 可选项 ${Number(meta.poolSize) || 0} 张（重roll 0ms 瞬切）</div>`;
-    }
-    if (meta.degraded) {
-      return `<div class="fd-pop-line">⚠️ AI 选卡暂不可用：${escapeHtml(meta.reason || '已回退本地随机')}</div>`;
-    }
-    return '';
-  }
-
-  function openDicePopover(anchorEl) {
-    if (!lastArgs) return;
-    const { globalSettings = {}, chatState = {}, runtimeData, lastReport, inFlight } = lastArgs;
-    const settings = getDiceSettings(globalSettings);
-    const pending = chatState.stagedRoll || lastArgs.armedRoll || null;
-    const armed = describeArmedRoll(pending, chatState, runtimeData, globalSettings);
-    const hasPending = Boolean(pending);
-    const scales = listDiceScales(globalSettings, runtimeData);
-    const currentScaleId = armed?.scaleId || resolveDiceScaleId(chatState, runtimeData, globalSettings);
-    const lastRoll = lastReport?.diceRoll;
-    const lastStealth = lastReport?.diceVisibility === 'stealth';
-
-    const resultHtml = inFlight
-      ? '<div class="fd-muted-note">⏳ 本轮演算中：回复落地后揭晓，绝不提前剧透。</div>'
-      : lastRoll != null
-        ? `<div class="fd-pop-big"><span class="fd-num">${lastStealth ? '无感盲掷' : `${lastRoll}/100`}</span>${lastStealth ? '' : ` · ${escapeHtml(lastReport.diceTierShort || lastReport.diceTier || '')}`}</div>
-           ${lastReport.diceDirective ? `<div class="fd-pop-quote">${escapeHtml(lastReport.diceDirective)}</div>` : ''}
-           ${lastReport.diceAnomaly ? `<div class="fd-muted-note">✨ 双数异变：${escapeHtml(lastReport.diceAnomaly)}</div>` : ''}`
-        : '<div class="fd-muted-note">本轮没有掷骰记录。</div>';
-    const pendingHtml = armed
-      ? `<div class="fd-pop-big"><span class="fd-num" style="color:${escapeHtml(armed.tierColor)};">${armed.stealth ? '暗骰' : `${armed.roll}/100`}</span>${armed.stealth ? '' : ` · ${escapeHtml(armed.tierShort)}`}</div>
-         ${armed.directive ? `<div class="fd-pop-quote">${escapeHtml(armed.directive)}</div>` : ''}
-         <div class="fd-muted-note">${escapeHtml(`${armed.scaleIcon} ${armed.scaleName}`)}${armed.intent ? ` · 意图「${escapeHtml(armed.intent)}」` : ''}</div>`
-      : '<div class="fd-muted-note">当前没有待命骰。</div>';
-
-    const body = `
-      <div class="fd-pop-section-title">本轮实况</div>
-      ${resultHtml}
-      <div class="fd-pop-section-title" style="margin-top:6px;">下轮已挂起</div>
-      ${pendingHtml}
-      <div class="fd-pop-section-title" style="margin-top:6px;">下轮刻度方案（主动干预）</div>
-      <select class="fd-input fd-pop-select" data-fd-pop-dice-scale>
-        ${scales.map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === currentScaleId ? 'selected' : ''}>${escapeHtml(`${s.icon || '🎲'} ${s.name}`)}</option>`).join('')}
-      </select>
-      <div class="fd-muted-note">当前模式：${settings.visibilityMode === 'stealth' ? '🙈 无感暗骰' : '👁 明骰'}（明暗只影响展示，不影响判定）</div>
-      ${decisionMetaLine(lastReport?.dailyDecisionMeta)}
-    `;
-    const actions = `
-      ${hasPending ? '<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-clear>✕ 取消待命骰</button>' : ''}
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-vis>${settings.visibilityMode === 'stealth' ? '👁 切明骰' : '🙈 切无感'}</button>
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-reroll>🔄 重掷</button>
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-diy>⚙️ DIY档位</button>
-    `;
-
-    openFatePopover({
-      anchorEl,
-      title: '🎲 命运骰',
-      bodyHtml: body,
-      actionsHtml: actions,
-      onMount: (pop, { close }) => {
-        pop.querySelector('[data-fd-pop-dice-clear]')?.addEventListener('click', async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          await onClearDice?.();
-          close();
-          openDicePopover(anchorEl);
-        });
-        pop.querySelector('[data-fd-pop-dice-vis]')?.addEventListener('click', async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          await onSetDiceVisibility?.(settings.visibilityMode === 'stealth' ? 'visible' : 'stealth');
-          close();
-          openDicePopover(anchorEl);
-        });
-        pop.querySelector('[data-fd-pop-dice-reroll]')?.addEventListener('click', async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          await onRerollDice?.();
-          close();
-          openDicePopover(anchorEl);
-        });
-        pop.querySelector('[data-fd-pop-dice-scale]')?.addEventListener('change', async (e) => {
-          e.stopPropagation();
-          await onStageDice?.(diceSpecFromState(lastArgs, { scaleId: e.target.value }));
-          close();
-          openDicePopover(anchorEl);
-        });
-        pop.querySelector('[data-fd-pop-dice-diy]')?.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          close();
-          onOpenWorkbench?.('dice');
-        });
-      },
-    });
-  }
-
-  function openDailyPopover(anchorEl) {
-    if (!lastArgs) return;
-    const { chatState = {}, lastReport, inFlight } = lastArgs;
-    const staged = chatState.stagedCue;
-    const report = lastReport && lastReport.status !== 'never' ? lastReport : null;
-    const delivery = report?.deliveryCheck;
-    const deliveryText = delivery
-      ? (delivery.attached
-        ? `✅ 实发包已附着（${escapeHtml(delivery.channel || 'user_tail')}）`
-        : '⚠️ 未在最终发包中检测到附着')
-      : '暂无实发包校验记录';
-
-    const body = `
-      <div class="fd-pop-section-title">本轮实际注入</div>
-      ${inFlight
-        ? '<div class="fd-muted-note">⏳ 本轮演算中：回复落地后揭晓，绝不提前剧透。</div>'
-        : `<div class="fd-pop-raw">${report?.rawCue ? escapeHtml(report.rawCue) : '<span class="fd-muted-note">本轮没有注入原文</span>'}</div>
-           ${report?.singleLens?.name ? `<div class="fd-pop-line">🎯 副透镜：${escapeHtml(report.singleLens.name)}</div>` : ''}
-           <div class="fd-pop-line">${deliveryText}</div>`}
-      <div class="fd-pop-section-title" style="margin-top:6px;">待命干预</div>
-      <div class="fd-muted-note">${staged ? '已挂起下轮卡（内容保密，发送后揭晓）' : '当前没有待命卡'}</div>
-      <div class="fd-pop-line">跳过下轮：${chatState.skipNextTurn ? '已挂起' : '未挂起'}</div>
-      ${decisionMetaLine(report?.dailyDecisionMeta)}
-    `;
-    const actions = `
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-daily-reroll>🔄 挂起重抽下轮卡</button>
-      <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" data-fd-pop-skip>${chatState.skipNextTurn ? '✅ 取消跳过' : '🚫 跳过下轮'}</button>
-    `;
-    openFatePopover({
-      anchorEl,
-      title: '🃏 日常模块',
-      bodyHtml: body,
-      actionsHtml: actions,
-      onMount: (pop, { close }) => {
-        pop.querySelector('[data-fd-pop-daily-reroll]')?.addEventListener('click', async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          await onRerollDaily?.();
-          close();
-          openDailyPopover(anchorEl);
-        });
-        pop.querySelector('[data-fd-pop-skip]')?.addEventListener('click', async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          await onToggleSkip?.();
-          close();
-          openDailyPopover(anchorEl);
-        });
-      },
-    });
   }
 
   // ---------- 对外接口 ----------

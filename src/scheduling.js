@@ -213,13 +213,6 @@ export function computeCardWeight({
  * - 日常关闭但命运骰开启（自动骰 / 已有挂起）：手掷或重掷骰点；
  * - 纯故事链模式（日常与骰子全关）或总开关关闭：直接隐藏按钮。
  */
-export function resolveManualRollMode({ chatState = {}, globalSettings = {}, armedRoll = null } = {}) {
-  if (globalSettings.enabled === false) return 'hidden';
-  if (chatState.dailyEnabled !== false) return 'daily';
-  const diceOn = chatState.diceAutoEveryTurn === true || Boolean(chatState.stagedRoll) || Boolean(armedRoll);
-  return diceOn ? 'dice' : 'hidden';
-}
-
 /** 故事链顶栏胶囊文案：迷雾模式只给进度数字，幕间休整期给倒计时。 */
 export function formatArcCapsule({
   idx = 0, nodes = 0, stage = '', fog = false, rest = 0,

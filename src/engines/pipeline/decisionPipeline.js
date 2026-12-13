@@ -84,7 +84,9 @@ function baseReserve(chatState, overrides = {}) {
     stagedRollId: null,
     stagedCueId: null,
     hadArmedRoll: false,
+    armedRollId: null,
     hadArmedDailyCue: false,
+    armedDailyId: null,
     usedForce: false,
     usedSkipNextTurn: Boolean(chatState?.skipNextTurn),
     usedStagedCue: false,
@@ -371,7 +373,9 @@ export async function runDecisionPipeline({
     usedStagedCue: Boolean(swipeStagedCue) && !armedDailyCue,
     // 内联骰优先于挂起骰：此时挂起槽绝不能被顺带核销。
     hadArmedRoll: Boolean(armedOneShotRoll) && !inlineSpec,
+    armedRollId: inlineSpec ? null : (armedOneShotRoll?.armedId || null),
     hadArmedDailyCue: Boolean(armedDailyCue),
+    armedDailyId: armedDailyCue?.armedId || null,
     usedForce,
   });
 

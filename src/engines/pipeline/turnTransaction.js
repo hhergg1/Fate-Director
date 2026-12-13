@@ -120,8 +120,18 @@ export function createTurnTransactionManager({
   let armedOneShotRoll = null;
   // 已挂起的具体日常卡：与 armedOneShotRoll 平级的内存槽，只在落地提交时核销。
   let armedDailyCue = null;
+  let armedIdentitySeq = 0;
   let forceNextTrigger = false;
   let endedCleanupTimer = null;
+
+  /**
+   * 每次挂起都打一个稳定身份戳：在途回合只核销「它当时真正用掉的那一份」。
+   * 没有身份戳时，玩家在演算中重抽的新卡会被旧回合的提交一并清掉（静默吞卡）。
+   */
+  function nextArmedId(prefix) {
+    armedIdentitySeq += 1;
+    return `${prefix}_${Date.now().toString(36)}_${armedIdentitySeq}`;
+  }
 
   /** 聊天 id 用于给持久化的挂起骰定归属；取不到时返回空串（保持旧行为）。 */
   function readChatId(host) {
@@ -160,7 +170,9 @@ export function createTurnTransactionManager({
   }
 
   function setArmedRoll(spec) {
-    armedOneShotRoll = spec || null;
+    armedOneShotRoll = spec
+      ? { ...spec, armedId: spec.armedId || nextArmedId('roll') }
+      : null;
     if (spec) {
       const chatState = getChatState(host);
       // 挂起手掷与「跳过下轮」严格互斥，避免两个意图互相打架。
@@ -185,7 +197,7 @@ export function createTurnTransactionManager({
 
   function setArmedDailyCue(payload) {
     armedDailyCue = payload && typeof payload === 'object'
-      ? { ...payload, rolledAt: Number(payload.rolledAt) || Date.now() }
+      ? { ...payload, armedId: payload.armedId || nextArmedId('daily'), rolledAt: Number(payload.rolledAt) || Date.now() }
       : null;
     if (armedDailyCue) {
       const chatState = getChatState(host);
@@ -199,6 +211,21 @@ export function createTurnTransactionManager({
   function clearArmedDailyCue() {
     armedDailyCue = null;
     onStateUpdated?.();
+  }
+
+  /**
+   * 统一取消入口：清空挂起日常卡，并撤掉由它带出的「下轮必触发」，
+   * 避免取消后状态栏又冒出一颗新的待命胶囊（看起来像没取消成功）。
+   */
+  function cancelArmedDaily() {
+    armedDailyCue = null;
+    forceNextTrigger = false;
+    onStateUpdated?.();
+  }
+
+  /** 统一取消入口：清空内存挂起骰与持久化待命骰，并解除本轮去重锁。 */
+  function cancelArmedRoll() {
+    clearStagedRoll();
   }
 
   /** 切换聊天时清空所有进程内一次性状态，避免暗骰/强制触发串台到新聊天。 */
@@ -438,9 +465,15 @@ export function createTurnTransactionManager({
       if (cardId) tx.turnHistory.triedCardIds.add(cardId);
     }
 
-    // 统一消费预订资源（只有真正用到的才扣减）。
-    if (tx.reserved.hadArmedRoll) armedOneShotRoll = null;
-    if (tx.reserved.hadArmedDailyCue) armedDailyCue = null;
+    // 统一消费预订资源（只有真正用到的才扣减；按身份核销，绝不吞掉演算中重抽的新挂起）。
+    if (tx.reserved.hadArmedRoll
+      && (!armedOneShotRoll || !tx.reserved.armedRollId || armedOneShotRoll.armedId === tx.reserved.armedRollId)) {
+      armedOneShotRoll = null;
+    }
+    if (tx.reserved.hadArmedDailyCue
+      && (!armedDailyCue || !tx.reserved.armedDailyId || armedDailyCue.armedId === tx.reserved.armedDailyId)) {
+      armedDailyCue = null;
+    }
     if (tx.reserved.stagedRollId && chatState.stagedRoll?.id === tx.reserved.stagedRollId) {
       chatState.stagedRoll = null;
     }
@@ -652,7 +685,14 @@ export function createTurnTransactionManager({
     }
 
     const runtimeData = await getRuntimeData();
-    const result = rollOnce(merged, chatState, runtimeData, globalSettings);
+    let result = rollOnce(merged, chatState, runtimeData, globalSettings);
+    // 手掷 / 重掷必须换新点数：连续点同一颗按钮时绝不允许原地复读上一次结果。
+    const excludeRoll = Number.isFinite(Number(spec.excludeRoll)) ? Number(spec.excludeRoll) : null;
+    if (excludeRoll != null) {
+      for (let attempt = 0; attempt < 40 && Number(result?.roll) === excludeRoll; attempt += 1) {
+        result = rollOnce(merged, chatState, runtimeData, globalSettings);
+      }
+    }
     const staged = createStagedRoll(result, {
       visibility: 'visible',
       manualStaged: spec.manualStaged === true,
@@ -761,6 +801,7 @@ export function createTurnTransactionManager({
       intent: base.intent || '',
       scaleId: base.scaleId || null,
       manualStaged: true,
+      excludeRoll: base.roll ?? null,
     });
     chatState.lastTurnLock = null;
     saveChatState(host);
@@ -783,6 +824,8 @@ export function createTurnTransactionManager({
     getArmedDailyCue,
     setArmedDailyCue,
     clearArmedDailyCue,
+    cancelArmedDaily,
+    cancelArmedRoll,
     resetTransient,
     getForceNextTrigger,
     setForceNextTrigger,
