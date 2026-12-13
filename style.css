@@ -458,7 +458,7 @@
   /* 三段骨架：中部滚动区交给面板高度约束，不再强制 368px 上限。 */
   .fd-l1-body {
     max-height: none !important;
-    min-height: clamp(160px, 42dvh, 248px);
+    min-height: min(248px, 42dvh);
   }
   .fd-l1-top { padding-top: 6px; }
 
@@ -701,6 +701,11 @@
   flex-direction: column;
   gap: var(--fd-space-2);
 }
+/* 旧入口跳转后的聚焦卡片：只高亮真正被聚焦的那一张，另一张保持常态。 */
+.fd-section-card.fd-card-focused {
+  border-color: var(--fd-accent);
+  box-shadow: 0 0 0 1px var(--fd-accent);
+}
 .fd-section-title {
   display: flex;
   align-items: center;
@@ -820,9 +825,10 @@
 .fd-l1-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fd-ok); box-shadow: 0 0 4px rgba(74, 222, 128, 0.7); flex: 0 0 auto; }
 .fd-l1-body {
   flex: 1 1 auto;
-  /* 极短视口（横屏手机等）下让出高度，底部实况条不被裁切；160px 为可读下限。 */
+  /* 极短视口（横屏手机等）下不能让固定 248px 把底部实况条挤出屏幕：取视口高度的 42%。
+     先写 vh 兜底，再用 dvh 覆盖（不支持 dvh 的浏览器保留 vh 值）。 */
   min-height: min(248px, 42vh);
-  min-height: clamp(160px, 42dvh, 248px);
+  min-height: min(248px, 42dvh);
   max-height: 368px;
   overflow-y: auto;
   overscroll-behavior: contain;

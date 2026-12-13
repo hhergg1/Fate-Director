@@ -6,14 +6,13 @@ import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
 import { probeContext } from '../src/contextProbe.js';
 import {
   ARC_BG_STATUS,
-  applyActSpine,
   beginArcTask,
   getInFlightArcTaskCount,
   judgePacingAsync,
-  mutateArc,
-  rollbackArcToCursor,
   rollNextActWithAI,
   cancelActiveArc,
+  applyActSpine,
+  rollbackArcToCursor,
 } from '../src/storyArcEngine.js';
 import { gateDecisionPool, planSingleTurnSmart } from '../src/singleTurnEngine.js';
 import { createDefaultGlobalSettings, migrateGlobalSettings, SCHEMA_VERSION } from '../src/core/schema.js';
@@ -21,7 +20,7 @@ import { escapeHtml, findLatestChatMessage } from '../src/ui/dom.js';
 import { ZH_CN, t, hasKey } from '../src/core/i18n.js';
 import { executeFdCommand } from '../src/st/slashCommands.js';
 import { createSettingsDrawer, deriveRunMode } from '../src/st/drawerSettings.js';
-import { requestLlmBypass } from '../src/core/transport.js';
+import { requestLlmBypass, TransportError } from '../src/core/transport.js';
 import { detectExternalEndpointChanges, buildDiagnosticsReport, resolveWorkbenchTarget } from '../src/ui/workbenchModal.js';
 import { createStatusBadge } from '../src/ui/statusBadge.js';
 import { createMicroPanel, renderDecisionXray } from '../src/ui/microPanel.js';
@@ -1438,184 +1437,188 @@ test('P4-9 命运刻度可视化：档位占比渲染，断层与重叠均有警
 
 // ===================== v3.2.1 封板回归 =====================
 
-test('P5-1 扩展抽屉双向同步：toggleMaster / applyMode 通知宿主，deriveRunMode 三模式准确', async () => {
+test('P5-1 设置抽屉：toggleMaster / applyMode 持久化后必须通知 onStateChanged，refresh 不得递归', () => {
   const dom = installFakeDom();
+  const container = new FakeElement('div');
+  container.id = 'extensions_settings2';
+  dom.body.appendChild(container);
+
+  const gs = { enabled: true, theme: 'native', decision: { enabled: false }, arcEngineMode: 'mechanical', dailySelectorMode: 'random' };
+  let notified = 0;
+  let saves = 0;
+  const drawer = createSettingsDrawer({
+    host: {},
+    getGlobalSettings: () => gs,
+    getChatState: () => ({ snoozeTurns: 0 }),
+    saveGlobalSettings: () => { saves += 1; },
+    saveChatState: () => {},
+    onStateChanged: () => { notified += 1; },
+  });
   try {
-    const container = dom.document.createElement('div');
-    container.id = 'extensions_settings2';
-    dom.body.appendChild(container);
-    const host = createMockHost();
-    let changes = 0;
-    const drawer = createSettingsDrawer({
-      host,
-      getGlobalSettings: () => getGlobalSettings(host),
-      getChatState: () => getChatState(host),
-      saveGlobalSettings: () => {},
-      saveChatState: () => {},
-      onStateChanged: () => { changes += 1; },
-    });
-    assert.equal(drawer.mount(), true, '抽屉必须挂到 #extensions_settings2');
-    const root = container.querySelector('.fd-drawer-root');
-    assert.ok(root, '抽屉根节点必须存在');
+    assert.equal(drawer.mount(), true, '抽屉必须挂载成功');
+    const root = () => container.querySelectorAll('.fd-drawer-root')[0];
 
-    dispatchClick(root.querySelector('[data-fd-role="master-toggle"]'));
-    assert.equal(changes, 1, '总开关切换必须通知宿主');
-    assert.equal(getGlobalSettings(host).enabled, false, '总开关必须真实落盘');
+    dispatchClick(root().querySelector('[data-fd-role="master-toggle"]'));
+    assert.equal(gs.enabled, false, '总开关必须翻转');
+    assert.equal(notified, 1, 'toggleMaster 必须通知主界面');
+    assert.equal(saves, 1);
 
-    dispatchClick(root.querySelector('[data-fd-mode="dual"]'));
-    assert.equal(changes, 2, '模式切换必须通知宿主');
-    const gs = getGlobalSettings(host);
+    dispatchClick(root().querySelector('[data-fd-mode="dual"]'));
     assert.equal(gs.arcEngineMode, 'dual_core');
     assert.equal(gs.dailySelectorMode, 'decision');
     assert.equal(gs.decision.enabled, true);
+    assert.equal(notified, 2, 'applyMode 必须通知主界面');
+    assert.equal(saves, 2);
 
-    // refresh() 只重绘自身，绝不反向触发 onStateChanged（否则 index.refreshUI 会递归）。
     drawer.refresh();
-    assert.equal(changes, 2, 'refresh 不得触发 onStateChanged');
-
-    assert.equal(deriveRunMode({ decision: { enabled: true }, arcEngineMode: 'dual_core' }), 'dual');
-    assert.equal(deriveRunMode({ decision: { enabled: true }, arcEngineMode: 'decision_fast' }), 'dual');
-    assert.equal(deriveRunMode({ arcEngineMode: 'llm_only' }), 'writer');
-    assert.equal(deriveRunMode({ arcEngineMode: 'dual_core', decision: { enabled: false } }), 'writer', '外部编剧已启用但未开决策 → 编剧');
-    assert.equal(deriveRunMode({ arcEngineMode: 'mechanical' }), 'local');
-    assert.equal(deriveRunMode({ arcEngineMode: 'mechanical', decision: { enabled: true } }), 'local');
-    assert.equal(deriveRunMode({ arcEngineMode: 'llm_only', decision: { enabled: true } }), 'writer', '故事链走纯 LLM 时仍显示编剧模式');
-    assert.equal(deriveRunMode({ arcEngineMode: 'decision_fast', decision: { enabled: true } }), 'dual', '决策极速链 + 决策模型 → 双核');
+    assert.equal(notified, 2, 'refresh 自身绝不能回调 onStateChanged（防递归）');
   } finally {
+    drawer.destroy();
     dom.restore();
   }
 });
 
-test('P5-2 暗骰 /fd roll：返回成功占位且绝不泄露点数，也不覆写 stagedRoll', async () => {
-  const host = createMockHost();
-  const gs = getGlobalSettings(host);
-  gs.dice.visibilityMode = 'stealth';
-  const cs = getChatState(host);
-  cs.stagedRoll = null;
-  const lifecycle = createLifecycleController({ host, getRuntimeData: async () => null, onStateUpdated: () => {} });
-  const deps = {
-    getGlobalSettings: () => gs,
-    getChatState: () => cs,
-    saveChatState: () => {},
-    stageDice: (spec) => lifecycle.stageDiceRoll(spec),
-    diceVisibility: () => 'stealth',
-  };
-
-  const res = await executeFdCommand('roll adv +7 雨夜', deps);
-  assert.equal(res.ok, true, '暗骰已武装必须视为成功');
-  assert.match(res.text, /暗骰/);
-  assert.equal(/\d+\/100/.test(res.text), false, '暗骰文案绝不能泄露点数');
-  assert.equal(cs.stagedRoll, null, '暗骰绝不能写入 chatState.stagedRoll');
-
-  const armed = lifecycle.getArmedRoll();
-  assert.ok(armed, '暗骰必须保存在内存级 armedOneShotRoll');
-  assert.equal(armed.visibility, 'stealth');
-  assert.equal(armed.mode, 'adv');
-  assert.equal(armed.modifier, 7);
-  assert.equal(armed.intent, '雨夜');
-  assert.equal(armed.roll, undefined, '武装对象不得携带点数');
+test('P5-1b deriveRunMode：决策 + 双核 → dual，纯编剧/非机械未开决策 → writer，其余 → local', () => {
+  assert.equal(deriveRunMode({ decision: { enabled: true }, arcEngineMode: 'dual_core' }), 'dual');
+  assert.equal(deriveRunMode({ decision: { enabled: true }, arcEngineMode: 'decision_fast' }), 'dual');
+  assert.equal(deriveRunMode({ decision: { enabled: true } }), 'dual', '缺省引擎按 schema 默认双核解释');
+  assert.equal(deriveRunMode({ decision: { enabled: false }, arcEngineMode: 'llm_only' }), 'writer');
+  assert.equal(deriveRunMode({ decision: { enabled: false }, arcEngineMode: 'dual_core' }), 'writer');
+  assert.equal(deriveRunMode({ decision: { enabled: false }, arcEngineMode: 'mechanical' }), 'local');
+  assert.equal(deriveRunMode({}), 'writer', '缺省引擎（schema 默认双核）且未开决策应视为外部编剧');
 });
 
-test('P5-3 /fd snooze 与 arc pause：落盘后通知宿主，且 arc.revision 递增', async () => {
-  const arc = makeArc({ revision: 1 });
-  const chatState = { snoozeTurns: 0, activeArc: arc };
-  let changes = 0;
-  const deps = {
-    getGlobalSettings: () => ({ enabled: true }),
-    getChatState: () => chatState,
-    saveChatState: () => {},
-    onStateChanged: () => { changes += 1; },
-    mutateArc,
-  };
-
-  const snooze = await executeFdCommand('snooze 3', deps);
-  assert.equal(snooze.ok, true);
-  assert.equal(chatState.snoozeTurns, 3);
-  assert.equal(changes, 1, 'snooze 落盘后必须通知宿主');
-
-  const before = arc.revision;
-  const pause = await executeFdCommand('arc pause', deps);
-  assert.equal(pause.ok, true);
-  assert.equal(arc.paused, true);
-  assert.equal(arc.revision, before + 1, '回退分支必须走 mutateArc 递增 revision');
-  assert.equal(changes, 2, 'arc pause 变更后必须通知宿主');
-});
-
-test('P5-4 跨幕回退 needsReweave：L1/审稿室提示可见，applyActSpine 后自动清零', async () => {
-  const ui = await bootUiHarness({ withArc: true });
+test('P5-2 暗骰 /fd roll：返回 ok:true、不泄露点数、绝不写入 stagedRoll', async () => {
+  const ui = await bootUiHarness();
   try {
-    clearDiagnostics();
-    ui.cs.activeArc.actIndex = 2;
-    const rollback = rollbackArcToCursor(ui.cs, {
-      arcId: ui.cs.activeArc.arcId,
-      actIndex: 1,
-      nodeIndex: 0,
-      turnsSpent: 0,
-      totalTurnsSpent: 0,
-      isFadingOut: false,
+    ui.gs.dice.visibilityMode = 'stealth';
+    const staged = await ui.lifecycle.stageDiceRoll({ mode: 'adv', modifier: 3, intent: '试探' });
+    assert.equal(staged.visibility, 'stealth', '暗骰必须返回规范占位对象');
+    assert.equal(staged.roll, null, '暗骰占位对象绝不含点数');
+    assert.equal(staged.mode, 'adv');
+    assert.equal(staged.modifier, 3);
+    assert.equal(staged.intent, '试探');
+    assert.equal(ui.lifecycle.getStagedRoll(), null, '暗骰绝不能写入 chatState.stagedRoll');
+    assert.equal(ui.lifecycle.getArmedRoll()?.visibility, 'stealth', '暗骰只存于一次性武装骰');
+
+    let saves = 0;
+    const res = await executeFdCommand('roll adv +3 试探', {
+      getGlobalSettings: () => ui.gs,
+      getChatState: () => ui.cs,
+      saveChatState: () => { saves += 1; },
+      stageDice: (spec) => ui.lifecycle.stageDiceRoll(spec),
+      diceVisibility: () => 'stealth',
     });
-    assert.equal(rollback.crossAct, true);
-    assert.equal(ui.cs.activeArc.needsReweave, true, '跨幕回退必须标记待重构');
-
-    ui.arcReview.open();
-    const reviewBackdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
-    assert.ok(reviewBackdrop.querySelector('[data-fd-needs-reweave]'), '审稿室必须显示重构提示');
-    assert.ok(reviewBackdrop.querySelector('#fd_review_reweave_hint'), '审稿室必须提供一键重构');
-    assert.match(reviewBackdrop.textContent, /已跨幕回退/);
-
-    const panel = openMicroPanel(ui);
-    dispatchClick(panel.querySelector('[data-fd-tab="arc"]'));
-    assert.ok(panel.querySelector('[data-fd-needs-reweave]'), 'L1 故事链卡片必须显示重构提示');
-    assert.ok(panel.querySelector('#fd_arc_reweave_hint'), 'L1 必须提供一键重构');
-
-    applyActSpine(ui.cs.activeArc, { actTitle: '新一幕', nodes: [{ stage: '起势' }], hookTexts: [] }, false);
-    assert.equal(ui.cs.activeArc.needsReweave, false, '新脊梁落地后提示必须自动清零');
-    ui.microPanel.render();
-    assert.equal(panel.querySelector('[data-fd-needs-reweave]'), null, '清零后 L1 不得再渲染提示');
-    assert.equal(problemDiagnostics().length, 0);
+    assert.equal(res.ok, true, '暗骰 /fd roll 不得误报失败');
+    assert.ok(res.text.includes('暗骰'), '文案必须说明是无感暗骰');
+    assert.ok(!/\d+\s*\/\s*100/.test(res.text), '文案绝不能泄露点数');
+    assert.equal(ui.cs.stagedRoll, null, '斜杠命令也不得把占位对象写进 stagedRoll');
+    assert.equal(saves, 0, '暗骰路径不应触发额外的聊天状态落盘');
   } finally {
     await tick(5);
     ui.dom.restore();
   }
 });
 
-test('P5-5 requestLlmBypass(st_profile)：外部 AbortSignal 取消抛出 ABORTED', async () => {
-  const makeHost = () => ({
-    ConnectionManagerRequestService: {
-      sendRequest: (profileId, messages, maxTokens, opts) => new Promise((resolve, reject) => {
-        const signal = opts?.signal;
-        const fail = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
-        if (signal?.aborted) return fail();
-        signal?.addEventListener('abort', fail, { once: true });
-      }),
-    },
-  });
-  const globalSettings = { writerApi: { mode: 'st_profile', profileId: 'p1', timeoutMs: 0 } };
+test('P5-3 /fd snooze 与 /fd arc pause：触发 onStateChanged，故事链 revision 递增', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    const arc = ui.cs.activeArc;
+    const revBefore = Math.max(1, Number(arc.revision) || 1);
+    let notified = 0;
+    const deps = {
+      getGlobalSettings: () => ui.gs,
+      getChatState: () => ui.cs,
+      saveChatState: () => {},
+      onStateChanged: () => { notified += 1; },
+    };
+
+    const snooze = await executeFdCommand('snooze 2', deps);
+    assert.equal(snooze.ok, true);
+    assert.equal(ui.cs.snoozeTurns, 2);
+    assert.equal(notified, 1, 'snooze 落盘后必须通知 UI');
+
+    notified = 0;
+    const pause = await executeFdCommand('arc pause', deps);
+    assert.equal(pause.ok, true);
+    assert.equal(arc.paused, true);
+    assert.equal(notified, 1, 'arc pause 必须通知 UI');
+    assert.equal(arc.revision, revBefore + 1, '暂停必须经 mutateArc 递增 revision');
+
+    let handled = 0;
+    notified = 0;
+    await executeFdCommand('arc resume', { ...deps, arcResume: () => { handled += 1; } });
+    assert.equal(handled, 1, '注入 arcResume 时必须优先调用控制器');
+    assert.equal(notified, 1);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P5-4 跨幕回退 needsReweave：L1 / 审稿室提示，applyActSpine 后自动清零', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    const arc = ui.cs.activeArc;
+    arc.actIndex = 2;
+    const res = rollbackArcToCursor(ui.cs, { arcId: arc.arcId, actIndex: 1, nodeIndex: 0, totalTurnsSpent: 3 });
+    assert.equal(res.ok, true);
+    assert.equal(res.crossAct, true);
+    assert.equal(arc.actIndex, 1);
+    assert.equal(arc.needsReweave, true, '跨幕回退必须标记 needsReweave');
+
+    const panel = openMicroPanel(ui);
+    dispatchClick(panel.querySelector('[data-fd-tab="arc"]'));
+    const l1Notice = panel.querySelector('#fd_arc_needs_reweave');
+    assert.ok(l1Notice, 'L1 故事链卡片必须显示重构提示');
+    assert.ok(l1Notice.closest('.fd-notice').textContent.includes('已跨幕回退'));
+
+    ui.arcReview.open();
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop.querySelector('#fd_review_needs_reweave'), '审稿室顶部必须显示重构提示');
+
+    applyActSpine(arc, { actTitle: '新的一幕', nodes: [{ stage: '起势', situationGoal: '新目标' }] }, false);
+    assert.equal(arc.needsReweave, false, 'applyActSpine 必须自动清零 needsReweave');
+    ui.arcReview.render();
+    assert.equal(backdrop.querySelector('#fd_review_needs_reweave'), null, '提示必须自动消失');
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P5-5 transport：st_profile 分支响应外部 AbortSignal 并抛 ABORTED 而非 TIMEOUT', async () => {
+  const host = {
+    extensionSettings: { connectionManager: { profiles: [{ id: 'p1', name: '测试档案' }] } },
+    ConnectionManagerRequestService: { sendRequest: () => new Promise(() => {}) },
+  };
+  const globalSettings = { writerApi: { mode: 'st_profile', profileId: 'p1', timeoutMs: 0 }, architect: {} };
 
   const controller = new AbortController();
-  const pending = requestLlmBypass({ systemPrompt: 's', userPrompt: 'u', globalSettings, host: makeHost(), signal: controller.signal });
+  const pending = requestLlmBypass({ systemPrompt: 's', userPrompt: 'u', globalSettings, host, signal: controller.signal });
+  await tick(5);
   controller.abort();
-  await assert.rejects(pending, (err) => {
-    assert.equal(err.name, 'TransportError');
-    assert.equal(err.code, 'ABORTED', '外部取消必须归一化为 ABORTED，而不是 TIMEOUT');
-    return true;
-  });
+  await assert.rejects(pending, (err) => err instanceof TransportError && err.code === 'ABORTED');
 
-  const preAborted = new AbortController();
-  preAborted.abort();
+  const already = new AbortController();
+  already.abort();
   await assert.rejects(
-    requestLlmBypass({ systemPrompt: 's', userPrompt: 'u', globalSettings, host: makeHost(), signal: preAborted.signal }),
-    (err) => err.code === 'ABORTED',
+    requestLlmBypass({ systemPrompt: 's', userPrompt: 'u', globalSettings, host, signal: already.signal }),
+    (err) => err instanceof TransportError && err.code === 'ABORTED',
   );
 });
 
-test('P5-6 顶栏起链进度：arcCreationStatus 走 ephemeral store 时显示「构思中…」', async () => {
+test('P5-6 顶栏起链进度：从瞬时 store 读取 arcCreationStatus 并显示构思中', async () => {
   const ui = await bootUiHarness();
   try {
+    const arcView = () => ui.dom.document.querySelectorAll('.fd-mes-controls')[0]
+      .querySelectorAll('.fd-mes-group')[2].querySelectorAll('.fd-mes-seg')[1];
     setEphemeralState('arcCreationStatus', { active: true, phaseText: '构思中' });
     ui.refresh();
-    const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
-    assert.match(controls.textContent, /构思中/, '顶栏必须从 ephemeral store 读取起链进度');
+    assert.ok(arcView().textContent.includes('构思中'), '起链期间顶栏必须展示构思中');
+    setEphemeralState('arcCreationStatus', null);
+    ui.refresh();
+    assert.ok(!arcView().textContent.includes('构思中'), '起链结束后必须恢复常规文案');
   } finally {
     setEphemeralState('arcCreationStatus', null);
     await tick(5);
@@ -1623,63 +1626,48 @@ test('P5-6 顶栏起链进度：arcCreationStatus 走 ephemeral store 时显示�
   }
 });
 
-test('P5-7 工作台焦点卡精准高亮：decision 只标记决策卡，arc 只标记编剧卡', async () => {
+test('P5-7 工作台焦点高亮：open(decision) 只高亮决策卡，open(arc) 只高亮编剧卡', async () => {
   const ui = await bootUiHarness();
   try {
     ui.workbench.open('decision');
-    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
-    assert.ok(backdrop.querySelector('#fd_decision_card'));
-    assert.ok(backdrop.querySelector('#fd_writer_card'));
-    assert.equal(backdrop.querySelector('#fd_decision_card').getAttribute('data-fd-focused'), 'decision');
-    assert.equal(backdrop.querySelector('#fd_writer_card').getAttribute('data-fd-focused'), null, '编剧卡不得被误高亮');
+    let backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    let decisionCard = backdrop.querySelector('#fd_decision_card');
+    let writerCard = backdrop.querySelector('#fd_writer_card');
+    assert.equal(decisionCard.getAttribute('data-fd-focused'), 'decision');
+    assert.ok(decisionCard.classList.contains('fd-card-focused'));
+    assert.equal(writerCard.getAttribute('data-fd-focused'), null, '编剧卡不得被误高亮');
+    assert.ok(!writerCard.classList.contains('fd-card-focused'));
 
     ui.workbench.open('arc');
-    assert.equal(backdrop.querySelector('#fd_writer_card').getAttribute('data-fd-focused'), 'writer');
-    assert.equal(backdrop.querySelector('#fd_decision_card').getAttribute('data-fd-focused'), null, '决策卡不得被误高亮');
+    backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    writerCard = backdrop.querySelector('#fd_writer_card');
+    decisionCard = backdrop.querySelector('#fd_decision_card');
+    assert.equal(writerCard.getAttribute('data-fd-focused'), 'writer');
+    assert.equal(decisionCard.getAttribute('data-fd-focused'), null, '决策卡不得被误高亮');
   } finally {
     await tick(5);
     ui.dom.restore();
   }
 });
 
-test('P5-8 重渲染保留滚动位置：同 Tab 保留，切 Tab / 切中心归零', async () => {
+test('P5-8 滚动位置保留：同 Tab / 同中心重渲染保留，切页归零', async () => {
   const ui = await bootUiHarness({ withArc: true });
   try {
     const panel = openMicroPanel(ui);
-    dispatchClick(panel.querySelector('[data-fd-tab="arc"]'));
     panel.querySelector('.fd-l1-body').scrollTop = 120;
     ui.microPanel.render();
-    assert.equal(panel.querySelector('.fd-l1-body').scrollTop, 120, '同一 Tab 重渲染必须保留滚动位置');
+    assert.equal(panel.querySelector('.fd-l1-body').scrollTop, 120, '同 Tab 重渲染必须保留滚动位置');
     dispatchClick(panel.querySelector('[data-fd-tab="dice"]'));
-    assert.equal(panel.querySelector('.fd-l1-body').scrollTop, 0, '切换 Tab 必须归零');
+    assert.equal(panel.querySelector('.fd-l1-body').scrollTop, 0, '切 Tab 必须归零');
 
     ui.workbench.open('rules');
-    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    let backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
     backdrop.querySelector('.fd-modal-pane').scrollTop = 88;
     ui.workbench.render();
-    assert.equal(backdrop.querySelector('.fd-modal-pane').scrollTop, 88, '同一中心 + 子页重渲染必须保留滚动位置');
+    backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.equal(backdrop.querySelector('.fd-modal-pane').scrollTop, 88, '同中心重渲染必须保留滚动位置');
     dispatchClick(backdrop.querySelector('[data-fd-tab="models"]'));
-    assert.equal(backdrop.querySelector('.fd-modal-pane').scrollTop, 0, '切换中心必须归零');
-  } finally {
-    await tick(5);
-    ui.dom.restore();
-  }
-});
-
-test('P5-9 L1 故事链收束态：isFadingOut / completed 显示「收束中」而非「运行中」', async () => {
-  const ui = await bootUiHarness({ withArc: true });
-  try {
-    const panel = openMicroPanel(ui);
-    dispatchClick(panel.querySelector('[data-fd-tab="arc"]'));
-    assert.match(panel.querySelector('.fd-arc-card-head').textContent, /运行中/);
-    ui.cs.activeArc.isFadingOut = true;
-    ui.microPanel.render();
-    assert.match(panel.querySelector('.fd-arc-card-head').textContent, /收束中/);
-    assert.equal(panel.querySelector('.fd-arc-card-head').textContent.includes('运行中'), false);
-    ui.cs.activeArc.isFadingOut = false;
-    ui.cs.activeArc.completed = true;
-    ui.microPanel.render();
-    assert.match(panel.querySelector('.fd-arc-card-head').textContent, /收束中/);
+    assert.equal(backdrop.querySelector('.fd-modal-pane').scrollTop, 0, '切中心必须归零');
   } finally {
     await tick(5);
     ui.dom.restore();

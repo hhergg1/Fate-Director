@@ -333,7 +333,7 @@ export function createStatusBadge({
     const nodes = hasArc ? arc.nodes.length : 0;
     const node = hasArc ? (arc.nodes[arc.currentNodeIndex] || arc.nodes[0]) : null;
     const busy = Boolean(hasArc && ['rolling_act', 'judging', 'rerolling_node'].includes(arc.bgStatus));
-    // 起链过程状态已迁到内存级 ephemeral store，绝不落盘到 chatMetadata。
+    // 起链进度是纯过程状态，存在瞬时 store（不落盘），绝不能读已废弃的 chatState 字段。
     const creating = Boolean(getEphemeralState('arcCreationStatus')?.active);
 
     let text = '📖 无故事链';

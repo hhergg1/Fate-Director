@@ -148,6 +148,8 @@ export function createMicroPanel({
   // 同会话记忆：关闭再打开时回到上次停留的 Tab；openLauncher 会强制切到「故事链」。
   let rememberedTab = 'vibe';
   let activeTab = 'vibe';
+  // 上一次真正绘制的 Tab：用于区分「同 Tab 重渲染保留滚动位置」与「切 Tab 归零」。
+  let lastRenderedTab = null;
 
   function clearProgressTimer() {
     if (progressTimer) {
@@ -748,10 +750,6 @@ export function createMicroPanel({
           : arc.bgStatus === 'rerolling_node'
             ? '⏳ 即时重roll中…'
             : '';
-      const closing = Boolean(arc.isFadingOut || arc.completed);
-      const arcStatusPill = closing
-        ? '<span class="fd-status-pill fd-pill-warn">收束中</span>'
-        : `<span class="fd-status-pill ${arc.paused ? 'fd-pill-warn' : 'fd-pill-ok'}">${arc.paused ? '已暂停' : '运行中'}</span>`;
       const canSwitchEngine = Boolean(decisionAvailable || hasWriterChannel);
       const engineSeg = renderSegmented({
         name: 'arc-engine',
@@ -784,16 +782,18 @@ export function createMicroPanel({
         <div class="fd-tab-pane" data-fd-pane="arc">
           <div class="fd-arc-card">
             ${arc.needsReweave ? `
-              <div class="fd-notice fd-notice-warn" data-fd-needs-reweave="1">
+              <div class="fd-notice fd-notice-warn">
                 <span class="fd-notice-text">已跨幕回退，建议重构本幕以对齐当前剧情</span>
                 <span class="fd-notice-actions">
-                  <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_reweave_hint">立即重构本幕</button>
+                  <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_needs_reweave">立即重构本幕</button>
                 </span>
               </div>` : ''}
             <div class="fd-arc-card-head">
               <span class="fd-tab-title">📖 第${arc.actIndex || 1}幕「${escapeHtml(arc.actTitle || arc.arcTitle || '')}」</span>
               ${arc.skeletonName ? `<span class="fd-scope-badge">${escapeHtml(arc.skeletonName)}</span>` : ''}
-              ${arcStatusPill}
+              ${arc.isFadingOut || arc.completed
+                ? '<span class="fd-status-pill fd-pill-warn">收束中</span>'
+                : `<span class="fd-status-pill ${arc.paused ? 'fd-pill-warn' : 'fd-pill-ok'}">${arc.paused ? '已暂停' : '运行中'}</span>`}
             </div>
             <div class="fd-arc-progress"><div class="fd-arc-progress-fill" style="width:${pct}%"></div></div>
             <div class="fd-arc-progress-meta">
@@ -1089,10 +1089,9 @@ export function createMicroPanel({
     const el = ensureEl();
     if (!el || !isOpen) return;
     const focusState = captureFocusState();
-    // 同一 Tab 内重渲染保留中部滚动位置；真正切换 Tab 时归零回到顶部。
-    const prevTab = activeTab;
-    const prevBody = el.querySelector('.fd-l1-body');
-    const prevScrollTop = prevBody ? Number(prevBody.scrollTop) || 0 : 0;
+    // innerHTML 替换会丢失滚动位置：先记录，同 Tab 重绘后精确还原。
+    const bodyBefore = el.querySelector('.fd-l1-body');
+    const scrollBefore = bodyBefore ? (bodyBefore.scrollTop || 0) : 0;
 
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
@@ -1171,6 +1170,7 @@ export function createMicroPanel({
     const drift = getEphemeralState('arcDrift');
     const engineActivity = getEngineActivity({ globalSettings, chatState, activeDice });
     resolveTab();
+    const keepScroll = lastRenderedTab === activeTab;
 
     const bodyHtml = activeTab === 'arc'
       ? buildArcTab({ globalSettings, chatState, runtimeData, drift })
@@ -1220,8 +1220,9 @@ export function createMicroPanel({
 
     bindEvents(el);
     restoreFocusState(focusState);
-    const nextBody = el.querySelector('.fd-l1-body');
-    if (nextBody) nextBody.scrollTop = activeTab === prevTab ? prevScrollTop : 0;
+    const bodyAfter = el.querySelector('.fd-l1-body');
+    if (bodyAfter) bodyAfter.scrollTop = keepScroll ? scrollBefore : 0;
+    lastRenderedTab = activeTab;
     requestReposition();
   }
 
@@ -1557,13 +1558,14 @@ export function createMicroPanel({
     el.querySelector('#fd_arc_reroll_node')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       try {
         await lifecycle.rerollCurrentArcNode();
+        onStateChanged?.();
+        render();
       } catch (err) {
-        // 异步重编失败必须转成可见提示，绝不能留下未处理的 Promise Rejection。
+        // 绝不留下未处理的 Promise Rejection：上报诊断并把可读错误显示在面板上。
         reportError('microPanel.rerollArcNode', err);
-        swipeTipText = `重编本节失败：${err.message || err}`;
+        swipeTipText = `重编本节失败：${err?.message || err}`;
+        render();
       }
-      onStateChanged?.();
-      render();
     }));
 
     el.querySelector('#fd_arc_fade')?.addEventListener('click', () => {
@@ -1574,30 +1576,24 @@ export function createMicroPanel({
       render();
     });
 
-    const runReweaveAct = async () => {
+    const reweaveAct = async () => {
       const cs = getChatState();
       const arc = cs.activeArc;
       if (!arc) return;
-      try {
-        await reweaveCurrentAct(arc, {
-          chatState: cs,
-          globalSettings: getGlobalSettings(),
-          runtimeData: getRuntimeData(),
-          probe: getProbe?.(),
-          host,
-        });
-        swipeTipText = '';
-      } catch (err) {
-        reportError('microPanel.reweaveAct', err);
-        swipeTipText = `重构本幕失败：${err.message || err}`;
-      }
+      await reweaveCurrentAct(arc, {
+        chatState: cs,
+        globalSettings: getGlobalSettings(),
+        runtimeData: getRuntimeData(),
+        probe: getProbe?.(),
+        host,
+      });
       saveChatState(host);
       onStateChanged?.();
       render();
     };
-    el.querySelector('#fd_arc_reweave')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, runReweaveAct));
-    // 跨幕回退提示条与次级操作栏的「重构本幕」共用同一条加锁路径。
-    el.querySelector('#fd_arc_reweave_hint')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, runReweaveAct));
+
+    el.querySelector('#fd_arc_reweave')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, reweaveAct));
+    el.querySelector('#fd_arc_needs_reweave')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, reweaveAct));
 
     el.querySelector('#fd_arc_cancel_btn')?.addEventListener('click', () => {
       cancelArcConfirm = !cancelArcConfirm;

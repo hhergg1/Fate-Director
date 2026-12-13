@@ -277,6 +277,8 @@ export function createWorkbenchModal({
   let activeHub = 'rules';
   let activeSubTab = 'cards';
   let focusCard = null;
+  // 上一次真正绘制的「中心:子页」：同页重渲染保留滚动位置，切页归零。
+  let lastRenderedHubKey = null;
   let dryRunResults = [];
   let cardSearchQuery = '';
   let cardModuleFilter = 'ALL';
@@ -290,15 +292,13 @@ export function createWorkbenchModal({
   let activeDialId = 'daily';
   let diceTestPreview = '';
   let decisionTestStatus = '';
-  let escapeUnsubscribe = null;
-  let pendingImport = null;
-  let diagNotice = { type: '', msg: '' };
-  // 上一次成功渲染的「中心:子页」键：用于区分同页重渲染与真实切换。
-  let lastRenderKey = '';
-  // 异步测试按钮的状态锁：render() 会重建按钮，按钮级锁挡不住重建后的第二次点击。
+  // 异步测试按钮的在飞标志：render() 会重建按钮，按钮级锁挡不住新节点，必须再加状态锁。
   let writerTestInFlight = false;
   let decisionTestInFlight = false;
   let dryRunInFlight = false;
+  let escapeUnsubscribe = null;
+  let pendingImport = null;
+  let diagNotice = { type: '', msg: '' };
 
   // <details> 的 open 状态按元素 id 跨 render 保留，避免调参时面板反复收起。
   const foldOpenState = {};
@@ -313,7 +313,6 @@ export function createWorkbenchModal({
     escapeUnsubscribe = null;
     backdrop?.remove();
     backdrop = null;
-    lastRenderKey = '';
   }
 
   // ---------- 状态胶囊：模型通道实时状态 ----------
@@ -586,7 +585,7 @@ export function createWorkbenchModal({
 
     if (mode === 'mechanical') {
       return `
-        <section class="fd-section-card" id="fd_writer_card" data-fd-focus-card="writer">
+        <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_writer_card" data-fd-focus-card="writer"${focused ? ' data-fd-focused="writer"' : ''}>
           <div class="fd-hub-head">
             <div>
               <div class="fd-setting-title">🤖 编剧模型 ${pill(status.tone, status.text)}</div>
@@ -685,7 +684,7 @@ export function createWorkbenchModal({
       : '';
 
     return `
-      <section class="fd-section-card" id="fd_writer_card" data-fd-focus-card="writer">
+      <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_writer_card" data-fd-focus-card="writer"${focused ? ' data-fd-focused="writer"' : ''}>
         <div class="fd-hub-head">
           <div>
             <div class="fd-setting-title">🤖 编剧模型 ${pill(status.tone, status.text)}</div>
@@ -784,7 +783,7 @@ export function createWorkbenchModal({
 
     if (!d.enabled) {
       return `
-        <section class="fd-section-card" id="fd_decision_card" data-fd-focus-card="decision">
+        <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_decision_card" data-fd-focus-card="decision"${focused ? ' data-fd-focused="decision"' : ''}>
           <div class="fd-hub-head">
             <div>
               <div class="fd-setting-title">🧠 决策模型 ${pill(status.tone, status.text)}</div>
@@ -851,7 +850,7 @@ export function createWorkbenchModal({
     }
 
     return `
-      <section class="fd-section-card" id="fd_decision_card" data-fd-focus-card="decision">
+      <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_decision_card" data-fd-focus-card="decision"${focused ? ' data-fd-focused="decision"' : ''}>
         <div class="fd-hub-head">
           <div>
             <div class="fd-setting-title">🧠 决策模型 ${pill(status.tone, status.text)}</div>
@@ -1346,14 +1345,15 @@ export function createWorkbenchModal({
 
   function render() {
     if (!backdrop) return;
-    // 同一中心 + 子页内重渲染保留滚动位置；切换中心/子页时归零回到顶部。
-    const prevPane = backdrop.querySelector('.fd-modal-pane');
-    const prevScrollTop = prevPane ? Number(prevPane.scrollTop) || 0 : 0;
-    const prevKey = lastRenderKey;
     const gs = getGlobalSettings();
     const cs = getChatState();
     const runtimeData = getRuntimeData();
     backdrop.setAttribute('data-fd-theme', gs.theme || 'native');
+    // innerHTML 替换会丢失滚动位置：先记录，同中心+子页重绘后精确还原。
+    const paneBefore = backdrop.querySelector('.fd-modal-pane');
+    const scrollBefore = paneBefore ? (paneBefore.scrollTop || 0) : 0;
+    const hubKey = `${activeHub}:${activeSubTab}`;
+    const keepScroll = lastRenderedHubKey === hubKey;
 
     let paneHtml = '';
     if (activeHub === 'models') paneHtml = renderModelsHub(gs, runtimeData);
@@ -1376,19 +1376,18 @@ export function createWorkbenchModal({
       </div>
     `;
 
-    // 焦点高亮标记只落在目标卡片上（旧入口 arc / decision 精准定位，绝不误标另一张卡）。
-    if (focusCard) {
-      backdrop.querySelector(focusCard === 'writer' ? '#fd_writer_card' : '#fd_decision_card')
-        ?.setAttribute('data-fd-focused', focusCard);
-    }
     bindEvents();
-    const currentKey = `${activeHub}:${activeSubTab}`;
-    const nextPane = backdrop.querySelector('.fd-modal-pane');
-    if (nextPane) nextPane.scrollTop = prevKey === currentKey ? prevScrollTop : 0;
-    lastRenderKey = currentKey;
+    const paneAfter = backdrop.querySelector('.fd-modal-pane');
+    if (paneAfter) paneAfter.scrollTop = keepScroll ? scrollBefore : 0;
+    lastRenderedHubKey = hubKey;
   }
 
   // ---------- 事件绑定（每次 render 后重建；选择器只用最简形式） ----------
+
+  /** 异步按钮统一锁：防连点，并兜底上报未处理的 rejection（绝不静默）。 */
+  function lockClick(btn, asyncFn) {
+    Promise.resolve(withButtonLock(btn, asyncFn)).catch((err) => reportError('workbench.action', err));
+  }
 
   function bindEvents() {
     if (!backdrop) return;
@@ -1844,7 +1843,7 @@ export function createWorkbenchModal({
       saveGlobalSettings(host);
       render();
     });
-    backdrop.querySelector('#fd_test_writer_api')?.addEventListener('click', async () => {
+    backdrop.querySelector('#fd_test_writer_api')?.addEventListener('click', (e) => lockClick(e.currentTarget, async () => {
       if (writerTestInFlight) return;
       writerTestInFlight = true;
       try {
@@ -1875,7 +1874,7 @@ export function createWorkbenchModal({
       } finally {
         writerTestInFlight = false;
       }
-    });
+    }));
 
     // ---------- 模型通道：决策 ----------
     const saveDecisionField = (key, value) => {
@@ -1923,7 +1922,7 @@ export function createWorkbenchModal({
       onStateChanged?.();
       render();
     });
-    backdrop.querySelector('#fd_decision_test')?.addEventListener('click', async () => {
+    backdrop.querySelector('#fd_decision_test')?.addEventListener('click', (e) => lockClick(e.currentTarget, async () => {
       if (decisionTestInFlight) return;
       decisionTestInFlight = true;
       try {
@@ -1941,30 +1940,36 @@ export function createWorkbenchModal({
         };
         decisionTestStatus = '⏳ 正在发起双候选实测...';
         render();
-        const res = await testDecisionGateway(draft);
-        decisionTestStatus = `${res.message}${res.supportsSilenceGate === false ? '\n（rerank 协议：已自动关闭智能静默门控，仅作相对排序）' : ''}`;
-      } catch (err) {
-        reportError('workbench.testDecisionGateway', err);
-        decisionTestStatus = `❌ 实测失败：${err?.message || err}`;
+        try {
+          const res = await testDecisionGateway(draft);
+          decisionTestStatus = `${res.message}${res.supportsSilenceGate === false ? '\n（rerank 协议：已自动关闭智能静默门控，仅作相对排序）' : ''}`;
+        } catch (err) {
+          reportError('workbench.testDecisionGateway', err);
+          decisionTestStatus = `❌ 实测失败：${err?.message || err}`;
+        }
+        render();
       } finally {
         decisionTestInFlight = false;
-        render();
       }
-    });
+    }));
 
     // ---------- 调试与备份 ----------
-    backdrop.querySelector('#fd_wb_dryrun')?.addEventListener('click', async () => {
+    backdrop.querySelector('#fd_wb_dryrun')?.addEventListener('click', (e) => lockClick(e.currentTarget, async () => {
       if (dryRunInFlight) return;
       dryRunInFlight = true;
       try {
-        dryRunResults = await lifecycle.dryRunPreview(3);
-      } catch (err) {
-        reportError('workbench.dryRunPreview', err);
+        try {
+          dryRunResults = await lifecycle.dryRunPreview(3);
+        } catch (err) {
+          reportError('workbench.dryRun', err);
+          dryRunResults = [];
+          diagNotice = { type: 'err', msg: `模拟试抽失败：${err?.message || err}` };
+        }
+        render();
       } finally {
         dryRunInFlight = false;
-        render();
       }
-    });
+    }));
     backdrop.querySelector('#fd_import_area')?.addEventListener('input', (e) => {
       importText = e.target.value;
     });
@@ -2109,6 +2114,8 @@ export function createWorkbenchModal({
         if (e.target === backdrop) close();
       });
       document.body.appendChild(backdrop);
+      // 全新打开：不要继承上次关闭前的滚动位置。
+      lastRenderedHubKey = null;
     }
     // 可重复打开：仅在未绑定时挂一次 Esc，close() 里解绑以便下次重开重新绑定。
     if (!escapeUnsubscribe) escapeUnsubscribe = bindEscapeToClose(() => Boolean(backdrop), close);

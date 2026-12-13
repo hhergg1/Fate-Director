@@ -260,28 +260,38 @@ export async function requestLlmBypass({
   }
 
   if ((mode === 'st_profile' || (mode === 'auto' && api.profileId)) && host?.ConnectionManagerRequestService?.sendRequest) {
-    // 外部 signal（故事链取消）与内部超时必须同时生效，且异常要能区分 ABORTED / TIMEOUT。
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    // 外部 signal（如故事链任务取消）与内部超时必须同时生效，等价于 AbortSignal.any。
+    const controller = new AbortController();
     let externallyAborted = false;
     let timedOut = false;
-    let abortListener = null;
     const onExternalAbort = () => {
       externallyAborted = true;
-      controller?.abort();
+      controller.abort();
     };
-    if (signal && controller) {
+    if (signal) {
       if (signal.aborted) onExternalAbort();
       else signal.addEventListener('abort', onExternalAbort, { once: true });
     }
-    const timer = controller && timeoutMs > 0
+    const timer = timeoutMs > 0
       ? setTimeout(() => {
         timedOut = true;
         controller.abort(new Error('timeout'));
       }, timeoutMs)
       : null;
+    // 请求本身可能不理会 signal，因此用 abortPromise 与之赛跑，保证取消/超时立即返回。
+    let settled = false;
+    const abortPromise = new Promise((_, reject) => {
+      controller.signal.addEventListener('abort', () => {
+        if (settled) return;
+        reject(Object.assign(new Error(timedOut ? 'timeout' : 'aborted'), { name: 'AbortError' }));
+      }, { once: true });
+    });
     try {
+      if (controller.signal.aborted) {
+        throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      }
       const yamlHeaders = formatCustomHeadersAsYaml(api.customHeaders);
-      const customOpts = { stream: false, extractData: true, includePreset: true, signal: controller?.signal };
+      const customOpts = { stream: false, extractData: true, includePreset: true, signal: controller.signal };
       const overridePayload = yamlHeaders ? { custom_include_headers: yamlHeaders } : undefined;
       const request = host.ConnectionManagerRequestService.sendRequest(
         api.profileId,
@@ -294,20 +304,16 @@ export async function requestLlmBypass({
         overridePayload,
       );
       let resp;
-      if (controller) {
-        const abortPromise = new Promise((_, reject) => {
-          abortListener = () => reject(Object.assign(new Error(timedOut ? 'timeout' : 'aborted'), { name: 'AbortError' }));
-          if (controller.signal.aborted) abortListener();
-          else controller.signal.addEventListener('abort', abortListener, { once: true });
-        });
+      try {
         resp = await Promise.race([request, abortPromise]);
-      } else {
-        resp = await request;
+      } finally {
+        settled = true;
       }
       const content = typeof resp === 'string' ? resp : resp?.content || resp?.choices?.[0]?.message?.content || '';
       return { content, modelName: resolveProfileName(host, api.profileId), viaProxy: false };
     } catch (err) {
       if (err?.name === 'AbortError') {
+        // 外部取消优先于内部超时：只有确实是超时才报 TIMEOUT。
         const abortedByCaller = externallyAborted || (!timedOut && Boolean(signal?.aborted));
         throw new TransportError(
           abortedByCaller ? '请求已取消' : `请求超时（${Math.round(timeoutMs / 1000)}s）`,
@@ -318,7 +324,6 @@ export async function requestLlmBypass({
     } finally {
       if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onExternalAbort);
-      if (abortListener && controller) controller.signal.removeEventListener('abort', abortListener);
     }
   }
 

@@ -48,14 +48,15 @@ function themeNameOf(themeId) {
 }
 
 /**
- * 三种快捷运行模式的展示派生（只读，不改设置）：
- * - 决策模型已启用，且故事链处于双核/决策极速 → 满血双核；
- * - 故事链走纯 LLM，或已启用外部编剧但未开决策 → 编剧模式；
- * - 其余（含纯机械、全部关闭）→ 本地模式。
+ * 三种快捷运行模式的派生（只读，不落盘）：
+ * - dual：决策模型已启用，且故事链走双核 / 决策极速；
+ * - writer：故事链走纯 LLM，或已选非机械引擎但决策模型未启用（外部编剧在跑）；
+ * - local：其余（纯机械或零外部通道）。
  */
 export function deriveRunMode(globalSettings) {
   const gs = globalSettings || {};
   const decisionEnabled = gs?.decision?.enabled === true;
+  // schema 的默认引擎就是 dual_core：缺省值按默认引擎解释，避免旧配置误判。
   const arcEngineMode = gs.arcEngineMode || 'dual_core';
   if (decisionEnabled && (arcEngineMode === 'dual_core' || arcEngineMode === 'decision_fast')) {
     return 'dual';
@@ -223,10 +224,6 @@ export function createSettingsDrawer({
       </div>`;
   }
 
-  /**
-   * 只重绘自身，绝不回调 onStateChanged：
-   * index.refreshUI() 末尾会调用 refresh()，若这里再回调就会形成无限递归。
-   */
   function refresh() {
     if (!rootEl || rootEl.isConnected === false) return false;
     try {
@@ -258,8 +255,8 @@ export function createSettingsDrawer({
       gs.decision.enabled = true;
     }
     persistGlobal();
-    refresh();
     onStateChanged?.();
+    refresh();
     return true;
   }
 
@@ -267,8 +264,8 @@ export function createSettingsDrawer({
     const gs = safeGlobalSettings();
     gs.enabled = gs.enabled === false;
     persistGlobal();
-    refresh();
     onStateChanged?.();
+    refresh();
   }
 
   function runAction(action) {

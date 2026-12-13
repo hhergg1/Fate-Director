@@ -65,7 +65,7 @@ function applyActSpine(arc, spine, isFinalAct) {
   arc.currentNodeIndex = 0;
   arc.totalStages = nodes.length;
   arc.isFinalAct = Boolean(isFinalAct);
-  // 新脊梁已落地（重构本幕成功或滚入新幕）：跨幕回退的待重构提示自动消失。
+  // 新的幕脊梁一旦落位，跨幕回退留下的「待重构」提示即刻失效。
   arc.needsReweave = false;
   for (const text of spine.hookTexts || []) addRealHook(arc, text);
   arc.updatedAt = Date.now();

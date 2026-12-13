@@ -94,7 +94,8 @@ function refreshUI() {
     lastL2Position = l2Position;
     renderAllMessageBadges({ host, globalSettings: gs, chatState: cs, onRefresh: refreshUI });
   }
-  // 抽屉只重绘自身、不再回调 onStateChanged，因此这里不会递归。
+  // 抽屉是全局设置的第二个视图：任何状态变化后同步刷新，保证两处永远一致。
+  // refresh() 自身绝不回调 onStateChanged，因此不会形成递归。
   settingsDrawer?.refresh();
 }
 
@@ -303,6 +304,7 @@ async function initFateDirector() {
       openArcReview: () => arcReviewModal?.open(),
       diceVisibility: () => getGlobalSettings(host).dice?.visibilityMode || 'visible',
       onStateChanged: refreshUI,
+      // 显式注入幂等的暂停/恢复：直接设定目标态，不依赖「翻转」语义。
       arcPause: () => lifecycle.setArcPaused(true),
       arcResume: () => lifecycle.setArcPaused(false),
     },
