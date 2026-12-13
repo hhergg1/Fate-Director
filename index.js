@@ -1,14 +1,15 @@
-import { getChatState, getGlobalSettings, saveGlobalSettings } from './src/storage.js';
+import { getChatState, getGlobalSettings, saveChatState, saveGlobalSettings } from './src/storage.js';
 import { resetEphemeralState } from './src/core/store.js';
 import { getMergedRuntimeData, loadBaseData } from './src/dataLoader.js';
 import { probeContext } from './src/contextProbe.js';
 import { detectInlineRoll, stripInlineRoll } from './src/inlineRollParser.js';
 import { createLifecycleController } from './src/lifecycle.js';
-import { abortArcTasks } from './src/storyArcEngine.js';
+import { abortArcTasks, advanceArcNode } from './src/storyArcEngine.js';
 import { clearDecisionPoolCache } from './src/singleTurnEngine.js';
 import { applyTheme } from './src/ui/themeManager.js';
 import { createStatusBadge } from './src/ui/statusBadge.js';
 import {
+  clearAllUndoTimers,
   closeMessageBadgePopover,
   renderAllMessageBadges,
   renderBadgeForMessageId,
@@ -16,6 +17,9 @@ import {
 import { createMicroPanel } from './src/ui/microPanel.js';
 import { createWorkbenchModal } from './src/ui/workbenchModal.js';
 import { createArcReviewModal } from './src/ui/arcReviewModal.js';
+import { createSettingsDrawer } from './src/st/drawerSettings.js';
+import { registerFdSlashCommands } from './src/st/slashCommands.js';
+import { getDiagnostics } from './src/core/diagnostics.js';
 
 function createHostProxy() {
   const getCtx = () => globalThis.SillyTavern?.getContext?.() || {};
@@ -64,6 +68,9 @@ let statusBadge = null;
 let microPanel = null;
 let workbenchModal = null;
 let arcReviewModal = null;
+let settingsDrawer = null;
+
+let lastL2Position = null;
 
 function refreshUI() {
   const gs = getGlobalSettings(host);
@@ -79,6 +86,14 @@ function refreshUI() {
   });
   microPanel?.render();
   arcReviewModal?.render();
+  // 楼层角标只在 l2Position 档位真正变化时全量重建（其余高频事件走 O(1) 单楼更新）。
+  const l2Position = gs.l2Position || 'header';
+  if (lastL2Position === null) {
+    lastL2Position = l2Position;
+  } else if (l2Position !== lastL2Position) {
+    lastL2Position = l2Position;
+    renderAllMessageBadges({ host, globalSettings: gs, chatState: cs, onRefresh: refreshUI });
+  }
 }
 
 const lifecycle = createLifecycleController({
@@ -245,6 +260,48 @@ async function initFateDirector() {
     onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'overview'),
   });
 
+  settingsDrawer = createSettingsDrawer({
+    host,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    saveGlobalSettings: () => saveGlobalSettings(host),
+    saveChatState: () => saveChatState(host),
+    onOpenMicroPanel: () => microPanel?.toggle(statusBadge?.getAnchorElement()),
+    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'overview'),
+    onOpenArcReview: () => arcReviewModal?.open(),
+    onOpenDiagnostics: () => workbenchModal?.open('data'),
+    getDiagnostics,
+  });
+  settingsDrawer.mount();
+
+  registerFdSlashCommands({
+    host,
+    deps: {
+      getGlobalSettings: () => getGlobalSettings(host),
+      getChatState: () => getChatState(host),
+      saveChatState: () => saveChatState(host),
+      stageDice: (spec) => lifecycle.stageDiceRoll(spec),
+      drawDaily: () => lifecycle.stageNextCue(),
+      arcNext: async () => {
+        const cs = getChatState(host);
+        const arc = cs.activeArc;
+        if (!arc) return null;
+        await advanceArcNode(arc, {
+          chatState: cs,
+          globalSettings: getGlobalSettings(host),
+          runtimeData,
+          probe: probeContext(host),
+          host,
+        });
+        saveChatState(host);
+        refreshUI();
+        return arc;
+      },
+      openArcReview: () => arcReviewModal?.open(),
+      diceVisibility: () => getGlobalSettings(host).dice?.visibilityMode || 'visible',
+    },
+  });
+
   attachDomListeners();
   statusBadge.ensureMounted();
   refreshUI();
@@ -279,12 +336,6 @@ async function initFateDirector() {
           });
         }
         refreshUI();
-        renderAllMessageBadges({
-          host,
-          globalSettings: getGlobalSettings(host),
-          chatState: getChatState(host),
-          onRefresh: refreshUI,
-        });
       });
     }
 
@@ -310,10 +361,12 @@ async function initFateDirector() {
         resetEphemeralState();
         clearDecisionPoolCache();
         liveInlineRoll = null;
+        clearAllUndoTimers({ commitPending: true });
         closeMessageBadgePopover();
         microPanel?.close();
         arcReviewModal?.close();
         statusBadge?.ensureMounted();
+        settingsDrawer?.refresh();
         refreshUI();
         lifecycle.checkArcTimelineDrift();
         renderAllMessageBadges({
@@ -338,6 +391,7 @@ async function initFateDirector() {
 
     if (event_types.MESSAGE_RENDERED) {
       eventSource.on(event_types.MESSAGE_RENDERED, (msgId) => {
+        // O(1)：只刷新该楼层角标，绝不在高频事件里做 O(n) 全量重建。
         renderBadgeForMessageId(msgId, {
           host,
           globalSettings: getGlobalSettings(host),
@@ -345,12 +399,6 @@ async function initFateDirector() {
           onRefresh: refreshUI,
         });
         refreshUI();
-        renderAllMessageBadges({
-          host,
-          globalSettings: getGlobalSettings(host),
-          chatState: getChatState(host),
-          onRefresh: refreshUI,
-        });
       });
     }
 
@@ -363,12 +411,6 @@ async function initFateDirector() {
           onRefresh: refreshUI,
         });
         refreshUI();
-        renderAllMessageBadges({
-          host,
-          globalSettings: getGlobalSettings(host),
-          chatState: getChatState(host),
-          onRefresh: refreshUI,
-        });
       });
     }
 

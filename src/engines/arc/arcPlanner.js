@@ -25,6 +25,7 @@ import {
 import {
   addRealHook, applyActSpine, markBoundHookUsed,
   appendActHistory, archiveActVectors, markArcCompleted,
+  computeNextActHistory, computeArchivedEventIds,
   ARC_BG_STATUS, beginArcTask, commitAsyncArcResult, mutateArc,
 } from './arcStateMachine.js';
 
@@ -443,7 +444,8 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
   const globalSettings = ctx.globalSettings || {};
   const probe = resolveProbe(ctx);
   const rng = ctx.rng || Math.random;
-  const isFinalAct = Boolean(arc.isFinalAct);
+  const isFinalAct = ctx.isFinalActOverride === undefined ? Boolean(arc.isFinalAct) : Boolean(ctx.isFinalActOverride);
+  const actIndex = Number(ctx.actIndexOverride) > 0 ? Number(ctx.actIndexOverride) : (arc.actIndex || 1);
   const actNodeCount = computeActNodeCount(arc.plannedTurns, arc.totalTurnsSpent);
   const eventCandidates = Array.isArray(ctx.eventCandidatesOverride) && ctx.eventCandidatesOverride.length > 0
     ? ctx.eventCandidatesOverride
@@ -473,7 +475,7 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
       eventCandidates,
       cleanedContextText,
       alreadyHappened: ctx.alreadyHappened || arc.alreadyHappened || '',
-      actIndex: arc.actIndex || 1,
+      actIndex,
       actNodeCount,
       isFinalAct,
       wantHooks: Boolean(ctx.wantHooks),
@@ -663,7 +665,6 @@ export async function judgePacingAsync(arc, ctx = {}) {
     }
   } finally {
     task.finish();
-    if (arc.bgStatus === task.status) arc.bgStatus = ARC_BG_STATUS.IDLE;
   }
   return arc;
 }
@@ -682,20 +683,32 @@ export async function rollNextActWithAI(arc, ctx = {}) {
   if (!arc) return null;
   if (arc.bgStatus === 'rolling_act') return arc;
   const task = beginArcTask(arc, ARC_BG_STATUS.ROLLING_ACT, 'roll_next_act');
-  const arcSnapshot = snapshotArcFields(arc, ARC_ASYNC_MUTABLE_FIELDS);
-  appendActHistory(arc);
-  archiveActVectors(arc);
-  arc.actIndex = (Number(arc.actIndex) || 1) + 1;
-  arc.isFinalAct = computeIsFinalAct(arc);
+  // 原子提交：下一幕的四个字段先在局部草稿中计算，绝不提前就地改写 arc。
+  const nextActIndex = (Number(arc.actIndex) || 1) + 1;
+  const nextHistory = computeNextActHistory(arc);
+  const nextActHistory = nextHistory.actHistory;
+  const nextLastActSummary = nextHistory.lastActSummary;
+  const nextUsedEventIds = computeArchivedEventIds(arc);
+  const nextIsFinalAct = computeIsFinalAct(arc);
+  // 只读草稿视图：仅用于 Prompt 与机械降级读取，任何写入都不会回落到真实 arc。
+  const promptArc = {
+    ...arc,
+    actIndex: nextActIndex,
+    actHistory: nextActHistory,
+    lastActSummary: nextLastActSummary,
+    usedEventIds: nextUsedEventIds,
+    isFinalAct: nextIsFinalAct,
+  };
+  const arcSnapshot = snapshotArcFields(arc, ARC_ASYNC_MUTABLE_FIELDS.filter((f) => f !== 'bgStatus' && f !== 'bgStatusText'));
   arc.bgStatus = task.status;
-  arc.bgStatusText = `正在续编第${arc.actIndex}幕...`;
+  arc.bgStatusText = `正在续编第${nextActIndex}幕...`;
   arc.updatedAt = Date.now();
 
   const runtimeData = await resolveRuntimeData(ctx);
   const globalSettings = ctx.globalSettings || {};
   const probe = resolveProbe(ctx);
   const rng = ctx.rng || Math.random;
-  const alreadyHappened = arc.lastActSummary || '';
+  const alreadyHappened = nextLastActSummary || arc.lastActSummary || '';
   const hasApi = arc.engineType === 'ai' && hasWriterApi(globalSettings, ctx.host);
   const actEngineMode = resolveArcEngineMode(globalSettings, ctx.host);
   const useDecision = isDecisionAvailable(globalSettings) && (actEngineMode === 'dual_core' || actEngineMode === 'decision_fast');
@@ -710,8 +723,8 @@ export async function rollNextActWithAI(arc, ctx = {}) {
         probe,
         host: ctx.host,
         themePrompt: arc.themePrompt || '',
-        actIndex: arc.actIndex,
-        actHistory: arc.actHistory || [],
+        actIndex: nextActIndex,
+        actHistory: nextActHistory,
         avoidSkeletonId: arc.skeletonId || '',
         spiceMix: globalSettings.arcSpiceMix || 'light',
         signal: task.signal,
@@ -739,8 +752,8 @@ export async function rollNextActWithAI(arc, ctx = {}) {
         spiceMix: globalSettings.arcSpiceMix || 'light',
         fetchImpl: ctx.fetchImpl || null,
         rng,
-        actIndex: arc.actIndex,
-        actHistory: arc.actHistory || [],
+        actIndex: nextActIndex,
+        actHistory: nextActHistory,
         avoidSkeletonId: arc.skeletonId || '',
       });
     }
@@ -790,7 +803,7 @@ export async function rollNextActWithAI(arc, ctx = {}) {
     let decisionCandidates = null;
     if (decisionSetup) {
       try {
-        decisionCandidates = await filterEventLeverageWithDecision({ arc, runtimeData, probe, globalSettings, host: ctx.host, rng, signal: task.signal });
+        decisionCandidates = await filterEventLeverageWithDecision({ arc: promptArc, runtimeData, probe, globalSettings, host: ctx.host, rng, signal: task.signal });
       } catch (err) {
         reportError('storyArcEngine.rollNextAct.eventLeverage', err);
         decisionCandidates = null;
@@ -799,14 +812,14 @@ export async function rollNextActWithAI(arc, ctx = {}) {
     if (actEngineMode === 'decision_fast' && decisionSetup) {
       const skeletonForSpine = { title: arc.skeletonName || arc.skeletonId, beats: arc.skeletonBeats || FALLBACK_BEATS };
       const spine = buildMechanicalActSpine({
-        arc,
-        eventCandidates: decisionCandidates || buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng }),
+        arc: promptArc,
+        eventCandidates: decisionCandidates || buildEventCandidates({ arc: promptArc, runtimeData, probe, globalSettings, rng }),
         skeleton: skeletonForSpine,
         actNodeCount: computeActNodeCount(arc.plannedTurns, arc.totalTurnsSpent),
-        isFinalAct: arc.isFinalAct,
+        isFinalAct: nextIsFinalAct,
         rng,
       });
-      applyActSpine(arc, spine, arc.isFinalAct);
+      applyActSpine(arc, spine, nextIsFinalAct);
       arc.decisionFast = true;
     } else {
       await buildActSpineWithAI(arc, {
@@ -816,19 +829,24 @@ export async function rollNextActWithAI(arc, ctx = {}) {
         probe,
         rng,
         alreadyHappened: arc.alreadyHappened,
-        excludeIds: arc.usedEventIds || null,
+        excludeIds: nextUsedEventIds,
+        actIndexOverride: nextActIndex,
+        isFinalActOverride: nextIsFinalAct,
         eventCandidatesOverride: decisionCandidates,
         wantHooks: actEngineMode === 'dual_core',
         signal: task.signal,
       });
     }
   } finally {
-    const commit = commitAsyncArcResult(ctx.chatState, arc, task.expectedRev, () => mutateArc(arc, () => {}), task.signal);
+    const commit = commitAsyncArcResult(ctx.chatState, arc, task.expectedRev, () => mutateArc(arc, (a) => {
+      a.actIndex = nextActIndex;
+      a.actHistory = nextActHistory;
+      a.lastActSummary = nextLastActSummary;
+      a.usedEventIds = nextUsedEventIds;
+      a.isFinalAct = nextIsFinalAct;
+    }), task.signal);
     if (!commit.ok && Math.max(1, Number(arc.revision) || 1) === task.expectedRev) restoreArcFields(arc, arcSnapshot);
-    task.finish();
-    arc.bgStatus = ARC_BG_STATUS.IDLE;
-    arc.bgStatusText = '';
-    arc.updatedAt = Date.now();
+    if (task.finish()) arc.updatedAt = Date.now();
   }
   return arc;
 }
@@ -930,10 +948,7 @@ export async function reweaveCurrentAct(arc, ctx = {}) {
   } finally {
     const commit = commitAsyncArcResult(ctx.chatState, arc, task.expectedRev, () => mutateArc(arc, () => {}), task.signal);
     if (!commit.ok && Math.max(1, Number(arc.revision) || 1) === task.expectedRev) restoreArcFields(arc, arcSnapshot);
-    task.finish();
-    arc.bgStatus = ARC_BG_STATUS.IDLE;
-    arc.bgStatusText = '';
-    arc.updatedAt = Date.now();
+    if (task.finish()) arc.updatedAt = Date.now();
   }
   return arc;
 }

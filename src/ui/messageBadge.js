@@ -1,16 +1,9 @@
 import { readFloorSnapshot, saveChatState, saveGlobalSettings } from '../storage.js';
 import { stageSwipeReroll } from '../diceEngine.js';
+import { escapeHtml } from './dom.js';
 
 let singletonPopover = null;
 let undoTimers = new Map();
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 function getHeaderTarget(mesEl, positionMode) {
   if (!mesEl) return null;
@@ -27,9 +20,30 @@ function getHeaderTarget(mesEl, positionMode) {
 }
 
 function closePopover() {
-  if (singletonPopover) {
+  if (singletonPopover && singletonPopover.style.display !== 'none') {
+    clearAllUndoTimers({ commitPending: true });
     singletonPopover.style.display = 'none';
   }
+}
+
+/**
+ * 立即清理所有「本档屏蔽」撤销定时器。
+ * commitPending = true 时保留已生效的屏蔽（并同步按钮终态）；false 时回滚未确认的屏蔽。
+ */
+export function clearAllUndoTimers({ commitPending = true } = {}) {
+  for (const [id, entry] of undoTimers) {
+    clearTimeout(entry.timer);
+    if (!commitPending && entry.chatState && entry.host) {
+      entry.chatState.blockedCardsChat = (entry.chatState.blockedCardsChat || []).filter((x) => x !== id);
+      saveChatState(entry.host);
+    }
+    if (entry.btn?.isConnected) {
+      entry.btn.removeAttribute('data-fd-pending-undo');
+      entry.btn.textContent = commitPending ? '✓ 已在本档屏蔽' : '🚫 本档屏蔽';
+      entry.btn.disabled = Boolean(commitPending);
+    }
+  }
+  undoTimers.clear();
 }
 
 function positionPopover(pop, anchorEl) {
@@ -200,7 +214,8 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
     if (!id) return;
 
     if (btn.getAttribute('data-fd-pending-undo') === '1') {
-      clearTimeout(undoTimers.get(id));
+      const pendingUndo = undoTimers.get(id);
+      if (pendingUndo) clearTimeout(pendingUndo.timer);
       undoTimers.delete(id);
       chatState.blockedCardsChat = (chatState.blockedCardsChat || []).filter((x) => x !== id);
       saveChatState(host);
@@ -225,7 +240,7 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
         btn.disabled = true;
       }
     }, 4000);
-    undoTimers.set(id, t);
+    undoTimers.set(id, { timer: t, btn, host, chatState });
   });
 
   pop.querySelector('[data-fd-pop-block-perm]')?.addEventListener('click', (e) => {
@@ -240,14 +255,26 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
   });
 }
 
+let latestMesCache = null;
+
 export function getLatestMessageId() {
   if (typeof document === 'undefined') return -1;
-  const nodes = document.querySelectorAll('.mes[mesid]');
-  let bestId = -1;
-  for (const el of nodes) {
-    const id = Number(el.getAttribute('mesid'));
-    if (Number.isInteger(id) && id >= 0 && id > bestId) bestId = id;
+  // O(1) 快路径：缓存节点仍是末尾消息时直接复用，避免高频事件里全量扫描。
+  const cached = latestMesCache;
+  if (cached?.el?.isConnected) {
+    const next = cached.el.nextElementSibling;
+    if (!next || !next.classList?.contains('mes')) return cached.id;
   }
+  let bestId = -1;
+  let bestEl = null;
+  for (const el of document.querySelectorAll('.mes[mesid]')) {
+    const id = Number(el.getAttribute('mesid'));
+    if (Number.isInteger(id) && id >= 0 && id > bestId) {
+      bestId = id;
+      bestEl = el;
+    }
+  }
+  latestMesCache = bestEl ? { el: bestEl, id: bestId } : null;
   return bestId;
 }
 

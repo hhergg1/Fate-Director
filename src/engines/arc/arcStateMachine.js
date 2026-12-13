@@ -82,21 +82,30 @@ function markBoundHookUsed(arc, node) {
   }
 }
 
-function appendActHistory(arc) {
+export function computeNextActHistory(arc) {
   const stages = (arc.nodes || []).map((node) => node.stage).filter(Boolean).join(' → ');
   const summary = `第${arc.actIndex || 1}幕「${arc.actTitle || '未命名'}」：${stages || '局势推进'}`;
-  arc.actHistory = [...(arc.actHistory || []), summary].slice(-6);
-  arc.lastActSummary = summary;
+  return { actHistory: [...(arc.actHistory || []), summary].slice(-6), lastActSummary: summary };
 }
 
-function archiveActVectors(arc) {
+export function computeArchivedEventIds(arc) {
   const ids = new Set(arc.usedEventIds || []);
   for (const node of arc.nodes || []) {
     for (const vec of node.eventVectors || []) {
       if (vec?.id) ids.add(vec.id);
     }
   }
-  arc.usedEventIds = Array.from(ids).slice(-400);
+  return Array.from(ids).slice(-400);
+}
+
+function appendActHistory(arc) {
+  const next = computeNextActHistory(arc);
+  arc.actHistory = next.actHistory;
+  arc.lastActSummary = next.lastActSummary;
+}
+
+function archiveActVectors(arc) {
+  arc.usedEventIds = computeArchivedEventIds(arc);
 }
 
 function markArcCompleted(arc) {
@@ -165,8 +174,9 @@ const ARC_STATUS_PRIORITY = {
   [ARC_BG_STATUS.ROLLING_ACT]: 3,
 };
 
-// arcId -> { controller, status, label, startedAt }（内存级，不落盘）
+// arcId -> { token, controller, status, label, startedAt }（内存级，不落盘）
 const inFlightControllers = new Map();
+let taskTokenSeq = 0;
 
 /**
  * 唯一合法的 activeArc 变更入口：执行 mutator 后递增 revision 与 updatedAt。
@@ -188,11 +198,12 @@ export function normalizeActiveArc(arc) {
 
 /**
  * 注册一个在飞的故事链异步任务。若同 arcId 已有更低优先级的任务，先 abort 它。
- * @returns {{signal:AbortSignal, expectedRev:number, status:string, finish:()=>void}}
+ * finish() 会校验任务归属权：若槽位已被更高优先级任务接管，则不清理槽位、也不误清 bgStatus。
+ * @returns {{signal:AbortSignal, expectedRev:number, status:string, token:string, finish:()=>boolean}}
  */
 export function beginArcTask(arc, status, label = '') {
   if (!arc || !arc.arcId) {
-    return { signal: new AbortController().signal, expectedRev: 0, status, finish: () => {} };
+    return { signal: new AbortController().signal, expectedRev: 0, status, token: '', finish: () => true };
   }
   const priority = ARC_STATUS_PRIORITY[status] || 0;
   const existing = inFlightControllers.get(arc.arcId);
@@ -200,14 +211,24 @@ export function beginArcTask(arc, status, label = '') {
     existing.controller.abort(`superseded_by_${status}`);
   }
   const controller = new AbortController();
-  const entry = { controller, status, label, startedAt: Date.now() };
+  taskTokenSeq += 1;
+  const taskToken = `${taskTokenSeq.toString(36)}-${Date.now().toString(36)}-${status}`;
+  const entry = { token: taskToken, controller, status, label, startedAt: Date.now(), arc };
   inFlightControllers.set(arc.arcId, entry);
   return {
     signal: controller.signal,
     expectedRev: Math.max(1, Number(arc.revision) || 1),
     status,
+    token: taskToken,
     finish: () => {
-      if (inFlightControllers.get(arc.arcId) === entry) inFlightControllers.delete(arc.arcId);
+      const current = inFlightControllers.get(arc.arcId);
+      if (!current || current.token !== taskToken) return false;
+      inFlightControllers.delete(arc.arcId);
+      if (arc.bgStatus === status) {
+        arc.bgStatus = ARC_BG_STATUS.IDLE;
+        arc.bgStatusText = '';
+      }
+      return true;
     },
   };
 }
@@ -233,6 +254,11 @@ export function abortArcTasks(arcIdOrAll = 'all', reason = 'aborted') {
       });
     }
     inFlightControllers.delete(id);
+    // 被取消且没有继任任务：由取消方负责把状态归位，避免 bgStatus 永久卡在运行态。
+    if (entry.arc && entry.arc.bgStatus === entry.status) {
+      entry.arc.bgStatus = ARC_BG_STATUS.IDLE;
+      entry.arc.bgStatusText = '';
+    }
   }
   return entries.length;
 }
