@@ -446,7 +446,9 @@
 .fd-l2-pop-body { font-size: 12px; line-height: 1.45; color: var(--fd-text); }
 .fd-l2-pop-actions { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; border-top: var(--fd-divider); }
 
-.fd-modal-backdrop { position: fixed; inset: 0; z-index: var(--fd-z-modal); background: rgba(0, 0, 0, 0.58); display: flex; align-items: center; justify-content: center; padding: 16px; }
+/* ST 的 html 带 transform/perspective，会成为 position:fixed 的包含块；移动端 body 又是
+   position:fixed，html 高度会塌缩为 0。因此这里绝不使用 inset/bottom，一律从 top:0 向下撑满。 */
+.fd-modal-backdrop { position: fixed; top: 0; left: 0; right: auto; bottom: auto; width: 100vw; height: 100vh; height: 100dvh; box-sizing: border-box; z-index: var(--fd-z-modal); background: rgba(0, 0, 0, 0.58); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .fd-modal { width: min(920px, 100%); height: min(640px, calc(100vh - 32px)); background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-bg), var(--fd-bg)); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: var(--fd-radius); box-shadow: var(--fd-shadow); display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: hidden; font-size: 13px; }
 .fd-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: var(--fd-divider); flex-shrink: 0; }
 .fd-modal-body { display: flex; flex: 1; min-height: 0; align-items: stretch; overflow-y: auto; }
@@ -464,16 +466,21 @@
 .fd-success-box { border: 1px solid rgba(52, 211, 153, 0.55); background: rgba(52, 211, 153, 0.12); color: #a7f3d0; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
 
 @media (max-width: 680px) {
-  /* L1 微面板 → 底部抽屉：JS 会写内联 top/bottom/left/max-height，必须 !important 覆盖 */
+  /* L1 微面板 → 底部抽屉：JS 会写内联 top/max-height，必须 !important 覆盖。
+     严禁 bottom: 0：html 高度为 0 时会把面板算到 y = -height（飞出视口顶部）。
+     改为 top: 100dvh + translateY(-100%)，只依赖视口高度，不依赖包含块高度。 */
   .fd-l1-panel,
   .fd-l1-panel.fd-expanded-drawer {
-    top: auto !important;
+    top: 100vh !important;
+    top: 100dvh !important;
     left: 0 !important;
-    right: 0 !important;
-    bottom: 0 !important;
-    width: 100% !important;
-    max-width: 100% !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
     max-height: 85vh !important;
+    max-height: 85dvh !important;
+    transform: translateY(-100%) !important;
     border-radius: 14px 14px 0 0;
   }
 

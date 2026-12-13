@@ -814,6 +814,9 @@ test('E2E-2 🎨 真实打开 / 关闭微面板，外部空白点击生效且零
     const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
     assert.ok(panel, '微面板必须真实挂载到 body');
     assert.equal(panel.style.display, 'flex');
+    // 回归锁：面板只允许用 top 定位，绝不写 bottom（ST 的 html 高度可能为 0）。
+    assert.equal(panel.style.bottom, 'auto', '微面板不得依赖 bottom 定位');
+    assert.match(panel.style.top, /^\d+px$/, '微面板必须写明确的 top 坐标');
     assert.ok(panel.innerHTML.length > 200, '微面板 innerHTML 必须非空');
     assert.equal(problemDiagnostics().length, 0, '打开微面板不得产生错误/警告诊断');
 
@@ -847,6 +850,10 @@ test('E2E-3 顶栏骰子 / 日常查看段真实弹出 Popover，内容非空且
     let pop = ui.dom.document.body.children.find((c) => c.classList.contains('fd-l2-popover'));
     assert.ok(pop, '骰子 Popover 必须真实挂载');
     assert.equal(pop.style.display, 'flex');
+    // 回归锁：Popover 只允许用 top/left 定位。
+    assert.equal(pop.style.bottom, 'auto');
+    assert.equal(pop.style.right, 'auto');
+    assert.match(pop.style.top, /^\d+px$/);
     assert.ok(pop.innerHTML.length > 50, '骰子 Popover 内容必须非空');
     dispatchClick(ui.dom.document.body);
     assert.equal(pop.style.display, 'flex', '同帧外部点击不得关闭刚打开的 Popover');

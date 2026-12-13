@@ -51,27 +51,39 @@ export function clearAllUndoTimers({ commitPending = true } = {}) {
 function positionPopover(pop, anchorEl) {
   if (!pop || !anchorEl) return;
   const rect = anchorEl.getBoundingClientRect();
-  const vh = window.innerHeight || document.documentElement.clientHeight || 768;
-  const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const vh = Math.max(200, Number(vv?.height) || window.innerHeight || document.documentElement.clientHeight || 768);
+  const vw = Math.max(240, Number(vv?.width) || window.innerWidth || document.documentElement.clientWidth || 1024);
   const margin = 8;
 
+  // 只使用 top/left 定位：ST 的 html 在移动端高度为 0，绝不能依赖 bottom/inset。
   pop.style.maxHeight = 'none';
+  pop.style.bottom = 'auto';
+  pop.style.right = 'auto';
   const probeRect = pop.getBoundingClientRect();
+  const measuredH = probeRect.height || 0;
+  const measuredW = probeRect.width || 280;
+
   const spaceBelow = vh - rect.bottom - margin;
   const spaceAbove = rect.top - margin;
-  const openBelow = rect.top < vh * 0.55 && (spaceBelow >= 180 || spaceBelow >= spaceAbove);
+  const openBelow = rect.top < vh * 0.55 && (spaceBelow >= Math.min(measuredH, 180) || spaceBelow >= spaceAbove);
 
+  let maxHeight;
+  let top;
   if (openBelow) {
-    pop.style.maxHeight = `${Math.max(180, spaceBelow)}px`;
-    pop.style.top = `${Math.round(rect.bottom + 6)}px`;
+    maxHeight = Math.max(180, spaceBelow);
+    top = rect.bottom + 6;
   } else {
-    pop.style.maxHeight = `${Math.max(180, spaceAbove)}px`;
-    const popRect = pop.getBoundingClientRect();
-    pop.style.top = `${Math.round(Math.max(margin, rect.top - popRect.height - 6))}px`;
+    maxHeight = Math.max(180, spaceAbove);
+    top = rect.top - Math.min(measuredH || maxHeight, maxHeight) - 6;
   }
 
-  const popWidth = probeRect.width || pop.getBoundingClientRect().width || 280;
-  const left = Math.min(Math.max(margin, rect.left), vw - popWidth - margin);
+  const effectiveH = Math.min(measuredH || maxHeight, maxHeight);
+  top = Math.max(margin, Math.min(top, vh - effectiveH - margin));
+  pop.style.maxHeight = `${Math.round(maxHeight)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+
+  const left = Math.min(Math.max(margin, rect.left), Math.max(margin, vw - measuredW - margin));
   pop.style.left = `${Math.round(left)}px`;
   pop.style.overflowY = 'auto';
 }

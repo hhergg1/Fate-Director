@@ -97,8 +97,12 @@ export function createMicroPanel({
   }
 
   /**
-   * L1 微面板底部锚定：底边永远紧贴输入栏上方，内容向上生长；
-   * 触顶后由 max-height + overflow-y:auto 内部滚动，避免展开子区域被遮挡。
+   * L1 微面板定位：只基于 top 计算，绝不写 bottom。
+   *
+   * SillyTavern 的 html 带 transform/perspective（成为 position:fixed 的包含块），
+   * 移动端/窄屏下 body 又是 position:fixed，导致 html 高度塌缩为 0；
+   * 此时任何依赖 bottom 的定位都会把面板算到负坐标、飞出视口。
+   * 这里统一用视口高度（优先 visualViewport）与锚点矩形计算 top 并双向钳制。
    */
   function positionPanel(anchorEl) {
     if (!panelEl) return;
@@ -106,10 +110,10 @@ export function createMicroPanel({
     const anchor = (anchorEl && anchorEl.isConnected !== false)
       ? anchorEl
       : (lastAnchorEl && lastAnchorEl.isConnected !== false ? lastAnchorEl : fallbackAnchor);
-    if (!anchor || typeof anchor.getBoundingClientRect !== 'function') return;
-    const anchorRect = anchor.getBoundingClientRect();
-    const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
-    const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const vw = Math.max(240, Number(vv?.width) || window.innerWidth || document.documentElement.clientWidth || 1024);
+    const vh = Math.max(240, Number(vv?.height) || window.innerHeight || document.documentElement.clientHeight || 768);
     const margin = 8;
 
     panelEl.style.visibility = 'hidden';
@@ -119,24 +123,43 @@ export function createMicroPanel({
     panelEl.style.maxHeight = 'none';
     const panelRect = panelEl.getBoundingClientRect();
     const panelWidth = panelRect.width || 344;
+    const measuredH = panelRect.height || 0;
 
-    // 锚点在视口上半区时向下展开，下半区时向上展开；确保不遮住锚点与输入区。
-    if (anchorRect.top < vh * 0.55) {
-      const top = Math.max(margin, anchorRect.bottom + 6);
-      const maxH = Math.max(220, vh - anchorRect.bottom - 16);
-      panelEl.style.top = `${Math.round(top)}px`;
-      panelEl.style.bottom = 'auto';
-      panelEl.style.maxHeight = `${Math.round(Math.min(maxH, vh - 16))}px`;
+    const anchorRect = anchor && typeof anchor.getBoundingClientRect === 'function'
+      ? anchor.getBoundingClientRect()
+      : null;
+    const anchorUsable = Boolean(anchorRect && (anchorRect.width > 0 || anchorRect.height > 0));
+
+    let top;
+    let maxH;
+    if (!anchorUsable) {
+      // 锚点不可用：水平居中、垂直靠下的可见位置。
+      maxH = Math.max(220, vh - 16);
+      const effH = Math.min(measuredH || maxH, maxH);
+      top = Math.max(margin, vh - effH - 16);
+      panelEl.style.left = `${Math.round(Math.max(margin, (vw - panelWidth) / 2))}px`;
+    } else if (anchorRect.top < vh * 0.55) {
+      // 锚点在视口上半区：向下展开。
+      maxH = Math.max(220, vh - anchorRect.bottom - 16);
+      const effH = Math.min(measuredH || maxH, maxH);
+      top = Math.min(vh - effH - margin, anchorRect.bottom + 6);
     } else {
-      const bottomOffset = Math.max(8, vh - anchorRect.top + 6);
-      const maxH = Math.max(220, anchorRect.top - 16);
-      panelEl.style.top = 'auto';
-      panelEl.style.bottom = `${Math.round(bottomOffset)}px`;
-      panelEl.style.maxHeight = `${Math.round(Math.min(maxH, vh - 16))}px`;
+      // 锚点在视口下半区：向上展开（仍然只用 top，不用 bottom）。
+      maxH = Math.max(220, anchorRect.top - 16);
+      const effH = Math.min(measuredH || maxH, maxH);
+      top = anchorRect.top - effH - 6;
     }
 
-    const left = Math.min(Math.max(margin, anchorRect.left), vw - panelWidth - margin);
-    panelEl.style.left = `${Math.round(Math.max(margin, left))}px`;
+    const effH = Math.min(measuredH || maxH, maxH);
+    top = Math.max(margin, Math.min(top, vh - effH - margin));
+    panelEl.style.top = `${Math.round(top)}px`;
+    panelEl.style.bottom = 'auto';
+    panelEl.style.maxHeight = `${Math.round(Math.min(maxH, vh - 16))}px`;
+
+    if (anchorUsable) {
+      const left = Math.min(Math.max(margin, anchorRect.left), Math.max(margin, vw - panelWidth - margin));
+      panelEl.style.left = `${Math.round(left)}px`;
+    }
     panelEl.style.visibility = 'visible';
   }
 
