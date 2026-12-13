@@ -19,6 +19,11 @@ import { ZH_CN, t, hasKey } from '../src/core/i18n.js';
 import { executeFdCommand } from '../src/st/slashCommands.js';
 import { detectExternalEndpointChanges, buildDiagnosticsReport } from '../src/ui/workbenchModal.js';
 import { createStatusBadge } from '../src/ui/statusBadge.js';
+import { createMicroPanel } from '../src/ui/microPanel.js';
+import { createWorkbenchModal } from '../src/ui/workbenchModal.js';
+import { createArcReviewModal } from '../src/ui/arcReviewModal.js';
+import { createLifecycleController } from '../src/lifecycle.js';
+import { getDiagnostics, clearDiagnostics } from '../src/core/diagnostics.js';
 
 function createMockHost({ chat = [{ is_user: true, mes: '开场第一句' }], chatId = 'chat-A' } = {}) {
   let currentChatId = chatId;
@@ -380,7 +385,7 @@ test('P3-6 导入安全校验：外部 endpoint / baseUrl 变更识别并触发�
   assert.equal(report.includes('3.0.0'), true);
 });
 
-// ===================== 顶栏胶囊 / 完整模式 DOM 行为 =====================
+// ===================== 真实 UI 组件端到端集成（不 mock 组件回调） =====================
 
 class FakeClassList {
   constructor() { this.set = new Set(); }
@@ -394,6 +399,51 @@ class FakeClassList {
   }
 }
 
+function decodeEntities(text) {
+  return String(text ?? '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+const VOID_TAGS = new Set(['input', 'br', 'img', 'hr', 'meta', 'link', 'source', 'area', 'base', 'col', 'embed', 'param', 'track', 'wbr']);
+
+/** 极简 HTML 解析器：把 innerHTML 模板真正建成可查询的元素树。 */
+function parseHtmlInto(doc, root, html) {
+  const source = String(html ?? '');
+  const stack = [root];
+  const tokenRe = /<!--[\s\S]*?-->|<\/([a-zA-Z][\w-]*)\s*>|<([a-zA-Z][\w-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>|([^<]+)/g;
+  let m;
+  while ((m = tokenRe.exec(source))) {
+    if (m[0].startsWith('<!--')) continue;
+    if (m[1]) {
+      const tag = m[1].toLowerCase();
+      for (let i = stack.length - 1; i > 0; i -= 1) {
+        if (stack[i].tagName.toLowerCase() === tag) { stack.length = i; break; }
+      }
+      continue;
+    }
+    if (m[2]) {
+      const el = doc.createElement(m[2]);
+      const attrRe = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+      let a;
+      while ((a = attrRe.exec(m[3] || ''))) {
+        const name = a[1];
+        const value = decodeEntities(a[2] ?? a[3] ?? a[4] ?? '');
+        if (name === 'class') el.className = value;
+        else el.setAttribute(name, value);
+      }
+      stack[stack.length - 1].appendChild(el);
+      if (!m[4] && !VOID_TAGS.has(el.tagName.toLowerCase())) stack.push(el);
+      continue;
+    }
+    if (m[5] !== undefined) stack[stack.length - 1].appendText(decodeEntities(m[5]));
+  }
+  return root;
+}
+
 class FakeElement {
   constructor(tagName) {
     this.tagName = String(tagName || 'div').toUpperCase();
@@ -405,6 +455,7 @@ class FakeElement {
     this.attrs = new Map();
     this.listeners = new Map();
     this._text = '';
+    this._html = '';
     this.clientHeight = 800;
     this.clientWidth = 1200;
   }
@@ -424,11 +475,15 @@ class FakeElement {
     return index >= 0 ? siblings[index + 1] || null : null;
   }
 
+  get offsetWidth() { return 0; }
+  get offsetHeight() { return 0; }
+
   setAttribute(name, value) { this.attrs.set(String(name), String(value)); }
   getAttribute(name) { return this.attrs.has(String(name)) ? this.attrs.get(String(name)) : null; }
   removeAttribute(name) { this.attrs.delete(String(name)); }
 
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  appendText(text) { this._text += String(text); }
   insertBefore(child, ref) {
     child.parentNode = this;
     const index = this.children.indexOf(ref);
@@ -457,8 +512,20 @@ class FakeElement {
   set textContent(value) { this.children = []; this._text = String(value ?? ''); }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
 
-  set innerHTML(value) { this._html = String(value ?? ''); this.children = []; this._text = ''; }
-  get innerHTML() { return this._html || ''; }
+  set innerHTML(value) {
+    this.children = [];
+    this._text = '';
+    parseHtmlInto(globalThis.document, this, String(value ?? ''));
+  }
+  get innerHTML() {
+    return this._text + this.children.map((c) => c.outerHTML).join('');
+  }
+  get outerHTML() {
+    const tag = this.tagName.toLowerCase();
+    const attrs = [...this.attrs.entries()].map(([k, v]) => (v === '' ? ` ${k}` : ` ${k}="${v}"`)).join('');
+    const cls = this.className ? ` class="${this.className}"` : '';
+    return `<${tag}${cls}${attrs}>${this.innerHTML}</${tag}>`;
+  }
 
   addEventListener(type, fn) {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
@@ -488,9 +555,11 @@ class FakeElement {
 
 function matchesToken(el, token) {
   const sel = String(token || '').trim();
-  if (!sel) return false;
+  if (!sel || !el?.tagName) return false;
   const tag = sel.match(/^([a-zA-Z][\w-]*)/);
   if (tag && el.tagName.toLowerCase() !== tag[1].toLowerCase()) return false;
+  const idMatch = sel.match(/#([\w-]+)/);
+  if (idMatch && el.getAttribute('id') !== idMatch[1]) return false;
   for (const cls of sel.match(/\.[\w-]+/g) || []) {
     if (!el.classList.contains(cls.slice(1))) return false;
   }
@@ -540,6 +609,7 @@ function installFakeDom() {
   const body = new FakeElement('body');
   const head = new FakeElement('head');
   const doc = new FakeElement('#document');
+  doc.listeners = new Map();
   doc.appendChild(documentElement);
   documentElement.appendChild(head);
   documentElement.appendChild(body);
@@ -551,13 +621,18 @@ function installFakeDom() {
   doc.removeEventListener = FakeElement.prototype.removeEventListener.bind(doc);
   doc.querySelectorAll = (selector) => queryAll(doc, selector);
   doc.querySelector = (selector) => queryAll(doc, selector)[0] || null;
-  doc.listeners = new Map();
   fakeDocument = doc;
 
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
   globalThis.document = doc;
-  globalThis.window = { innerHeight: 800, innerWidth: 1200 };
+  globalThis.window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener() {},
+    removeEventListener() {},
+    getSelection: () => null,
+  };
 
   return {
     document: doc,
@@ -568,6 +643,49 @@ function installFakeDom() {
       fakeDocument = null;
     },
   };
+}
+
+function buildClickEvent(target) {
+  const path = [];
+  let node = target;
+  while (node) { path.push(node); node = node.parentNode; }
+  return {
+    type: 'click',
+    target,
+    currentTarget: target,
+    prevented: 0,
+    stopped: 0,
+    _stopped: false,
+    composedPath: () => path,
+    preventDefault() { this.prevented += 1; },
+    stopPropagation() { this.stopped += 1; this._stopped = true; },
+  };
+}
+
+function dispatchClick(target) {
+  const event = buildClickEvent(target);
+  let node = target;
+  while (node) {
+    for (const fn of node.listeners?.get('click') || []) fn(event);
+    if (event._stopped) break;
+    node = node.parentNode;
+  }
+  return event;
+}
+
+function dispatchKeydown(key = 'Escape') {
+  const event = {
+    type: 'keydown',
+    key,
+    keyCode: key === 'Escape' ? 27 : 0,
+    target: null,
+    prevented: 0,
+    stopped: 0,
+    preventDefault() { this.prevented += 1; },
+    stopPropagation() { this.stopped += 1; },
+  };
+  for (const fn of fakeDocument.listeners.get('keydown') || []) fn(event);
+  return event;
 }
 
 function createMesElement(mesId) {
@@ -586,149 +704,268 @@ function createMesElement(mesId) {
   return mes;
 }
 
-function dispatchClick(target) {
-  const event = {
-    type: 'click',
-    target,
-    currentTarget: target,
-    prevented: 0,
-    stopped: 0,
-    _stopped: false,
-    preventDefault() { this.prevented += 1; },
-    stopPropagation() { this.stopped += 1; this._stopped = true; },
-  };
-  let node = target;
-  while (node) {
-    for (const fn of node.listeners?.get('click') || []) fn(event);
-    if (event._stopped) break;
-    node = node.parentNode;
-  }
-  return event;
+function problemDiagnostics() {
+  return getDiagnostics().filter((entry) => entry.level !== 'debug');
 }
 
-function makeTopbarArgs(overrides = {}) {
-  return {
-    globalSettings: {
-      theme: 'native',
-      topbarStyle: 'capsule',
-      enabled: true,
-      dice: { visibilityMode: 'visible' },
-      decision: {},
-      ...(overrides.globalSettings || {}),
-    },
-    chatState: {
-      blocks: {},
-      snoozeTurns: 0,
-      dailyEnabled: true,
-      stagedRoll: { roll: 72, tierShort: '大吉', tierLabel: '大吉', mode: 'normal', visibility: 'visible' },
-      ...(overrides.chatState || {}),
-    },
-    runtimeData: {},
-    lastReport: null,
-    armedRoll: null,
-    liveInlineRoll: null,
-    ...overrides,
-  };
-}
-
-function createTopbarBadge() {
-  const toggles = [];
-  const badge = createStatusBadge({
-    onTogglePanel: (anchor) => toggles.push(anchor),
-    onToggleDiceAuto: () => {},
-    onRerollDice: () => {},
-    onToggleDaily: () => {},
-    onRerollDaily: () => {},
-    onToggleArc: () => {},
-    onRerollArc: () => {},
-    onOpenArcReview: () => {},
-    onOpenArcPanel: () => {},
-    onSetDiceVisibility: () => {},
-    onStageDice: () => {},
-    onToggleSkip: () => {},
-    onOpenWorkbench: () => {},
-    onSetArcDailyMode: () => {},
+async function bootUiHarness({ withArc = false } = {}) {
+  const dom = installFakeDom();
+  dom.document.body.appendChild(createMesElement(0));
+  const host = createMockHost({ chat: [{ is_user: false, mes: '第一句' }, { is_user: true, mes: '用户发言' }] });
+  const gs = getGlobalSettings(host);
+  const cs = getChatState(host);
+  if (withArc) cs.activeArc = makeArc();
+  const base = await loadBaseData();
+  const runtimeData = getMergedRuntimeData(base, gs);
+  const lifecycle = createLifecycleController({
+    host,
+    getRuntimeData: async () => runtimeData,
+    onStateUpdated: () => {},
   });
-  return { badge, toggles };
+
+  const workbench = createWorkbenchModal({
+    host,
+    lifecycle,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    rebuildRuntimeData: async () => {},
+    onStateChanged: () => {},
+  });
+  const arcReview = createArcReviewModal({
+    host,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    getProbe: () => probeContext(host),
+    onOpenWriterConfig: () => workbench.open('arc'),
+    onStateChanged: () => {},
+  });
+  const microPanel = createMicroPanel({
+    host,
+    lifecycle,
+    getProbe: () => probeContext(host),
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    onStateChanged: () => {},
+    onOpenWorkbench: (tab) => workbench.open(tab || 'overview'),
+    onOpenArcReview: () => arcReview.open(),
+  });
+  const statusBadge = createStatusBadge({
+    onTogglePanel: (anchor) => microPanel.toggle(anchor),
+    onToggleDiceAuto: async () => { await lifecycle.toggleDiceAutoEveryTurn(); },
+    onRerollDice: async () => { await lifecycle.rerollTopbarDice(); },
+    onToggleDaily: async () => { await lifecycle.toggleDailyEnabled(); },
+    onRerollDaily: async () => { await lifecycle.rerollDailyCue(); },
+    onToggleArc: async () => { await lifecycle.toggleArcPaused(); },
+    onRerollArc: async () => { await lifecycle.rerollCurrentArcNode(); },
+    onOpenArcReview: () => arcReview.open(),
+    onOpenArcPanel: (anchor) => microPanel.openLauncher(anchor),
+    onSetDiceVisibility: async (mode) => { await lifecycle.setDiceVisibility(mode); },
+    onStageDice: async (spec) => { await lifecycle.stageDiceRoll(spec); },
+    onToggleSkip: () => { lifecycle.toggleSkipNextTurn(); },
+    onSetArcDailyMode: (mode) => { lifecycle.setArcDailyMode(mode); },
+    onOpenWorkbench: (tab) => workbench.open(tab || 'overview'),
+  });
+
+  const refresh = () => statusBadge.update({
+    globalSettings: getGlobalSettings(host),
+    chatState: getChatState(host),
+    armedRoll: lifecycle.getArmedRoll(),
+    liveInlineRoll: null,
+    runtimeData,
+    lastReport: lifecycle.getLastTurnReport(),
+  });
+  statusBadge.ensureMounted();
+  refresh();
+  // 等待 microPanel / messageBadge 的「外部点击监听」延迟挂载完成，避免跨测试的异步残留。
+  await tick(5);
+
+  return { dom, host, gs, cs, lifecycle, workbench, arcReview, microPanel, statusBadge, refresh };
 }
 
-test('P3-9 statusBadge 胶囊模式：三段均有可见文本、不含 ⌄，点击触发回调且不被同帧外部点击关闭', async () => {
-  const dom = installFakeDom();
+test('E2E-1 顶栏挂载：恢复骰子 / 日常 / 故事链三引擎按钮组与 🎨 入口', async () => {
+  const ui = await bootUiHarness();
   try {
-    dom.document.body.appendChild(createMesElement(0));
-    const { badge, toggles } = createTopbarBadge();
-    badge.update(makeTopbarArgs());
-
-    const controls = dom.document.querySelectorAll('.fd-mes-controls')[0];
-    assert.ok(controls, '胶囊应挂载到 .ch_name');
-    assert.equal(controls.classList.contains('fd-mes-controls-capsule'), true);
-    const buttons = controls.children;
-    assert.equal(buttons.length, 3, '胶囊应为三段式');
-    for (const btn of buttons) {
-      assert.ok(btn.textContent.trim().length > 0, `每段都必须有可见文本，实际：${JSON.stringify(btn.textContent)}`);
+    const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
+    assert.ok(controls, '顶栏应挂载到最新消息 .ch_name');
+    const groups = controls.querySelectorAll('.fd-mes-group');
+    assert.equal(groups.length, 3, '应恢复三引擎按钮组');
+    for (const group of groups) {
+      assert.ok(group.querySelectorAll('.fd-mes-seg').length >= 3, '每组应含开关 / 查看 / 重roll');
     }
-    assert.equal(controls.textContent.includes('\u2304'), false, '不得再出现沉底的 ⌄ (U+2304)');
-
-    // 右段：直达微面板，且必须阻断冒泡。
-    const panelClick = dispatchClick(buttons[2]);
-    assert.equal(toggles.length, 1);
-    assert.equal(toggles[0], buttons[2], '必须把真实锚点传给微面板');
-    assert.ok(panelClick.stopped >= 1, '右段必须调用 stopPropagation');
-
-    // 左段：打开骰子 Popover，且同一事件周期内不会被外部点击监听器关掉。
-    const diceClick = dispatchClick(buttons[0]);
-    assert.ok(diceClick.stopped >= 1);
-    const popover = dom.document.body.children.find((c) => c.classList.contains('fd-l2-popover'));
-    assert.ok(popover, '骰子 Popover 应挂到 body');
-    assert.equal(popover.style.display, 'flex');
-    await tick(5); // 等待延迟挂载的外部点击监听器
-    dispatchClick(buttons[0]);
-    assert.equal(popover.style.display, 'flex', '触发锚点上的再次点击不得关闭弹层');
-
-    // 中段：导演 Popover。
-    const dirClick = dispatchClick(buttons[1]);
-    assert.ok(dirClick.stopped >= 1);
-    assert.equal(popover.style.display, 'flex');
-    assert.match(popover.innerHTML, /导演|日常/);
-
-    // 真正的空白区域点击才关闭。
-    const outside = new FakeElement('div');
-    dom.document.body.appendChild(outside);
-    dispatchClick(outside);
-    assert.equal(popover.style.display, 'none', '点击空白区域应关闭弹层');
-  } finally {
-    dom.restore();
-  }
-});
-
-test('P3-10 statusBadge 完整模式：切回 full 后原有按钮组仍可挂载并响应点击', () => {
-  const dom = installFakeDom();
-  try {
-    dom.document.body.appendChild(createMesElement(0));
-    const { badge, toggles } = createTopbarBadge();
-    badge.update(makeTopbarArgs());
-    badge.update(makeTopbarArgs({ globalSettings: { topbarStyle: 'full' } }));
-
-    const controls = dom.document.querySelectorAll('.fd-mes-controls')[0];
-    assert.ok(controls);
-    assert.equal(controls.classList.contains('fd-mes-controls-capsule'), false, 'full 模式不得是胶囊容器');
-    assert.equal(controls.querySelectorAll('.fd-mes-group').length, 3, '三引擎按钮组必须齐全');
-
     const palette = controls.children.find((c) => c.classList.contains('fd-mes-palette'));
-    assert.ok(palette, '应存在微面板调色板按钮');
-    dispatchClick(palette);
-    assert.equal(toggles.length, 1);
-    assert.equal(toggles[0], palette);
-
-    // 切回胶囊模式也必须正常重建。
-    badge.update(makeTopbarArgs());
-    const capsule = dom.document.querySelectorAll('.fd-mes-controls')[0];
-    assert.equal(capsule.classList.contains('fd-mes-controls-capsule'), true);
-    assert.equal(capsule.children.length, 3);
+    assert.ok(palette, '🎨 微面板入口必须存在');
+    assert.ok(controls.textContent.trim().length > 0, '按钮组应有可见文本');
   } finally {
-    dom.restore();
+    await tick(5);
+    ui.dom.restore();
   }
 });
+
+test('E2E-2 🎨 真实打开 / 关闭微面板，外部空白点击生效且零错误', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
+    const palette = controls.children.find((c) => c.classList.contains('fd-mes-palette'));
+    clearDiagnostics();
+    dispatchClick(palette);
+    const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.ok(panel, '微面板必须真实挂载到 body');
+    assert.equal(panel.style.display, 'flex');
+    assert.ok(panel.innerHTML.length > 200, '微面板 innerHTML 必须非空');
+    assert.equal(problemDiagnostics().length, 0, '打开微面板不得产生错误/警告诊断');
+
+    dispatchClick(palette);
+    assert.equal(panel.style.display, 'none', '再点 🎨 应关闭面板');
+
+    dispatchClick(palette);
+    assert.equal(panel.style.display, 'flex');
+    dispatchClick(ui.dom.document.body);
+    assert.equal(panel.style.display, 'flex', '同帧外部点击不得立刻关掉刚打开的面板');
+    await tick(5);
+    dispatchClick(ui.dom.document.body);
+    assert.equal(panel.style.display, 'none', '延迟挂载后，空白区点击应关闭面板');
+    assert.equal(problemDiagnostics().length, 0);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('E2E-3 顶栏骰子 / 日常查看段真实弹出 Popover，内容非空且不被同帧关闭', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
+    const groups = controls.querySelectorAll('.fd-mes-group');
+    const diceView = groups[0].querySelectorAll('.fd-mes-seg')[1];
+    const dailyView = groups[1].querySelectorAll('.fd-mes-seg')[1];
+
+    clearDiagnostics();
+    dispatchClick(diceView);
+    let pop = ui.dom.document.body.children.find((c) => c.classList.contains('fd-l2-popover'));
+    assert.ok(pop, '骰子 Popover 必须真实挂载');
+    assert.equal(pop.style.display, 'flex');
+    assert.ok(pop.innerHTML.length > 50, '骰子 Popover 内容必须非空');
+    dispatchClick(ui.dom.document.body);
+    assert.equal(pop.style.display, 'flex', '同帧外部点击不得关闭刚打开的 Popover');
+
+    await tick(5);
+    dispatchClick(diceView);
+    assert.equal(pop.style.display, 'flex', '点击触发锚点不得关闭 Popover');
+    dispatchClick(ui.dom.document.body);
+    assert.equal(pop.style.display, 'none', '空白区点击应关闭 Popover');
+
+    dispatchClick(dailyView);
+    pop = ui.dom.document.body.children.find((c) => c.classList.contains('fd-l2-popover'));
+    assert.equal(pop.style.display, 'flex');
+    assert.ok(pop.innerHTML.includes('日常') || pop.innerHTML.includes('待命'));
+    assert.equal(problemDiagnostics().length, 0);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('E2E-4 微面板 ⚙️ 真实打开工作台，并依次切换全部 7 个页签不抛错', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
+    const palette = controls.children.find((c) => c.classList.contains('fd-mes-palette'));
+    dispatchClick(palette);
+    const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    const wbBtn = panel.querySelector('#fd_btn_workbench');
+    assert.ok(wbBtn, '微面板内必须有工作台按钮');
+
+    clearDiagnostics();
+    dispatchClick(wbBtn);
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop, '工作台模态必须真实挂载');
+    assert.ok(backdrop.querySelector('.fd-modal'));
+    assert.ok(backdrop.querySelector('.fd-modal-pane').innerHTML.length > 100);
+
+    const tabs = [...backdrop.querySelectorAll('[data-fd-tab]')];
+    assert.equal(tabs.length, 7, '工作台应有 7 个页签');
+    for (const tab of tabs) {
+      const tabId = tab.getAttribute('data-fd-tab');
+      dispatchClick(tab);
+      const pane = backdrop.querySelector('.fd-modal-pane');
+      assert.ok(pane, `页签 ${tabId} 渲染后必须仍有内容容器`);
+      assert.ok(pane.innerHTML.length > 0, `页签 ${tabId} 内容不得为空`);
+    }
+    assert.equal(problemDiagnostics().length, 0, `切换全部页签不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('E2E-5 故事链审稿室：微面板 👁️ 真实打开，activeArc 渲染，Escape 正确关闭', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    clearDiagnostics();
+    // 真实链路：🎨 打开微面板 → 点「审稿」→ 审稿室挂载。
+    const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
+    const palette = controls.children.find((c) => c.classList.contains('fd-mes-palette'));
+    dispatchClick(palette);
+    const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.ok(panel, '微面板必须真实挂载');
+    const reviewBtn = panel.querySelector('#fd_arc_review');
+    assert.ok(reviewBtn, '故事链激活时微面板必须有审稿入口');
+    dispatchClick(reviewBtn);
+
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop, '审稿室模态必须真实挂载');
+    assert.ok(backdrop.innerHTML.includes('审稿') || backdrop.innerHTML.includes('导演'), '审稿室应有真实内容');
+    dispatchKeydown('Escape');
+    assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 0, 'Escape 必须关闭审稿室');
+    assert.equal(problemDiagnostics().length, 0);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('E2E-6 顶栏三引擎直控：开关 / 重roll / 起链入口全部真实响应且零错误', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
+    const groups = controls.querySelectorAll('.fd-mes-group');
+    assert.equal(groups.length, 3);
+    const diceSegs = groups[0].querySelectorAll('.fd-mes-seg');
+    const dailySegs = groups[1].querySelectorAll('.fd-mes-seg');
+    const arcSegs = groups[2].querySelectorAll('.fd-mes-seg');
+
+    dispatchClick(diceSegs[0]);
+    await tick(10);
+    assert.equal(ui.cs.diceAutoEveryTurn, true, '🎲 开关必须真实切换');
+
+    dispatchClick(diceSegs[2]);
+    await tick(10);
+
+    dispatchClick(dailySegs[0]);
+    await tick(10);
+    assert.equal(ui.cs.dailyEnabled, false, '🃏 开关必须真实切换');
+    dispatchClick(dailySegs[0]);
+    await tick(10);
+    assert.equal(ui.cs.dailyEnabled, true);
+
+    dispatchClick(arcSegs[1]);
+    await tick(5);
+    const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.ok(panel, '无故事链时点 📖 应打开起链区');
+    assert.equal(panel.style.display, 'flex');
+
+    assert.equal(problemDiagnostics().length, 0, `顶栏直控不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+
 
 // ===================== Decision X-Ray 与 Schema =====================
 
@@ -773,7 +1010,7 @@ test('P3-7 Decision X-Ray：silenceBias 负值降门槛/正值升门槛，topCan
 test('P3-8 Schema：decision.silenceBias 与 topbarStyle 的默认值、钳制与 v2→v3 幂等迁移', () => {
   const def = createDefaultGlobalSettings();
   assert.equal(def.decision.silenceBias, 0);
-  assert.equal(def.topbarStyle, 'capsule');
+  assert.equal(def.topbarStyle, 'full', '顶栏已统一为三引擎直控，胶囊模式废弃');
 
   const v2 = {
     version: 2,
@@ -783,7 +1020,12 @@ test('P3-8 Schema：decision.silenceBias 与 topbarStyle 的默认值、钳制�
   const migrated = migrateGlobalSettings(v2);
   assert.equal(migrated.version, SCHEMA_VERSION);
   assert.equal(migrated.decision.silenceBias, -0.3, '越界负值必须钳制到 -0.30');
-  assert.equal(migrated.topbarStyle, 'capsule', '非法枚举必须回退默认值');
+  assert.equal(migrated.topbarStyle, 'full', '非法枚举必须回退默认值');
+  assert.equal(
+    migrateGlobalSettings({ version: 2, topbarStyle: 'capsule' }).topbarStyle,
+    'capsule',
+    '旧配置里的 capsule 字段必须保留且不报错（只是不再生效）',
+  );
 
   const positive = migrateGlobalSettings({ version: 2, decision: { silenceBias: 0.9 } });
   assert.equal(positive.decision.silenceBias, 0.3, '越界正值必须钳制到 +0.30');

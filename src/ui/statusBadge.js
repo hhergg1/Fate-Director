@@ -6,7 +6,6 @@ import {
 } from '../diceEngine.js';
 import { closeMessageBadgePopover, openFatePopover } from './messageBadge.js';
 import { escapeHtml } from './dom.js';
-import { getEphemeralState } from '../core/store.js';
 
 function clampText(value, max) {
   const chars = Array.from(String(value ?? '').replace(/\s+/g, ' ').trim());
@@ -137,52 +136,6 @@ export function createStatusBadge({
     return { group, sw, dot, view: viewBtn, roll };
   }
 
-  function createCapsuleButton(className, title) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `fd-capsule-seg ${className}`;
-    btn.title = title;
-    btn.setAttribute('aria-label', title);
-    btn.dataset.state = 'off';
-    return btn;
-  }
-
-  // 一体式三段微胶囊：物理骰 / 导演状态 / 微面板直达。三段始终有明确文本，绝不空白。
-  function createCapsuleBar() {
-    const el = document.createElement('div');
-    el.className = 'fd-mes-controls fd-mes-controls-capsule';
-    el.setAttribute('role', 'toolbar');
-    el.setAttribute('aria-label', 'Fate Director 三引擎微胶囊');
-
-    const diceChip = createCapsuleButton('fd-capsule-dice', '物理骰：点击查看 / 开关 / 重roll');
-    diceChip.addEventListener('click', (e) => {
-      stopEvent(e);
-      openDicePopover(diceChip);
-    });
-
-    const dirChip = createCapsuleButton('fd-capsule-dir', '导演：日常与故事链');
-    dirChip.addEventListener('click', (e) => {
-      stopEvent(e);
-      openDirectorPopover(dirChip);
-    });
-
-    const panelBtn = createCapsuleButton('fd-capsule-panel', '打开 / 收起微面板');
-    panelBtn.textContent = '✦';
-    const warnDot = document.createElement('span');
-    warnDot.className = 'fd-capsule-warn';
-    warnDot.style.display = 'none';
-    panelBtn.appendChild(warnDot);
-    panelBtn.addEventListener('click', (e) => {
-      stopEvent(e);
-      onTogglePanel?.(panelBtn);
-    });
-
-    el.appendChild(diceChip);
-    el.appendChild(dirChip);
-    el.appendChild(panelBtn);
-    return { el, capsule: { diceChip, dirChip, panelBtn, warnDot } };
-  }
-
   function createLatestBar() {
     const el = document.createElement('div');
     el.className = 'fd-mes-controls';
@@ -250,19 +203,17 @@ export function createStatusBadge({
   }
 
   function ensureLatestBar(latest) {
-    const wantCapsule = (lastArgs?.globalSettings?.topbarStyle || 'capsule') !== 'full';
     if (
       latestBar
       && latestBar.id === latest.id
       && latestBar.el.isConnected
       && latest.el.contains(latestBar.el)
-      && latestBar.isCapsule === wantCapsule
     ) {
       return;
     }
     removeLatestBar();
 
-    const bar = wantCapsule ? createCapsuleBar() : createLatestBar();
+    const bar = createLatestBar();
     const chName = latest.el.querySelector('.mes_block .ch_name') || latest.el.querySelector('.ch_name');
     const buttons = chName?.querySelector('.mes_buttons');
     if (chName) {
@@ -280,7 +231,7 @@ export function createStatusBadge({
     });
 
     bar.el.setAttribute('data-fd-theme', lastArgs?.globalSettings?.theme || 'native');
-    latestBar = { ...bar, id: latest.id, mesEl: latest.el, isCapsule: wantCapsule };
+    latestBar = { ...bar, id: latest.id, mesEl: latest.el };
   }
 
   function removeLatestBar() {
@@ -392,7 +343,7 @@ export function createStatusBadge({
     const nodes = hasArc ? arc.nodes.length : 0;
     const node = hasArc ? (arc.nodes[arc.currentNodeIndex] || arc.nodes[0]) : null;
     const busy = Boolean(hasArc && ['rolling_act', 'judging', 'rerolling_node'].includes(arc.bgStatus));
-    const creating = Boolean(getEphemeralState('arcCreationStatus')?.active);
+    const creating = Boolean(chatState.arcCreationStatus?.active);
 
     let text = '📖 无故事链';
     if (!hasArc && creating) text = '📖 构思中…';
@@ -423,11 +374,6 @@ export function createStatusBadge({
     if (!latestBar || !lastArgs) return;
     const { globalSettings = {}, chatState = {} } = lastArgs;
     latestBar.el.setAttribute('data-fd-theme', globalSettings.theme || 'native');
-
-    if (latestBar.isCapsule) {
-      applyCapsuleBar();
-      return;
-    }
 
     const diceView = resolveDiceView(lastArgs);
     latestBar.dice.dot.className = `fd-mes-dot${diceView.active ? ' fd-mes-dot-on' : ''}`;
@@ -467,74 +413,6 @@ export function createStatusBadge({
         : '';
     latestBar.warnDot.style.display = heat ? 'block' : 'none';
     latestBar.warnDot.className = `fd-mes-warn-dot${heat === 'nsfw' ? ' fd-mes-warn-nsfw' : heat === 'edge' ? ' fd-mes-warn-edge' : ''}`;
-  }
-
-  function applyCapsuleBar() {
-    if (!latestBar?.capsule || !lastArgs) return;
-    const { globalSettings = {}, chatState = {} } = lastArgs;
-    const { diceChip, dirChip, warnDot } = latestBar.capsule;
-    const visibility = getDiceSettings(globalSettings).visibilityMode;
-    const staged = lastArgs.liveInlineRoll || chatState.stagedRoll || lastArgs.armedRoll || null;
-    const auto = chatState.diceAutoEveryTurn === true;
-
-    // 左段：物理骰。永远有明确文本（– / 自动 / 暗 / 具体点数）。
-    let diceText = '–';
-    let diceState = 'off';
-    if (visibility === 'stealth' && (auto || staged)) {
-      diceText = '暗';
-      diceState = 'on';
-    } else if (staged?.roll != null) {
-      diceText = String(staged.roll);
-      diceState = 'on';
-    } else if (auto) {
-      diceText = '自动';
-      diceState = 'on';
-    }
-    diceChip.textContent = diceText;
-    diceChip.dataset.state = diceState;
-    diceChip.title = staged?.roll != null && visibility !== 'stealth'
-      ? `物理骰待命 ${staged.roll}/100 · ${staged.tierLabel || staged.tierShort || ''}（点击操作）`
-      : '物理骰：点击查看 / 开关 / 重roll';
-
-    // 中段：导演。故事链进度 / 暂停 / 休眠 / 日常 / 待命 总有明确文本。
-    const snooze = Math.max(0, Number(chatState.snoozeTurns) || 0);
-    const arc = chatState.activeArc;
-    let dirText = '日常';
-    let dirState = chatState.dailyEnabled !== false ? 'on' : 'off';
-    let dirTitle = '导演：日常微火花（点击操作）';
-    if (globalSettings.enabled === false) {
-      dirText = '⏸';
-      dirState = 'paused';
-      dirTitle = '总开关已关闭';
-    } else if (snooze > 0) {
-      dirText = '💤';
-      dirState = 'paused';
-      dirTitle = `休眠中 · 剩 ${snooze} 轮`;
-    } else if (arc) {
-      const nodes = Math.max(1, arc.nodes?.length || 0);
-      const idx = Math.min((arc.currentNodeIndex || 0) + 1, nodes);
-      if (arc.paused) {
-        dirText = '⏸';
-        dirState = 'paused';
-      } else {
-        dirText = `${arc.actIndex || 1}·${idx}/${nodes}`;
-        dirState = 'on';
-      }
-      dirTitle = `故事链：第 ${arc.actIndex || 1} 幕 · 第 ${idx}/${nodes} 节（点击操作）`;
-    } else if (chatState.stagedCue) {
-      dirText = '待命';
-      dirTitle = '导演：待命卡已就绪（点击操作）';
-    }
-    dirChip.textContent = dirText;
-    dirChip.dataset.state = dirState;
-    dirChip.title = dirTitle;
-
-    // 右段：微面板直达，高热时带 5px 警告点。
-    const blocks = chatState.blocks || {};
-    const heat = blocks.edge_tease === 'x1' || blocks.edge_tease === 'x2'
-      || blocks.nsfw_play === 'x1' || blocks.nsfw_play === 'x2';
-    warnDot.style.display = heat ? 'block' : 'none';
-    warnDot.className = `fd-capsule-warn${heat ? ' fd-capsule-warn-on' : ''}`;
   }
 
   // ---------- 查看弹层（与历史 L2 共用单例 Popover） ----------
@@ -694,70 +572,6 @@ export function createStatusBadge({
     });
   }
 
-  function openDirectorPopover(anchorEl) {
-    if (!lastArgs) return;
-    const { chatState = {}, lastReport } = lastArgs;
-    const arc = chatState.activeArc;
-    const dailyView = resolveDailyView(lastArgs);
-    const arcView = resolveArcView(lastArgs);
-    const staged = chatState.stagedCue;
-    const arcMeta = arc
-      ? `<div class="fd-pop-line">📖 ${escapeHtml(arcView.text)}${arc.bgStatusText ? ` · ${escapeHtml(arc.bgStatusText)}` : ''}</div>
-         <div class="fd-muted-note">第 ${arc.actIndex || 1} 幕 · 第 ${Math.min((arc.currentNodeIndex || 0) + 1, arc.nodes?.length || 1)}/${arc.nodes?.length || 1} 节${arc.paused ? ' · 已暂停' : ''}</div>`
-      : '<div class="fd-pop-line">📖 当前没有活跃故事链</div>';
-    const body = `
-      <div class="fd-pop-section-title">日常微导演</div>
-      <div class="fd-pop-line">${escapeHtml(dailyView.text)} · 待命卡：${escapeHtml(staged?.title || '无')}</div>
-      <div class="fd-pop-section-title" style="margin-top:6px;">故事链</div>
-      ${arcMeta}
-      <div class="fd-pop-section-title" style="margin-top:6px;">链中日常档位</div>
-      <div class="fd-row" style="gap:3px;flex-wrap:wrap;">
-        ${[['coexist_full', '并行开'], ['coexist_l1', '仅L1'], ['arc_only', '链中静音']].map(([val, label]) => `<button type="button" class="fd-btn fd-mini-chip${(chatState.arcDailyMode || 'coexist_full') === val ? ' fd-btn-primary' : ''}" data-fd-pop-arc-daily="${val}">${label}</button>`).join('')}
-      </div>
-      ${decisionMetaLine(lastReport?.dailyDecisionMeta)}
-    `;
-    const actions = `
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-daily-toggle>${chatState.dailyEnabled !== false ? '关闭日常' : '开启日常'}</button>
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-daily-reroll>🔄 换卡</button>
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-arc-toggle>${arc?.paused ? '▶️ 恢复故事链' : '⏸️ 暂停故事链'}</button>
-      ${arc ? '<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-arc-reroll>🔄 重roll本节</button>' : ''}
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-arc-review>📖 审稿室</button>
-    `;
-    openFatePopover({
-      anchorEl,
-      title: '🎭 导演控制',
-      bodyHtml: body,
-      actionsHtml: actions,
-      onMount: (pop, { close }) => {
-        const bindAction = (selector, fn) => {
-          pop.querySelector(selector)?.addEventListener('click', async (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            await fn?.();
-            close();
-          });
-        };
-        bindAction('[data-fd-pop-daily-toggle]', onToggleDaily);
-        bindAction('[data-fd-pop-daily-reroll]', onRerollDaily);
-        bindAction('[data-fd-pop-arc-toggle]', onToggleArc);
-        bindAction('[data-fd-pop-arc-reroll]', onRerollArc);
-        for (const btn of pop.querySelectorAll('[data-fd-pop-arc-daily]')) {
-          btn.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            await onSetArcDailyMode?.(btn.getAttribute('data-fd-pop-arc-daily'));
-            close();
-          });
-        }
-        pop.querySelector('[data-fd-pop-arc-review]')?.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          close();
-          onOpenArcReview?.();
-        });
-      },
-    });
-  }
-
   // ---------- 对外接口 ----------
 
   function update(args = {}) {
@@ -785,7 +599,7 @@ export function createStatusBadge({
   }
 
   function getAnchorElement() {
-    return latestBar?.palette || latestBar?.capsule?.panelBtn || emptyBtn || null;
+    return latestBar?.palette || emptyBtn || null;
   }
 
   function destroy() {

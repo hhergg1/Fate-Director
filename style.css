@@ -14,8 +14,6 @@
   --fd-z-popover: 9995;
   --fd-z-modal: 9998;
   --fd-z-inline: 5;
-  /* 顶栏胶囊底色：跟随主题 surface，缺失时安全回退 */
-  --fd-surface-2: var(--fd-surface, rgba(255, 255, 255, 0.06));
 }
 
 :root,
@@ -571,54 +569,6 @@
   }
 }
 
-/* ===== Phase 3：顶栏一体式三段微胶囊（capsule 模式） ===== */
-/* 只作用于 capsule 容器：full 模式的 10 键排布保持原样式，两个模式互不干扰。 */
-.fd-mes-controls.fd-mes-controls-capsule {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  flex-wrap: nowrap;
-  gap: 0;
-  height: 24px;
-  padding: 0;
-  margin: 0 6px 0 4px;
-  border-radius: 6px;
-  border: 1px solid var(--fd-border);
-  background: var(--fd-surface-2, rgba(255, 255, 255, 0.06));
-  overflow: hidden;
-  vertical-align: middle;
-}
-.fd-mes-controls.fd-mes-controls-capsule > button {
-  all: unset;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  height: 100%;
-  min-height: 0 !important;
-  min-width: 0;
-  padding: 0 7px;
-  font-family: inherit;
-  font-size: 11.5px;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--fd-text, var(--SmartThemeBodyColor, #e2e2e2));
-  cursor: pointer;
-  user-select: none;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-.fd-mes-controls.fd-mes-controls-capsule > button + button { border-left: 1px solid var(--fd-border); }
-.fd-mes-controls.fd-mes-controls-capsule > button:hover { background: var(--fd-surface-hover); }
-.fd-mes-controls.fd-mes-controls-capsule > button:active { background: var(--fd-accent-soft); }
-.fd-mes-controls.fd-mes-controls-capsule > button[data-state="on"] { color: var(--fd-accent); }
-.fd-mes-controls.fd-mes-controls-capsule > button[data-state="paused"] { color: #fbbf24; }
-.fd-mes-controls.fd-mes-controls-capsule > button[data-state="off"] { color: var(--fd-text-muted); }
-.fd-mes-controls.fd-mes-controls-capsule > button:focus-visible { outline: 1px solid var(--fd-accent); outline-offset: -1px; }
-.fd-capsule-panel { position: relative; min-width: 22px; }
-.fd-capsule-warn { position: absolute; top: 3px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: #ef4444; pointer-events: none; }
-.fd-capsule-warn-on { box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25); }
-
 /* ===== Phase 3：微面板双区隔标签 ===== */
 .fd-zone-label {
   display: flex;
@@ -661,9 +611,6 @@
 .fd-expert-fold[open] > summary { margin-bottom: 6px; }
 
 @media (max-width: 680px) {
-  /* 顶栏胶囊在窄屏只做轻微收紧，绝不继承抽屉的 40px 触控目标。 */
-  .fd-mes-controls.fd-mes-controls-capsule { height: 26px; margin: 0 4px 0 2px; }
-  .fd-mes-controls.fd-mes-controls-capsule > button { min-height: 0 !important; padding: 0 6px; font-size: 11px; }
   .fd-xray-row { grid-template-columns: minmax(72px, 1.2fr) minmax(40px, 1.6fr) 34px; }
 }
 

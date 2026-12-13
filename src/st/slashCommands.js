@@ -280,11 +280,6 @@ function runStatus(deps) {
       : t('slash.status.daily', { state: onOff(dailyOn) }),
     t('slash.status.arc', { summary: arcSummary }),
     t('slash.status.dice', { summary: describeStagedDice(chatState.stagedRoll, deps) }),
-    t('slash.status.topbar', {
-      style: globalSettings.topbarStyle === 'full'
-        ? t('slash.status.topbarFull')
-        : t('slash.status.topbarCapsule'),
-    }),
   ];
   return { ok: true, subcommand: 'status', text: [t('slash.status.header'), ...lines].join('\n') };
 }

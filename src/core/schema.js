@@ -207,7 +207,8 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     defaultScaleId: { default: '', normalize: asString },
   },
   showInputTopbar: { default: true, normalize: asBool },
-  topbarStyle: { default: 'capsule', normalize: asEnum(['capsule', 'full']) },
+  // 已废弃：仅为旧配置向后兼容保留，顶栏不再有胶囊/完整两种模式（统一为三引擎直控顶栏）。
+  topbarStyle: { default: 'full', normalize: asEnum(['capsule', 'full']) },
   dailySelectorMode: { default: 'random', normalize: asEnum(['random', 'decision']) },
   arcEngineMode: { default: 'dual_core', normalize: asEnum(['dual_core', 'decision_fast', 'llm_only', 'mechanical']) },
   decision: {

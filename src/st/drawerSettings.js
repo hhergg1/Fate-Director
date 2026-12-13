@@ -170,7 +170,6 @@ export function createSettingsDrawer({
     const currentMode = deriveRunMode(gs);
     const errorCount = countErrors();
     const themeId = themeIdOf(gs);
-    const topbarStyle = gs.topbarStyle === 'full' ? 'full' : 'capsule';
 
     const modeCards = MODE_IDS.map((modeId) => {
       const active = modeId === currentMode;
@@ -198,8 +197,6 @@ export function createSettingsDrawer({
         </button>`;
     }).join('');
 
-    const topbarLabel = topbarStyle === 'full' ? t('drawer.topbar.full') : t('drawer.topbar.capsule');
-
     contentEl.innerHTML = `
       <div class="fd-card">
         <div class="fd-card-title">
@@ -214,9 +211,6 @@ export function createSettingsDrawer({
       </div>
       <div class="fd-hint-bar" style="${STYLE.footer}">
         <span class="fd-muted-note">${escapeHtml(t('drawer.footer.theme', { name: themeNameOf(themeId) }))}</span>
-        <button type="button" class="fd-btn fd-btn-ghost" data-fd-action="toggle-topbar" title="${escapeHtml(t('drawer.footer.topbarToggle'))}">
-          ${escapeHtml(t('drawer.footer.topbar', { style: topbarLabel }))}
-        </button>
       </div>`;
   }
 
@@ -262,18 +256,7 @@ export function createSettingsDrawer({
     refresh();
   }
 
-  function toggleTopbarStyle() {
-    const gs = safeGlobalSettings();
-    gs.topbarStyle = gs.topbarStyle === 'full' ? 'capsule' : 'full';
-    persistGlobal();
-    refresh();
-  }
-
   function runAction(action) {
-    if (action === 'toggle-topbar') {
-      toggleTopbarStyle();
-      return;
-    }
     const callbacks = {
       'micro-panel': onOpenMicroPanel,
       workbench: onOpenWorkbench,

@@ -44,6 +44,7 @@ export function createMicroPanel({
   let swipeTipText = '';
   let xrayOpen = false;
   let lastAnchorEl = null;
+  let documentListenersBound = false;
   let progressTimer = null;
   let panelResizeObserver = null;
   let windowResizeHandler = null;
@@ -149,25 +150,31 @@ export function createMicroPanel({
     panelEl.style.display = 'none';
     document.body.appendChild(panelEl);
 
-    document.addEventListener('click', (e) => {
-      if (!isOpen || !panelEl) return;
-      // 按钮点击常触发重渲染（innerHTML 替换），冒泡到 document 时原 target 已脱链。
-      // 必须先用事件派发时固化的 composedPath 判定，再对脱链 target 做保护。
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-      if (path.includes(panelEl) || (lastAnchorEl && path.includes(lastAnchorEl))) return;
-      if (!e.target || !e.target.isConnected) return;
-      if (panelEl.contains(e.target)) return;
-      if (lastAnchorEl && (lastAnchorEl === e.target || lastAnchorEl.contains(e.target))) return;
-      if (e.target.closest?.('.fd-l0-wrap')) return;
-      if (e.target.closest?.('.fd-mes-controls')) return;
-      if (e.target.closest?.('.fd-l2-popover')) return;
-      if (e.target.closest?.('.fd-empty-entry')) return;
-      close();
-    });
+    // 延迟到下一轮事件循环再挂载外部点击监听：打开面板的那一次 click 不会再把它同帧关掉。
+    if (!documentListenersBound) {
+      documentListenersBound = true;
+      setTimeout(() => {
+        document.addEventListener('click', (e) => {
+          if (!isOpen || !panelEl) return;
+          // 按钮点击常触发重渲染（innerHTML 替换），冒泡到 document 时原 target 已脱链。
+          // 必须先用事件派发时固化的 composedPath 判定，再对脱链 target 做保护。
+          const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+          if (path.includes(panelEl) || (lastAnchorEl && path.includes(lastAnchorEl))) return;
+          if (!e.target || !e.target.isConnected) return;
+          if (panelEl.contains(e.target)) return;
+          if (lastAnchorEl && (lastAnchorEl === e.target || lastAnchorEl.contains(e.target))) return;
+          if (e.target.closest?.('.fd-l0-wrap')) return;
+          if (e.target.closest?.('.fd-mes-controls')) return;
+          if (e.target.closest?.('.fd-l2-popover')) return;
+          if (e.target.closest?.('.fd-empty-entry')) return;
+          close();
+        });
 
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && isOpen) close();
-    });
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && isOpen) close();
+        });
+      }, 0);
+    }
 
     return panelEl;
   }
