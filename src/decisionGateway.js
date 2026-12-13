@@ -5,6 +5,10 @@
  */
 import { postJsonWithProxy } from './core/transport.js';
 import { recordDiagnostic } from './core/diagnostics.js';
+import { migrateLegacyDecisionConfig } from './decisionAdapter.js';
+import { DECISION_PROVIDERS } from './decisionProviders.js';
+
+export { migrateLegacyDecisionConfig };
 
 export const DECISION_DEFAULTS = {
   enabled: false,
@@ -12,6 +16,8 @@ export const DECISION_DEFAULTS = {
   baseUrl: '',
   apiKey: '',
   model: '',
+  providerId: 'subq',
+  customProtocol: 'auto',
   batchSize: 50,
   concurrency: 2,
   minIntervalMs: 0,
@@ -43,7 +49,6 @@ export function getDecisionConfig(globalSettings) {
   if (!globalSettings || typeof globalSettings !== 'object') return { ...DECISION_DEFAULTS };
   if (!globalSettings.decision || typeof globalSettings.decision !== 'object' || Array.isArray(globalSettings.decision)) {
     globalSettings.decision = { ...DECISION_DEFAULTS };
-    return globalSettings.decision;
   }
   const cfg = globalSettings.decision;
   for (const [key, def] of Object.entries(DECISION_DEFAULTS)) {
@@ -69,6 +74,14 @@ export function getDecisionConfig(globalSettings) {
   cfg.smartSilence = cfg.smartSilence !== false;
   cfg.silenceBias = clampNum(cfg.silenceBias, -0.3, 0.3, 0);
   cfg.enabled = cfg.enabled === true;
+
+  // v3.3 渠道化：旧 baseUrl / apiKey / model 无损迁入 providerId + 每渠道映射表。
+  cfg.providerId = String(cfg.providerId || '');
+  if (!['auto', 'systemone', 'gemini_decisions', 'openai_decisions'].includes(cfg.customProtocol)) {
+    cfg.customProtocol = 'auto';
+  }
+  migrateLegacyDecisionConfig(cfg);
+  if (!DECISION_PROVIDERS[cfg.providerId]) cfg.providerId = 'subq';
   return cfg;
 }
 

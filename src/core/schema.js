@@ -216,6 +216,12 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     baseUrl: { default: '', normalize: asString },
     apiKey: { default: '', normalize: asString, sensitive: true },
     model: { default: '', normalize: asString },
+    // v3.3 渠道化配置：providerId + 每渠道独立的 Key / 模型 / 端点覆写。
+    providerId: { default: 'subq', normalize: asString },
+    apiKeysByProvider: { default: {}, normalize: asPlainObject },
+    modelsByProvider: { default: {}, normalize: asPlainObject },
+    customEndpointsByProvider: { default: {}, normalize: asPlainObject },
+    customProtocol: { default: 'auto', normalize: asEnum(['auto', 'systemone', 'gemini_decisions', 'openai_decisions']) },
     batchSize: { default: 50, normalize: asInt(4, 200) },
     concurrency: { default: 2, normalize: asInt(1, 6) },
     minIntervalMs: { default: 0, normalize: asInt(0, 10000) },
@@ -339,5 +345,10 @@ export function sanitizeGlobalSettingsForExport(settings) {
     for (let i = 0; i < path.length - 1; i += 1) cursor = cursor?.[path[i]];
     if (cursor) cursor[path[path.length - 1]] = '';
   });
+  // 每渠道 Key 是嵌套映射，无法用叶子级 sensitive 标记：导出时逐个清空值（保留渠道键名）。
+  const keysByProvider = clone?.decision?.apiKeysByProvider;
+  if (keysByProvider && typeof keysByProvider === 'object') {
+    for (const providerId of Object.keys(keysByProvider)) keysByProvider[providerId] = '';
+  }
   return clone;
 }

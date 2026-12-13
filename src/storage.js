@@ -200,6 +200,14 @@ export function validateAndImportConfig(rawText, globalSettings) {
   next.writerApi.customHeaders = c.writerApi?.customHeaders || globalSettings?.writerApi?.customHeaders || '';
   next.decision = next.decision || {};
   next.decision.apiKey = c.decision?.apiKey || globalSettings?.decision?.apiKey || '';
+  // 每渠道 Key 在导出时被清空：导入遇到空值必须保留本地原 Key，绝不清空其他渠道。
+  const importedProviderKeys = next.decision.apiKeysByProvider && typeof next.decision.apiKeysByProvider === 'object'
+    ? next.decision.apiKeysByProvider
+    : {};
+  for (const [providerId, localKey] of Object.entries(globalSettings?.decision?.apiKeysByProvider || {})) {
+    if (!importedProviderKeys[providerId]) importedProviderKeys[providerId] = localKey;
+  }
+  next.decision.apiKeysByProvider = importedProviderKeys;
   next.decision.detectedProtocol = globalSettings?.decision?.detectedProtocol || null;
   next.decision.detectedProtocolBaseUrl = globalSettings?.decision?.detectedProtocolBaseUrl || '';
   return { ok: true, merged: next };

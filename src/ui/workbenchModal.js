@@ -15,7 +15,8 @@ import {
   validateAndImportPack,
 } from '../storage.js';
 import { listAvailableProfiles, testWriterConnection } from '../storyArcEngine.js';
-import { testDecisionGateway } from '../decisionGateway.js';
+import { callDecisionModel, fetchDecisionProviderModels } from '../decisionAdapter.js';
+import { describeDecisionProvider, getDecisionProvider, listDecisionProviders } from '../decisionProviders.js';
 import {
   DICE_TIER_COLORS,
   autoAlignDiceScale,
@@ -292,6 +293,8 @@ export function createWorkbenchModal({
   let activeDialId = 'daily';
   let diceTestPreview = '';
   let decisionTestStatus = '';
+  // 支持在线拉取模型列表的渠道（如 OpenRouter）的运行时缓存，不落盘。
+  const providerModelCache = {};
   // 异步测试按钮的在飞标志：render() 会重建按钮，按钮级锁挡不住新节点，必须再加状态锁。
   let writerTestInFlight = false;
   let decisionTestInFlight = false;
@@ -743,23 +746,80 @@ export function createWorkbenchModal({
     `;
   }
 
+  /** 渠道表单：选渠道 → 填 Key → 选/填模型。 */
+  function renderDecisionChannelForm(d) {
+    const providerId = d.providerId || 'subq';
+    const provider = getDecisionProvider(providerId);
+    const keyValue = String(d.apiKeysByProvider?.[providerId] || '');
+    const savedModel = String(d.modelsByProvider?.[providerId] || '');
+    const modelValue = savedModel || provider.defaultModel || '';
+    const cached = providerModelCache[providerId];
+    const models = Array.isArray(cached) && cached.length ? cached : (provider.models || []);
+    const modelInList = models.includes(modelValue);
+    const providerOptions = listDecisionProviders()
+      .map((p) => `<option value="${escapeHtml(p.id)}"${p.id === providerId ? ' selected' : ''}>${escapeHtml(describeDecisionProvider(p))}</option>`)
+      .join('');
+    const modelOptions = models
+      .map((m) => `<option value="${escapeHtml(m)}"${m === modelValue ? ' selected' : ''}>${escapeHtml(m)}</option>`)
+      .join('');
+    const keyPlaceholder = provider.requiresKey ? 'sk-...（仅本地保存）' : '本地免 Key，可选留空';
+    const ctxText = provider.contextWindow >= 1000 ? `${Math.round(provider.contextWindow / 1000)}K` : String(provider.contextWindow);
+
+    return `
+      <label class="fd-muted-note">决策渠道
+        <select class="fd-input" id="fd_decision_provider">${providerOptions}</select>
+      </label>
+      <div class="fd-muted-note">${escapeHtml(provider.note || '')} · 上下文 ${ctxText} · 单批上限 ${provider.maxQuestionsPerBatch} 题</div>
+      <label class="fd-muted-note">API Key（各渠道独立保存，切换渠道不会覆盖；导出时自动剥离）
+        <span class="fd-row" style="gap:4px;flex-wrap:nowrap;justify-content:flex-start;">
+          <input type="password" class="fd-input" id="fd_decision_key" value="${escapeHtml(keyValue)}" placeholder="${escapeHtml(keyPlaceholder)}" style="flex:1;">
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_decision_key_toggle" aria-label="显示或隐藏 API Key">👁️</button>
+        </span>
+      </label>
+      <label class="fd-muted-note">模型（下拉选择，或手填自定义模型名）
+        <span class="fd-row" style="gap:4px;flex-wrap:nowrap;justify-content:flex-start;">
+          <select class="fd-input" id="fd_decision_model" style="flex:1;">
+            ${modelOptions}
+            <option value="__custom__"${modelInList ? '' : ' selected'}>自定义…</option>
+          </select>
+          ${provider.supportsModelFetch ? '<button type="button" class="fd-btn fd-mini-chip" id="fd_decision_model_refresh" title="拉取该渠道的决策模型列表">🔄</button>' : ''}
+        </span>
+        <input type="text" class="fd-input" id="fd_decision_model_custom" value="${escapeHtml(modelInList ? '' : modelValue)}" placeholder="手填模型名（留空则用下拉选择）" style="margin-top:4px;">
+      </label>
+      ${decisionTestStatus ? `<div class="fd-code-box">${escapeHtml(decisionTestStatus)}</div>` : ''}
+    `;
+  }
+
+  /** 高级项：端点覆写 / 自定义协议 / 节流。 */
+  function renderDecisionAdvanced(d) {
+    const providerId = d.providerId || 'custom';
+    const provider = getDecisionProvider(providerId);
+    const endpointValue = String(d.customEndpointsByProvider?.[providerId] || '');
+    const protocolSelect = providerId === 'custom'
+      ? `<label class="fd-muted-note">自定义协议
+          <select class="fd-input" id="fd_decision_custom_protocol">
+            ${[['auto', '自动识别（推荐）'], ['systemone', 'systemone'], ['gemini_decisions', 'gemini_decisions'], ['openai_decisions', 'openai_decisions']]
+    .map(([value, label]) => `<option value="${value}"${(d.customProtocol || 'auto') === value ? ' selected' : ''}>${label}</option>`)
+    .join('')}
+          </select>
+        </label>`
+      : '';
+    return `
+      <label class="fd-muted-note">自定义端点 / 反代 URL（留空使用官方默认）
+        <input type="text" class="fd-input" id="fd_decision_endpoint" value="${escapeHtml(endpointValue)}" placeholder="${escapeHtml(provider.endpoint || 'https://your-proxy.example/v1/systemone')}">
+      </label>
+      ${protocolSelect}
+      <label class="fd-muted-note">请求间隔节流 ms（0 表示不限；Nace / Gemini 建议保留渠道默认）
+        <input type="number" class="fd-input" id="fd_decision_interval" min="0" max="10000" value="${clampInt(d.minIntervalMs, 0, 10000, 0)}">
+      </label>
+    `;
+  }
+
   function renderDecisionCard(gs) {
     const d = gs.decision || {};
     const status = decisionStatus(gs);
     const focused = focusCard === 'decision';
     const focusChip = focused ? '<span class="fd-preview-chip fd-active">🎯 已聚焦</span>' : '';
-    const protocolSeg = segmented({
-      name: 'decision-protocol',
-      value: d.protocol || 'auto',
-      attrName: 'data-fd-decision-protocol',
-      size: 'sm',
-      options: [
-        { value: 'auto', label: 'auto' },
-        { value: 'state', label: 'state' },
-        { value: 'input', label: 'input' },
-        { value: 'rerank', label: 'rerank' },
-      ],
-    });
     const heatSeg = segmented({
       name: 'decision-heat',
       value: d.highHeatPolicy || 'fallback_local',
@@ -796,47 +856,18 @@ export function createWorkbenchModal({
           <details class="fd-expert-fold" id="fd_decision_offline_fold" data-fd-fold${foldAttr('fd_decision_offline_fold')}>
             <summary>展开已有配置（可编辑，不启用）</summary>
             <div class="fd-row" style="justify-content:flex-start;">
-              <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_decision_test">🧪 双候选实测连通</button>
+              <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_decision_test">🧪 测试连接</button>
             </div>
+            ${renderDecisionChannelForm(d)}
+            <details class="fd-expert-fold" id="fd_decision_adv_fold" data-fd-fold${foldAttr('fd_decision_adv_fold')}>
+              <summary>高级：端点 / 协议 / 节流</summary>
+              ${renderDecisionAdvanced(d)}
+            </details>
             ${settingRow({
               title: '启用决策模型网关',
               desc: '关闭后所有决策自动降级本地随机。',
               controlHtml: `<input type="checkbox" id="fd_decision_enabled" ${d.enabled ? 'checked' : ''}>`,
             })}
-            ${settingRow({ title: '协议', desc: 'auto 会按端点自动协商并缓存命中协议。', controlHtml: protocolSeg })}
-            <div class="fd-grid-2">
-              <label class="fd-muted-note">Base URL（官方端点或自定义反代）
-                <input class="fd-input" id="fd_decision_base" value="${escapeHtml(d.baseUrl || '')}" placeholder="https://api.example.com/v1">
-              </label>
-              <label class="fd-muted-note">模型名
-                <input class="fd-input" id="fd_decision_model" value="${escapeHtml(d.model || '')}" placeholder="留空则用端点默认模型">
-              </label>
-            </div>
-            <label class="fd-muted-note">API Key（仅本地保存，导出配置时自动剥离）
-              <input type="password" class="fd-input" id="fd_decision_key" value="${escapeHtml(d.apiKey || '')}" placeholder="sk-...">
-            </label>
-            ${d.detectedProtocol ? `<div class="fd-muted-note">auto 协商已缓存命中协议：<strong>${escapeHtml(d.detectedProtocol)}</strong></div>` : ''}
-            ${decisionTestStatus ? `<div class="fd-code-box">${escapeHtml(decisionTestStatus)}</div>` : ''}
-            <div class="fd-grid-2">
-              <label class="fd-muted-note">batchSize
-                <input type="number" class="fd-input" id="fd_decision_batch" min="4" max="200" value="${clampInt(d.batchSize, 4, 200, 50)}">
-              </label>
-              <label class="fd-muted-note">concurrency
-                <input type="number" class="fd-input" id="fd_decision_conc" min="1" max="6" value="${clampInt(d.concurrency, 1, 6, 2)}">
-              </label>
-              <label class="fd-muted-note">minIntervalMs
-                <input type="number" class="fd-input" id="fd_decision_interval" min="0" max="10000" value="${clampInt(d.minIntervalMs, 0, 10000, 0)}">
-              </label>
-              <label class="fd-muted-note">timeoutMs
-                <input type="number" class="fd-input" id="fd_decision_timeout" min="500" max="60000" value="${clampInt(d.timeoutMs, 500, 60000, 4500)}">
-              </label>
-              <label class="fd-muted-note">arcTimeoutMs
-                <input type="number" class="fd-input" id="fd_decision_arc_timeout" min="1000" max="120000" value="${clampInt(d.arcTimeoutMs, 1000, 120000, 12000)}">
-              </label>
-              <label class="fd-muted-note">temperature
-                <input type="number" class="fd-input" id="fd_decision_temp" min="0.1" max="3" step="0.05" value="${Number(d.temperature) || 0.85}">
-              </label>
-            </div>
             ${settingRow({ title: '高热策略', desc: '擦边/色色内容是否切本地防审查。', controlHtml: `<div id="fd_decision_heat">${heatSeg}</div>` })}
             ${settingRow({
               title: '智能静默门控',
@@ -858,7 +889,7 @@ export function createWorkbenchModal({
           </div>
           <div class="fd-row" style="gap:4px;">
             ${focusChip}
-            <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_decision_test">🧪 双候选实测连通</button>
+            <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_decision_test">🧪 测试连接</button>
           </div>
         </div>
 
@@ -867,32 +898,17 @@ export function createWorkbenchModal({
           desc: '关闭后所有决策自动降级本地随机。',
           controlHtml: `<input type="checkbox" id="fd_decision_enabled" ${d.enabled ? 'checked' : ''}>`,
         })}
-        ${settingRow({ title: '协议', desc: 'auto 会按端点自动协商并缓存命中协议。', controlHtml: protocolSeg })}
-        <div class="fd-grid-2">
-          <label class="fd-muted-note">Base URL（官方端点或自定义反代）
-            <input class="fd-input" id="fd_decision_base" value="${escapeHtml(d.baseUrl || '')}" placeholder="https://api.example.com/v1">
-          </label>
-          <label class="fd-muted-note">模型名（如 subq-snap-1.3 / d1.3-ultra / Qwen3-Reranker）
-            <input class="fd-input" id="fd_decision_model" value="${escapeHtml(d.model || '')}" placeholder="留空则用端点默认模型">
-          </label>
-        </div>
-        <label class="fd-muted-note">API Key（仅本地保存，导出配置时自动剥离）
-          <input type="password" class="fd-input" id="fd_decision_key" value="${escapeHtml(d.apiKey || '')}" placeholder="sk-...">
-        </label>
-        ${d.detectedProtocol ? `<div class="fd-muted-note">auto 协商已缓存命中协议：<strong>${escapeHtml(d.detectedProtocol)}</strong></div>` : ''}
-        ${decisionTestStatus ? `<div class="fd-code-box">${escapeHtml(decisionTestStatus)}</div>` : ''}
+        ${renderDecisionChannelForm(d)}
 
         <details class="fd-expert-fold" id="fd_decision_net_fold" data-fd-fold${foldAttr('fd_decision_net_fold')}>
-          <summary>网络与进阶参数</summary>
+          <summary>高级：端点 / 协议 / 节流 / 引擎参数</summary>
+          ${renderDecisionAdvanced(d)}
           <div class="fd-grid-2">
             <label class="fd-muted-note">batchSize（每批候选上限）
               <input type="number" class="fd-input" id="fd_decision_batch" min="4" max="200" value="${clampInt(d.batchSize, 4, 200, 50)}">
             </label>
             <label class="fd-muted-note">concurrency（最大并发批数）
               <input type="number" class="fd-input" id="fd_decision_conc" min="1" max="6" value="${clampInt(d.concurrency, 1, 6, 2)}">
-            </label>
-            <label class="fd-muted-note">minIntervalMs（节流间隔）
-              <input type="number" class="fd-input" id="fd_decision_interval" min="0" max="10000" value="${clampInt(d.minIntervalMs, 0, 10000, 0)}">
             </label>
             <label class="fd-muted-note">timeoutMs（日常硬超时）
               <input type="number" class="fd-input" id="fd_decision_timeout" min="500" max="60000" value="${clampInt(d.timeoutMs, 500, 60000, 4500)}">
@@ -1883,9 +1899,28 @@ export function createWorkbenchModal({
       saveGlobalSettings(host);
       onStateChanged?.();
     };
+    const currentProviderId = () => getDecisionProvider(gs.decision?.providerId).id;
+    const providerMap = (key) => {
+      gs.decision = gs.decision || {};
+      if (!gs.decision[key] || typeof gs.decision[key] !== 'object' || Array.isArray(gs.decision[key])) gs.decision[key] = {};
+      return gs.decision[key];
+    };
+    // 把当前渠道的 Key / 模型 / 端点同步回旧字段，保证 scoreCandidates 旧链路继续可用。
+    const syncLegacyDecisionFields = () => {
+      const pid = currentProviderId();
+      const provider = getDecisionProvider(pid);
+      const endpoint = String(providerMap('customEndpointsByProvider')[pid] || provider.endpoint || '').replace(/\/+$/, '');
+      gs.decision.baseUrl = endpoint;
+      gs.decision.apiKey = String(providerMap('apiKeysByProvider')[pid] || '');
+      gs.decision.model = String(providerMap('modelsByProvider')[pid] || provider.defaultModel || '');
+      gs.decision.detectedProtocol = null;
+      gs.decision.detectedProtocolBaseUrl = '';
+    };
+
     backdrop.querySelector('#fd_enable_decision')?.addEventListener('click', () => {
       gs.decision = gs.decision || {};
       gs.decision.enabled = true;
+      syncLegacyDecisionFields();
       saveGlobalSettings(host);
       onStateChanged?.();
       render();
@@ -1894,20 +1929,75 @@ export function createWorkbenchModal({
       saveDecisionField('enabled', e.target.checked);
       render();
     });
-    bindSegmented('data-fd-decision-protocol', (value) => {
-      saveDecisionField('protocol', value);
-      saveDecisionField('detectedProtocol', null);
+    backdrop.querySelector('#fd_decision_provider')?.addEventListener('change', (e) => {
+      const pid = getDecisionProvider(e.target.value).id;
+      const provider = getDecisionProvider(pid);
+      gs.decision.providerId = pid;
+      gs.decision.minIntervalMs = provider.defaultMinIntervalMs;
+      syncLegacyDecisionFields();
+      saveGlobalSettings(host);
+      onStateChanged?.();
       render();
     });
-    backdrop.querySelector('#fd_decision_model')?.addEventListener('change', (e) => saveDecisionField('model', e.target.value.trim()));
-    backdrop.querySelector('#fd_decision_base')?.addEventListener('change', (e) => {
-      saveDecisionField('baseUrl', e.target.value.trim());
-      saveDecisionField('detectedProtocol', null);
+    backdrop.querySelector('#fd_decision_key')?.addEventListener('input', (e) => {
+      const value = e.target.value;
+      providerMap('apiKeysByProvider')[currentProviderId()] = value;
+      gs.decision.apiKey = value;
+      saveGlobalSettings(host);
     });
-    backdrop.querySelector('#fd_decision_key')?.addEventListener('change', (e) => saveDecisionField('apiKey', e.target.value));
+    backdrop.querySelector('#fd_decision_key_toggle')?.addEventListener('click', () => {
+      const input = backdrop.querySelector('#fd_decision_key');
+      if (!input) return;
+      input.setAttribute('type', input.getAttribute('type') === 'password' ? 'text' : 'password');
+    });
+    backdrop.querySelector('#fd_decision_model')?.addEventListener('change', (e) => {
+      const value = e.target.value;
+      if (value === '__custom__') {
+        backdrop.querySelector('#fd_decision_model_custom')?.focus?.();
+        return;
+      }
+      providerMap('modelsByProvider')[currentProviderId()] = value;
+      gs.decision.model = value;
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
+    backdrop.querySelector('#fd_decision_model_custom')?.addEventListener('input', (e) => {
+      const value = e.target.value.trim();
+      if (!value) return;
+      providerMap('modelsByProvider')[currentProviderId()] = value;
+      gs.decision.model = value;
+      saveGlobalSettings(host);
+    });
+    backdrop.querySelector('#fd_decision_model_refresh')?.addEventListener('click', (e) => lockClick(e.currentTarget, async () => {
+      const pid = currentProviderId();
+      try {
+        const models = await fetchDecisionProviderModels({
+          providerId: pid,
+          apiKey: String(providerMap('apiKeysByProvider')[pid] || ''),
+        });
+        providerModelCache[pid] = models;
+        decisionTestStatus = models.length ? `🔄 已拉取 ${models.length} 个可用模型。` : '该渠道未返回模型列表。';
+      } catch (err) {
+        reportError('workbench.fetchDecisionModels', err);
+        decisionTestStatus = `❌ ${err?.message || err}`;
+      }
+      render();
+    }));
+    backdrop.querySelector('#fd_decision_endpoint')?.addEventListener('input', (e) => {
+      const pid = currentProviderId();
+      const value = e.target.value.trim();
+      providerMap('customEndpointsByProvider')[pid] = value;
+      gs.decision.baseUrl = (value || getDecisionProvider(pid).endpoint || '').replace(/\/+$/, '');
+      gs.decision.detectedProtocol = null;
+      gs.decision.detectedProtocolBaseUrl = '';
+      saveGlobalSettings(host);
+    });
+    backdrop.querySelector('#fd_decision_custom_protocol')?.addEventListener('change', (e) => {
+      saveDecisionField('customProtocol', e.target.value);
+    });
     backdrop.querySelector('#fd_decision_batch')?.addEventListener('change', (e) => saveDecisionField('batchSize', Number(e.target.value) || 50));
     backdrop.querySelector('#fd_decision_conc')?.addEventListener('change', (e) => saveDecisionField('concurrency', Number(e.target.value) || 2));
-    backdrop.querySelector('#fd_decision_interval')?.addEventListener('change', (e) => saveDecisionField('minIntervalMs', Number(e.target.value) || 0));
     backdrop.querySelector('#fd_decision_timeout')?.addEventListener('change', (e) => saveDecisionField('timeoutMs', Number(e.target.value) || 4500));
     backdrop.querySelector('#fd_decision_arc_timeout')?.addEventListener('change', (e) => saveDecisionField('arcTimeoutMs', Number(e.target.value) || 12000));
     bindSegmented('data-fd-decision-heat', (value) => {
@@ -1926,26 +2016,30 @@ export function createWorkbenchModal({
       if (decisionTestInFlight) return;
       decisionTestInFlight = true;
       try {
-        const d = gs.decision || {};
-        // 优先读取当前输入框（可能尚未 change 落盘），假 DOM / 缺元素时回退已保存值。
-        const domValue = (selector) => backdrop.querySelector(selector)?.value;
-        const draft = {
-          ...d,
-          enabled: true,
-          protocol: d.protocol || 'auto',
-          baseUrl: String(domValue('#fd_decision_base') ?? d.baseUrl ?? '').trim(),
-          apiKey: domValue('#fd_decision_key') ?? d.apiKey ?? '',
-          model: String(domValue('#fd_decision_model') ?? d.model ?? '').trim(),
-          timeoutMs: Number(domValue('#fd_decision_timeout')) || Number(d.timeoutMs) || 4500,
+        const pid = currentProviderId();
+        const provider = getDecisionProvider(pid);
+        const providerConfig = {
+          providerId: pid,
+          apiKey: String(providerMap('apiKeysByProvider')[pid] || ''),
+          model: String(providerMap('modelsByProvider')[pid] || provider.defaultModel || ''),
+          endpoint: String(providerMap('customEndpointsByProvider')[pid] || ''),
+          customProtocol: gs.decision.customProtocol || 'auto',
+          minIntervalMs: Number(gs.decision.minIntervalMs) || 0,
         };
-        decisionTestStatus = '⏳ 正在发起双候选实测...';
+        decisionTestStatus = '⏳ 正在发送 1 题 noul 探针...';
         render();
         try {
-          const res = await testDecisionGateway(draft);
-          decisionTestStatus = `${res.message}${res.supportsSilenceGate === false ? '\n（rerank 协议：已自动关闭智能静默门控，仅作相对排序）' : ''}`;
+          const res = await callDecisionModel({
+            providerConfig,
+            state: '连通性测试：这是一个极简探针请求，只需回答一个问题。',
+            questions: { probe: { type: 'noul', instructions: '判断「1 + 1 等于 2」是否成立，并给出 0~1 的置信概率。' } },
+            timeoutMs: Number(gs.decision.timeoutMs) || 4500,
+          });
+          const noul = res.answers?.probe?.noul;
+          decisionTestStatus = `✅ 连接成功 · 协议 ${res.protocol} · 延迟 ${res.latencyMs}ms · 实际返回模型 ${res.model}${Number.isFinite(noul) ? ` · noul ${noul.toFixed(3)}` : ''}`;
         } catch (err) {
-          reportError('workbench.testDecisionGateway', err);
-          decisionTestStatus = `❌ 实测失败：${err?.message || err}`;
+          reportError('workbench.testDecisionProvider', err);
+          decisionTestStatus = `❌ ${err?.message || err}`;
         }
         render();
       } finally {

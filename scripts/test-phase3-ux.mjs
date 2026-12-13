@@ -1673,3 +1673,60 @@ test('P5-8 滚动位置保留：同 Tab / 同中心重渲染保留，切页归�
     ui.dom.restore();
   }
 });
+
+test('P5-9 决策渠道 UI：选渠道→填 Key→测速，各渠道 Key 独立保留', async () => {
+  const ui = await bootUiHarness();
+  const originalFetch = globalThis.fetch;
+  try {
+    ui.workbench.open('decision');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    dispatchClick(backdrop.querySelector('#fd_enable_decision'));
+    assert.ok(backdrop.querySelector('#fd_decision_enabled'), '启用后必须展示完整配置');
+
+    // 渠道下拉：默认 SubQ，切到 OpenAI 后端点 / 模型 / 节流同步。
+    const providerSelect = backdrop.querySelector('#fd_decision_provider');
+    assert.ok(providerSelect, '必须有渠道下拉框');
+    assert.ok(providerSelect.innerHTML.includes('SubQ'), '下拉必须列出内置渠道');
+    providerSelect.value = 'openai';
+    fireEvent(providerSelect, 'change');
+    assert.equal(ui.gs.decision.providerId, 'openai');
+    assert.equal(ui.gs.decision.baseUrl, 'https://api.openai.com/v1/decisions');
+    assert.equal(ui.gs.decision.model, 'gpt-6-luna');
+
+    // 填写 OpenAI Key。
+    const openaiKey = backdrop.querySelector('#fd_decision_key');
+    openaiKey.value = 'sk-openai';
+    fireEvent(openaiKey, 'input');
+    assert.equal(ui.gs.decision.apiKeysByProvider.openai, 'sk-openai');
+
+    // 切回 SubQ 再填 Key：另一渠道的 Key 必须原样保留。
+    const providerSelect2 = backdrop.querySelector('#fd_decision_provider');
+    providerSelect2.value = 'subq';
+    fireEvent(providerSelect2, 'change');
+    const subqKey = backdrop.querySelector('#fd_decision_key');
+    subqKey.value = 'sk-subq';
+    fireEvent(subqKey, 'input');
+    assert.equal(ui.gs.decision.apiKeysByProvider.openai, 'sk-openai', '切换渠道绝不能清空其他渠道 Key');
+    assert.equal(ui.gs.decision.apiKeysByProvider.subq, 'sk-subq');
+
+    // 小眼睛切换明文/掩码。
+    dispatchClick(backdrop.querySelector('#fd_decision_key_toggle'));
+    assert.equal(backdrop.querySelector('#fd_decision_key').getAttribute('type'), 'text');
+
+    // 测试连接：用 mock fetch 跑通 1 题 noul 探针，内联展示协议 / 延迟 / 实际模型。
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ model: 'subq-mock', answers: { probe: { noul: 0.9 } }, usage: { input_tokens: 3, output_tokens: 1 } }),
+    });
+    dispatchClick(backdrop.querySelector('#fd_decision_test'));
+    await tick(30);
+    assert.ok(backdrop.innerHTML.includes('连接成功'), '测试连接成功必须内联展示');
+    assert.ok(backdrop.innerHTML.includes('subq-mock'), '必须展示实际返回模型');
+    assert.equal(problemDiagnostics().length, 0, `渠道 UI 操作不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await tick(5);
+    ui.dom.restore();
+  }
+});
