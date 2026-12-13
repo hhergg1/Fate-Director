@@ -5,7 +5,7 @@ import {
   resolveDiceScaleId,
 } from '../diceEngine.js';
 import { closeMessageBadgePopover, openFatePopover } from './messageBadge.js';
-import { escapeHtml } from './dom.js';
+import { escapeHtml, findLatestChatMessage } from './dom.js';
 
 function clampText(value, max) {
   const chars = Array.from(String(value ?? '').replace(/\s+/g, ' ').trim());
@@ -22,30 +22,6 @@ function resolveDailyModeLabel(chatState, runtimeData) {
   if (preset?.name) return clampText(preset.name, 6);
   if (activeEntries.length === 1) return clampText(activeEntries[0].short || activeEntries[0].name, 6);
   return `混搭×${activeEntries.length}`;
-}
-
-let latestMesCache = null;
-
-function findLatestMes() {
-  if (typeof document === 'undefined') return null;
-  // O(1) 快路径：缓存仍是末尾消息（无后续 .mes 兄弟节点）时直接复用。
-  const cached = latestMesCache;
-  if (cached?.el?.isConnected) {
-    const next = cached.el.nextElementSibling;
-    if (!next || !next.classList?.contains('mes')) return cached;
-  }
-  const nodes = document.querySelectorAll('.mes[mesid]');
-  let bestEl = null;
-  let bestId = -1;
-  for (const el of nodes) {
-    const id = Number(el.getAttribute('mesid'));
-    if (Number.isInteger(id) && id >= 0 && id > bestId) {
-      bestId = id;
-      bestEl = el;
-    }
-  }
-  latestMesCache = bestEl ? { el: bestEl, id: bestId } : null;
-  return latestMesCache;
 }
 
 function stopEvent(e) {
@@ -185,9 +161,20 @@ export function createStatusBadge({
     }
   }
 
+  // 酒馆会把 #message_template 的 innerHTML 克隆进每一层消息：
+  // 一旦控制条被挂进模板，就会无限复制出无事件的死壳，必须主动清理。
+  function purgeTemplateControls() {
+    if (typeof document === 'undefined') return;
+    const template = typeof document.getElementById === 'function'
+      ? document.getElementById('message_template')
+      : document.querySelector('#message_template');
+    template?.querySelectorAll?.('.fd-mes-controls')?.forEach?.((node) => node.remove());
+  }
+
   function syncLatest() {
     if (typeof document === 'undefined') return;
-    const latest = findLatestMes();
+    purgeTemplateControls();
+    const latest = findLatestChatMessage();
     if (!latest) {
       removeLatestBar();
       ensureEmptyEntry();
@@ -203,6 +190,7 @@ export function createStatusBadge({
   }
 
   function ensureLatestBar(latest) {
+    purgeTemplateControls();
     if (
       latestBar
       && latestBar.id === latest.id
@@ -243,7 +231,8 @@ export function createStatusBadge({
 
   function ensureEmptyEntry() {
     if (typeof document === 'undefined') return;
-    if (document.querySelectorAll('.mes[mesid]').length > 0) {
+    // 用真实楼层判定：隐藏模板 #message_template 里的 .mes[mesid=""] 不算消息。
+    if (findLatestChatMessage()) {
       removeEmptyEntry();
       return;
     }
@@ -580,6 +569,7 @@ export function createStatusBadge({
   }
 
   function ensureMounted() {
+    purgeTemplateControls();
     if (!lastArgs) {
       syncLatest();
       return getAnchorElement();

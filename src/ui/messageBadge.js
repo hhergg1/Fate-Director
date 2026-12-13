@@ -1,6 +1,6 @@
 import { readFloorSnapshot, saveChatState, saveGlobalSettings } from '../storage.js';
 import { stageSwipeReroll } from '../diceEngine.js';
-import { escapeHtml } from './dom.js';
+import { escapeHtml, findChatMessageById, findLatestChatMessage } from './dom.js';
 
 let singletonPopover = null;
 let popoverAnchorEl = null;
@@ -276,33 +276,16 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
   });
 }
 
-let latestMesCache = null;
-
 export function getLatestMessageId() {
-  if (typeof document === 'undefined') return -1;
-  // O(1) 快路径：缓存节点仍是末尾消息时直接复用，避免高频事件里全量扫描。
-  const cached = latestMesCache;
-  if (cached?.el?.isConnected) {
-    const next = cached.el.nextElementSibling;
-    if (!next || !next.classList?.contains('mes')) return cached.id;
-  }
-  let bestId = -1;
-  let bestEl = null;
-  for (const el of document.querySelectorAll('.mes[mesid]')) {
-    const id = Number(el.getAttribute('mesid'));
-    if (Number.isInteger(id) && id >= 0 && id > bestId) {
-      bestId = id;
-      bestEl = el;
-    }
-  }
-  latestMesCache = bestEl ? { el: bestEl, id: bestId } : null;
-  return bestId;
+  return findLatestChatMessage()?.id ?? -1;
 }
 
 export function renderBadgeForMessageId(msgId, { host, globalSettings, chatState, onRefresh }) {
   if (typeof document === 'undefined') return;
   const numericId = Number(msgId);
-  const mesEl = document.querySelector(`.mes[mesid="${msgId}"]`);
+  if (!Number.isInteger(numericId) || numericId < 0) return;
+  // 只认 #chat 内真实消息：绝不命中 #message_template 的隐藏克隆。
+  const mesEl = findChatMessageById(numericId);
   if (!mesEl) return;
 
   // 最新一楼由 statusBadge 挂载交互控制条，不再显示旧静态 L2 角标。
@@ -377,12 +360,24 @@ export function renderBadgeForMessageId(msgId, { host, globalSettings, chatState
 
 export function renderAllMessageBadges({ host, globalSettings, chatState, onRefresh }) {
   if (typeof document === 'undefined') return;
-  const mesNodes = document.querySelectorAll('.mes[mesid]');
-  for (const el of mesNodes) {
-    const id = Number(el.getAttribute('mesid'));
-    if (Number.isInteger(id) && id >= 0) {
-      renderBadgeForMessageId(id, { host, globalSettings, chatState, onRefresh });
-    }
+  // 隐藏模板永远不该有角标；先清掉历史残留，再只遍历 #chat 内有效楼层。
+  const template = typeof document.getElementById === 'function'
+    ? document.getElementById('message_template')
+    : document.querySelector('#message_template');
+  template?.querySelectorAll?.('.fd-l2-badge')?.forEach?.((node) => node.remove());
+
+  const chatEl = typeof document.getElementById === 'function'
+    ? document.getElementById('chat')
+    : document.querySelector('#chat');
+  const nodes = (chatEl || document).querySelectorAll('.mes[mesid]');
+  for (const el of nodes) {
+    if (el.closest?.('#message_template')) continue;
+    const raw = el.getAttribute('mesid');
+    const trimmed = raw === null || raw === undefined ? '' : String(raw).trim();
+    if (trimmed === '' || !/^\d+$/.test(trimmed)) continue;
+    const id = Number(trimmed);
+    if (!Number.isInteger(id) || id < 0) continue;
+    renderBadgeForMessageId(id, { host, globalSettings, chatState, onRefresh });
   }
 }
 

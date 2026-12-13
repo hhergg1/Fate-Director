@@ -11,6 +11,86 @@ function getDoc() {
 }
 
 /**
+ * 解析 `.mes[mesid]` 的真实楼层号：空串 / 非数字 / 负数一律视为无效。
+ * 注意绝不能直接 Number(raw)：Number('') === 0 会让酒馆隐藏模板
+ * `#message_template > .mes[mesid=""]` 冒充第 0 楼。
+ *
+ * @param {Element} el
+ * @returns {number} 合法楼层号，无效返回 -1
+ */
+function parseMesId(el) {
+  const raw = el?.getAttribute?.('mesid');
+  if (raw === null || raw === undefined) return -1;
+  const trimmed = String(raw).trim();
+  if (trimmed === '' || !/^\d+$/.test(trimmed)) return -1;
+  const id = Number(trimmed);
+  return Number.isInteger(id) && id >= 0 ? id : -1;
+}
+
+/** 取聊天容器 #chat（文档缺失时返回 null）。 */
+function getChatContainer() {
+  const doc = getDoc();
+  if (!doc) return null;
+  return typeof doc.getElementById === 'function'
+    ? doc.getElementById('chat')
+    : doc.querySelector?.('#chat') || null;
+}
+
+/**
+ * 定位聊天区最新消息：只认 #chat 内、mesid 为非空数字的 .mes。
+ *
+ * 零缓存、零状态：在 #chat 存在时从最后一个子节点沿 previousElementSibling
+ * 倒序查找，命中即返回（正常聊天倒数第一个节点就是最新消息，天然 O(1)，
+ * 永不陈旧、永不锁死在 #message_template）。
+ *
+ * 仅在无 #chat 的宿主（单元测试）回退全文档扫描，并显式排除隐藏模板及其后代。
+ *
+ * @returns {{ el: Element, id: number } | null}
+ */
+export function findLatestChatMessage() {
+  if (!getDoc()) return null;
+  const chatEl = getChatContainer();
+  if (chatEl) {
+    for (let node = chatEl.lastElementChild; node; node = node.previousElementSibling) {
+      if (!node.classList?.contains('mes')) continue;
+      const id = parseMesId(node);
+      if (id >= 0) return { el: node, id };
+    }
+    return null;
+  }
+
+  let bestEl = null;
+  let bestId = -1;
+  for (const el of getDoc().querySelectorAll('.mes[mesid]')) {
+    if (el.closest?.('#message_template')) continue;
+    const id = parseMesId(el);
+    if (id < 0 || id <= bestId) continue;
+    bestId = id;
+    bestEl = el;
+  }
+  return bestEl ? { el: bestEl, id: bestId } : null;
+}
+
+/**
+ * 按楼层号查找真实消息节点：优先 #chat，且显式拒绝 #message_template 内节点。
+ *
+ * @param {number|string} msgId
+ * @returns {Element | null}
+ */
+export function findChatMessageById(msgId) {
+  if (!getDoc()) return null;
+  const id = Number(msgId);
+  if (!Number.isInteger(id) || id < 0) return null;
+  const chatEl = getChatContainer();
+  const scope = chatEl || getDoc();
+  for (const el of scope.querySelectorAll(`.mes[mesid="${id}"]`)) {
+    if (el.closest?.('#message_template')) continue;
+    return el;
+  }
+  return null;
+}
+
+/**
  * 转义 HTML 文本 / 属性值，可安全用于属性注入场景。
  * 处理 null / undefined（返回空串），并按 & 优先的顺序转义。
  *

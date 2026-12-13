@@ -14,7 +14,7 @@ import {
 } from '../src/storyArcEngine.js';
 import { gateDecisionPool, planSingleTurnSmart } from '../src/singleTurnEngine.js';
 import { createDefaultGlobalSettings, migrateGlobalSettings, SCHEMA_VERSION } from '../src/core/schema.js';
-import { escapeHtml } from '../src/ui/dom.js';
+import { escapeHtml, findLatestChatMessage } from '../src/ui/dom.js';
 import { ZH_CN, t, hasKey } from '../src/core/i18n.js';
 import { executeFdCommand } from '../src/st/slashCommands.js';
 import { detectExternalEndpointChanges, buildDiagnosticsReport } from '../src/ui/workbenchModal.js';
@@ -24,6 +24,7 @@ import { createWorkbenchModal } from '../src/ui/workbenchModal.js';
 import { createArcReviewModal } from '../src/ui/arcReviewModal.js';
 import { createLifecycleController } from '../src/lifecycle.js';
 import { getDiagnostics, clearDiagnostics } from '../src/core/diagnostics.js';
+import { getLatestMessageId } from '../src/ui/messageBadge.js';
 
 function createMockHost({ chat = [{ is_user: true, mes: '开场第一句' }], chatId = 'chat-A' } = {}) {
   let currentChatId = chatId;
@@ -468,11 +469,21 @@ class FakeElement {
 
   get parentElement() { return this.parentNode; }
 
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
+
   get nextElementSibling() {
     if (!this.parentNode) return null;
     const siblings = this.parentNode.children;
     const index = siblings.indexOf(this);
     return index >= 0 ? siblings[index + 1] || null : null;
+  }
+
+  get previousElementSibling() {
+    if (!this.parentNode) return null;
+    const siblings = this.parentNode.children;
+    const index = siblings.indexOf(this);
+    return index > 0 ? siblings[index - 1] || null : null;
   }
 
   get offsetWidth() { return 0; }
@@ -621,6 +632,7 @@ function installFakeDom() {
   doc.removeEventListener = FakeElement.prototype.removeEventListener.bind(doc);
   doc.querySelectorAll = (selector) => queryAll(doc, selector);
   doc.querySelector = (selector) => queryAll(doc, selector)[0] || null;
+  doc.getElementById = (id) => queryAll(doc, `#${id}`)[0] || null;
   fakeDocument = doc;
 
   const previousDocument = globalThis.document;
@@ -708,9 +720,19 @@ function problemDiagnostics() {
   return getDiagnostics().filter((entry) => entry.level !== 'debug');
 }
 
-async function bootUiHarness({ withArc = false } = {}) {
+async function bootUiHarness({ withArc = false, initialMessages = 1 } = {}) {
   const dom = installFakeDom();
-  dom.document.body.appendChild(createMesElement(0));
+  // 与真实酒馆一致：#message_template 在前且含 mesid="" 的隐藏 .mes，#chat 在后。
+  const template = new FakeElement('div');
+  template.id = 'message_template';
+  template.innerHTML = '<div class="mes" mesid=""><div class="mes_block"><div class="ch_name"><div class="mes_buttons"></div></div></div></div>';
+  dom.body.appendChild(template);
+  const chatEl = new FakeElement('div');
+  chatEl.id = 'chat';
+  dom.body.appendChild(chatEl);
+  for (let i = 0; i < initialMessages; i += 1) chatEl.appendChild(createMesElement(i));
+  dom.chatEl = chatEl;
+  dom.template = template;
   const host = createMockHost({ chat: [{ is_user: false, mes: '第一句' }, { is_user: true, mes: '用户发言' }] });
   const gs = getGlobalSettings(host);
   const cs = getChatState(host);
@@ -966,6 +988,41 @@ test('E2E-6 顶栏三引擎直控：开关 / 重roll / 起链入口全部真实�
     assert.equal(panel.style.display, 'flex');
 
     assert.equal(problemDiagnostics().length, 0, `顶栏直控不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+
+
+test('E2E-7 #message_template 污染防护：不注入控制条、不锁死缓存、只挂最新真实楼层', async () => {
+  const ui = await bootUiHarness({ initialMessages: 0 });
+  try {
+    // 1) 空聊天：模板里的 .mes[mesid=""] 绝不能被当成第 0 楼。
+    assert.equal(findLatestChatMessage(), null, '空 #chat 时不得返回模板里的伪楼层');
+    assert.equal(ui.dom.template.querySelectorAll('.fd-mes-controls').length, 0, '空聊天时绝不能把控制条挂进 #message_template');
+    assert.equal(ui.dom.document.querySelectorAll('.fd-mes-controls').length, 0);
+
+    // 2) 追加 2 条真实消息：全文档只允许一条控制条，且挂在 mesid=1。
+    ui.dom.chatEl.appendChild(createMesElement(0));
+    ui.dom.chatEl.appendChild(createMesElement(1));
+    ui.statusBadge.ensureMounted();
+    ui.refresh();
+
+    const controls = ui.dom.document.querySelectorAll('.fd-mes-controls');
+    assert.equal(controls.length, 1, '全文档只允许存在一条 .fd-mes-controls');
+    assert.equal(findLatestChatMessage()?.id, 1);
+    assert.equal(getLatestMessageId(), 1, 'getLatestMessageId 必须返回真实最新楼层');
+    assert.equal(controls[0].closest('.mes')?.getAttribute('mesid'), '1', '控制条必须挂在最新真实楼层');
+    assert.equal(ui.dom.template.querySelectorAll('.fd-mes-controls').length, 0, '模板内必须始终为空');
+
+    // 3) 点击最新楼层的 🎨：微面板真实弹出，且最新楼层判定不受影响。
+    dispatchClick(controls[0].querySelector('.fd-mes-palette'));
+    const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.ok(panel, '微面板必须真实挂载');
+    assert.equal(panel.style.display, 'flex');
+    assert.equal(getLatestMessageId(), 1);
   } finally {
     await tick(5);
     ui.dom.restore();
