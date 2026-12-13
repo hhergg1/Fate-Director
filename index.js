@@ -80,6 +80,7 @@ function refreshUI() {
     globalSettings: gs,
     chatState: cs,
     armedRoll: lifecycle.getArmedRoll(),
+    armedDailyCue: lifecycle.getArmedDailyCue(),
     liveInlineRoll,
     runtimeData,
     lastReport: lifecycle.getLastTurnReport(),
@@ -227,6 +228,11 @@ async function initFateDirector() {
       await lifecycle.rerollTopbarDice();
       refreshUI();
     },
+    onManualDailyRoll: async () => {
+      // 手抽 / 重抽：已有挂起卡时排除它，保证每次点击必换新卡。
+      await lifecycle.armNextDailyCue({ excludeCardId: lifecycle.getArmedDailyCue()?.cardId || null });
+      refreshUI();
+    },
     onToggleDaily: async () => {
       await lifecycle.toggleDailyEnabled();
       refreshUI();
@@ -237,10 +243,6 @@ async function initFateDirector() {
     },
     onToggleArc: async () => {
       await lifecycle.toggleArcPaused();
-      refreshUI();
-    },
-    onRerollArc: async () => {
-      await lifecycle.rerollCurrentArcNode();
       refreshUI();
     },
     onOpenArcReview: () => arcReviewModal?.open(),

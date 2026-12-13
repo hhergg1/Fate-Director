@@ -404,45 +404,6 @@ function parseActSpineResponse(rawText, eventCandidates, arc) {
   };
 }
 
-function parseNodeRerollResponse(rawText, eventCandidates, currentNode) {
-  const stripped = stripThinking(rawText);
-  if (stripped.trim().length < 10) {
-    throw makeParseError('单节重roll返回为空或过短', 'TAG_EMPTY', rawText);
-  }
-
-  const stage = (cleanField(extractTag(stripped, 'stage')) || currentNode?.stage || '推进').slice(0, 12);
-  const vectorsRaw = extractTag(stripped, 'vectors');
-  const pickedIndexes = [];
-  for (const item of String(vectorsRaw).matchAll(/\bE(\d{1,2})\b/gi)) {
-    const idx = Number(item[1]);
-    if (idx >= 1 && idx <= eventCandidates.length && !pickedIndexes.includes(idx)) pickedIndexes.push(idx);
-  }
-  const chosen = pickedIndexes
-    .slice(0, 2)
-    .map((idx) => eventCandidates[idx - 1])
-    .filter(Boolean);
-  while (chosen.length < 2) {
-    const fallback = eventCandidates.find((vec) => vec && !chosen.some((picked) => picked.id === vec.id));
-    if (!fallback) break;
-    chosen.push(fallback);
-  }
-  if (chosen.length === 0) {
-    throw makeParseError('单节重roll未解析到有效事件向量', 'TAG_PARSE', stripped);
-  }
-
-  let goal = cleanField(extractTag(stripped, 'goal'));
-  if (goal.length < 10) goal = '推动当前局势产生明确的外部变化、信息交锋或关系位移';
-  let exitCriteria = cleanField(extractTag(stripped, 'exit'));
-  if (!exitCriteria) exitCriteria = '出现可观测的局势推进信号，可进入下一节';
-
-  return {
-    stage,
-    eventVectors: chosen.slice(0, 2).map((v) => ({ id: v.id, moduleId: v.moduleId, text: v.text })),
-    situationGoal: safeTextCap(goal),
-    exitCriteria: safeTextCap(exitCriteria),
-  };
-}
-
 function parsePacingJudgeResponse(rawText, fallbackDecision) {
   const stripped = stripThinking(rawText);
   const val = (tag) => cleanField(extractTag(stripped, tag));
@@ -464,4 +425,4 @@ function parsePacingJudgeResponse(rawText, fallbackDecision) {
 export { pickRandom, sampleUnique, normalizeHookText, cleanField, safeTextCap, splitList, makeParseError };
 
 // 供 planner / 门面复用的解析器。
-export { tryParseLooseJson, parseHooks, parseArcInitResponse, parseActSpineJson, parseActSpineResponse, parseNodeRerollResponse, parsePacingJudgeResponse };
+export { tryParseLooseJson, parseHooks, parseArcInitResponse, parseActSpineJson, parseActSpineResponse, parsePacingJudgeResponse };

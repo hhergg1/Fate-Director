@@ -284,6 +284,17 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   arcSpiceMix: { default: 'light', normalize: asEnum(['off', 'light', 'bold']) },
   arcFogOfWar: { default: true, normalize: asBool },
   arcNodeMaxTurns: { default: 0, normalize: asInt(0, 30) },
+  // v5.1：自由可配节数（auto = 沿用轮数自适应；手动 1~20 节）与幕间休整。
+  arcBeatCount: {
+    default: 'auto',
+    normalize: (value, fallback) => {
+      if (value === 'auto' || value === '' || value === null || value === undefined) return 'auto';
+      const n = Math.floor(Number(value));
+      return Number.isFinite(n) ? Math.max(1, Math.min(20, n)) : fallback;
+    },
+  },
+  arcIntermissionTurns: { default: 2, normalize: asInt(0, 10) },
+  arcFogCapsule: { default: false, normalize: asBool },
   diceDoubleAnomaly: { default: true, normalize: asBool },
   hotkeysEnabled: { default: true, normalize: asBool },
   firstHintDismissed: { default: false, normalize: asBool },
@@ -378,6 +389,8 @@ export const CHAT_STATE_SCHEMA = {
   lastMood: { default: null, normalize: (value) => (MOOD_TAGS.includes(value) ? value : null) },
   consecutiveFlatTurns: { default: 0, normalize: asInt(0, 99) },
   postHighCooldown: { default: 0, normalize: asInt(0, 3) },
+  // 幕间休整剩余轮数：一幕收束后写入，每提交一轮递减，归零前不自动起新幕。
+  arcCooldownRemaining: { default: 0, normalize: asInt(0, 30) },
 };
 
 // ---------- 工厂 ----------

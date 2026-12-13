@@ -66,24 +66,6 @@ const STAGE_JUDGE_SYSTEM_PROMPT = `你是 Roleplay 的【精准节拍裁判】�
 <new_hook>≤30字真实新线头 或 none</new_hook>
 </pacing_judge>`;
 
-const STAGE_NODE_REROLL_SYSTEM_PROMPT = `你是 Roleplay 的【单节即兴重编师】。只重写当前这一幕中的“当前这一节”，严禁改动其他节，也严禁改变整个故事链的主题与幕数。
-
-【硬性纪律】
-1. 只定局势位移，严禁写同人剧本：禁止发明具体道具/衣物/食物，禁止替角色写具体台词，禁止代写玩家动作。
-2. 必须从给定的 E1~E12 真实事件杠杆中精选 2 条编号（写成 <vectors>E3 | E9</vectors>），禁止自造编号、禁止拿模块名充数。
-3. 新一节必须承接 <already_happened> 与当前最新场景，禁止开倒车重演已发生桥段。
-4. 必须保留真实的场记诊断与真实伏笔池，只换事件推力与局势目标。
-5. 新的 <goal> 写 60~110 字完整句子；<exit> 写 ≤60 字可观测里程碑；<stage> ≤10 字。严禁硬截断中文句子。
-6. 若角色气质严肃/优雅/体面，避免强塞违背体面或智商的搞笑词；优先推动空间转移、信息交锋、人际事件。
-
-严格只输出以下标签结构（禁止 JSON、禁止 Markdown、禁止解释）：
-<node_weave>
-<stage>本节阶段名</stage>
-<vectors>E3 | E9</vectors>
-<goal>60~110字宏观局势推进命题</goal>
-<exit>≤60字可判定过节里程碑</exit>
-</node_weave>`;
-
 function buildInitPrompt({
   cleanedContextText, themePrompt, skeletonCatalog, moduleCatalog,
   preferredModuleIds, spiceMix, charAnchors, actIndex = 1, actHistory = [], avoidSkeletonId = '',
@@ -118,7 +100,7 @@ function buildInitPrompt({
 
 function buildActSpinePrompt({
   arc, eventCandidates, cleanedContextText, alreadyHappened,
-  actIndex = 1, actNodeCount = 4, isFinalAct = false, wantHooks = false,
+  actIndex = 1, actNodeCount = 4, isFinalAct = false, wantHooks = false, draftNodes = [],
 }) {
   const hookLines = (arc.realHooks || [])
     .filter((h) => h.enabled !== false && !h.used)
@@ -146,33 +128,15 @@ function buildActSpinePrompt({
     arc.twistModifier
       ? `【本幕骨架突变器】: ${arc.twistModifier.name}（作用于第 ${(arc.twistModifier.beats || []).join(' / ')} 拍）——${arc.twistModifier.directive}`
       : '',
+    draftNodes.length
+      ? `【算法底稿（共 ${draftNodes.length} 节，必须严格输出同等节数：可润色措辞，禁止增删节拍）】:\n${draftNodes.map((n, i) => `D${i + 1} | ${n.stage} | ${n.situationGoal}`).join('\n')}`
+      : '',
+    draftNodes.length > 6
+      ? '【篇幅纪律】: 本次节数较多，每节 <goal> 必须精简到 ≤45 字、<exit> ≤30 字、<stage> ≤8 字，严禁展开成长段落，避免输出被截断。'
+      : '',
     wantHooks
       ? '【额外任务·真实伏笔】: 请顺手从最近真实对话中捞 0~3 条已经发生、尚未消化完的真实线头，用「 | 」分隔写在 <hooks>真实线头1 | 真实线头2</hooks>（无则填 none）。严禁编造未出现过的事件。'
       : '',
-    `【最近真实对话（只用于判断承接，不要照抄）】:\n${cleanedContextText || '（暂无）'}`,
-  ].filter(Boolean).join('\n\n');
-}
-
-function buildNodeRerollPrompt({ arc, node, eventCandidates, cleanedContextText, alreadyHappened }) {
-  const hookLines = (arc.realHooks || [])
-    .filter((h) => h.enabled !== false && !h.used)
-    .map((h) => `- ${h.id}: ${h.text}`)
-    .join('\n') || '- 暂无可用真实伏笔（保持原有真实伏笔即可）';
-  const eventLines = eventCandidates
-    .map((v, idx) => `E${idx + 1} | [${v.moduleId}] ${v.text}`)
-    .join('\n');
-  const oldVectors = (node.eventVectors || []).map((v) => v.text).join(' ＋ ') || '无';
-  const actNodes = arc.nodes?.length || 1;
-
-  return [
-    arc.themePrompt ? `【核心主题】: ${arc.themePrompt}` : '【核心主题】: 延续当前剧情自然发展',
-    `【当前幕/节】: 第 ${arc.actIndex || 1} 幕 · 第 ${node.index}/${actNodes} 节 · ${node.stage || '推进'}`,
-    `【本幕大纲】: ${arc.actPremise || arc.actTitle || '延续本幕局势'}`,
-    `【场记诊断】:\n当前场景: ${arc.diagnosis?.currentScene || '承接当前剧情'}\n当前氛围: ${arc.diagnosis?.atmosphere || '自然延续'}\n关系状态: ${arc.diagnosis?.relationship || '如常互动'}`,
-    `【已经发生、绝不能再重演】: ${alreadyHappened || '承接当前最新剧情，禁止开倒车重演前文'}`,
-    `【真实伏笔池（仅可顺手回收，不可编造）】:\n${hookLines}`,
-    `【当前这一节（只允许改写此节）】:\n阶段: ${node.stage || '推进'}\n目标: ${node.situationGoal || '推进局势'}\n向量: ${oldVectors}\n过节判据: ${node.exitCriteria || '出现可观测推进'}`,
-    `【真实事件杠杆候选池 E1~E12（必须从这里选 2 个编号）】:\n${eventLines || 'E1 | 暂无可用候选'}`,
     `【最近真实对话（只用于判断承接，不要照抄）】:\n${cleanedContextText || '（暂无）'}`,
   ].filter(Boolean).join('\n\n');
 }
@@ -213,5 +177,5 @@ const DECISION_LEVERAGE_INSTRUCTIONS = [
 ].join('\n');
 
 // 供 planner / parser 复用的常量。
-export { FALLBACK_BEATS, STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT, STAGE_NODE_REROLL_SYSTEM_PROMPT, DECISION_ARC_SETUP_INSTRUCTIONS, DECISION_LEVERAGE_INSTRUCTIONS };
-export { buildInitPrompt, buildActSpinePrompt, buildNodeRerollPrompt, buildJudgePrompt };
+export { FALLBACK_BEATS, STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT, DECISION_ARC_SETUP_INSTRUCTIONS, DECISION_LEVERAGE_INSTRUCTIONS };
+export { buildInitPrompt, buildActSpinePrompt, buildJudgePrompt };

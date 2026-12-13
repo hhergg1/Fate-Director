@@ -4,12 +4,11 @@ import { getGlobalSettings, getChatState, saveChatState, saveGlobalSettings } fr
 import { probeContext } from './contextProbe.js';
 import { stripInlineRoll } from './inlineRollParser.js';
 import { registerDiceRuntimeProvider } from './diceEngine.js';
-import { planSingleTurnSmart } from './singleTurnEngine.js';
+import { planSingleTurnSmart, previewNextDailyCue } from './singleTurnEngine.js';
 import { composeCuePrompt } from './promptComposer.js';
 import { reportError, debugLog } from './core/diagnostics.js';
 import { getEphemeralState, setEphemeralState } from './core/store.js';
 import {
-  rerollCurrentArcNode as rerollArcNodeWithAI,
   detectArcTimelineDrift,
   rollbackArcToCursor,
   mutateArc,
@@ -48,6 +47,30 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   const rerollLastDiceForSwipe = () => turn.rerollLastDiceForSwipe();
   const getDiceState = () => turn.getDiceState();
   const toggleArmedRoll = () => turn.toggleArmedRoll();
+  const getArmedDailyCue = () => turn.getArmedDailyCue();
+  const clearArmedDailyCue = () => turn.clearArmedDailyCue();
+
+  /**
+   * 手抽 / 重抽下一轮日常卡：纯预览（零副作用）后写入内存挂起槽。
+   * 传入 excludeCardId 保证连续点击每次必换新卡。
+   */
+  async function armNextDailyCue({ excludeCardId = null } = {}) {
+    const runtimeData = await getRuntimeData();
+    const chatState = getChatState(host);
+    const globalSettings = getGlobalSettings(host);
+    const cue = previewNextDailyCue(chatState, globalSettings, runtimeData, {
+      excludeCardId,
+      probe: probeContext(host),
+      arcActive: Boolean(chatState.activeArc && !chatState.activeArc.paused),
+    });
+    if (!cue) return null;
+    return turn.setArmedDailyCue(cue);
+  }
+
+  function rerollArmedDailyCue() {
+    const current = turn.getArmedDailyCue();
+    return armNextDailyCue({ excludeCardId: current?.cardId || null });
+  }
   const toggleDiceAutoEveryTurn = () => turn.toggleDiceAutoEveryTurn();
   const rerollTopbarDice = () => turn.rerollTopbarDice();
 
@@ -133,29 +156,6 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const arc = getChatState(host).activeArc;
     if (!arc) return null;
     return setArcPaused(!arc.paused);
-  }
-
-  async function rerollCurrentArcNode() {
-    const cs = getChatState(host);
-    const arc = cs.activeArc;
-    if (!arc || !arc.nodes?.length) return null;
-    arc.bgStatus = 'rerolling_node';
-    arc.bgStatusText = '正在即时重roll当前节...';
-    saveChatState(host); onStateUpdated?.();
-    try {
-      await rerollArcNodeWithAI(arc, {
-        chatState: cs,
-        globalSettings: getGlobalSettings(host),
-        runtimeData: await getRuntimeData(),
-        probe: probeContext(host),
-        host,
-      });
-      cs.lastTurnLock = null;
-    } finally {
-      arc.bgStatus = 'idle'; arc.bgStatusText = '';
-      saveChatState(host); onStateUpdated?.();
-    }
-    return arc;
   }
 
   // ---------- 强制触发/报告 ----------
@@ -329,8 +329,9 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const chatState = getChatState(host);
     chatState.skipNextTurn = !chatState.skipNextTurn;
     if (chatState.skipNextTurn) {
-      // 与主动挂起严格互斥：跳过下轮时清空待命卡与待命骰，避免两个意图互相打架。
+      // 与主动挂起严格互斥：跳过下轮时清空待命卡、待命骰与已挂起的日常卡。
       chatState.stagedCue = null;
+      turn.clearArmedDailyCue();
       clearStagedRoll();
     }
     saveChatState(host);
@@ -367,6 +368,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
         type,
         inlineSpec: inlineStripped.rollSpec || null,
         armedOneShotRoll: turn.getArmedRoll(),
+        armedDailyCue: turn.getArmedDailyCue(),
         forceNextTrigger: turn.getForceNextTrigger(),
         turnHistory,
         signal: guard.signal,
@@ -514,12 +516,13 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     handleGenerateInterceptor, handleChatCompletionPromptReady, commitReceivedMessage,
     clearLiveCue, sweepPendingTurnAfterGenerationEnd, dryRunPreview,
     getArmedRoll, setArmedRoll, toggleArmedRoll,
+    getArmedDailyCue, clearArmedDailyCue, armNextDailyCue, rerollArmedDailyCue,
     getStagedRoll, clearStagedRoll, stageDiceRoll, rerollStagedRoll,
     setDiceVisibility, rerollLastDiceForSwipe, getDiceState,
     toggleDiceAutoEveryTurn, rerollTopbarDice,
     isDailyEnabled, toggleDailyEnabled, rerollDailyCue,
     setArcDailyMode, setDailySelectorMode, setRerollOnSwipe, setArcEngineMode,
-    toggleArcPaused, setArcPaused, rerollCurrentArcNode,
+    toggleArcPaused, setArcPaused,
     getForceNextTrigger, setForceNextTrigger, toggleForceNextTrigger,
     getLastTurnReport, stageNextCue, discardStagedCue, toggleSkipNextTurn, rerollForSwipe,
     checkArcTimelineDrift, rollbackArcToLatestFloor, dismissArcDrift,

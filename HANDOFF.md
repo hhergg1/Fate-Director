@@ -13,7 +13,7 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **124 / 124 全部通过**
+  - `node --test scripts/test-*.mjs` → **135 / 135 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **36 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
@@ -41,7 +41,8 @@ Fate Director/
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
 │   ├── test-anti-spoiler.mjs      # 全链路防剧透：静态文案扫描、生成期零泄露、落地揭晓、取消/待命/删楼（6）
-│   └── test-armed-roll.mjs        # 主动挂起手掷：中断保活/落地核销、切刻度联动、生效豁免与互斥、切聊清零、删楼保活、内联优先（6）
+│   ├── test-armed-roll.mjs        # 主动挂起手掷：中断保活/落地核销、切刻度联动、生效豁免与互斥、切聊清零、删楼保活、内联优先（6）
+│   └── test-arc-daily-armed.mjs   # 日常挂起闭环、重编本节已移除、归一化节数伸缩、宽容补齐、裁判 O(1)、幕间休整（11）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
 │   ├── single_turn_pool.json     # 12 引力维度 + 17 模块 368 卡（含 phase / motifs / contextReq）+ 16 双阶段延迟伏笔
 │   ├── furnace_and_slots.json    # 14 槽位模板 + 8 组词库 + 四轨 9,300 熔炉（左右词表带 group）
@@ -128,7 +129,7 @@ Fate Director/
 # 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（124/124）
+# 2. 运行全部单元测试（135/135）
 node --test scripts/test-*.mjs
 
 # 3. 动态导入自检（index.js + src/**/*.js，共 36 个运行时模块）
@@ -217,4 +218,16 @@ node scripts/check-imports.mjs
 
 ### 7.8 v3.3.0 发版收口
 - `manifest.json` 保持 `3.3.0`；README / HANDOFF 的规模数据与特性说明同步到 v5.1。
-- 最终校验：`node scripts/check-imports.mjs`（36 模块）、`node --test scripts/test-*.mjs`（118/118）、`git diff --check`、`git status` 干净。
+- 最终校验：`node scripts/check-imports.mjs`（36 模块）、`node --test scripts/test-*.mjs`（135/135）、`git diff --check`、`git status` 干净。
+
+### 7.9 v5.1 联动改造：日常挂起、故事链节数与顶栏职责
+- **日常挂起槽 `armedDailyCue`**（内存，与 `armedOneShotRoll` 平级）：`{ cardId, title, moduleId, moduleName, cue, intensity, mood, lens, templateText, mode, rolledAt }`。`prepare()` 只读、只在 `commitReceivedMessage()` 落地核销；取消生成 / 被顶替 / 异常一律保活；切聊清空、删楼保留；与「跳过下轮」严格互斥。
+- **零副作用预抽**：`previewNextDailyCue(chatState, gs, runtimeData, { excludeCardId })` 复用完整调度权重（阶段游标 / 三层母题衰减 / 氛围惯性 / 独处路由 / 副透镜），不写任何状态；`excludeCardId` 保证连续重抽必换新卡。
+- **100% 消费豁免**：`decisionPipeline` 检测到挂起卡时直接采用（不被随机重抽或 AI 选卡覆盖），无视触发率与静默门控，可与挂起骰点同轮共存。
+- **重编本节彻底移除**：`rerollCurrentArcNode` / `parseNodeRerollResponse` / `buildNodeRerollPrompt` / `STAGE_NODE_REROLL_SYSTEM_PROMPT` / `fd_arc_reroll_node` 全部删除；故事链 Tab 四键定型为「审稿室 / 下一节 / 换条新幕（有进度时行内二次确认）/ 暂停·恢复」。
+- **顶栏 🎲 与故事链解绑**：唯一手抽按钮按状态切换职责（日常开启→手抽日常卡；日常关闭且骰子开启→手掷骰点；纯故事链或总开关关闭→隐藏），逻辑收敛在纯函数 `resolveManualRollMode()`。
+- **故事链自由节数**：`arcBeatCount`（`'auto' | 1..20`）、`arcIntermissionTurns`（0..10）、`arcFogCapsule`、`arcCooldownRemaining`。自动模式与旧逻辑 100% 等价；手动模式经 `resolveActNodeCount()` 硬钳位 1..20。
+- **归一化伸缩**：`planBeatLayout()` 负责 5 拍锚点区间、70/30 调味节（中段）、突变器落点（p≈0.6）；`buildScaledArcSkeleton()` 负责幕内向量严格去重与 40–70 字清爽目标（开发套话已从机械目标中移除，零道具/不代写协议下沉到 `promptComposer`）。
+- **AI 编剧协同**：算法底稿随 Prompt 下发（要求同等节数），`N > 6` 时追加精简字数纪律；`reconcileSpineDraft()` 少则补、多则截，整幕绝不因节数失败。
+- **AI 裁判 O(1)**：裁判 Prompt 恒定只含当前节目标 + 下一节拍位 + 最近 2 轮，12 节长幕也不膨胀（D9 断言）。
+- **幕间休整**：一幕收束后写入 `arcCooldownRemaining`，每提交一轮减 1，归零前不自动起新幕；「换条新幕」手动续幕直接清零。

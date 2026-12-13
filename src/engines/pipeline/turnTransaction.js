@@ -118,6 +118,8 @@ export function createTurnTransactionManager({
   let current = null;
   let sequence = 0;
   let armedOneShotRoll = null;
+  // 已挂起的具体日常卡：与 armedOneShotRoll 平级的内存槽，只在落地提交时核销。
+  let armedDailyCue = null;
   let forceNextTrigger = false;
   let endedCleanupTimer = null;
 
@@ -176,9 +178,33 @@ export function createTurnTransactionManager({
     armedOneShotRoll = null;
   }
 
+  // ---------- 日常卡挂起槽（生命周期与一次性骰点严格一致） ----------
+  function getArmedDailyCue() {
+    return armedDailyCue;
+  }
+
+  function setArmedDailyCue(payload) {
+    armedDailyCue = payload && typeof payload === 'object'
+      ? { ...payload, rolledAt: Number(payload.rolledAt) || Date.now() }
+      : null;
+    if (armedDailyCue) {
+      const chatState = getChatState(host);
+      // 与「跳过下轮 / 临时静音」严格互斥。
+      if (chatState.skipNextTurn) chatState.skipNextTurn = false;
+    }
+    onStateUpdated?.();
+    return armedDailyCue;
+  }
+
+  function clearArmedDailyCue() {
+    armedDailyCue = null;
+    onStateUpdated?.();
+  }
+
   /** 切换聊天时清空所有进程内一次性状态，避免暗骰/强制触发串台到新聊天。 */
   function resetTransient() {
     armedOneShotRoll = null;
+    armedDailyCue = null;
     forceNextTrigger = false;
     // 持久化的挂起骰归属某个聊天：切聊时只有确认是别的聊天留下的才清理，绝不误删本聊天的合法挂起。
     const chatState = getChatState(host);
@@ -414,6 +440,7 @@ export function createTurnTransactionManager({
 
     // 统一消费预订资源（只有真正用到的才扣减）。
     if (tx.reserved.hadArmedRoll) armedOneShotRoll = null;
+    if (tx.reserved.hadArmedDailyCue) armedDailyCue = null;
     if (tx.reserved.stagedRollId && chatState.stagedRoll?.id === tx.reserved.stagedRollId) {
       chatState.stagedRoll = null;
     }
@@ -467,6 +494,9 @@ export function createTurnTransactionManager({
       dailyActive: tx.dailyActive !== false && (!tx.isSwipeOrRegen || tx.reserved.usedStagedCue),
     });
 
+    if (chatState.arcCooldownRemaining > 0) {
+      chatState.arcCooldownRemaining = Math.max(0, chatState.arcCooldownRemaining - 1);
+    }
     const arc = chatState.activeArc;
     let arcSnapshotStep = '';
     if (arc && !arc.paused && decision?.arcDecision && !tx.isSwipeOrRegen) {
@@ -750,6 +780,9 @@ export function createTurnTransactionManager({
     getArmedRoll,
     setArmedRoll,
     clearArmedRoll,
+    getArmedDailyCue,
+    setArmedDailyCue,
+    clearArmedDailyCue,
     resetTransient,
     getForceNextTrigger,
     setForceNextTrigger,

@@ -798,7 +798,7 @@ async function bootUiHarness({ withArc = false, initialMessages = 1 } = {}) {
     onToggleDaily: async () => { await lifecycle.toggleDailyEnabled(); },
     onRerollDaily: async () => { await lifecycle.rerollDailyCue(); },
     onToggleArc: async () => { await lifecycle.toggleArcPaused(); },
-    onRerollArc: async () => { await lifecycle.rerollCurrentArcNode(); },
+    onManualDailyRoll: async () => { await lifecycle.armNextDailyCue(); },
     onOpenArcReview: () => arcReview.open(),
     onOpenArcPanel: (anchor) => microPanel.openLauncher(anchor),
     onSetDiceVisibility: async (mode) => { await lifecycle.setDiceVisibility(mode); },
@@ -812,6 +812,7 @@ async function bootUiHarness({ withArc = false, initialMessages = 1 } = {}) {
     globalSettings: getGlobalSettings(host),
     chatState: getChatState(host),
     armedRoll: lifecycle.getArmedRoll(),
+    armedDailyCue: lifecycle.getArmedDailyCue(),
     liveInlineRoll: null,
     runtimeData,
     lastReport: lifecycle.getLastTurnReport(),
@@ -831,10 +832,11 @@ test('E2E-1 顶栏挂载：恢复骰子 / 日常 / 故事链三引擎按钮组�
     const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
     assert.ok(controls, '顶栏应挂载到最新消息 .ch_name');
     const groups = controls.querySelectorAll('.fd-mes-group');
-    assert.equal(groups.length, 3, '应恢复三引擎按钮组');
-    for (const group of groups) {
-      assert.ok(group.querySelectorAll('.fd-mes-seg').length >= 3, '每组应含开关 / 查看 / 重roll');
+    assert.equal(groups.length, 4, '三引擎按钮组 + 唯一手抽按钮组');
+    for (const group of groups.slice(0, 3)) {
+      assert.ok(group.querySelectorAll('.fd-mes-seg').length >= 2, '每组应含开关 / 查看');
     }
+    assert.ok(groups[3].querySelector('.fd-mes-roll'), '手抽 / 手掷按钮必须存在');
     const palette = controls.children.find((c) => c.classList.contains('fd-mes-palette'));
     assert.ok(palette, '🎨 微面板入口必须存在');
     assert.ok(controls.textContent.trim().length > 0, '按钮组应有可见文本');
@@ -985,7 +987,7 @@ test('E2E-6 顶栏三引擎直控：开关 / 重roll / 起链入口全部真实�
     clearDiagnostics();
     const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
     const groups = controls.querySelectorAll('.fd-mes-group');
-    assert.equal(groups.length, 3);
+    assert.equal(groups.length, 4);
     const diceSegs = groups[0].querySelectorAll('.fd-mes-seg');
     const dailySegs = groups[1].querySelectorAll('.fd-mes-seg');
     const arcSegs = groups[2].querySelectorAll('.fd-mes-seg');
@@ -994,8 +996,11 @@ test('E2E-6 顶栏三引擎直控：开关 / 重roll / 起链入口全部真实�
     await tick(10);
     assert.equal(ui.cs.diceAutoEveryTurn, true, '🎲 开关必须真实切换');
 
-    dispatchClick(diceSegs[2]);
-    await tick(10);
+    // 手抽按钮：日常开启时只挂起日常卡，绝不改故事链。
+    dispatchClick(groups[3].querySelector('.fd-mes-roll'));
+    await tick(20);
+    assert.ok(ui.lifecycle.getArmedDailyCue()?.cardId, '手抽按钮必须挂起一张日常卡');
+    assert.equal(ui.cs.activeArc, null, '手抽按钮不得改动故事链');
 
     dispatchClick(dailySegs[0]);
     await tick(10);
@@ -1336,6 +1341,18 @@ test('P4-6 审稿室分镜时间轴：节点状态 / 目标与里程碑编辑 / 
     // 全揭迷雾后所有节点都可编辑。
     dispatchClick(backdrop.querySelector('#fd_review_reveal_all'));
     assert.ok(backdrop.querySelectorAll('[data-fd-edit-goal]').length >= 3, '全揭迷雾后所有节点可编辑');
+
+    // 自由节数：+ 添加一节 / × 删除未演节，边界与总节数同步。
+    dispatchClick(backdrop.querySelector('#fd_add_beat'));
+    await tick(10);
+    assert.equal(ui.cs.activeArc.nodes.length, 4, '添加一节必须落盘');
+    assert.equal(ui.cs.activeArc.totalStages, 4, '总节数必须同步更新');
+    const delBtn = backdrop.querySelector('[data-fd-delete-node="3"]');
+    assert.ok(delBtn, '未演节必须提供删除按钮');
+    dispatchClick(delBtn);
+    await tick(10);
+    assert.equal(ui.cs.activeArc.nodes.length, 3, '删除一节必须落盘');
+    assert.equal(ui.cs.activeArc.nodes[2].index, 3, '删除后索引必须重排');
 
     dispatchKeydown('Escape');
     assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 0, 'Esc 必须关闭审稿室');

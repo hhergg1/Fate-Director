@@ -250,7 +250,6 @@ export const ZH_CN = {
   'l1.arc.goal': '局势目标',
   'l1.arc.review': '👁️ 审稿室',
   'l1.arc.next': '⏭️ 下一节',
-  'l1.arc.reweave': '🔄 重编本节',
   'l1.arc.pause': '⏸ 暂停',
   'l1.arc.resume': '▶ 恢复',
   'l1.arc.extend': '+1轮',

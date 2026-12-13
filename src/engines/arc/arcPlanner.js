@@ -14,13 +14,13 @@ import { reportError } from '../../core/diagnostics.js';
 import {
   pickRandom, sampleUnique, stripThinking, normalizeHookText,
   safeTextCap, cleanField, splitList, makeParseError,
-  parseArcInitResponse, parseActSpineResponse, parseNodeRerollResponse, parsePacingJudgeResponse,
+  parseArcInitResponse, parseActSpineResponse, parsePacingJudgeResponse,
 } from './arcParser.js';
 import {
   FALLBACK_BEATS,
-  STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT, STAGE_NODE_REROLL_SYSTEM_PROMPT,
+  STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT,
   DECISION_ARC_SETUP_INSTRUCTIONS, DECISION_LEVERAGE_INSTRUCTIONS,
-  buildInitPrompt, buildActSpinePrompt, buildNodeRerollPrompt, buildJudgePrompt,
+  buildInitPrompt, buildActSpinePrompt, buildJudgePrompt,
 } from './arcPrompts.js';
 import {
   addRealHook, applyActSpine, markBoundHookUsed,
@@ -279,42 +279,193 @@ function pickStageNames(beats, count) {
   });
 }
 
-function buildMechanicalActSpine({ arc, eventCandidates, skeleton, actNodeCount, isFinalAct, runtimeData = null, rng = Math.random }) {
-  const stageNames = pickStageNames(skeleton?.beats, actNodeCount);
-  const affinityTable = runtimeData?.storyArcVectors?.beatRoleAffinity || null;
-  const familyByModule = new Map((runtimeData?.storyArcVectors?.modules || []).map((m) => [m.id, m.family]));
-  const usedInAct = new Set();
-  const nodes = stageNames.map((stageName, idx) => {
-    const usable = eventCandidates.filter((v) => !usedInAct.has(v.id));
-    // 候选不足时允许跨节复用，绝不产出空向量节点。
-    const pool = usable.length > 0 ? usable : eventCandidates;
-    const affinity = resolveBeatAffinity(affinityTable, idx, actNodeCount);
+// 5 拍骨架锚点区间：把任意 N 节的归一化进度 p 映射回经典起承转合。
+const BEAT_BANDS = [
+  { key: 'setup', label: '起势', min: 0, max: 0.2, dims: ['V01', 'V04', 'V09', 'V10'], exit: '出现打破平衡的第一处可观测变化' },
+  { key: 'develop', label: '展开', min: 0.2, max: 0.4, dims: ['V03', 'V06', 'V08', 'V09'], exit: '张力或信息差被明确铺开，可为下一拍蓄力' },
+  { key: 'turn', label: '变数', min: 0.4, max: 0.65, dims: ['V02', 'V04', 'V07', 'V11'], exit: '出现不可忽略的拐点或外部变量' },
+  { key: 'climax', label: '高潮', min: 0.65, max: 0.85, dims: ['V05', 'V07', 'V11', 'V02'], exit: '核心冲突正面碰撞并给出明确结果' },
+  { key: 'afterglow', label: '余韵', min: 0.85, max: 1.01, dims: ['V12', 'V08', 'V03'], exit: '情绪落地并留下可回收的余味' },
+];
+
+export function beatBandOf(progress) {
+  const p = Math.max(0, Math.min(1, Number(progress) || 0));
+  for (let i = 0; i < BEAT_BANDS.length; i += 1) {
+    const band = BEAT_BANDS[i];
+    if (p >= band.min && (p < band.max || i === BEAT_BANDS.length - 1)) return band;
+  }
+  return BEAT_BANDS[BEAT_BANDS.length - 1];
+}
+
+/** 节数上限：手动配置 1~20 硬钳位，自动模式沿用轮数自适应（与旧逻辑 100% 一致）。 */
+export function resolveActNodeCount(plannedTurns, totalTurnsSpent = 0, arcBeatCount = 'auto') {
+  const manual = Math.floor(Number(arcBeatCount));
+  const isAuto = arcBeatCount === 'auto' || arcBeatCount === '' || arcBeatCount === null
+    || arcBeatCount === undefined || !Number.isFinite(manual) || manual < 1;
+  if (isAuto) return computeActNodeCount(plannedTurns, totalTurnsSpent);
+  return Math.max(1, Math.min(20, manual));
+}
+
+function truncateChars(text, max) {
+  const chars = Array.from(String(text || '').trim());
+  return chars.length <= max ? chars.join('') : `${chars.slice(0, max).join('')}…`;
+}
+
+function beatTextFor(band, beats, indexInBand) {
+  const list = Array.isArray(beats) && beats.length ? beats : FALLBACK_BEATS;
+  const bandIdx = Math.max(0, BEAT_BANDS.indexOf(band));
+  const base = list[Math.min(list.length - 1, Math.round((bandIdx / (BEAT_BANDS.length - 1)) * (list.length - 1)))] || '自然推进';
+  return indexInBand > 0 ? `${truncateChars(base, 8)}·细化${indexInBand}` : truncateChars(base, 12);
+}
+
+/**
+ * 节拍布局：调味节只落在中段（0.2 ≤ p ≤ 0.8），突变器挂在最接近 p = 0.6 的拐点。
+ * 纯布局函数，方便单测直接验证 70/30 与突变器落点。
+ */
+export function planBeatLayout(beatCount, { hasSpice = false, hasTwist = false, rng = Math.random } = {}) {
+  const total = Math.max(1, Math.min(20, Math.floor(Number(beatCount)) || 1));
+  const positionOf = (i) => (total === 1 ? 0.5 : i / (total - 1));
+  const spiceSlots = [];
+  if (hasSpice && total >= 3) {
+    const wanted = Math.max(1, Math.round(total * 0.3));
+    const middle = [];
+    for (let i = 0; i < total; i += 1) {
+      const p = positionOf(i);
+      if (p >= 0.2 - 1e-9 && p <= 0.8 + 1e-9) middle.push(i);
+    }
+    while (spiceSlots.length < wanted && middle.length > 0) {
+      spiceSlots.push(middle.splice(Math.floor(rng() * middle.length), 1)[0]);
+    }
+    spiceSlots.sort((a, b) => a - b);
+  }
+  let twistIndex = -1;
+  if (hasTwist) {
+    let best = Infinity;
+    for (let i = 0; i < total; i += 1) {
+      const dist = Math.abs(positionOf(i) - 0.6);
+      if (dist < best) { best = dist; twistIndex = i; }
+    }
+  }
+  return { total, positions: Array.from({ length: total }, (_, i) => positionOf(i)), spiceSlots, twistIndex };
+}
+
+/**
+ * 归一化曲线伸缩：对任意 N ≥ 1 生成 N 节方向底稿。
+ * - p = N === 1 ? 0.5 : i / (N - 1)，映射到 5 拍锚点区间；
+ * - 幕内 usedSet 严格去重，N > 5 时同区间节拍自动换用不同向量；
+ * - 70/30 混血：N ≥ 3 且有兼容调味模块时，30% 的节落在 0.2 ≤ p ≤ 0.8 的中段；
+ * - 突变器：挂到最接近 p = 0.6 的那一节。
+ * 纯函数：不读写任何外部状态，rng 可注入。
+ */
+export function buildScaledArcSkeleton(skeleton, beatCount, {
+  vectors = [],
+  mainModule = '',
+  spiceModule = '',
+  twistModifier = null,
+  affinityTable = null,
+  familyByModule = null,
+  moduleNames = {},
+  isFinalAct = false,
+  rng = Math.random,
+} = {}) {
+  const layout = planBeatLayout(beatCount, {
+    hasSpice: Boolean(spiceModule) && spiceModule !== mainModule,
+    hasTwist: Boolean(twistModifier),
+    rng,
+  });
+  const total = layout.total;
+  const beats = Array.isArray(skeleton?.beats) && skeleton.beats.length ? skeleton.beats : FALLBACK_BEATS;
+  const used = new Set();
+  const bandSeen = new Map();
+  const spiceSlots = new Set(layout.spiceSlots);
+  const twistIndex = layout.twistIndex;
+  const positionOf = (i) => layout.positions[i];
+
+  const nodes = [];
+  for (let i = 0; i < total; i += 1) {
+    const p = positionOf(i);
+    const band = beatBandOf(p);
+    const seen = bandSeen.get(band.key) || 0;
+    bandSeen.set(band.key, seen + 1);
+    const stage = beatTextFor(band, beats, seen);
+    const isSpice = spiceSlots.has(i);
+    const moduleId = isSpice ? spiceModule : mainModule;
+
+    const unused = (vectors || []).filter((v) => v && v.id && !used.has(v.id));
+    const pool = unused.length > 0 ? unused : (vectors || []);
+    const affinity = resolveBeatAffinity(affinityTable, i, total);
     const picked = sampleUniqueWeighted(
       pool,
       2,
-      (v) => (affinity.includes(candidateDimHint(v, familyByModule)) ? 2.5 : 1),
+      (v) => {
+        const hint = candidateDimHint(v, familyByModule);
+        return band.dims.includes(hint) || affinity.includes(hint) ? 2.5 : 1;
+      },
       rng,
     );
-    for (const vec of picked) usedInAct.add(vec.id);
-    const stage = (stageName || `第${idx + 1}节`).slice(0, 12);
-    const goalTail = idx === actNodeCount - 1
-      ? (isFinalAct ? '完成本幕核心主题收束并留下余韵' : '完成本幕情绪回温并留下下一幕钩子')
-      : '制造新的关系张力、信息差或外部变量';
-    return {
-      index: idx + 1,
+    for (const vec of picked) used.add(vec.id);
+
+    const moduleLabel = moduleNames[moduleId] || moduleId || '当前剧情';
+    const vTexts = picked.map((v) => truncateChars(v.text, 14));
+    const goalCore = vTexts.length
+      ? `${band.label}·${truncateChars(stage, 10)}：以「${vTexts[0]}」铺开，让${moduleLabel}顺势接住${vTexts[1] ? `「${vTexts[1]}」` : '后续变化'}`
+      : `${band.label}·${truncateChars(stage, 10)}：让${moduleLabel}在自然互动中露出第一处可被观察到的方向偏移`;
+    const twist = i === twistIndex ? twistModifier : null;
+    const goal = safeTextCap(twist ? `${goalCore}｜突变：${twist.directive}` : goalCore, 70);
+
+    nodes.push({
+      index: i + 1,
       stage,
       status: 'ready',
       turnsSpent: 0,
       suggestedTurns: '1-2',
-      situationGoal: safeTextCap(`${stage}：推动局势从当前状态走向更明确的状态跃迁，${goalTail}，不写具体道具与台词`),
+      situationGoal: goal,
       eventVectors: picked.map((v) => ({ id: v.id, moduleId: v.moduleId, text: v.text })),
       boundHookText: null,
-      exitCriteria: idx === actNodeCount - 1 ? '本幕核心局势完成收束，出现自然收尾信号' : '出现可观测的局势推进信号，可进入下一节',
+      exitCriteria: safeTextCap(i === total - 1
+        ? (isFinalAct ? '本幕核心局势完成收束，出现自然收尾信号' : `${band.exit}，并留下下一幕钩子`)
+        : band.exit, 60),
       lastJudge: null,
-    };
+    });
+  }
+  return nodes;
+}
+
+/** 算法底稿的统一入口：机械脊梁、AI 底稿与宽容补齐三处共用同一份参数装配。 */
+function draftActNodes({ arc, eventCandidates, skeleton, actNodeCount, isFinalAct, runtimeData = null, rng = Math.random }) {
+  const arcModules = runtimeData?.storyArcVectors?.modules || [];
+  return buildScaledArcSkeleton(skeleton, actNodeCount, {
+    vectors: eventCandidates,
+    mainModule: arc?.mainModule || '',
+    spiceModule: arc?.spiceModule || arc?.spiceModuleId || '',
+    twistModifier: arc?.twistModifier || null,
+    affinityTable: runtimeData?.storyArcVectors?.beatRoleAffinity || null,
+    familyByModule: new Map(arcModules.map((m) => [m.id, m.family])),
+    moduleNames: Object.fromEntries(arcModules.map((m) => [m.id, m.name])),
+    isFinalAct,
+    rng,
   });
+}
+
+/**
+ * 宽容补齐：AI 少返回则用同位置算法底稿补齐，多返回则安全截断，
+ * 保证绝不因节数偏差整幕失败。
+ */
+export function reconcileSpineDraft(spine, draft, beatCount) {
+  const limit = Math.max(1, Math.min(20, Math.floor(Number(beatCount)) || 1));
+  const parsed = Array.isArray(spine?.nodes) ? spine.nodes : [];
+  const nodes = [];
+  for (let i = 0; i < limit; i += 1) {
+    if (parsed[i]) nodes.push({ ...parsed[i], index: i + 1 });
+    else if (draft?.[i]) nodes.push({ ...draft[i], index: i + 1, paddedFromDraft: true });
+  }
+  return { ...(spine || {}), nodes };
+}
+
+function buildMechanicalActSpine({ arc, eventCandidates, skeleton, actNodeCount, isFinalAct, runtimeData = null, rng = Math.random }) {
+  const nodes = draftActNodes({ arc, eventCandidates, skeleton, actNodeCount, isFinalAct, runtimeData, rng });
   return {
-    actTitle: (arc.themePrompt ? `${arc.themePrompt.slice(0, 8)}·${skeleton?.title || '局势'}` : skeleton?.title || '新的一幕').slice(0, 14),
+    actTitle: (arc?.themePrompt ? `${arc.themePrompt.slice(0, 8)}·${skeleton?.title || '局势'}` : skeleton?.title || '新的一幕').slice(0, 14),
     actPremise: safeTextCap(isFinalAct ? '本幕收束核心主题并走向结局' : '局势持续升级并向下一幕滚动'),
     nodes,
   };
@@ -556,11 +707,12 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
   const rng = ctx.rng || Math.random;
   const isFinalAct = ctx.isFinalActOverride === undefined ? Boolean(arc.isFinalAct) : Boolean(ctx.isFinalActOverride);
   const actIndex = Number(ctx.actIndexOverride) > 0 ? Number(ctx.actIndexOverride) : (arc.actIndex || 1);
-  const actNodeCount = computeActNodeCount(arc.plannedTurns, arc.totalTurnsSpent);
+  const actNodeCount = resolveActNodeCount(arc.plannedTurns, arc.totalTurnsSpent, globalSettings?.arcBeatCount);
   const eventCandidates = Array.isArray(ctx.eventCandidatesOverride) && ctx.eventCandidatesOverride.length > 0
     ? ctx.eventCandidatesOverride
     : buildEventCandidates({
       arc, runtimeData, probe, globalSettings, rng, extraExcludeIds: ctx.excludeIds || null,
+      moduleCount: Math.max(14, actNodeCount * 2),
     });
 
   if (ctx.signal?.aborted) return arc;
@@ -581,6 +733,16 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
 
   try {
     const { text: cleanedContextText } = extractCleanedContext(ctx.host?.chat, 6, 2400);
+    // 算法打底：先把 N 节防重复方向底稿算好，AI 只做润色，不负责保证节数。
+    const draftNodes = draftActNodes({
+      arc,
+      eventCandidates,
+      skeleton: { title: arc.skeletonName || arc.skeletonId, beats: arc.skeletonBeats || FALLBACK_BEATS },
+      actNodeCount,
+      isFinalAct,
+      runtimeData,
+      rng,
+    });
     const userPrompt = buildActSpinePrompt({
       arc,
       eventCandidates,
@@ -590,6 +752,7 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
       actNodeCount,
       isFinalAct,
       wantHooks: Boolean(ctx.wantHooks),
+      draftNodes,
     });
     const res = await callArchitectModel(
       { systemPrompt: STAGE_ACT_SPINE_SYSTEM_PROMPT, userPrompt },
@@ -601,7 +764,8 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
     if (ctx.signal?.aborted) return arc;
     if (ctx.chatState?.activeArc && ctx.chatState.activeArc !== arc) return arc;
     const spine = parseActSpineResponse(res.content, eventCandidates, arc);
-    applyActSpine(arc, spine, isFinalAct);
+    // 宽容补齐：少则用同位置底稿补，多则安全截断，绝不因节数偏差整幕失败。
+    applyActSpine(arc, reconcileSpineDraft(spine, draftNodes, actNodeCount), isFinalAct);
     arc.debug = { ...(arc.debug || {}), lastRawPreview: res.content.slice(0, 4000), lastError: '' };
     arc.modelName = res.modelName || arc.modelName;
   } catch (err) {
@@ -909,6 +1073,7 @@ export async function rollNextActWithAI(arc, ctx = {}) {
 
   try {
     let decisionCandidates = null;
+    const nextActNodeCount = resolveActNodeCount(arc.plannedTurns, arc.totalTurnsSpent, globalSettings?.arcBeatCount);
     if (decisionSetup) {
       try {
         decisionCandidates = await filterEventLeverageWithDecision({ arc: promptArc, runtimeData, probe, globalSettings, host: ctx.host, rng, signal: task.signal });
@@ -921,9 +1086,9 @@ export async function rollNextActWithAI(arc, ctx = {}) {
       const skeletonForSpine = { title: arc.skeletonName || arc.skeletonId, beats: arc.skeletonBeats || FALLBACK_BEATS };
       const spine = buildMechanicalActSpine({
         arc: promptArc,
-        eventCandidates: decisionCandidates || buildEventCandidates({ arc: promptArc, runtimeData, probe, globalSettings, rng }),
+        eventCandidates: decisionCandidates || buildEventCandidates({ arc: promptArc, runtimeData, probe, globalSettings, rng, moduleCount: Math.max(14, nextActNodeCount * 2) }),
         skeleton: skeletonForSpine,
-        actNodeCount: computeActNodeCount(arc.plannedTurns, arc.totalTurnsSpent),
+        actNodeCount: nextActNodeCount,
         isFinalAct: nextIsFinalAct,
         runtimeData,
         rng,
@@ -989,8 +1154,26 @@ export async function advanceArcNode(arc, ctx = {}) {
     return arc;
   }
 
+  // 幕间休整：一幕自然收束后留出呼吸轮数，归零前不自动起新幕（手动换幕可跳过）。
+  const intermission = Math.max(0, Number(ctx.globalSettings?.arcIntermissionTurns) || 0);
+  const cooldown = Math.max(0, Number(ctx.chatState?.arcCooldownRemaining) || 0);
+  if (!ctx.forceNewAct && intermission > 0) {
+    if (cooldown > 0) {
+      arc.bgStatus = 'idle';
+      arc.bgStatusText = `幕间休整中（还剩 ${cooldown} 轮）`;
+      return arc;
+    }
+    if (ctx.chatState) {
+      ctx.chatState.arcCooldownRemaining = intermission;
+      arc.bgStatus = 'idle';
+      arc.bgStatusText = `幕间休整中（还剩 ${intermission} 轮）`;
+      return arc;
+    }
+  }
+
   await rollNextActWithAI(arc, ctx);
   arc.bgStatus = 'idle';
+  arc.bgStatusText = '';
   return arc;
 }
 
@@ -999,6 +1182,8 @@ export async function advanceArcNode(arc, ctx = {}) {
  */
 export async function forceNextAct(arc, ctx = {}) {
   if (!arc) return null;
+  // 手动换幕直接跳过幕间休整。
+  if (ctx.chatState) ctx.chatState.arcCooldownRemaining = 0;
   for (let i = arc.currentNodeIndex || 0; i < (arc.nodes?.length || 0); i += 1) {
     const node = arc.nodes[i];
     if (!node) continue;
@@ -1024,6 +1209,8 @@ export async function manualAdvanceArc(chatState, ctx = {}) {
  */
 export async function reweaveCurrentAct(arc, ctx = {}) {
   if (!arc) return null;
+  // 手动换幕直接跳过幕间休整。
+  if (ctx.chatState) ctx.chatState.arcCooldownRemaining = 0;
   const task = beginArcTask(arc, ARC_BG_STATUS.ROLLING_ACT, 'reweave_act');
   const arcSnapshot = snapshotArcFields(arc, ARC_ASYNC_MUTABLE_FIELDS);
   const currentIds = [];
@@ -1052,100 +1239,6 @@ export async function reweaveCurrentAct(arc, ctx = {}) {
 
 export async function reweaveRemainingArc(chatState, ctx = {}) {
   return reweaveCurrentAct(chatState?.activeArc, { ...ctx, chatState });
-}
-
-/**
- * 单节即时重roll：只换当前节的推力向量/局势目标，不动故事链进度。
- * AI 模式走一次极轻量单节微调用；失败或机械模式下降级为毫秒级机械重抽 2 条向量。
- */
-export async function rerollCurrentArcNode(arc, ctx = {}) {
-  if (!arc) return null;
-  const node = arc.nodes?.[arc.currentNodeIndex];
-  if (!node) return null;
-  const task = beginArcTask(arc, ARC_BG_STATUS.REROLLING_NODE, 'reroll_node');
-  const arcSnapshot = snapshotArcFields(arc, ARC_ASYNC_MUTABLE_FIELDS);
-
-  const runtimeData = await resolveRuntimeData(ctx);
-  const globalSettings = ctx.globalSettings || {};
-  const probe = resolveProbe(ctx);
-  const rng = ctx.rng || Math.random;
-  const oldIds = (node.eventVectors || []).map((v) => v?.id).filter(Boolean);
-  const eventCandidates = buildEventCandidates({
-    arc,
-    runtimeData,
-    probe,
-    globalSettings,
-    rng,
-    extraExcludeIds: oldIds,
-    moduleCount: 8,
-    macroCount: 4,
-  });
-
-  if (eventCandidates.length === 0) {
-    task.finish();
-    return arc;
-  }
-
-  const useAi = arc.engineType === 'ai' && hasWriterApi(globalSettings, ctx.host);
-  let applied = null;
-
-  if (useAi) {
-    try {
-      const { text: cleanedContextText } = extractCleanedContext(ctx.host?.chat, 2, 1600);
-      const userPrompt = buildNodeRerollPrompt({
-        arc,
-        node,
-        eventCandidates,
-        cleanedContextText,
-        alreadyHappened: ctx.alreadyHappened || arc.alreadyHappened || '',
-      });
-      const res = await callArchitectModel(
-        { systemPrompt: STAGE_NODE_REROLL_SYSTEM_PROMPT, userPrompt },
-        globalSettings,
-        ctx.host,
-        ctx.fetchImpl || null,
-        task.signal,
-      );
-      applied = parseNodeRerollResponse(res.content, eventCandidates, node);
-      arc.debug = { ...(arc.debug || {}), lastRawPreview: res.content.slice(0, 4000), lastError: '' };
-      arc.modelName = res.modelName || arc.modelName;
-    } catch (err) {
-      arc.debug = { ...(arc.debug || {}), lastError: formatWriterError(err, resolveTimeoutMs(globalSettings)) };
-      applied = null;
-    }
-  }
-
-  if (!applied) {
-    const picked = sampleUnique(eventCandidates, 2, rng);
-    if (picked.length === 0) {
-      task.finish();
-      return arc;
-    }
-    applied = {
-      stage: node.stage || '推进',
-      eventVectors: picked.map((v) => ({ id: v.id, moduleId: v.moduleId, text: v.text })),
-      situationGoal: safeTextCap(node.situationGoal || '推动当前局势产生明确的外部变化与关系位移'),
-      exitCriteria: safeTextCap(node.exitCriteria || '出现可观测的局势推进信号，可进入下一节'),
-    };
-  }
-
-  const commit = commitAsyncArcResult(ctx.chatState, arc, task.expectedRev, () => {
-    const target = arc.nodes?.[arc.currentNodeIndex];
-    if (!target) return 'STALE';
-    mutateArc(arc, (a) => {
-      const n = a.nodes?.[a.currentNodeIndex];
-      n.stage = (applied.stage || n.stage || '推进').slice(0, 12);
-      n.eventVectors = applied.eventVectors;
-      n.situationGoal = applied.situationGoal;
-      n.exitCriteria = applied.exitCriteria;
-      n.lastJudge = null;
-      a.usedEventIds = Array.from(new Set([...(a.usedEventIds || []), ...oldIds])).slice(-400);
-    });
-    return 'APPLIED';
-  }, task.signal);
-  task.finish();
-  if (!commit.ok && Math.max(1, Number(arc.revision) || 1) === task.expectedRev) restoreArcFields(arc, arcSnapshot);
-  return arc;
 }
 
 export function advanceNodeNow(chatState) {
@@ -1317,6 +1410,7 @@ export async function createStoryArc({
   const contextLayers = contextTurns ?? globalSettings?.arcContextTurns ?? DEFAULT_CONTEXT_LAYERS;
   const effectiveSpiceMix = spiceMix ?? globalSettings?.arcSpiceMix ?? 'light';
   const plannedTurns = Math.max(0, Math.floor(Number(totalTurns) || 0));
+  const actNodeCount = resolveActNodeCount(plannedTurns, 0, globalSettings?.arcBeatCount);
   const hasApi = hasWriterApi(globalSettings, host);
   const arcEngineMode = resolveArcEngineMode(globalSettings, host);
   const useDecision = arcEngineMode === 'dual_core' || arcEngineMode === 'decision_fast';
@@ -1470,9 +1564,9 @@ export async function createStoryArc({
     onProgress?.({ stage: 3, label: '🧠 3/3 纯决策极速编排（零 LLM 等待）' });
     const spine = buildMechanicalActSpine({
       arc,
-      eventCandidates: decisionCandidates || buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng }),
+      eventCandidates: decisionCandidates || buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, moduleCount: Math.max(14, actNodeCount * 2) }),
       skeleton,
-      actNodeCount: computeActNodeCount(plannedTurns, 0),
+      actNodeCount,
       isFinalAct: arc.isFinalAct,
       runtimeData,
       rng,
@@ -1493,12 +1587,12 @@ export async function createStoryArc({
 
   if (!arc.nodes.some((node) => node.status === 'ready')) {
     onProgress?.({ stage: 3, label: '3/3 机械兜底生成局势脊梁' });
-    const candidates = decisionCandidates || buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng });
+    const candidates = decisionCandidates || buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, moduleCount: Math.max(14, actNodeCount * 2) });
     const spine = buildMechanicalActSpine({
       arc,
       eventCandidates: candidates,
       skeleton,
-      actNodeCount: computeActNodeCount(plannedTurns, 0),
+      actNodeCount,
       isFinalAct: arc.isFinalAct,
       runtimeData,
       rng,

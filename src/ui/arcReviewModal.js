@@ -166,6 +166,7 @@ export function createArcReviewModal({
         <span class="fd-node-stage">第 ${idx + 1}/${actNodes} 节 · ${stage}</span>
         ${statusPill}
         ${isFogged ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-reveal-node="${idx}">👁️ 揭开此节</button>` : ''}
+        ${!isDone && actNodes > 1 ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-delete-node="${idx}">× 删除</button>` : ''}
       </div>
     `;
 
@@ -332,6 +333,7 @@ export function createArcReviewModal({
           <div class="fd-section-card">
             <div class="fd-section-title">🎞️ 分镜时间轴</div>
             <div class="fd-timeline">${nodesHtml}</div>
+            ${actNodes < 20 ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_add_beat" style="margin-top:4px;">＋ 添加一节</button>` : `<div class="fd-muted-note">已达单幕 20 节软上限。</div>`}
           </div>
           ${hookPoolHtml(arc)}
           ${busyMessage ? `<div class="fd-success-box">${escapeHtml(busyMessage)}</div>` : ''}
@@ -441,6 +443,52 @@ export function createArcReviewModal({
         });
         saveChatState(host);
         onStateChanged?.();
+      });
+    }
+
+    backdrop.querySelector('#fd_add_beat')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      lockAction(btn, async () => {
+        const nodes = arc.nodes || [];
+        if (nodes.length >= 20) { busyMessage = '单幕最多 20 节。'; render(); return; }
+        const last = nodes[nodes.length - 1] || {};
+        mutateArc(arc, (a) => {
+          a.nodes.push({
+            index: a.nodes.length + 1,
+            stage: '追加节',
+            status: 'ready',
+            turnsSpent: 0,
+            suggestedTurns: '1-2',
+            situationGoal: last.situationGoal || '延续当前局势继续推进，制造新的关系张力或外部变量',
+            eventVectors: Array.isArray(last.eventVectors) ? last.eventVectors.slice(0, 2) : [],
+            boundHookText: null,
+            exitCriteria: '出现可观测的局势推进信号，可进入下一节',
+            lastJudge: null,
+          });
+          a.totalStages = a.nodes.length;
+        });
+        saveChatState(host);
+        onStateChanged?.();
+        render();
+      });
+    });
+
+    for (const btn of backdrop.querySelectorAll('[data-fd-delete-node]')) {
+      btn.addEventListener('click', () => {
+        lockAction(btn, async () => {
+          const idx = Number(btn.getAttribute('data-fd-delete-node'));
+          if ((arc.nodes || []).length <= 1) { busyMessage = '至少要保留 1 节。'; render(); return; }
+          if (idx <= (arc.currentNodeIndex || 0)) { busyMessage = '不能删除已演完或正在演的历史节。'; render(); return; }
+          mutateArc(arc, (a) => {
+            a.nodes.splice(idx, 1);
+            a.nodes.forEach((n, i) => { n.index = i + 1; });
+            a.totalStages = a.nodes.length;
+            if (a.currentNodeIndex >= a.nodes.length) a.currentNodeIndex = a.nodes.length - 1;
+          });
+          saveChatState(host);
+          onStateChanged?.();
+          render();
+        });
       });
     }
 

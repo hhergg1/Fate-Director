@@ -8,6 +8,7 @@ import {
 import { closeMessageBadgePopover, openFatePopover } from './messageBadge.js';
 import { escapeHtml, findLatestChatMessage } from './dom.js';
 import { getEphemeralState } from '../core/store.js';
+import { formatArcCapsule, resolveManualRollMode } from '../scheduling.js';
 
 function clampText(value, max) {
   const chars = Array.from(String(value ?? '').replace(/\s+/g, ' ').trim());
@@ -35,10 +36,10 @@ export function createStatusBadge({
   onTogglePanel,
   onToggleDiceAuto,
   onRerollDice,
+  onManualDailyRoll,
   onToggleDaily,
   onRerollDaily,
   onToggleArc,
-  onRerollArc,
   onOpenArcReview,
   onOpenArcPanel,
   onSetDiceVisibility,
@@ -97,22 +98,9 @@ export function createStatusBadge({
       }
     });
 
-    const roll = document.createElement('button');
-    roll.type = 'button';
-    roll.className = 'fd-mes-seg fd-mes-roll';
-    roll.textContent = '🔄';
-    roll.title = key === 'dice' ? '挂起重掷下轮骰点' : key === 'daily' ? '挂起重抽下轮卡' : '即时重roll当前节';
-    roll.addEventListener('click', (e) => {
-      stopEvent(e);
-      if (key === 'dice') runAction('dice-roll', onRerollDice);
-      else if (key === 'daily') runAction('daily-roll', onRerollDaily);
-      else runAction('arc-roll', onRerollArc);
-    });
-
     group.appendChild(sw);
     group.appendChild(viewBtn);
-    group.appendChild(roll);
-    return { group, sw, dot, view: viewBtn, roll };
+    return { group, sw, dot, view: viewBtn };
   }
 
   function createLatestBar() {
@@ -142,12 +130,32 @@ export function createStatusBadge({
       onTogglePanel?.(palette);
     });
 
+    // 唯一的「手抽 / 手掷下轮」按钮：职责随日常 / 骰子状态切换，与故事链彻底解绑。
+    const manualGroup = document.createElement('div');
+    manualGroup.className = 'fd-mes-group fd-mes-manual';
+    const manual = document.createElement('button');
+    manual.type = 'button';
+    manual.className = 'fd-mes-seg fd-mes-roll';
+    manual.textContent = '🔄';
+    manual.addEventListener('click', (e) => {
+      stopEvent(e);
+      const mode = resolveManualRollMode({
+        chatState: lastArgs?.chatState || {},
+        globalSettings: lastArgs?.globalSettings || {},
+        armedRoll: lastArgs?.armedRoll,
+      });
+      if (mode === 'daily') runAction('manual-daily', onManualDailyRoll);
+      else if (mode === 'dice') runAction('manual-dice', onRerollDice);
+    });
+    manualGroup.appendChild(manual);
+
     el.appendChild(dice.group);
     el.appendChild(daily.group);
     el.appendChild(arc.group);
+    el.appendChild(manualGroup);
     el.appendChild(palette);
 
-    return { el, dice, daily, arc, palette, warnDot };
+    return { el, dice, daily, arc, manual, manualGroup, palette, warnDot };
   }
 
   async function runAction(key, fn) {
@@ -305,11 +313,16 @@ export function createStatusBadge({
     const arcActive = Boolean(arc && !arc.paused && globalSettings.enabled !== false && !(chatState.snoozeTurns > 0));
     const mutedByArc = arcActive && (chatState.arcDailyMode || 'coexist_full') === 'arc_only';
     const active = enabled && !blocked && !mutedByArc;
+    // 玩家主动挂起的下轮日常卡：内容已知，直接翻牌展示。
+    const armedDaily = args.armedDailyCue || null;
     let text = '🃏 关';
     let title = '日常微导演已关闭';
     if (inFlight) {
-      text = '🃏 演算中';
-      title = '本轮演算中：回复落地后揭晓';
+      text = armedDaily ? '🃏 演算中·用挂起' : '🃏 演算中';
+      title = armedDaily ? `本轮演算中 · 使用已挂起：${armedDaily.title || ''}` : '本轮演算中：回复落地后揭晓';
+    } else if (armedDaily) {
+      text = `🃏 下轮·${clampText(armedDaily.title || '已挂起', 6)}`;
+      title = `下轮已挂起：${armedDaily.title || ''}（${armedDaily.moduleName || ''}）${armedDaily.lens?.name ? ` · 副透镜 ${armedDaily.lens.name}` : ''}`;
     } else if (mutedByArc) {
       text = '🃏 链中静音';
       title = '故事链运行中，日常被设为静音（点左段开关一键切回并行并立即启用）';
@@ -334,7 +347,7 @@ export function createStatusBadge({
       }
     }
     groupTitle('daily', title);
-    return { text, active };
+    return { text, active, armed: Boolean(armedDaily) };
   }
 
   function resolveArcView(args) {
@@ -350,11 +363,13 @@ export function createStatusBadge({
     // 起链进度是纯过程状态，存在瞬时 store（不落盘），绝不能读已废弃的 chatState 字段。
     const creating = Boolean(getEphemeralState('arcCreationStatus')?.active);
 
-    let text = '📖 无故事链';
-    if (!hasArc && creating) text = '📖 构思中…';
-    else if (hasArc && paused) text = `📖 暂停 ${idx}/${nodes}`;
-    else if (hasArc && busy) text = '📖 续编中…';
-    else if (hasArc) text = `📖 ${idx}/${nodes} ${clampText(node?.stage || '推进', 7)}`;
+    // 迷雾模式只暴露进度数字；幕间休整时给出专用提示。
+    const fog = globalSettings.arcFogCapsule === true;
+    const rest = Math.max(0, Number(chatState.arcCooldownRemaining) || 0);
+    const text = formatArcCapsule({
+      idx, nodes, stage: clampText(node?.stage || '推进', 7), fog, rest,
+      paused, busy, creating, hasArc,
+    });
 
     if (hasArc) {
       groupTitle('arc', `第${arc.actIndex || 1}幕 · 第${idx}/${nodes}节 · ${node?.stage || '推进'}\n目标：${node?.situationGoal || '推进当前局势'}\n点击中段打开审稿室${blocked && !paused ? '（当前受总开关/休眠拦截）' : ''}`);
@@ -388,8 +403,6 @@ export function createStatusBadge({
     latestBar.dice.view.style.color = diceView.color || '';
     latestBar.dice.view.classList.toggle('fd-mes-dim', !diceView.active && !diceView.color);
     latestBar.dice.view.classList.toggle('fd-mes-armed', Boolean(diceView.armed));
-    latestBar.dice.roll.style.display = '';
-    setSegmentText(latestBar.dice.roll, 'dice-roll', '🔄');
 
     const dailyView = resolveDailyView(lastArgs);
     latestBar.daily.dot.className = `fd-mes-dot${dailyView.active ? ' fd-mes-dot-on' : ''}`;
@@ -397,8 +410,13 @@ export function createStatusBadge({
     latestBar.daily.sw.classList.toggle('fd-mes-off', !dailyView.active);
     setSegmentText(latestBar.daily.view, 'daily-view', dailyView.text);
     latestBar.daily.view.classList.toggle('fd-mes-dim', !dailyView.active);
-    latestBar.daily.roll.style.display = '';
-    setSegmentText(latestBar.daily.roll, 'daily-roll', '🔄');
+    latestBar.daily.view.classList.toggle('fd-mes-armed', Boolean(dailyView.armed));
+
+    // 纯故事链模式（日常与骰子全关）或总开关关闭时，直接隐藏手抽按钮。
+    const manualMode = resolveManualRollMode({ chatState, globalSettings, armedRoll: lastArgs?.armedRoll });
+    latestBar.manualGroup.style.display = manualMode === 'hidden' ? 'none' : '';
+    latestBar.manual.title = manualMode === 'daily' ? '手抽 / 重抽下一轮日常卡' : '手掷 / 重掷下一轮命运骰';
+    latestBar.manual.classList.toggle('fd-mes-armed', Boolean(chatState.stagedRoll || lastArgs?.armedRoll || lastArgs?.armedDailyCue));
 
     const arcView = resolveArcView(lastArgs);
     latestBar.arc.dot.className = `fd-mes-dot${arcView.active ? ' fd-mes-dot-on' : ''}`;
@@ -408,8 +426,6 @@ export function createStatusBadge({
     latestBar.arc.sw.classList.toggle('fd-mes-off', !arcView.active);
     setSegmentText(latestBar.arc.view, 'arc-view', arcView.text);
     latestBar.arc.view.classList.toggle('fd-mes-dim', !arcView.hasArc);
-    latestBar.arc.roll.style.display = arcView.hasArc ? '' : 'none';
-    setSegmentText(latestBar.arc.roll, 'arc-roll', '🔄');
 
     const blocks = chatState.blocks || {};
     const heat = blocks.edge_tease === 'x1' || blocks.edge_tease === 'x2'

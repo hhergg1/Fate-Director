@@ -84,6 +84,7 @@ function baseReserve(chatState, overrides = {}) {
     stagedRollId: null,
     stagedCueId: null,
     hadArmedRoll: false,
+    hadArmedDailyCue: false,
     usedForce: false,
     usedSkipNextTurn: Boolean(chatState?.skipNextTurn),
     usedStagedCue: false,
@@ -131,6 +132,7 @@ export async function runDecisionPipeline({
   type,
   inlineSpec = null,
   armedOneShotRoll = null,
+  armedDailyCue = null,
   forceNextTrigger = false,
   turnHistory = null,
   rng = Math.random,
@@ -191,6 +193,7 @@ export async function runDecisionPipeline({
     && !isSwipeOrRegen
     && !effectiveRollSpec
     && !chatState?.stagedCue
+    && !armedDailyCue
     && probe?.lastUserHash
     && chatState?.lastGroupUserHash === probe.lastUserHash,
   );
@@ -203,6 +206,29 @@ export async function runDecisionPipeline({
   );
   const dailyFull = arcDailyMode === 'coexist_full';
   const activeStaged = dailyActive ? (chatState?.stagedCue || null) : null;
+
+  // 玩家已挂起的日常卡：100% 消费豁免（无视触发率、静默门控与日常开关），
+  // 且绝不参与随机重抽或 AI 选卡。
+  const armedDailyDecision = armedDailyCue
+    ? {
+      triggered: true,
+      kind: armedDailyCue.mode || 'card',
+      moduleId: armedDailyCue.moduleId || '',
+      moduleName: armedDailyCue.moduleName || '',
+      moduleIcon: armedDailyCue.moduleIcon || '🃏',
+      cardId: armedDailyCue.cardId || '',
+      title: armedDailyCue.title || '',
+      level: armedDailyCue.intensity || 'L1',
+      mood: armedDailyCue.mood || '',
+      focus: armedDailyCue.focus || '',
+      cueText: armedDailyCue.cue || '',
+      motifs: Array.isArray(armedDailyCue.motifs) ? armedDailyCue.motifs : [],
+      phase: armedDailyCue.phase || null,
+      lens: armedDailyCue.lens || null,
+      shuffleUpdate: { moduleId: armedDailyCue.moduleId || '', cardId: armedDailyCue.cardId || '', reset: false },
+      armedDaily: true,
+    }
+    : null;
 
   // Swipe / 重生成联动：纯计算，不写回任何状态。
   let swipeStagedCue = activeStaged;
@@ -293,6 +319,7 @@ export async function runDecisionPipeline({
     && isSwipeOrRegen
     && !inlineSpec
     && !armedOneShotRoll
+    && !armedDailyCue
     && (globalSettings?.swipePolicy || 'lock') === 'lock'
     && chatState?.lastTurnLock
     && chatState.lastTurnLock.userHash === probe?.lastUserHash
@@ -305,7 +332,7 @@ export async function runDecisionPipeline({
     decision = chatState.lastTurnLock.decision;
   } else {
     const arcDecision = arcActive ? buildArcDecision(chatState) : null;
-    const singleDecision = dailyActive
+    const singleDecision = armedDailyDecision || (dailyActive
       ? (swipeStagedCue?.singleDecision
         ? swipeStagedCue.singleDecision
         : await planSingleTurnSmart(chatState, globalSettings, runtimeData, probe, {
@@ -318,7 +345,7 @@ export async function runDecisionPipeline({
           force: swipeRerollActive || Boolean(swipeStagedCue?.manualStaged),
           signal,
         }))
-      : null;
+      : null);
 
     let diceDecision = swipePreRolledDice || (swipeRollSpec
       ? roll1d100(swipeRollSpec, chatState, runtimeData, globalSettings, rng)
@@ -341,9 +368,10 @@ export async function runDecisionPipeline({
     stagedCueId: swipeStagedCue && chatState?.stagedCue && swipeStagedCue === chatState.stagedCue
       ? (chatState.stagedCue.id || 'staged')
       : null,
-    usedStagedCue: Boolean(swipeStagedCue),
+    usedStagedCue: Boolean(swipeStagedCue) && !armedDailyCue,
     // 内联骰优先于挂起骰：此时挂起槽绝不能被顺带核销。
     hadArmedRoll: Boolean(armedOneShotRoll) && !inlineSpec,
+    hadArmedDailyCue: Boolean(armedDailyCue),
     usedForce,
   });
 

@@ -140,6 +140,7 @@ export function createMicroPanel({
   let launcherCustomTurns = 12;
   let launcherTurns = '12';
   let cancelArcConfirm = false;
+  let reweaveConfirm = false;
   let swipeTipText = '';
   let xrayOpen = false;
   let lastAnchorEl = null;
@@ -175,6 +176,7 @@ export function createMicroPanel({
     isOpen = false;
     snoozeMenuOpen = false;
     cancelArcConfirm = false;
+    reweaveConfirm = false;
     clearProgressTimer();
     detachPositionObservers();
     if (panelEl) panelEl.style.display = 'none';
@@ -525,7 +527,7 @@ export function createMicroPanel({
     `;
   }
 
-  function buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo }) {
+  function buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedDaily }) {
     const chip = (tab, cls, text) => `<button type="button" class="fd-preview-chip${cls ? ` ${cls}` : ''}" data-fd-goto="${tab}">${text}</button>`;
     const cancelChip = (kind, text) => `<button type="button" class="fd-preview-chip fd-staged" data-fd-cancel="${kind}" title="点击取消该待命干预">${text} ×</button>`;
     const chips = [];
@@ -539,7 +541,14 @@ export function createMicroPanel({
 
     // 玩家主动挂起的下轮干预：手掷骰点属于玩家已知信息，直接展示并支持取消；
     // 系统自动抽取的内容（下轮卡）依旧只显示存在性，绝不泄露牌面。
-    if (forceNext) chips.push(cancelChip('force', '待命：下轮必触发'));
+    if (armedDaily) {
+      const shortTitle = Array.from(String(armedDaily.title || '')).slice(0, 8).join('');
+      chips.push(inFlight
+        ? `<span class="fd-preview-chip fd-active">演算中 · 已挂起 ${escapeHtml(shortTitle)}</span>`
+        : cancelChip('daily-armed', `下轮已挂起 · ${escapeHtml(shortTitle)}`));
+    } else if (forceNext) {
+      chips.push(cancelChip('force', '待命：下轮必触发'));
+    }
     if (armedInfo) {
       const label = armedInfo.stealth ? '下轮已挂起 · 暗骰' : `下轮已挂起 ${armedInfo.roll} ${armedInfo.tierShort}`;
       chips.push(inFlight
@@ -622,6 +631,7 @@ export function createMicroPanel({
     report,
     inFlight,
     decisionAvailable,
+    armedDaily,
   }) {
     const dailyOn = chatState.dailyEnabled !== false;
     const strengthSeg = renderSegmented({
@@ -672,6 +682,21 @@ export function createMicroPanel({
           ? `<div class="fd-muted-note">🌀 ${t('l1.daily.ratioSafe', { count: randomPool.size })}</div>`
           : `<div class="fd-muted-note">左键 关→×1→×2 · 右键/长按 屏蔽 · 点 ×1/×2 徽章切换权重</div>`}
 
+        ${armedDaily ? `
+        <div class="fd-armed-card${inFlight ? ' fd-armed-card-busy' : ''}">
+          <div class="fd-armed-card-head">
+            <span>${inFlight ? '⏳ 命运演算中 · 使用已挂起' : '🎴 下轮已挂起日常'}</span>
+            <span class="fd-armed-card-tier" style="color:var(--fd-accent);">${escapeHtml(armedDaily.moduleIcon || '🃏')} ${escapeHtml(armedDaily.moduleName || '')}</span>
+          </div>
+          <div class="fd-armed-card-cue"><strong>${escapeHtml(armedDaily.title || '')}</strong></div>
+          ${armedDaily.lens?.name ? `<div class="fd-muted-note">🎯 ${t('l1.daily.lens', { name: escapeHtml(armedDaily.lens.name) })}</div>` : ''}
+          <div class="fd-armed-card-cue">${escapeHtml(armedDaily.cue || '')}</div>
+          ${inFlight ? '' : `<div class="fd-armed-card-actions">
+            <button type="button" class="fd-btn fd-mini-chip" id="fd_armed_daily_reroll">${t('l1.dice.reroll')}</button>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_armed_daily_cancel">${t('l1.dice.clear')}</button>
+          </div>`}
+        </div>` : ''}
+
         <div class="fd-section-card">
           <div class="fd-section-title">🃏 ${t('l1.daily.committed')}</div>
           ${inFlight ? `<div class="fd-muted-note">⏳ ${t('l1.daily.inFlight')}</div>` : ''}
@@ -696,7 +721,7 @@ export function createMicroPanel({
           ` : `
             <div class="fd-row">
               <span class="fd-muted-note">${t('l1.daily.stagedEmpty')}</span>
-              <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_btn_stage_draw">${t('l1.daily.preDraw')}</button>
+              ${armedDaily ? '' : `<button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_btn_arm_daily">🎴 手抽下轮卡</button>`}
             </div>
           `}
         </div>
@@ -803,7 +828,9 @@ export function createMicroPanel({
               </div>` : ''}
             <div class="fd-arc-card-head">
               <span class="fd-tab-title">📖 第${arc.actIndex || 1}幕「${escapeHtml(arc.actTitle || arc.arcTitle || '')}」</span>
-              ${arc.skeletonName ? `<span class="fd-scope-badge">${escapeHtml(arc.skeletonName)}</span>` : ''}
+              ${arc.mainModule ? `<span class="fd-scope-badge">主 ${escapeHtml(arc.mainModule)}</span>` : ''}
+              ${(arc.spiceModule || arc.spiceModuleId) ? `<span class="fd-scope-badge">调 ${escapeHtml(arc.spiceModule || arc.spiceModuleId)}</span>` : ''}
+              ${arc.twistModifier?.name ? `<span class="fd-scope-badge">突变 ${escapeHtml(arc.twistModifier.name)}</span>` : ''}
               ${arc.isFadingOut || arc.completed
                 ? '<span class="fd-status-pill fd-pill-warn">收束中</span>'
                 : `<span class="fd-status-pill ${arc.paused ? 'fd-pill-warn' : 'fd-pill-ok'}">${arc.paused ? '已暂停' : '运行中'}</span>`}
@@ -813,21 +840,23 @@ export function createMicroPanel({
               <span>第 ${idx}/${actNodes} 节 · ${escapeHtml(node?.stage || '推进')}</span>
               <span>${arc.totalTurnsSpent || 0}/${plannedText} · ${engBadge}</span>
             </div>
-            <div class="fd-tab-hint" title="${escapeHtml(`${goalText}｜${arc.selectionReason || ''}`)}">目标：${escapeHtml(goalText)}</div>
+            ${globalSettings.arcFogCapsule
+              ? `<details class="fd-expert-fold"><summary class="fd-tab-hint">🎯 目标已折叠（迷雾模式）</summary><div class="fd-tab-hint">${escapeHtml(goalText)}</div></details>`
+              : `<div class="fd-tab-hint" title="${escapeHtml(`${goalText}｜${arc.selectionReason || ''}`)}">目标：${escapeHtml(goalText)}</div>`}
             ${judgeText ? `<div class="fd-tab-hint">⚖️ ${escapeHtml(judgeText)}</div>` : ''}
             ${bgText ? `<div class="fd-tab-hint">${escapeHtml(bgText)}</div>` : ''}
+            ${chatState.arcCooldownRemaining > 0 ? `<div class="fd-tab-hint">⏸️ 幕间休整中（还剩 ${chatState.arcCooldownRemaining} 轮）· 点「换条新幕」可立即续幕</div>` : ''}
             ${seedsLine}
 
             <div class="fd-action-grid">
               <button type="button" class="fd-btn fd-action-btn" id="fd_arc_review">${t('l1.arc.review')}</button>
               <button type="button" class="fd-btn fd-action-btn" id="fd_arc_next">${t('l1.arc.next')}</button>
-              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_reroll_node">🔄 重编本节</button>
+              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_reweave">${t('l1.arc.rewrap')}</button>
               <button type="button" class="fd-btn fd-action-btn${arc.paused ? ' fd-btn-warn' : ''}" id="fd_arc_pause">${arc.paused ? t('l1.arc.resume') : t('l1.arc.pause')}</button>
             </div>
 
             <div class="fd-row fd-arc-secondary">
               <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_extend">${t('l1.arc.extend')}</button>
-              <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_reweave">${t('l1.arc.rewrap')}</button>
               <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_fade">${t('l1.arc.fade')}</button>
               <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_cancel_btn">${t('l1.arc.cancel')}</button>
             </div>
@@ -837,6 +866,14 @@ export function createMicroPanel({
                 <span class="fd-notice-actions">
                   <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_cancel_yes">${t('l1.arc.cancelYes')}</button>
                   <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_cancel_no">${t('l1.arc.cancelNo')}</button>
+                </span>
+              </div>` : ''}
+            ${reweaveConfirm ? `
+              <div class="fd-notice fd-notice-warn">
+                <span class="fd-notice-text">当前幕已有进度，换条新幕会丢弃未演完的节拍，确定继续？</span>
+                <span class="fd-notice-actions">
+                  <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_reweave_yes">确定换幕</button>
+                  <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_reweave_no">再想想</button>
                 </span>
               </div>` : ''}
 
@@ -1194,6 +1231,7 @@ export function createMicroPanel({
     const forceNext = lifecycle.getForceNextTrigger();
     const inFlight = lifecycle.getInFlightTurn();
     const staged = chatState.stagedCue;
+    const armedDaily = lifecycle.getArmedDailyCue();
     const decisionMeta = report?.dailyDecisionMeta;
     const decisionAvailable = isDecisionAvailable(globalSettings);
 
@@ -1251,12 +1289,13 @@ export function createMicroPanel({
           report,
           inFlight,
           decisionAvailable,
+          armedDaily,
         });
 
     el.innerHTML = `
       <div class="fd-l1-top">
         ${buildHeaderHtml({ globalSettings, chatState })}
-        ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo })}
+        ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedDaily })}
         ${buildNoticesHtml({ globalSettings, chatState, drift, heatActive })}
       </div>
       ${buildTabsHtml(engineActivity)}
@@ -1345,6 +1384,7 @@ export function createMicroPanel({
         if (kind === 'force') lifecycle.setForceNextTrigger(false);
         else if (kind === 'dice') lifecycle.clearStagedRoll();
         else if (kind === 'cue') lifecycle.discardStagedCue();
+        else if (kind === 'daily-armed') lifecycle.clearArmedDailyCue();
         else if (kind === 'skip' && getChatState().skipNextTurn) lifecycle.toggleSkipNextTurn();
         onStateChanged?.();
         render();
@@ -1472,6 +1512,23 @@ export function createMicroPanel({
 
     el.querySelector('#fd_btn_staged_discard')?.addEventListener('click', () => {
       lifecycle.discardStagedCue();
+      onStateChanged?.();
+      render();
+    });
+
+    // 已挂起的下轮日常卡：手抽 / 原地重抽 / 取消。全部走零副作用预览。
+    el.querySelector('#fd_btn_arm_daily')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await lifecycle.armNextDailyCue();
+      onStateChanged?.();
+      render();
+    }));
+    el.querySelector('#fd_armed_daily_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await lifecycle.rerollArmedDailyCue();
+      onStateChanged?.();
+      render();
+    }));
+    el.querySelector('#fd_armed_daily_cancel')?.addEventListener('click', () => {
+      lifecycle.clearArmedDailyCue();
       onStateChanged?.();
       render();
     });
@@ -1612,19 +1669,6 @@ export function createMicroPanel({
       render();
     }));
 
-    el.querySelector('#fd_arc_reroll_node')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      try {
-        await lifecycle.rerollCurrentArcNode();
-        onStateChanged?.();
-        render();
-      } catch (err) {
-        // 绝不留下未处理的 Promise Rejection：上报诊断并把可读错误显示在面板上。
-        reportError('microPanel.rerollArcNode', err);
-        swipeTipText = `重编本节失败：${err?.message || err}`;
-        render();
-      }
-    }));
-
     el.querySelector('#fd_arc_fade')?.addEventListener('click', () => {
       const cs = getChatState();
       fadeOutArc(cs);
@@ -1649,7 +1693,26 @@ export function createMicroPanel({
       render();
     };
 
-    el.querySelector('#fd_arc_reweave')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, reweaveAct));
+    // 「换条新幕」：已有进度时必须行内二次确认，绝不一键丢掉未演完的节拍。
+    el.querySelector('#fd_arc_reweave')?.addEventListener('click', (e) => {
+      const arc = getChatState()?.activeArc;
+      const hasProgress = Boolean(arc && ((arc.totalTurnsSpent || 0) > 0 || (arc.actIndex || 1) > 1));
+      if (hasProgress && !reweaveConfirm) {
+        reweaveConfirm = true;
+        render();
+        return;
+      }
+      reweaveConfirm = false;
+      withButtonLock(e.currentTarget, reweaveAct);
+    });
+    el.querySelector('#fd_arc_reweave_no')?.addEventListener('click', () => {
+      reweaveConfirm = false;
+      render();
+    });
+    el.querySelector('#fd_arc_reweave_yes')?.addEventListener('click', (e) => {
+      reweaveConfirm = false;
+      withButtonLock(e.currentTarget, reweaveAct);
+    });
     el.querySelector('#fd_arc_needs_reweave')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, reweaveAct));
 
     el.querySelector('#fd_arc_cancel_btn')?.addEventListener('click', () => {

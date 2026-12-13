@@ -233,6 +233,50 @@ function drawFurnaceSparks(mod, runtimeData, rng = Math.random) {
   };
 }
 
+/**
+ * 纯无状态预抽：复用完整调度权重（阶段游标 / 三层母题衰减 / 氛围惯性 / 独处路由 / 副透镜）
+ * 抽一张「下轮日常卡」，**绝不写任何状态**（不推进游标、不写冷却、不碰 lastTurnReport / history）。
+ * 传入 excludeCardId 可保证连续重抽每次必换新卡。
+ */
+export function previewNextDailyCue(chatState, globalSettings, runtimeData, options = {}) {
+  const rng = options.rng || Math.random;
+  const probe = options.probe || {
+    turnCount: Array.isArray(chatState?.history) ? chatState.history.length : 0,
+    isGroup: false,
+    npcCount: null,
+    affinityTier: null,
+    lastUserIndex: -1,
+    lastUserText: '',
+    lastUserHash: '',
+  };
+  const decision = planSingleTurn(chatState, globalSettings, runtimeData, probe, {
+    rng,
+    forceTrigger: true,
+    noSeeds: true,
+    dailyFull: true,
+    arcActive: Boolean(options.arcActive),
+    excludeCardIds: options.excludeCardId ? [options.excludeCardId] : null,
+  });
+  if (!decision?.triggered) return null;
+  return {
+    cardId: decision.cardId || '',
+    title: decision.title || '',
+    moduleId: decision.moduleId || '',
+    moduleName: decision.moduleName || '',
+    moduleIcon: decision.moduleIcon || '🃏',
+    cue: decision.cueText || '',
+    intensity: decision.level || 'L1',
+    mood: decision.mood || '',
+    lens: decision.lens || null,
+    templateText: decision.kind === 'slot' ? (decision.cueText || '') : '',
+    mode: decision.kind || 'card',
+    motifs: Array.isArray(decision.motifs) ? decision.motifs : [],
+    phase: decision.phase || null,
+    focus: decision.focus || '',
+    rolledAt: Date.now(),
+  };
+}
+
 export function planSingleTurn(chatState, globalSettings, runtimeData, probe, options = {}) {
   const rng = options.rng || Math.random;
   const arcActive = Boolean(options.arcActive);
@@ -246,7 +290,8 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
   }
 
   const seeds = Array.isArray(chatState?.activeSeeds) ? chatState.activeSeeds : [];
-  const maturedSeed = !arcSqueeze ? seeds.find((s) => s.turnsLeft <= 0) : null;
+  // noSeeds：纯预览 / 手动预抽时绝不预支伏笔的种植或回响，避免「看一眼」就改变后续剧情。
+  const maturedSeed = !arcSqueeze && !options.noSeeds ? seeds.find((s) => s.turnsLeft <= 0) : null;
   if (maturedSeed) {
     return {
       triggered: true,
@@ -289,7 +334,7 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
   const allSeeds = runtimeData?.singleTurnPool?.delayedSeeds || [];
   const activeSeedIds = new Set(seeds.map((s) => s.id));
   const availableSeeds = allSeeds.filter((s) => !activeSeedIds.has(s.id));
-  if (!arcSqueeze && seeds.length < MAX_ACTIVE_SEEDS && availableSeeds.length > 0 && mod.id !== 'nsfw_play' && mod.id !== 'edge_tease' && rng() < 0.12) {
+  if (!arcSqueeze && !options.noSeeds && seeds.length < MAX_ACTIVE_SEEDS && availableSeeds.length > 0 && mod.id !== 'nsfw_play' && mod.id !== 'edge_tease' && rng() < 0.12) {
     const seed = availableSeeds[Math.floor(rng() * availableSeeds.length)];
     const delay = Math.floor(rng() * (seed.maxDelay - seed.minDelay + 1)) + seed.minDelay;
     return {

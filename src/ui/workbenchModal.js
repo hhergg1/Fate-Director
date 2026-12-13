@@ -407,6 +407,23 @@ export function createWorkbenchModal({
     `;
   }
 
+  /** 节数实时摘要：手动节数 + 当前幕参考轮数。 */
+  function beatCountSummary(gs, cs) {
+    const raw = gs?.arcBeatCount;
+    const planned = Math.max(0, Number(cs?.activeArc?.plannedTurns) || 0);
+    const manual = raw !== 'auto' && raw != null && raw !== '' && Number.isFinite(Number(raw))
+      ? Math.max(1, Math.min(20, Math.floor(Number(raw))))
+      : null;
+    if (manual) {
+      return planned > 0
+        ? `共 ${manual} 节 · 约 ${planned} 轮（均 ${(planned / manual).toFixed(1)} 轮/节）`
+        : `共 ${manual} 节 · 开链后按总轮数自动分配`;
+    }
+    return planned > 0
+      ? `自动：约 ${Math.max(2, Math.min(8, Math.round(planned / 6) || 4))} 节 · 共 ${planned} 轮`
+      : '自动：按总轮数伸缩（约 1 节 / 6 轮）';
+  }
+
   function renderRulesHub(gs, cs) {
     const safeSet = new Set(gs.safeRandomPool || DEFAULT_SAFE_RANDOM_POOL);
     const ammo = gs.ammoWeights || {};
@@ -570,6 +587,25 @@ export function createWorkbenchModal({
           controlHtml: `<input type="number" class="fd-input" min="0" max="30" id="fd_arc_node_max_turns" value="${clampInt(gs.arcNodeMaxTurns, 0, 30, 0)}">`,
         })}
 
+        ${settingRow({
+          title: '故事链每幕节数',
+          desc: '自动 = 按总轮数伸缩；手动可填 1~20 节（工程护栏，绝不锁死在 2–8）。',
+          controlHtml: `<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+            <input type="number" class="fd-input" min="1" max="20" id="fd_arc_beat_count" value="${gs.arcBeatCount === 'auto' || gs.arcBeatCount == null ? '' : clampInt(gs.arcBeatCount, 1, 20, 5)}" placeholder="自动" style="width:72px;">
+            ${['auto', 3, 5, 8].map((v) => `<button type="button" class="fd-btn fd-mini-chip${String(gs.arcBeatCount) === String(v) ? ' fd-btn-primary' : ''}" data-fd-beat-quick="${v}">${v === 'auto' ? '自动' : v}</button>`).join('')}
+          </div>
+          <div class="fd-muted-note" id="fd_arc_beat_summary" style="margin-top:4px;">${beatCountSummary(gs, cs)}</div>`,
+        })}
+        ${settingRow({
+          title: '幕间休整轮数',
+          desc: '一幕收束后先休整 N 轮再自动起新幕；0 = 立即续幕。',
+          controlHtml: `<input type="number" class="fd-input" min="0" max="10" id="fd_arc_intermission" value="${clampInt(gs.arcIntermissionTurns, 0, 10, 2)}">`,
+        })}
+        ${settingRow({
+          title: '故事链顶栏迷雾',
+          desc: '开启后顶栏只显示进度 X/Y，不暴露具体节拍名。',
+          controlHtml: `<input type="checkbox" id="fd_arc_fog_capsule" ${gs.arcFogCapsule ? 'checked' : ''}>`,
+        })}
         <div class="fd-setting-title">🎲 本地随机池（${MODULE_ORDER.length} 模块）</div>
         <div class="fd-chip-wrap">
           ${MODULE_ORDER.map((m) => `
@@ -1660,6 +1696,35 @@ export function createWorkbenchModal({
     backdrop.querySelector('#fd_arc_node_max_turns')?.addEventListener('change', (e) => {
       gs.arcNodeMaxTurns = Math.max(0, Math.min(30, Number(e.target.value) || 0));
       saveGlobalSettings(host);
+    });
+    const syncBeatSummary = () => {
+      const node = backdrop.querySelector('#fd_arc_beat_summary');
+      if (node) node.textContent = beatCountSummary(gs, getChatState());
+    };
+    backdrop.querySelector('#fd_arc_beat_count')?.addEventListener('change', (e) => {
+      const raw = String(e.target.value || '').trim();
+      gs.arcBeatCount = raw === '' ? 'auto' : Math.max(1, Math.min(20, Math.floor(Number(raw)) || 1));
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      syncBeatSummary();
+    });
+    for (const btn of backdrop.querySelectorAll('[data-fd-beat-quick]')) {
+      btn.addEventListener('click', () => {
+        const raw = btn.getAttribute('data-fd-beat-quick');
+        gs.arcBeatCount = raw === 'auto' ? 'auto' : Math.max(1, Math.min(20, Number(raw) || 1));
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        syncBeatSummary();
+      });
+    }
+    backdrop.querySelector('#fd_arc_intermission')?.addEventListener('change', (e) => {
+      gs.arcIntermissionTurns = Math.max(0, Math.min(10, Number(e.target.value) || 0));
+      saveGlobalSettings(host);
+    });
+    backdrop.querySelector('#fd_arc_fog_capsule')?.addEventListener('change', (e) => {
+      gs.arcFogCapsule = Boolean(e.target.checked);
+      saveGlobalSettings(host);
+      onStateChanged?.();
     });
     for (const cb of backdrop.querySelectorAll('[data-fd-safe-mod]')) {
       cb.addEventListener('change', () => {

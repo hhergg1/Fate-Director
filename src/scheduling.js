@@ -205,6 +205,34 @@ export function computeCardWeight({
   return weight;
 }
 
+// ---------------------------------------------------------------- 顶栏胶囊
+
+/**
+ * 顶栏唯一「手抽 / 手掷」按钮的职责判定。
+ * - 日常开启：手抽下一轮日常卡；
+ * - 日常关闭但命运骰开启（自动骰 / 已有挂起）：手掷或重掷骰点；
+ * - 纯故事链模式（日常与骰子全关）或总开关关闭：直接隐藏按钮。
+ */
+export function resolveManualRollMode({ chatState = {}, globalSettings = {}, armedRoll = null } = {}) {
+  if (globalSettings.enabled === false) return 'hidden';
+  if (chatState.dailyEnabled !== false) return 'daily';
+  const diceOn = chatState.diceAutoEveryTurn === true || Boolean(chatState.stagedRoll) || Boolean(armedRoll);
+  return diceOn ? 'dice' : 'hidden';
+}
+
+/** 故事链顶栏胶囊文案：迷雾模式只给进度数字，幕间休整期给倒计时。 */
+export function formatArcCapsule({
+  idx = 0, nodes = 0, stage = '', fog = false, rest = 0,
+  paused = false, busy = false, creating = false, hasArc = false,
+} = {}) {
+  if (!hasArc && creating) return '📖 构思中…';
+  if (hasArc && paused) return `📖 暂停 ${idx}/${nodes}`;
+  if (hasArc && busy) return '📖 续编中…';
+  if (hasArc && rest > 0) return `📖 休整 ${rest} 轮`;
+  if (!hasArc) return '📖 无故事链';
+  return `📖 ${idx}/${nodes}${fog ? '' : ` ${stage}`}`;
+}
+
 // ---------------------------------------------------------------- 正交副透镜
 
 export const LENS_TONE = {
