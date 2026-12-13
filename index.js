@@ -209,7 +209,7 @@ async function initFateDirector() {
     getChatState: () => getChatState(host),
     getRuntimeData: () => runtimeData,
     onStateChanged: refreshUI,
-    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'overview'),
+    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'rules'),
     onOpenArcReview: () => arcReviewModal?.open(),
   });
 
@@ -257,7 +257,7 @@ async function initFateDirector() {
       lifecycle.setArcDailyMode(mode);
       refreshUI();
     },
-    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'overview'),
+    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'rules'),
   });
 
   settingsDrawer = createSettingsDrawer({
@@ -267,9 +267,9 @@ async function initFateDirector() {
     saveGlobalSettings: () => saveGlobalSettings(host),
     saveChatState: () => saveChatState(host),
     onOpenMicroPanel: () => microPanel?.toggle(statusBadge?.getAnchorElement()),
-    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'overview'),
+    onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'rules'),
     onOpenArcReview: () => arcReviewModal?.open(),
-    onOpenDiagnostics: () => workbenchModal?.open('data'),
+    onOpenDiagnostics: () => workbenchModal?.open('debug'),
     getDiagnostics,
   });
   settingsDrawer.mount();

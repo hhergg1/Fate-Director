@@ -359,23 +359,6 @@
   gap: 0;
   font-size: var(--fd-font-sm, 12.5px);
 }
-.fd-l1-panel.fd-expanded-drawer { max-height: min(680px, calc(100vh - 24px)); }
-
-.fd-dice-console {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 7px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--fd-accent);
-  background: var(--fd-surface);
-  animation: fd-dice-console-in 140ms ease-out 1;
-}
-@keyframes fd-dice-console-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 .fd-l1-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 5px; border-bottom: var(--fd-divider); }
 .fd-l1-title-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .fd-switch { width: 30px; height: 17px; border-radius: 999px; border: 1px solid var(--fd-border); background: var(--fd-surface); position: relative; cursor: pointer; padding: 0; flex-shrink: 0; transition: background-color 120ms ease; }
@@ -387,7 +370,6 @@
 .fd-icon-btn { width: 24px; height: 24px; padding: 0; border-radius: 6px; font-size: 12px; }
 .fd-icon-btn.fd-active { background: var(--fd-accent-soft); border-color: var(--fd-accent); }
 .fd-snooze-menu { display: flex; gap: 4px; padding: 4px 6px; background: var(--fd-surface); border: 1px solid var(--fd-border); border-radius: 6px; align-items: center; justify-content: space-between; font-size: 10.5px; }
-.fd-heat-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 8px; border-radius: 6px; background: rgba(217, 132, 59, 0.16); border: 1px solid rgba(217, 132, 59, 0.45); font-size: 10.5px; color: #f6b87e; }
 
 .fd-presets-row {
   display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none;
@@ -413,25 +395,16 @@
 .fd-ratio-bar { height: 3px; width: 100%; border-radius: 2px; overflow: hidden; display: flex; background: var(--fd-surface); }
 .fd-ratio-seg { height: 100%; transition: width 140ms ease; }
 
-.fd-report-bar { display: flex; flex-direction: column; gap: 4px; padding: 4px 7px; border-radius: 6px; background: var(--fd-surface); border: 1px solid var(--fd-border); font-size: 10.5px; }
 .fd-report-line { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
 .fd-report-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .fd-report-dot-on { color: #4ade80; margin-right: 3px; }
 .fd-report-dot-off { color: var(--fd-text-muted); margin-right: 3px; }
-.fd-report-actions { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
 .fd-report-raw { max-height: 130px; overflow-y: auto; padding: 6px; border-radius: 5px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--fd-border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; color: var(--fd-text); }
 .fd-delivery-ok { color: #4ade80; font-size: 10.5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 3px; border-top: 1px dashed var(--fd-border); }
 .fd-delivery-warn { color: #fbbf24; font-size: 10.5px; padding-top: 3px; border-top: 1px dashed var(--fd-border); }
-.fd-staged-bar { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding-top: 4px; border-top: 1px dashed var(--fd-border); }
-
-.fd-l1-footer { display: flex; flex-direction: column; gap: 5px; padding-top: 4px; border-top: var(--fd-divider); }
-.fd-l1-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.fd-l1-dice-group { display: flex; align-items: center; gap: 4px; }
 .fd-mini-chip { padding: 2px 5px; font-size: 10.5px; border-radius: 4px; }
 .fd-arc-strip { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 6px; border-radius: 6px; background: var(--fd-surface); border: 1px solid var(--fd-border); font-size: 10.5px; }
 .fd-arc-strip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.fd-arc-meta-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: var(--fd-text-muted); }
-.fd-arc-launcher { display: flex; flex-direction: column; gap: 5px; padding: 6px; border-radius: 6px; background: var(--fd-surface); border: 1px solid var(--fd-border); }
 .fd-input { width: 100%; background: rgba(0, 0, 0, 0.24); border: 1px solid var(--fd-border); border-radius: 6px; color: var(--fd-text); font-family: inherit; font-size: 12px; padding: 4px 8px; }
 .fd-hint-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: var(--fd-text-muted); padding-top: 2px; }
 .fd-onboard-btn { white-space: nowrap; flex-shrink: 0; padding: 3px 10px; }
@@ -468,8 +441,7 @@
   /* L1 微面板 → 底部抽屉：JS 会写内联 top/max-height，必须 !important 覆盖。
      严禁 bottom: 0：html 高度为 0 时会把面板算到 y = -height（飞出视口顶部）。
      改为 top: 100dvh + translateY(-100%)，只依赖视口高度，不依赖包含块高度。 */
-  .fd-l1-panel,
-  .fd-l1-panel.fd-expanded-drawer {
+  .fd-l1-panel {
     top: 100vh !important;
     top: 100dvh !important;
     left: 0 !important;
@@ -576,25 +548,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fd-btn, .fd-block-cell, .fd-switch::after, .fd-ratio-seg, .fd-dice-console {
+  .fd-btn, .fd-block-cell, .fd-switch::after, .fd-ratio-seg {
     transition: none !important;
     animation: none !important;
   }
 }
-
-/* ===== Phase 3：微面板双区隔标签 ===== */
-.fd-zone-label {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 4px 0 2px;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  color: var(--fd-text-muted);
-}
-.fd-zone-label::after { content: ""; flex: 1; height: 1px; background: var(--fd-border); }
-.fd-zone-physical { color: #7cc4fa; }
-.fd-zone-director { color: #e69aa8; }
 
 /* ===== Phase 3：Decision X-Ray 透视面板 ===== */
 .fd-xray { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--fd-border); font-size: 10.5px; }
@@ -609,7 +567,6 @@
 .fd-xray-noise .fd-xray-fill { background: rgba(148, 163, 184, 0.75); }
 .fd-xray-threshold .fd-xray-label,
 .fd-xray-noise .fd-xray-label { color: var(--fd-text-muted); }
-.fd-xray-bias { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
 
 /* ===== Phase 3：工作台折叠分组 ===== */
 .fd-expert-fold {
@@ -893,7 +850,6 @@
 .fd-notice-text { min-width: 0; flex: 1 1 auto; }
 .fd-notice-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .fd-notice-warn { color: #fcd34d; background: var(--fd-warn-bg); border-color: rgba(251, 191, 36, 0.42); }
-.fd-notice-info { color: var(--fd-text); background: var(--fd-accent-soft); border-color: var(--fd-accent); }
 .fd-notice-muted { color: var(--fd-text-muted); background: var(--fd-surface); border-color: var(--fd-border); }
 
 /* ---------- 命运骰控制台 ---------- */
@@ -1062,17 +1018,5 @@
 .fd-review-actions-left,
 .fd-review-actions-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
-/* ---------- 细分字号阶梯 / 间距工具类 ---------- */
-.fd-text-xs { font-size: var(--fd-font-xs); }
-.fd-text-sm { font-size: var(--fd-font-sm); }
-.fd-text-md { font-size: var(--fd-font-md); }
-.fd-gap-1 { gap: var(--fd-space-1); }
-.fd-gap-2 { gap: var(--fd-space-2); }
-.fd-gap-3 { gap: var(--fd-space-3); }
-.fd-flex-col { display: flex; flex-direction: column; }
-.fd-flex-wrap { flex-wrap: wrap; }
-.fd-items-center { align-items: center; }
-.fd-justify-between { justify-content: space-between; }
+/* ---------- 布局工具类 ---------- */
 .fd-w-full { width: 100%; }
-.fd-mt-1 { margin-top: var(--fd-space-1); }
-.fd-mt-2 { margin-top: var(--fd-space-2); }

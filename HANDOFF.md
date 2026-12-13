@@ -8,12 +8,12 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 3.0.0`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 3.2.0`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-engines.mjs scripts/test-core-and-p0.mjs scripts/test-phase2-engines.mjs scripts/test-phase3-ux.mjs` → **43 / 43 全部通过**
+  - `node --test scripts/test-engines.mjs scripts/test-core-and-p0.mjs scripts/test-phase2-engines.mjs scripts/test-phase3-ux.mjs` → **59 / 59 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **33 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
@@ -25,7 +25,7 @@
 
 ```text
 Fate Director/
-├── manifest.json                 # ST 扩展清单（version 3.0.0，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 3.2.0，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 产品定位、安装、三档模式、/fd 速查、开发与测试
@@ -36,7 +36,7 @@ Fate Director/
 │   ├── test-engines.mjs          # 引擎基线测试（11）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（13）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（11）
-│   └── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema（8）
+│   └── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、审稿室时间轴、4 中心工作台、刻度可视化（24）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
 │   ├── manifest.meta.json
 │   ├── single_turn_pool.json     # 12 引力维度 + 14 模块 312 卡 + 16 双阶段延迟伏笔
@@ -122,9 +122,34 @@ Fate Director/
 # 1. 重新清洗并生成 data/*.json（会校验 3360 故事链词、24 骨架、312 单轮卡、7700 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（43/43）
+# 2. 运行全部单元测试（59/59）
 node --test scripts/test-engines.mjs scripts/test-core-and-p0.mjs scripts/test-phase2-engines.mjs scripts/test-phase3-ux.mjs
 
 # 3. 动态导入自检（index.js + src/**/*.js，共 33 个运行时模块）
 node scripts/check-imports.mjs
+```
+
+---
+
+## 6. v3.2 UI 架构（Phase 4A / 4B 已完成）
+
+### 6.1 设计系统
+- `style.css` 末尾的「Phase 4A：统一设计语言」区块定义 4px 基准间距、`11 / 12.5 / 13.5px` 三级字号、语义色（ok / warn / err / muted）与 4 套主题兜底变量。
+- 标准组件：`.fd-segmented`（分段控制器）、`.fd-setting-row`（设定行）、`.fd-section-card` / `.fd-section-title`（分组卡片）、`.fd-status-pill` + `.fd-pill-*`（状态胶囊）、`.fd-scope-badge`（作用域徽章）、`.fd-preview-chip`（可点击预告芯片）。
+- `src/ui/dom.js` 提供纯 HTML 构建器：`renderSegmented` / `renderSettingRow` / `renderStatusPill` / `renderScopeBadge`，全部自动 `escapeHtml`，零框架依赖。
+
+### 6.2 L1 微面板（`src/ui/microPanel.js`）
+- 三段固定骨架：`.fd-l1-top`（Header + 下轮预告 + 按需通知）→ `.fd-l1-tabs`（🎭 氛围 / 📖 故事链 / 🎲 命运骰）→ `.fd-l1-body`（独立滚动，`min-height:248px; max-height:368px`）→ `.fd-l1-bottom`（上轮实况条 + 可展开详情 / X-Ray / 积极度）。
+- 智能默认 Tab：同会话记忆上次停留；`openLauncher(anchor)` 强制进故事链；`open(anchor, tab)` / `toggle(anchor, tab)` / `setTab(tab)` 支持直达。
+- 预告芯片全部带 `data-fd-goto`，点击即切 Tab。
+- 位置仍只算 `top`（绝不写 `bottom`），移动端 `top:100dvh + translateY(-100%)` 底部抽屉。
+
+### 6.3 L3 工作台（`src/ui/workbenchModal.js`）
+- 4 大中心：`rules`（导演规则）/ `models`（模型通道）/ `studio`（创意工坊，含 `cards` / `dice` 双子页）/ `debug`（调试与备份）。
+- `resolveWorkbenchTarget(tab)` 是唯一路由入口：旧 id `overview/appearance/rules/arc/decision/models/cards/dice/studio/data/diagnostics/debug` 全部兼容，未知 id 回落 `rules`。
+- 命运刻度 DIY 子页内置 `.fd-scale-viz`：按 `min~max` 占比着色、断层红色斜纹、重叠琥珀描边、1/25/50/75/100 刻度与图例，档位编辑后实时刷新。
+
+### 6.4 审稿室（`src/ui/arcReviewModal.js`）
+- 分镜时间轴：已演节紧凑折叠（`.fd-node-done`）、当前节高亮可编辑 goal / exitCriteria（`.fd-node-current`）、未演节战争迷雾可揭开（`.fd-node-upcoming` / `.fd-node-fog`）。
+- 顶部元信息带含节拍模式分段控制器（决策模型未启用时禁用「决策裁判」），底部真实伏笔池与左右分区操作栏。
 ```

@@ -17,7 +17,7 @@ import { createDefaultGlobalSettings, migrateGlobalSettings, SCHEMA_VERSION } fr
 import { escapeHtml, findLatestChatMessage } from '../src/ui/dom.js';
 import { ZH_CN, t, hasKey } from '../src/core/i18n.js';
 import { executeFdCommand } from '../src/st/slashCommands.js';
-import { detectExternalEndpointChanges, buildDiagnosticsReport } from '../src/ui/workbenchModal.js';
+import { detectExternalEndpointChanges, buildDiagnosticsReport, resolveWorkbenchTarget } from '../src/ui/workbenchModal.js';
 import { createStatusBadge } from '../src/ui/statusBadge.js';
 import { createMicroPanel, renderDecisionXray } from '../src/ui/microPanel.js';
 import { setEphemeralState } from '../src/core/store.js';
@@ -898,7 +898,7 @@ test('E2E-3 顶栏骰子 / 日常查看段真实弹出 Popover，内容非空且
   }
 });
 
-test('E2E-4 微面板 ⚙️ 真实打开工作台，并依次切换全部 7 个页签不抛错', async () => {
+test('E2E-4 微面板 ⚙️ 真实打开工作台，并依次切换全部 4 大场景中心不抛错', async () => {
   const ui = await bootUiHarness();
   try {
     const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
@@ -916,15 +916,16 @@ test('E2E-4 微面板 ⚙️ 真实打开工作台，并依次切换全部 7 个
     assert.ok(backdrop.querySelector('.fd-modal-pane').innerHTML.length > 100);
 
     const tabs = [...backdrop.querySelectorAll('[data-fd-tab]')];
-    assert.equal(tabs.length, 7, '工作台应有 7 个页签');
+    assert.equal(tabs.length, 4, '工作台应有 4 大场景中心');
+    assert.deepEqual(tabs.map((x) => x.getAttribute('data-fd-tab')), ['rules', 'models', 'studio', 'debug']);
     for (const tab of tabs) {
       const tabId = tab.getAttribute('data-fd-tab');
       dispatchClick(tab);
       const pane = backdrop.querySelector('.fd-modal-pane');
-      assert.ok(pane, `页签 ${tabId} 渲染后必须仍有内容容器`);
-      assert.ok(pane.innerHTML.length > 0, `页签 ${tabId} 内容不得为空`);
+      assert.ok(pane, `中心 ${tabId} 渲染后必须仍有内容容器`);
+      assert.ok(pane.innerHTML.length > 0, `中心 ${tabId} 内容不得为空`);
     }
-    assert.equal(problemDiagnostics().length, 0, `切换全部页签不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
+    assert.equal(problemDiagnostics().length, 0, `切换全部中心不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
   } finally {
     await tick(5);
     ui.dom.restore();
@@ -1305,6 +1306,124 @@ test('P4-6 审稿室分镜时间轴：节点状态 / 目标与里程碑编辑 / 
     dispatchKeydown('Escape');
     assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 0, 'Esc 必须关闭审稿室');
     assert.equal(problemDiagnostics().length, 0, `审稿室操作不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+// ===================== Phase 4B：4 大场景中心工作台 =====================
+
+test('P4-7 旧页签 id 100% 兼容路由，未知 id 安全回落', () => {
+  const expected = {
+    overview: 'rules',
+    appearance: 'rules',
+    rules: 'rules',
+    arc: 'models',
+    decision: 'models',
+    models: 'models',
+    cards: 'studio',
+    dice: 'studio',
+    studio: 'studio',
+    data: 'debug',
+    diagnostics: 'debug',
+    debug: 'debug',
+  };
+  for (const [input, hub] of Object.entries(expected)) {
+    assert.equal(resolveWorkbenchTarget(input).tab, hub, `${input} 必须路由到 ${hub}`);
+  }
+  assert.equal(resolveWorkbenchTarget('arc').focusCard, 'writer');
+  assert.equal(resolveWorkbenchTarget('decision').focusCard, 'decision');
+  assert.equal(resolveWorkbenchTarget('cards').subTab, 'cards');
+  assert.equal(resolveWorkbenchTarget('dice').subTab, 'dice');
+  // 未知 / 原型键 / 空值一律回落 rules，绝不产生死链。
+  for (const bad of ['nonsense', '__proto__', 'constructor', '', null, undefined, 42]) {
+    assert.equal(resolveWorkbenchTarget(bad).tab, 'rules');
+  }
+});
+
+test('P4-8 工作台 4 中心与 studio 双子页真实切换，旧入口精准落点', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    ui.workbench.open('rules');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop, '工作台必须真实挂载');
+    assert.ok(backdrop.querySelector('[data-fd-tab="rules"]').classList.contains('fd-active'));
+
+    // 4 个中心逐个真实点击切换。
+    for (const hub of ['models', 'studio', 'debug', 'rules']) {
+      dispatchClick(backdrop.querySelector(`[data-fd-tab="${hub}"]`));
+      assert.ok(backdrop.querySelector(`[data-fd-tab="${hub}"]`).classList.contains('fd-active'), `${hub} 必须激活`);
+      assert.ok(backdrop.querySelector('.fd-modal-pane').innerHTML.length > 100, `${hub} 内容不得为空`);
+    }
+
+    // studio 双子页。
+    dispatchClick(backdrop.querySelector('[data-fd-tab="studio"]'));
+    dispatchClick(backdrop.querySelector('[data-fd-subtab="dice"]'));
+    assert.ok(backdrop.querySelector('[data-fd-scale-viz]'), '命运刻度子页必须渲染可视化条');
+    dispatchClick(backdrop.querySelector('[data-fd-subtab="cards"]'));
+    assert.ok(backdrop.querySelector('#fd_card_search'), '日常卡池子页必须渲染搜索框');
+
+    // 旧入口 open() 路由。
+    ui.workbench.open('arc');
+    assert.ok(backdrop.querySelector('[data-fd-tab="models"]').classList.contains('fd-active'));
+    assert.ok(backdrop.querySelector('#fd_writer_card'), 'arc 必须落到编剧卡片');
+    ui.workbench.open('decision');
+    assert.ok(backdrop.querySelector('[data-fd-tab="models"]').classList.contains('fd-active'));
+    assert.ok(backdrop.querySelector('#fd_decision_card'), 'decision 必须落到决策卡片');
+    ui.workbench.open('cards');
+    assert.ok(backdrop.querySelector('[data-fd-tab="studio"]').classList.contains('fd-active'));
+    assert.ok(backdrop.querySelector('[data-fd-subtab="cards"]').classList.contains('fd-active'));
+    ui.workbench.open('data');
+    assert.ok(backdrop.querySelector('[data-fd-tab="debug"]').classList.contains('fd-active'));
+    assert.ok(backdrop.querySelector('#fd_import_area'), 'data 必须落到导入导出卡');
+
+    // 启用决策通道后，卡片从「未启用」折叠态切换为完整配置。
+    ui.workbench.open('decision');
+    const enableBtn = backdrop.querySelector('#fd_enable_decision');
+    assert.ok(enableBtn, '未启用时必须给出启用按钮');
+    dispatchClick(enableBtn);
+    assert.equal(ui.gs.decision.enabled, true, '启用按钮必须立即生效');
+    assert.ok(backdrop.querySelector('#fd_decision_enabled'), '启用后必须展示完整配置');
+
+    assert.equal(problemDiagnostics().length, 0, `工作台操作不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-9 命运刻度可视化：档位占比渲染，断层与重叠均有警告', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    ui.workbench.open('dice');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop.querySelector('[data-fd-subtab="dice"]').classList.contains('fd-active'), 'dice 旧入口必须直达刻度子页');
+
+    let viz = backdrop.querySelector('[data-fd-scale-viz]');
+    assert.ok(viz, '必须渲染可视化条');
+    assert.ok(viz.querySelectorAll('.fd-scale-seg').length >= 2, '每一档都必须有占比段');
+    assert.ok(viz.querySelectorAll('.fd-scale-legend-item').length >= 2, '每一档都必须有图例');
+    assert.ok(viz.querySelectorAll('.fd-scale-tick').length >= 5, '必须有 1/25/50/75/100 刻度');
+
+    // 制造断层：默认首档 1~5、次档 6~25，把首档上限压到 3 即可留出 4~5 空白。
+    const firstMax = backdrop.querySelector('[data-fd-tier-max="0"]');
+    firstMax.value = '3';
+    fireEvent(firstMax, 'change');
+    viz = backdrop.querySelector('[data-fd-scale-viz]');
+    assert.ok(viz.querySelector('.fd-scale-gap'), '断层必须用红色斜纹段标出');
+    assert.ok(viz.querySelector('.fd-scale-warn').textContent.includes('未覆盖'), '断层必须有文字警告');
+
+    // 制造重叠：把第 2 档下限压到第 1 档区间内。
+    const secondMin = backdrop.querySelector('[data-fd-tier-min="1"]');
+    secondMin.value = '2';
+    fireEvent(secondMin, 'change');
+    viz = backdrop.querySelector('[data-fd-scale-viz]');
+    assert.ok(viz.querySelector('.fd-scale-overlap'), '重叠档位必须高亮');
+    assert.ok(viz.innerHTML.includes('存在区间重叠'), '重叠必须有文字警告');
+    assert.equal(problemDiagnostics().length, 0);
   } finally {
     await tick(5);
     ui.dom.restore();

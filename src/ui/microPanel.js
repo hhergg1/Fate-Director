@@ -534,14 +534,14 @@ export function createMicroPanel({
     const staged = chatState.stagedCue;
     if (staged) {
       const title = String(staged.title || '待命卡');
-      chips.push(chip('vibe', 'fd-staged', t('l1.preview.staged', { title: title.length > 8 ? `${title.slice(0, 8)}…` : title })));
+      chips.push(chip('vibe', 'fd-staged', t('l1.preview.staged', { title: escapeHtml(title.length > 8 ? `${title.slice(0, 8)}…` : title) })));
     }
 
     if (chatState.dailyEnabled !== false) chips.push(chip('vibe', '', t('l1.preview.daily')));
     else chips.push(chip('vibe', 'fd-muted', t('l1.preview.dailyOff')));
 
     if (activeDiceVisible) {
-      chips.push(chip('dice', 'fd-active', t('l1.preview.dice', { roll: activeDice.roll, tier: diceTierText })));
+      chips.push(chip('dice', 'fd-active', t('l1.preview.dice', { roll: escapeHtml(activeDice.roll), tier: escapeHtml(diceTierText) })));
     } else if (activeDice) {
       chips.push(chip('dice', 'fd-staged', t('l1.preview.diceHidden')));
     } else if (chatState.diceAutoEveryTurn) {
@@ -781,6 +781,7 @@ export function createMicroPanel({
           <div class="fd-arc-card">
             <div class="fd-arc-card-head">
               <span class="fd-tab-title">📖 第${arc.actIndex || 1}幕「${escapeHtml(arc.actTitle || arc.arcTitle || '')}」</span>
+              ${arc.skeletonName ? `<span class="fd-scope-badge">${escapeHtml(arc.skeletonName)}</span>` : ''}
               <span class="fd-status-pill ${arc.paused ? 'fd-pill-warn' : 'fd-pill-ok'}">${arc.paused ? '已暂停' : '运行中'}</span>
             </div>
             <div class="fd-arc-progress"><div class="fd-arc-progress-fill" style="width:${pct}%"></div></div>
