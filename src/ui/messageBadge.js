@@ -3,6 +3,8 @@ import { stageSwipeReroll } from '../diceEngine.js';
 import { escapeHtml } from './dom.js';
 
 let singletonPopover = null;
+let popoverAnchorEl = null;
+let outsideClickBound = false;
 let undoTimers = new Map();
 
 function getHeaderTarget(mesEl, positionMode) {
@@ -84,21 +86,27 @@ function ensureSingletonPopover() {
   singletonPopover.setAttribute('data-fd-theme', document.documentElement.getAttribute('data-fd-theme') || 'native');
   document.body.appendChild(singletonPopover);
 
-  document.addEventListener('click', (e) => {
-    if (!singletonPopover || singletonPopover.style.display === 'none') return;
-    // 弹层内按钮常触发 innerHTML 重渲染：事件冒泡到此节点时原 target 已脱链，
-    // 必须忽略脱链 target，否则会把刚重新打开的弹层立刻关掉。
-    if (!e.target || !e.target.isConnected) return;
-    if (singletonPopover.contains(e.target)) return;
-    if (e.target.closest?.('.fd-l2-badge')) return;
-    if (e.target.closest?.('.fd-mes-controls')) return;
-    if (e.target.closest?.('.fd-empty-entry')) return;
-    closePopover();
-  });
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closePopover();
-  });
+  if (!outsideClickBound) {
+    outsideClickBound = true;
+    // 延迟到下一轮事件循环再挂载：打开弹层的那一次 click 不会再被当成「外部点击」。
+    setTimeout(() => {
+      document.addEventListener('click', (e) => {
+        if (!singletonPopover || singletonPopover.style.display === 'none') return;
+        // 弹层内按钮常触发 innerHTML 重渲染：事件冒泡到此节点时原 target 已脱链，
+        // 必须忽略脱链 target，否则会把刚重新打开的弹层立刻关掉。
+        if (!e.target || !e.target.isConnected) return;
+        if (singletonPopover.contains(e.target)) return;
+        if (popoverAnchorEl && (e.target === popoverAnchorEl || popoverAnchorEl.contains?.(e.target))) return;
+        if (e.target.closest?.('.fd-l2-badge')) return;
+        if (e.target.closest?.('.fd-mes-controls')) return;
+        if (e.target.closest?.('.fd-empty-entry')) return;
+        closePopover();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closePopover();
+      });
+    }, 0);
+  }
 
   return singletonPopover;
 }
@@ -106,6 +114,7 @@ function ensureSingletonPopover() {
 export function openFatePopover({ anchorEl, title, bodyHtml = '', actionsHtml = '', onMount }) {
   const pop = ensureSingletonPopover();
   if (!pop) return null;
+  popoverAnchorEl = anchorEl || null;
 
   pop.setAttribute('data-fd-theme', document.documentElement.getAttribute('data-fd-theme') || 'native');
   pop.innerHTML = `

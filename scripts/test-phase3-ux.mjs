@@ -18,6 +18,7 @@ import { escapeHtml } from '../src/ui/dom.js';
 import { ZH_CN, t, hasKey } from '../src/core/i18n.js';
 import { executeFdCommand } from '../src/st/slashCommands.js';
 import { detectExternalEndpointChanges, buildDiagnosticsReport } from '../src/ui/workbenchModal.js';
+import { createStatusBadge } from '../src/ui/statusBadge.js';
 
 function createMockHost({ chat = [{ is_user: true, mes: '开场第一句' }], chatId = 'chat-A' } = {}) {
   let currentChatId = chatId;
@@ -377,6 +378,356 @@ test('P3-6 导入安全校验：外部 endpoint / baseUrl 变更识别并触发�
   assert.equal(report.includes('sk-secret'), false, '排障报告必须脱敏 API Key');
   assert.equal(report.includes('api.example/v1/score'), true);
   assert.equal(report.includes('3.0.0'), true);
+});
+
+// ===================== 顶栏胶囊 / 完整模式 DOM 行为 =====================
+
+class FakeClassList {
+  constructor() { this.set = new Set(); }
+  add(...names) { for (const n of names) if (n) this.set.add(n); }
+  remove(...names) { for (const n of names) this.set.delete(n); }
+  contains(name) { return this.set.has(name); }
+  toggle(name, force) {
+    const on = force === undefined ? !this.set.has(name) : Boolean(force);
+    if (on) this.set.add(name); else this.set.delete(name);
+    return on;
+  }
+}
+
+class FakeElement {
+  constructor(tagName) {
+    this.tagName = String(tagName || 'div').toUpperCase();
+    this.parentNode = null;
+    this.children = [];
+    this.classList = new FakeClassList();
+    this.style = {};
+    this.dataset = {};
+    this.attrs = new Map();
+    this.listeners = new Map();
+    this._text = '';
+    this.clientHeight = 800;
+    this.clientWidth = 1200;
+  }
+
+  set className(value) { this.classList.set = new Set(String(value || '').split(/\s+/).filter(Boolean)); }
+  get className() { return [...this.classList.set].join(' '); }
+
+  set id(value) { this.setAttribute('id', value); }
+  get id() { return this.getAttribute('id') || ''; }
+
+  get parentElement() { return this.parentNode; }
+
+  get nextElementSibling() {
+    if (!this.parentNode) return null;
+    const siblings = this.parentNode.children;
+    const index = siblings.indexOf(this);
+    return index >= 0 ? siblings[index + 1] || null : null;
+  }
+
+  setAttribute(name, value) { this.attrs.set(String(name), String(value)); }
+  getAttribute(name) { return this.attrs.has(String(name)) ? this.attrs.get(String(name)) : null; }
+  removeAttribute(name) { this.attrs.delete(String(name)); }
+
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  insertBefore(child, ref) {
+    child.parentNode = this;
+    const index = this.children.indexOf(ref);
+    if (index < 0) this.children.push(child); else this.children.splice(index, 0, child);
+    return child;
+  }
+  prepend(child) { return this.insertBefore(child, this.children[0] || null); }
+  remove() {
+    if (!this.parentNode) return;
+    const index = this.parentNode.children.indexOf(this);
+    if (index >= 0) this.parentNode.children.splice(index, 1);
+    this.parentNode = null;
+  }
+
+  contains(node) {
+    if (node === this) return true;
+    return this.children.some((child) => child.contains(node));
+  }
+
+  get isConnected() {
+    let node = this;
+    while (node.parentNode) node = node.parentNode;
+    return node === fakeDocument;
+  }
+
+  set textContent(value) { this.children = []; this._text = String(value ?? ''); }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
+
+  set innerHTML(value) { this._html = String(value ?? ''); this.children = []; this._text = ''; }
+  get innerHTML() { return this._html || ''; }
+
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  removeEventListener(type, fn) {
+    const list = this.listeners.get(type) || [];
+    const index = list.indexOf(fn);
+    if (index >= 0) list.splice(index, 1);
+  }
+
+  matches(token) { return matchesToken(this, token); }
+  closest(selector) {
+    let node = this;
+    while (node) {
+      if (node.matches?.(selector)) return node;
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  querySelectorAll(selector) { return queryAll(this, selector); }
+  querySelector(selector) { return queryAll(this, selector)[0] || null; }
+
+  getBoundingClientRect() { return { top: 10, left: 10, bottom: 30, right: 60, width: 50, height: 20 }; }
+}
+
+function matchesToken(el, token) {
+  const sel = String(token || '').trim();
+  if (!sel) return false;
+  const tag = sel.match(/^([a-zA-Z][\w-]*)/);
+  if (tag && el.tagName.toLowerCase() !== tag[1].toLowerCase()) return false;
+  for (const cls of sel.match(/\.[\w-]+/g) || []) {
+    if (!el.classList.contains(cls.slice(1))) return false;
+  }
+  for (const attr of sel.match(/\[[^\]]+\]/g) || []) {
+    const inner = attr.slice(1, -1);
+    const eq = inner.indexOf('=');
+    if (eq < 0) {
+      if (el.getAttribute(inner) === null) return false;
+    } else {
+      const name = inner.slice(0, eq).trim();
+      const value = inner.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+      if (String(el.getAttribute(name)) !== value) return false;
+    }
+  }
+  return true;
+}
+
+function queryAll(root, selector) {
+  const parts = String(selector || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return [];
+  const out = [];
+  const matchesChain = (el) => {
+    if (!matchesToken(el, parts[parts.length - 1])) return false;
+    let node = el.parentNode;
+    for (let i = parts.length - 2; i >= 0; i -= 1) {
+      while (node && !matchesToken(node, parts[i])) node = node.parentNode;
+      if (!node) return false;
+      node = node.parentNode;
+    }
+    return true;
+  };
+  const walk = (node) => {
+    for (const child of node.children) {
+      if (matchesChain(child)) out.push(child);
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+let fakeDocument = null;
+
+function installFakeDom() {
+  const documentElement = new FakeElement('html');
+  documentElement.setAttribute('data-fd-theme', 'native');
+  const body = new FakeElement('body');
+  const head = new FakeElement('head');
+  const doc = new FakeElement('#document');
+  doc.appendChild(documentElement);
+  documentElement.appendChild(head);
+  documentElement.appendChild(body);
+  doc.documentElement = documentElement;
+  doc.body = body;
+  doc.head = head;
+  doc.createElement = (tag) => new FakeElement(tag);
+  doc.addEventListener = FakeElement.prototype.addEventListener.bind(doc);
+  doc.removeEventListener = FakeElement.prototype.removeEventListener.bind(doc);
+  doc.querySelectorAll = (selector) => queryAll(doc, selector);
+  doc.querySelector = (selector) => queryAll(doc, selector)[0] || null;
+  doc.listeners = new Map();
+  fakeDocument = doc;
+
+  const previousDocument = globalThis.document;
+  const previousWindow = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = { innerHeight: 800, innerWidth: 1200 };
+
+  return {
+    document: doc,
+    body,
+    restore() {
+      globalThis.document = previousDocument;
+      globalThis.window = previousWindow;
+      fakeDocument = null;
+    },
+  };
+}
+
+function createMesElement(mesId) {
+  const mes = new FakeElement('div');
+  mes.className = 'mes';
+  mes.setAttribute('mesid', String(mesId));
+  const block = new FakeElement('div');
+  block.className = 'mes_block';
+  const chName = new FakeElement('div');
+  chName.className = 'ch_name';
+  const buttons = new FakeElement('div');
+  buttons.className = 'mes_buttons';
+  chName.appendChild(buttons);
+  block.appendChild(chName);
+  mes.appendChild(block);
+  return mes;
+}
+
+function dispatchClick(target) {
+  const event = {
+    type: 'click',
+    target,
+    currentTarget: target,
+    prevented: 0,
+    stopped: 0,
+    _stopped: false,
+    preventDefault() { this.prevented += 1; },
+    stopPropagation() { this.stopped += 1; this._stopped = true; },
+  };
+  let node = target;
+  while (node) {
+    for (const fn of node.listeners?.get('click') || []) fn(event);
+    if (event._stopped) break;
+    node = node.parentNode;
+  }
+  return event;
+}
+
+function makeTopbarArgs(overrides = {}) {
+  return {
+    globalSettings: {
+      theme: 'native',
+      topbarStyle: 'capsule',
+      enabled: true,
+      dice: { visibilityMode: 'visible' },
+      decision: {},
+      ...(overrides.globalSettings || {}),
+    },
+    chatState: {
+      blocks: {},
+      snoozeTurns: 0,
+      dailyEnabled: true,
+      stagedRoll: { roll: 72, tierShort: '大吉', tierLabel: '大吉', mode: 'normal', visibility: 'visible' },
+      ...(overrides.chatState || {}),
+    },
+    runtimeData: {},
+    lastReport: null,
+    armedRoll: null,
+    liveInlineRoll: null,
+    ...overrides,
+  };
+}
+
+function createTopbarBadge() {
+  const toggles = [];
+  const badge = createStatusBadge({
+    onTogglePanel: (anchor) => toggles.push(anchor),
+    onToggleDiceAuto: () => {},
+    onRerollDice: () => {},
+    onToggleDaily: () => {},
+    onRerollDaily: () => {},
+    onToggleArc: () => {},
+    onRerollArc: () => {},
+    onOpenArcReview: () => {},
+    onOpenArcPanel: () => {},
+    onSetDiceVisibility: () => {},
+    onStageDice: () => {},
+    onToggleSkip: () => {},
+    onOpenWorkbench: () => {},
+    onSetArcDailyMode: () => {},
+  });
+  return { badge, toggles };
+}
+
+test('P3-9 statusBadge 胶囊模式：三段均有可见文本、不含 ⌄，点击触发回调且不被同帧外部点击关闭', async () => {
+  const dom = installFakeDom();
+  try {
+    dom.document.body.appendChild(createMesElement(0));
+    const { badge, toggles } = createTopbarBadge();
+    badge.update(makeTopbarArgs());
+
+    const controls = dom.document.querySelectorAll('.fd-mes-controls')[0];
+    assert.ok(controls, '胶囊应挂载到 .ch_name');
+    assert.equal(controls.classList.contains('fd-mes-controls-capsule'), true);
+    const buttons = controls.children;
+    assert.equal(buttons.length, 3, '胶囊应为三段式');
+    for (const btn of buttons) {
+      assert.ok(btn.textContent.trim().length > 0, `每段都必须有可见文本，实际：${JSON.stringify(btn.textContent)}`);
+    }
+    assert.equal(controls.textContent.includes('\u2304'), false, '不得再出现沉底的 ⌄ (U+2304)');
+
+    // 右段：直达微面板，且必须阻断冒泡。
+    const panelClick = dispatchClick(buttons[2]);
+    assert.equal(toggles.length, 1);
+    assert.equal(toggles[0], buttons[2], '必须把真实锚点传给微面板');
+    assert.ok(panelClick.stopped >= 1, '右段必须调用 stopPropagation');
+
+    // 左段：打开骰子 Popover，且同一事件周期内不会被外部点击监听器关掉。
+    const diceClick = dispatchClick(buttons[0]);
+    assert.ok(diceClick.stopped >= 1);
+    const popover = dom.document.body.children.find((c) => c.classList.contains('fd-l2-popover'));
+    assert.ok(popover, '骰子 Popover 应挂到 body');
+    assert.equal(popover.style.display, 'flex');
+    await tick(5); // 等待延迟挂载的外部点击监听器
+    dispatchClick(buttons[0]);
+    assert.equal(popover.style.display, 'flex', '触发锚点上的再次点击不得关闭弹层');
+
+    // 中段：导演 Popover。
+    const dirClick = dispatchClick(buttons[1]);
+    assert.ok(dirClick.stopped >= 1);
+    assert.equal(popover.style.display, 'flex');
+    assert.match(popover.innerHTML, /导演|日常/);
+
+    // 真正的空白区域点击才关闭。
+    const outside = new FakeElement('div');
+    dom.document.body.appendChild(outside);
+    dispatchClick(outside);
+    assert.equal(popover.style.display, 'none', '点击空白区域应关闭弹层');
+  } finally {
+    dom.restore();
+  }
+});
+
+test('P3-10 statusBadge 完整模式：切回 full 后原有按钮组仍可挂载并响应点击', () => {
+  const dom = installFakeDom();
+  try {
+    dom.document.body.appendChild(createMesElement(0));
+    const { badge, toggles } = createTopbarBadge();
+    badge.update(makeTopbarArgs());
+    badge.update(makeTopbarArgs({ globalSettings: { topbarStyle: 'full' } }));
+
+    const controls = dom.document.querySelectorAll('.fd-mes-controls')[0];
+    assert.ok(controls);
+    assert.equal(controls.classList.contains('fd-mes-controls-capsule'), false, 'full 模式不得是胶囊容器');
+    assert.equal(controls.querySelectorAll('.fd-mes-group').length, 3, '三引擎按钮组必须齐全');
+
+    const palette = controls.children.find((c) => c.classList.contains('fd-mes-palette'));
+    assert.ok(palette, '应存在微面板调色板按钮');
+    dispatchClick(palette);
+    assert.equal(toggles.length, 1);
+    assert.equal(toggles[0], palette);
+
+    // 切回胶囊模式也必须正常重建。
+    badge.update(makeTopbarArgs());
+    const capsule = dom.document.querySelectorAll('.fd-mes-controls')[0];
+    assert.equal(capsule.classList.contains('fd-mes-controls-capsule'), true);
+    assert.equal(capsule.children.length, 3);
+  } finally {
+    dom.restore();
+  }
 });
 
 // ===================== Decision X-Ray 与 Schema =====================

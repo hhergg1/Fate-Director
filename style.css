@@ -14,6 +14,8 @@
   --fd-z-popover: 9995;
   --fd-z-modal: 9998;
   --fd-z-inline: 5;
+  /* 顶栏胶囊底色：跟随主题 surface，缺失时安全回退 */
+  --fd-surface-2: var(--fd-surface, rgba(255, 255, 255, 0.06));
 }
 
 :root,
@@ -521,36 +523,28 @@
 
   .fd-grid-2 { grid-template-columns: 1fr; }
 
-  /* 触控目标不小于 40px */
-  .fd-btn,
-  .fd-mes-seg,
-  .fd-mes-palette,
-  .fd-empty-entry,
-  .fd-preset-chip,
-  .fd-block-cell,
-  .fd-x2-badge,
-  .fd-nav-item,
-  .fd-onboard-btn,
-  .fd-l2-badge,
-  .fd-icon-btn,
-  .fd-switch,
-  .fd-input,
-  .fd-textarea,
-  .fd-pop-select {
+  /* 触控目标不小于 40px：仅限抽屉 / 面板 / 模态框 / 弹层内部，
+     绝不命中消息顶栏 .fd-mes-controls 与楼层角标 .fd-l2-badge。 */
+  .fd-l1-panel .fd-btn,
+  .fd-l1-panel button,
+  .fd-modal .fd-btn,
+  .fd-modal button,
+  .fd-l2-popover .fd-btn,
+  .fd-l2-popover button,
+  .fd-drawer-root .fd-btn,
+  .fd-drawer-root button,
+  .fd-l1-panel .fd-input,
+  .fd-l1-panel .fd-textarea,
+  .fd-modal .fd-input,
+  .fd-modal .fd-textarea,
+  .fd-modal .fd-pop-select,
+  .fd-l1-panel .fd-switch,
+  .fd-modal .fd-switch,
+  .fd-drawer-root .fd-switch {
     min-height: 40px;
   }
 
-  /* 纯图标控件同时保证 40px 宽 */
-  .fd-icon-btn,
-  .fd-mes-switch,
-  .fd-mes-roll,
-  .fd-mes-palette,
-  .fd-empty-entry,
-  .fd-switch {
-    min-width: 40px;
-  }
-
-  .fd-mes-group { height: 40px; }
+  .fd-mes-controls { flex-wrap: nowrap; }
 
   /* 开关放大为 40px 触控轨道，滑块保持垂直居中 */
   .fd-switch {
@@ -568,14 +562,6 @@
   .fd-switch[aria-checked="true"]::after {
     transform: translate(20px, -50%);
   }
-
-  /* 圆点徽标保留 8px 视觉圆点，但命中区域扩到 40×40 */
-  .fd-l2-badge.fd-l2-dot {
-    width: 40px;
-    height: 40px;
-    min-width: 40px;
-    background: radial-gradient(circle, var(--fd-accent) 0 4px, transparent 4.5px);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -585,49 +571,53 @@
   }
 }
 
-/* ===== Phase 3：顶栏微胶囊（capsule 模式） ===== */
-.fd-mes-controls-capsule { flex-wrap: nowrap; gap: 4px; max-width: 100%; }
-.fd-capsule-chip {
+/* ===== Phase 3：顶栏一体式三段微胶囊（capsule 模式） ===== */
+/* 只作用于 capsule 容器：full 模式的 10 键排布保持原样式，两个模式互不干扰。 */
+.fd-mes-controls.fd-mes-controls-capsule {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  gap: 0;
+  height: 24px;
+  padding: 0;
+  margin: 0 6px 0 4px;
+  border-radius: 6px;
+  border: 1px solid var(--fd-border);
+  background: var(--fd-surface-2, rgba(255, 255, 255, 0.06));
+  overflow: hidden;
+  vertical-align: middle;
+}
+.fd-mes-controls.fd-mes-controls-capsule > button {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 3px;
-  height: 23px;
-  padding: 0 8px;
-  max-width: 42vw;
-  border: 1px solid var(--fd-ctrl-border, rgba(255, 255, 255, 0.18));
-  border-radius: var(--fd-radius-pill, 999px);
-  background: var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92));
-  color: var(--fd-ctrl-text, #eceef4);
+  height: 100%;
+  min-height: 0 !important;
+  min-width: 0;
+  padding: 0 7px;
   font-family: inherit;
   font-size: 11.5px;
   line-height: 1;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--fd-text, var(--SmartThemeBodyColor, #e2e2e2));
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  user-select: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
-.fd-capsule-chip[data-state="on"] { border-color: var(--fd-ctrl-accent, #7cc4fa); color: var(--fd-ctrl-accent, #7cc4fa); }
-.fd-capsule-chip[data-state="paused"] { border-color: #fbbf24; color: #fbbf24; }
-.fd-capsule-chip[data-state="off"] { color: var(--fd-ctrl-muted, rgba(236, 238, 244, 0.66)); }
-.fd-capsule-chip:hover { background: var(--fd-surface-hover); }
-.fd-capsule-expand,
-.fd-mes-collapse {
-  appearance: none;
-  height: 23px;
-  min-width: 22px;
-  padding: 0 4px;
-  border: 1px solid var(--fd-ctrl-border, rgba(255, 255, 255, 0.18));
-  border-radius: var(--fd-radius-pill, 999px);
-  background: var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92));
-  color: var(--fd-ctrl-text, #eceef4);
-  font-family: inherit;
-  font-size: 11.5px;
-  line-height: 1;
-  cursor: pointer;
-}
-.fd-capsule-expand:hover,
-.fd-mes-collapse:hover { background: var(--fd-surface-hover); }
+.fd-mes-controls.fd-mes-controls-capsule > button + button { border-left: 1px solid var(--fd-border); }
+.fd-mes-controls.fd-mes-controls-capsule > button:hover { background: var(--fd-surface-hover); }
+.fd-mes-controls.fd-mes-controls-capsule > button:active { background: var(--fd-accent-soft); }
+.fd-mes-controls.fd-mes-controls-capsule > button[data-state="on"] { color: var(--fd-accent); }
+.fd-mes-controls.fd-mes-controls-capsule > button[data-state="paused"] { color: #fbbf24; }
+.fd-mes-controls.fd-mes-controls-capsule > button[data-state="off"] { color: var(--fd-text-muted); }
+.fd-mes-controls.fd-mes-controls-capsule > button:focus-visible { outline: 1px solid var(--fd-accent); outline-offset: -1px; }
+.fd-capsule-panel { position: relative; min-width: 22px; }
+.fd-capsule-warn { position: absolute; top: 3px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: #ef4444; pointer-events: none; }
+.fd-capsule-warn-on { box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25); }
 
 /* ===== Phase 3：微面板双区隔标签 ===== */
 .fd-zone-label {
@@ -671,9 +661,9 @@
 .fd-expert-fold[open] > summary { margin-bottom: 6px; }
 
 @media (max-width: 680px) {
-  .fd-capsule-chip { height: 28px; max-width: 34vw; }
-  .fd-capsule-expand,
-  .fd-mes-collapse { height: 28px; min-width: 40px; }
+  /* 顶栏胶囊在窄屏只做轻微收紧，绝不继承抽屉的 40px 触控目标。 */
+  .fd-mes-controls.fd-mes-controls-capsule { height: 26px; margin: 0 4px 0 2px; }
+  .fd-mes-controls.fd-mes-controls-capsule > button { min-height: 0 !important; padding: 0 6px; font-size: 11px; }
   .fd-xray-row { grid-template-columns: minmax(72px, 1.2fr) minmax(40px, 1.6fr) 34px; }
 }
 
