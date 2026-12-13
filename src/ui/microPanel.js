@@ -72,8 +72,8 @@ export function renderDecisionXray(decisionMeta, { open = false } = {}) {
       <summary>🔍 ${t('l1.report.xray')}</summary>
       <div class="fd-xray-body">
         ${candidates.map((c, i) => row(`${i + 1}. ${escapeHtml(c?.title || c?.id || '候选')}${c?.moduleName ? ` · ${escapeHtml(c.moduleName)}` : ''}`, c?.score, 'fd-xray-cand')).join('')}
-        ${row(escapeHtml('静默哨兵线'), threshold, 'fd-xray-threshold')}
-        ${row(escapeHtml('噪音线'), noise, 'fd-xray-noise')}
+        ${row(escapeHtml('静默参考线'), threshold, 'fd-xray-threshold')}
+        ${row(escapeHtml('无关内容线'), noise, 'fd-xray-noise')}
       </div>
     </details>`;
 }

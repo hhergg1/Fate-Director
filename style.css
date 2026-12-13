@@ -18,15 +18,23 @@
 
 :root,
 [data-fd-theme="native"] {
-  --fd-bg-base: #181a20;
+  /* 始终以酒馆自身的文字/底色为准，浅色主题下也不会出现「白字白底」。 */
+  --fd-bg-base: var(--SmartThemeBlurTintColor, #181a20);
   --fd-bg: var(--SmartThemeBlurTintColor, rgba(24, 26, 32, 0.98));
   --fd-surface: rgba(255, 255, 255, 0.06);
+  --fd-surface: color-mix(in srgb, var(--fd-text) 7%, transparent);
   --fd-surface-hover: rgba(255, 255, 255, 0.12);
+  --fd-surface-hover: color-mix(in srgb, var(--fd-text) 13%, transparent);
   --fd-border: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
   --fd-text: var(--SmartThemeBodyColor, #e5e7eb);
   --fd-text-muted: rgba(209, 213, 219, 0.78);
+  --fd-text-muted: color-mix(in srgb, var(--fd-text) 80%, transparent);
   --fd-accent: var(--SmartThemeQuoteColor, #6ea8fe);
   --fd-accent-soft: rgba(110, 168, 254, 0.18);
+  --fd-accent-soft: color-mix(in srgb, var(--fd-accent) 20%, transparent);
+  /* 输入框 / 代码块等「凹槽」底色：跟随文字色，浅色主题下不会变成黑底黑字。 */
+  --fd-well-bg: rgba(0, 0, 0, 0.24);
+  --fd-well-bg: color-mix(in srgb, var(--fd-text) 10%, transparent);
   --fd-radius: 8px;
   --fd-radius-pill: 999px;
   --fd-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
@@ -396,13 +404,13 @@
 .fd-report-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .fd-report-dot-on { color: #4ade80; margin-right: 3px; }
 .fd-report-dot-off { color: var(--fd-text-muted); margin-right: 3px; }
-.fd-report-raw { max-height: 130px; overflow-y: auto; padding: 6px; border-radius: 5px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--fd-border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; color: var(--fd-text); }
+.fd-report-raw { max-height: 130px; overflow-y: auto; padding: 6px; border-radius: 5px; background: var(--fd-well-bg); border: 1px solid var(--fd-border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; color: var(--fd-text); }
 .fd-delivery-ok { color: #4ade80; font-size: 10.5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 3px; border-top: 1px dashed var(--fd-border); }
 .fd-delivery-warn { color: #fbbf24; font-size: 10.5px; padding-top: 3px; border-top: 1px dashed var(--fd-border); }
 .fd-mini-chip { padding: 2px 5px; font-size: 10.5px; border-radius: 4px; }
 .fd-arc-strip { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 6px; border-radius: 6px; background: var(--fd-surface); border: 1px solid var(--fd-border); font-size: 10.5px; }
 .fd-arc-strip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.fd-input { width: 100%; background: rgba(0, 0, 0, 0.24); border: 1px solid var(--fd-border); border-radius: 6px; color: var(--fd-text); font-family: inherit; font-size: 12px; padding: 4px 8px; }
+.fd-input { width: 100%; background: var(--fd-well-bg); border: 1px solid var(--fd-border); border-radius: 6px; color: var(--fd-text); font-family: inherit; font-size: 12px; padding: 4px 8px; }
 .fd-hint-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: var(--fd-text-muted); padding-top: 2px; }
 .fd-onboard-btn { white-space: nowrap; flex-shrink: 0; padding: 3px 10px; }
 .fd-muted-note { font-size: 10.5px; color: var(--fd-text-muted); }
@@ -417,22 +425,26 @@
 
 /* ST 的 html 带 transform/perspective，会成为 position:fixed 的包含块；移动端 body 又是
    position:fixed，html 高度会塌缩为 0。因此这里绝不使用 inset/bottom，一律从 top:0 向下撑满。 */
-.fd-modal-backdrop { position: fixed; top: 0; left: 0; right: auto; bottom: auto; width: 100vw; height: 100vh; height: 100dvh; box-sizing: border-box; z-index: var(--fd-z-modal); background: rgba(0, 0, 0, 0.58); display: flex; align-items: center; justify-content: center; padding: 16px; }
-.fd-modal { width: min(920px, 100%); height: min(640px, calc(100vh - 32px)); background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-bg), var(--fd-bg)); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: var(--fd-radius); box-shadow: var(--fd-shadow); display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: hidden; font-size: 13px; }
-.fd-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: var(--fd-divider); flex-shrink: 0; }
-.fd-modal-body { display: flex; flex: 1; min-height: 0; align-items: stretch; overflow-y: auto; }
-.fd-modal-nav { width: 176px; flex-shrink: 0; border-right: var(--fd-divider); padding: 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
-.fd-nav-item { width: 100%; justify-content: flex-start; padding: 7px 10px; font-size: 12px; }
+.fd-modal-backdrop { position: fixed; top: 0; left: 0; right: auto; bottom: auto; width: 100%; height: 100vh; height: 100dvh; box-sizing: border-box; z-index: var(--fd-z-modal); background: rgba(0, 0, 0, 0.58); display: flex; align-items: center; justify-content: center; padding: 16px; }
+/* width:100% + max-width 兜底：任何视口下都不会超出可视区，也不会被滚动条宽度挤出右边缘。 */
+.fd-modal { width: 100%; max-width: min(960px, calc(100vw - 24px)); height: min(640px, calc(100vh - 32px)); box-sizing: border-box; min-width: 0; background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-bg), var(--fd-bg)); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: var(--fd-radius); box-shadow: var(--fd-shadow); display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: hidden; font-size: 13px; }
+.fd-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 10px 14px; border-bottom: var(--fd-divider); flex-shrink: 0; }
+.fd-modal-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.fd-modal-close { flex: 0 0 auto; }
+.fd-modal-body { display: flex; flex: 1; min-height: 0; min-width: 0; align-items: stretch; overflow-y: auto; }
+.fd-modal-nav { width: 176px; flex-shrink: 0; min-width: 0; border-right: var(--fd-divider); padding: 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+.fd-nav-item { width: 100%; justify-content: flex-start; gap: 8px; padding: 7px 10px; font-size: 12px; white-space: nowrap; }
+.fd-nav-icon { flex: 0 0 auto; display: inline-block; vertical-align: middle; opacity: 0.9; }
 .fd-nav-item.fd-active { background: var(--fd-accent-soft); border-color: var(--fd-accent); font-weight: 600; }
-.fd-modal-pane { flex: 1; padding: 14px 16px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 12px; min-height: 0; }
+.fd-modal-pane { flex: 1; min-width: 0; padding: 14px 16px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 12px; min-height: 0; }
 /* 纵向 flex 容器里的子项默认会被压缩：显式禁止收缩，避免分段控制器/卡片被压成细缝。 */
 .fd-modal-pane > * { flex-shrink: 0; }
 .fd-card { border: 1px solid var(--fd-border); background: var(--fd-surface); border-radius: var(--fd-radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 .fd-card-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fd-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .fd-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.fd-textarea { width: 100%; min-height: 90px; background: rgba(0, 0, 0, 0.24); border: 1px solid var(--fd-border); border-radius: 6px; color: var(--fd-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 8px; resize: vertical; }
-.fd-code-box { background: rgba(0, 0, 0, 0.25); border: 1px solid var(--fd-border); border-radius: 6px; padding: 8px; font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.fd-textarea { width: 100%; min-height: 90px; background: var(--fd-well-bg); border: 1px solid var(--fd-border); border-radius: 6px; color: var(--fd-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 8px; resize: vertical; }
+.fd-code-box { background: var(--fd-well-bg); border: 1px solid var(--fd-border); border-radius: 6px; padding: 8px; font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 .fd-error-box { border: 1px solid rgba(239, 68, 68, 0.65); background: rgba(239, 68, 68, 0.14); color: #fca5a5; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
 .fd-success-box { border: 1px solid rgba(52, 211, 153, 0.55); background: rgba(52, 211, 153, 0.12); color: #a7f3d0; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
 
@@ -528,6 +540,14 @@
 
   .fd-mes-controls { flex-wrap: nowrap; }
 
+  /* 卡片行内的微型操作保持可点，但不撑高整行；30px 仍高于 WCAG 2.5.8 的 24px 下限。 */
+  .fd-modal .fd-card-row-actions .fd-btn,
+  .fd-modal .fd-card-row-actions .fd-mini-check {
+    min-height: 30px;
+  }
+  /* 标题本身就是整行可点的展开热区，无需再占 40px 触控高度。 */
+  .fd-modal .fd-card-row-title { min-height: 0; }
+
   /* 开关放大为 40px 触控轨道，滑块保持垂直居中 */
   .fd-switch {
     width: 44px;
@@ -578,6 +598,18 @@
 .fd-expert-fold > summary { cursor: pointer; font-weight: 600; color: var(--fd-text-muted); user-select: none; }
 .fd-expert-fold > summary:hover { color: var(--fd-text); }
 .fd-expert-fold[open] > summary { margin-bottom: 6px; }
+
+/* 三层信息架构的第二层：进阶调参折叠区（与 fd-expert-fold 同一视觉语言）。 */
+.fd-advanced-fold {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--fd-border);
+  border-radius: 6px;
+  background: var(--fd-surface);
+}
+.fd-advanced-fold > summary { cursor: pointer; font-weight: 600; color: var(--fd-text-muted); user-select: none; }
+.fd-advanced-fold > summary:hover { color: var(--fd-text); }
+.fd-advanced-fold[open] > summary { margin-bottom: 6px; }
 
 @media (max-width: 680px) {
   .fd-xray-row { grid-template-columns: minmax(72px, 1.2fr) minmax(40px, 1.6fr) 34px; }
@@ -1031,3 +1063,120 @@
 
 /* ---------- 布局工具类 ---------- */
 .fd-w-full { width: 100%; }
+.fd-btn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fd-chip-wrap { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.fd-check-chip { display: inline-flex; align-items: center; gap: 3px; }
+
+/* ---------- 创意工坊：高密度卡片列表 ---------- */
+.fd-studio-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 0 8px;
+  background-color: var(--fd-bg-base, #181a20);
+  background-image: linear-gradient(var(--fd-bg), var(--fd-bg));
+  border-bottom: 1px solid var(--fd-border);
+}
+.fd-studio-search { flex: 1 1 180px; min-width: 140px; }
+.fd-studio-filter { flex: 0 0 auto; width: auto; max-width: 160px; }
+.fd-studio-new { flex: 0 0 auto; }
+.fd-card-list { display: flex; flex-direction: column; gap: 4px; }
+.fd-card-list-card { gap: 6px; }
+.fd-card-row {
+  border: 1px solid var(--fd-border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  /* 屏幕外的卡片跳过布局与绘制：312 条全量在 DOM 中，但首屏只付可见行的代价。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+  background: color-mix(in srgb, var(--fd-text) 3%, transparent);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.fd-card-row:hover { background: var(--fd-surface-hover); }
+.fd-card-blocked { opacity: 0.58; }
+.fd-card-open { border-color: var(--fd-accent); }
+.fd-card-row-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.fd-card-row-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  font-size: 12.5px;
+  line-height: 1.3;
+  background: none;
+  border: 0;
+  color: var(--fd-text);
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+.fd-card-row-title:hover { color: var(--fd-accent); }
+.fd-card-row-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.fd-card-row-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fd-text-muted);
+  margin-top: 2px;
+  cursor: pointer;
+}
+.fd-card-open .fd-card-row-text { display: block; overflow: visible; }
+.fd-card-row-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--fd-border);
+  font-size: 10.5px;
+  color: var(--fd-text-muted);
+}
+.fd-card-id { font-size: 10px; opacity: 0.55; }
+.fd-mini-tag {
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--fd-border);
+  background: var(--fd-surface);
+  color: var(--fd-text-muted);
+  white-space: nowrap;
+}
+.fd-mini-tag-accent { color: var(--fd-accent); border-color: var(--fd-accent); }
+.fd-mini-tag-danger { color: var(--fd-err); border-color: var(--fd-err); }
+.fd-mini-check { display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--fd-text-muted); cursor: pointer; white-space: nowrap; }
+.fd-mini-check input { margin: 0; }
+.fd-card-confirm { font-size: 10.5px; color: var(--fd-warn); }
+.fd-card-more { text-align: center; font-size: 11px; color: var(--fd-text-muted); padding: 6px; }
+.fd-new-card-form { border-color: var(--fd-accent); }
+
+/* ---------- 危险操作区 ---------- */
+.fd-danger-zone {
+  border-color: color-mix(in srgb, var(--fd-err) 55%, var(--fd-border));
+  background: color-mix(in srgb, var(--fd-err) 7%, transparent);
+}
+
+/* ---------- 扩展设置抽屉：只保留主按钮 + 状态概览 ---------- */
+.fd-drawer-main-btn {
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  height: auto;
+  padding: 9px 12px;
+  text-align: left;
+}
+.fd-drawer-main-title { font-size: 13px; font-weight: 700; }
+.fd-drawer-main-sub { font-size: 10.5px; font-weight: 400; opacity: 0.8; }
+.fd-drawer-state-line { margin-top: 2px; }

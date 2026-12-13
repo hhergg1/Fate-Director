@@ -691,6 +691,17 @@ function dispatchClick(target) {
   return event;
 }
 
+function dispatchInput(target, value) {
+  if (target) target.value = value;
+  const event = { type: 'input', target, preventDefault() {}, stopPropagation() {} };
+  let node = target;
+  while (node) {
+    for (const fn of node.listeners?.get('input') || []) fn(event);
+    node = node.parentNode;
+  }
+  return event;
+}
+
 function dispatchKeydown(key = 'Escape') {
   const event = {
     type: 'keydown',
@@ -1200,7 +1211,7 @@ test('P4-3 决策模型未配置时智选快控与 X-Ray 不渲染，配置后�
     });
     assert.ok(xray.includes('fd-xray'), '有元数据时必须渲染透视条');
     assert.ok(xray.includes('甲') && xray.includes('乙'), '候选必须展示');
-    assert.ok(xray.includes('静默哨兵线'));
+    assert.ok(xray.includes('静默参考线'));
 
     // XSS 回归：候选标题 / id / 模块名都来自自定义卡包或模型输出，必须全部转义。
     const evil = renderDecisionXray({
@@ -1387,6 +1398,31 @@ test('P4-8 工作台 4 中心与 studio 双子页真实切换，旧入口精准�
     dispatchClick(backdrop.querySelector('[data-fd-subtab="cards"]'));
     assert.ok(backdrop.querySelector('#fd_card_search'), '日常卡池子页必须渲染搜索框');
 
+    // 创意工坊：312 条全量渲染（无显示上限）、行式卡片、操作按钮与点击展开。
+    const allRows = backdrop.querySelectorAll('[data-fd-card-row]');
+    assert.equal(allRows.length, 312, `默认 312 条必须全部渲染，实际 ${allRows.length}`);
+    assert.ok(backdrop.querySelector('.fd-card-list-card').textContent.includes('共 312 条'), '计数必须直白显示总数');
+    assert.ok(allRows[0].querySelector('[data-fd-card-block]'), '每行必须有启用 / 屏蔽开关');
+    assert.ok(allRows[0].querySelector('[data-fd-card-clone]'), '内置卡必须有「复制并改写」');
+    dispatchClick(allRows[0].querySelector('[data-fd-card-toggle]'));
+    assert.ok(backdrop.querySelector('.fd-card-open'), '点击卡片必须展开全文');
+    assert.ok(backdrop.querySelector('.fd-card-id'), '展开后必须显示内部 ID');
+
+    ui.gs.customCards.push({ id: 'CUSTOM_TEST', moduleId: 'life_friction', title: '测试自定义卡', text: '自定义文本', level: 'L1', isCustom: true });
+    ui.workbench.open('cards');
+    const customRow = backdrop.querySelector('[data-fd-card-row="CUSTOM_TEST"]');
+    assert.ok(customRow?.querySelector('[data-fd-card-edit]'), '自定义卡必须有编辑按钮');
+    assert.ok(customRow?.querySelector('[data-fd-card-delete]'), '自定义卡必须有删除按钮');
+    dispatchClick(customRow.querySelector('[data-fd-card-delete]'));
+    assert.ok(backdrop.querySelector('[data-fd-card-delete-confirm]'), '删除必须二次确认');
+    dispatchClick(backdrop.querySelector('[data-fd-card-delete-cancel]'));
+    ui.gs.customCards = ui.gs.customCards.filter((c) => c.id !== 'CUSTOM_TEST');
+
+    dispatchInput(backdrop.querySelector('#fd_card_search'), '绝不可能匹配的搜索词xyz');
+    assert.equal(backdrop.querySelectorAll('[data-fd-card-row]').length, 0, '搜索必须真实过滤');
+    assert.ok(backdrop.querySelector('.fd-card-list-card').textContent.includes('匹配 0 / 312 条'), '有筛选时必须显示「匹配 X / 总数」');
+    dispatchInput(backdrop.querySelector('#fd_card_search'), '');
+
     // 旧入口 open() 路由。
     ui.workbench.open('arc');
     assert.ok(backdrop.querySelector('[data-fd-tab="models"]').classList.contains('fd-active'));
@@ -1454,7 +1490,7 @@ test('P4-9 命运刻度可视化：档位占比渲染，断层与重叠均有警
 
 // ===================== v3.2.1 封板回归 =====================
 
-test('P5-1 设置抽屉：toggleMaster / applyMode 持久化后必须通知 onStateChanged，refresh 不得递归', () => {
+test('P5-1 设置抽屉：只保留总开关 / 工作台入口 / 状态概览，持久化后必须通知 onStateChanged，refresh 不得递归', () => {
   const dom = installFakeDom();
   const container = new FakeElement('div');
   container.id = 'extensions_settings2';
@@ -1463,12 +1499,14 @@ test('P5-1 设置抽屉：toggleMaster / applyMode 持久化后必须通知 onSt
   const gs = { enabled: true, theme: 'native', decision: { enabled: false }, arcEngineMode: 'mechanical', dailySelectorMode: 'random' };
   let notified = 0;
   let saves = 0;
+  let openedWorkbench = 0;
   const drawer = createSettingsDrawer({
     host: {},
     getGlobalSettings: () => gs,
-    getChatState: () => ({ snoozeTurns: 0 }),
+    getChatState: () => ({ snoozeTurns: 0, activeArc: null }),
     saveGlobalSettings: () => { saves += 1; },
     saveChatState: () => {},
+    onOpenWorkbench: () => { openedWorkbench += 1; },
     onStateChanged: () => { notified += 1; },
   });
   try {
@@ -1480,15 +1518,17 @@ test('P5-1 设置抽屉：toggleMaster / applyMode 持久化后必须通知 onSt
     assert.equal(notified, 1, 'toggleMaster 必须通知主界面');
     assert.equal(saves, 1);
 
-    dispatchClick(root().querySelector('[data-fd-mode="dual"]'));
-    assert.equal(gs.arcEngineMode, 'dual_core');
-    assert.equal(gs.dailySelectorMode, 'decision');
-    assert.equal(gs.decision.enabled, true);
-    assert.equal(notified, 2, 'applyMode 必须通知主界面');
-    assert.equal(saves, 2);
+    // 抽屉只保留「进入工作台」大按钮与一行状态概览，不再重复堆砌细碎设置。
+    assert.equal(root().querySelectorAll('[data-fd-mode]').length, 0, '不得再渲染模式卡片');
+    const mainBtn = root().querySelector('[data-fd-action="workbench"]');
+    assert.ok(mainBtn, '必须有进入工作台的大按钮');
+    dispatchClick(mainBtn);
+    assert.equal(openedWorkbench, 1, '点击大按钮必须打开工作台');
+    const stateLine = root().querySelector('.fd-drawer-state-line');
+    assert.ok(stateLine?.textContent?.includes('·'), '必须有一句话状态概览');
 
     drawer.refresh();
-    assert.equal(notified, 2, 'refresh 自身绝不能回调 onStateChanged（防递归）');
+    assert.equal(notified, 1, 'refresh 自身绝不能回调 onStateChanged（防递归）');
   } finally {
     drawer.destroy();
     dom.restore();

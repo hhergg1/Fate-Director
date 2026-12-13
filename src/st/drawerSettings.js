@@ -11,7 +11,6 @@ import { reportError } from '../core/diagnostics.js';
 import { t } from '../core/i18n.js';
 import { escapeHtml } from '../ui/dom.js';
 
-const MODE_IDS = ['local', 'writer', 'dual'];
 const VALID_THEME_IDS = new Set(THEMES.map((theme) => theme.id));
 
 const MODE_I18N = {
@@ -28,23 +27,11 @@ const STYLE = {
   headActions: 'display:flex;align-items:center;gap:8px;flex-shrink:0;',
   chevron: 'font-size:11px;opacity:0.75;width:12px;text-align:center;',
   content: 'flex-direction:column;gap:8px;padding-top:4px;',
-  modeGrid: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;',
-  modeCard: 'flex-direction:column;align-items:flex-start;justify-content:flex-start;text-align:left;gap:3px;padding:7px 8px;height:auto;',
-  modeName: 'font-size:12px;font-weight:600;line-height:1.3;',
-  modeDesc: 'font-size:10.5px;line-height:1.4;text-align:left;',
-  quickGrid: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px;',
-  quickBtn: 'justify-content:flex-start;gap:6px;padding:6px 9px;',
-  errorBadge: 'margin-left:auto;font-size:10px;font-weight:700;line-height:1;color:#fca5a5;background:rgba(239,68,68,0.16);border:1px solid rgba(239,68,68,0.55);border-radius:999px;padding:2px 5px;',
-  footer: 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;',
 };
 
 function themeIdOf(globalSettings) {
   const id = globalSettings?.theme;
   return VALID_THEME_IDS.has(id) ? id : 'native';
-}
-
-function themeNameOf(themeId) {
-  return THEMES.find((theme) => theme.id === themeId)?.name || THEMES[0].name;
 }
 
 /**
@@ -80,7 +67,6 @@ export function createSettingsDrawer({
   getGlobalSettings,
   getChatState,
   saveGlobalSettings,
-  saveChatState,
   onOpenMicroPanel,
   onOpenWorkbench,
   onOpenArcReview,
@@ -117,37 +103,12 @@ export function createSettingsDrawer({
     }
   }
 
-  function countErrors() {
-    try {
-      if (typeof getErrorCount === 'function') {
-        const n = Math.floor(Number(getErrorCount()));
-        return Number.isFinite(n) && n > 0 ? n : 0;
-      }
-      const entries = typeof getDiagnostics === 'function' ? getDiagnostics() : [];
-      if (!Array.isArray(entries)) return 0;
-      return entries.filter((entry) => entry && entry.level === 'error').length;
-    } catch (err) {
-      reportError('drawerSettings.errorCount', err);
-      return 0;
-    }
-  }
-
   function persistGlobal() {
     try {
       saveGlobalSettings?.();
       return true;
     } catch (err) {
       reportError('drawerSettings.saveGlobalSettings', err);
-      return false;
-    }
-  }
-
-  function persistChat() {
-    try {
-      saveChatState?.();
-      return true;
-    } catch (err) {
-      reportError('drawerSettings.saveChatState', err);
       return false;
     }
   }
@@ -173,55 +134,28 @@ export function createSettingsDrawer({
     }
   }
 
+  /**
+   * 抽屉只保留三件事：总开关（标题栏）、进入工作台的大按钮、一句核心状态概览。
+   * 细碎设置全部归口到工作台，避免两处重复维护。
+   */
   function renderContent() {
     if (!contentEl) return;
     const gs = safeGlobalSettings();
     const cs = safeChatState();
-    const currentMode = deriveRunMode(gs);
-    const errorCount = countErrors();
-    const themeId = themeIdOf(gs);
-
-    const modeCards = MODE_IDS.map((modeId) => {
-      const active = modeId === currentMode;
-      const label = t(MODE_I18N[modeId].name);
-      const desc = t(MODE_I18N[modeId].desc);
-      const activeSuffix = active ? ` · ${t('drawer.mode.active')}` : '';
-      return `<button type="button" class="fd-btn${active ? ' fd-btn-primary' : ''}" data-fd-mode="${modeId}" aria-pressed="${active ? 'true' : 'false'}" style="${STYLE.modeCard}">
-          <span style="${STYLE.modeName}">${escapeHtml(label + activeSuffix)}</span>
-          <span class="fd-muted-note" style="${STYLE.modeDesc}">${escapeHtml(desc)}</span>
-        </button>`;
-    }).join('');
-
-    const quickItems = [
-      ['micro-panel', 'drawer.quick.microPanel'],
-      ['workbench', 'drawer.quick.workbench'],
-      ['arc-review', 'drawer.quick.arcReview'],
-      ['diagnostics', 'drawer.quick.diagnostics'],
-    ];
-    const quickButtons = quickItems.map(([action, key]) => {
-      const badge = action === 'diagnostics' && errorCount > 0
-        ? `<span style="${STYLE.errorBadge}" title="${escapeHtml(t('drawer.errorBadge', { count: errorCount }))}">⚠ ${errorCount}</span>`
-        : '';
-      return `<button type="button" class="fd-btn" data-fd-action="${action}" style="${STYLE.quickBtn}">
-          <span>${escapeHtml(t(key))}</span>${badge}
-        </button>`;
-    }).join('');
+    const mode = deriveRunMode(gs);
+    const arc = cs?.activeArc;
+    const arcText = arc && Array.isArray(arc.nodes) && arc.nodes.length
+      ? `故事链 ${Math.min((arc.currentNodeIndex || 0) + 1, arc.nodes.length)}/${arc.nodes.length} 节${arc.paused ? '（已暂停）' : ''}`
+      : '故事链未开启';
+    const decisionText = gs?.decision?.enabled ? 'AI 选卡已开' : 'AI 选卡未开';
+    const stateLine = `${t(MODE_I18N[mode].name)} · ${arcText} · ${decisionText}`;
 
     contentEl.innerHTML = `
-      <div class="fd-card">
-        <div class="fd-card-title">
-          <span>${escapeHtml(t('drawer.section.mode'))}</span>
-          <span class="fd-muted-note">${escapeHtml(t('drawer.mode.current', { name: t(MODE_I18N[currentMode].name) }))}</span>
-        </div>
-        <div style="${STYLE.modeGrid}">${modeCards}</div>
-      </div>
-      <div class="fd-card">
-        <div class="fd-card-title"><span>${escapeHtml(t('drawer.section.quick'))}</span></div>
-        <div style="${STYLE.quickGrid}">${quickButtons}</div>
-      </div>
-      <div class="fd-hint-bar" style="${STYLE.footer}">
-        <span class="fd-muted-note">${escapeHtml(t('drawer.footer.theme', { name: themeNameOf(themeId) }))}</span>
-      </div>`;
+      <button type="button" class="fd-btn fd-btn-primary fd-drawer-main-btn" data-fd-action="workbench">
+        <span class="fd-drawer-main-title">⚙️ 打开深度工作台</span>
+        <span class="fd-drawer-main-sub">规则 · 模型 · 创意工坊 · 调试备份</span>
+      </button>
+      <div class="fd-muted-note fd-drawer-state-line">${escapeHtml(stateLine)}</div>`;
   }
 
   function refresh() {
@@ -235,29 +169,6 @@ export function createSettingsDrawer({
       reportError('drawerSettings.refresh', err);
       return false;
     }
-  }
-
-  function applyMode(modeId) {
-    if (!MODE_IDS.includes(modeId)) return false;
-    const gs = safeGlobalSettings();
-    if (!gs.decision || typeof gs.decision !== 'object') gs.decision = {};
-    if (modeId === 'local') {
-      gs.arcEngineMode = 'mechanical';
-      gs.dailySelectorMode = 'random';
-      gs.decision.enabled = false;
-    } else if (modeId === 'writer') {
-      gs.arcEngineMode = 'llm_only';
-      gs.dailySelectorMode = 'random';
-      gs.decision.enabled = false;
-    } else {
-      gs.arcEngineMode = 'dual_core';
-      gs.dailySelectorMode = 'decision';
-      gs.decision.enabled = true;
-    }
-    persistGlobal();
-    onStateChanged?.();
-    refresh();
-    return true;
   }
 
   function toggleMaster() {
@@ -293,13 +204,6 @@ export function createSettingsDrawer({
       event.preventDefault?.();
       event.stopPropagation?.();
       toggleMaster();
-      return;
-    }
-
-    const modeBtn = target.closest('[data-fd-mode]');
-    if (modeBtn) {
-      event.preventDefault?.();
-      applyMode(modeBtn.getAttribute('data-fd-mode'));
       return;
     }
 

@@ -349,14 +349,14 @@ export async function runDecisionPipeline({
     return {
       status,
       blocked: false,
-      skipReason: isSilence ? '决策智能静默：剧情紧凑，本轮不插嘴' : (SKIP_REASON_TEXT[status] || '概率空抽'),
+      skipReason: isSilence ? 'AI 判断本轮不宜插话：剧情紧凑，不打扰' : (SKIP_REASON_TEXT[status] || '概率空抽'),
       cueText: '',
       decision,
       report: {
         status,
         timestamp: Date.now(),
         turnIndex: probe?.turnCount || 0,
-        reasonText: isSilence ? '决策智能静默：剧情紧凑，本轮不插嘴' : (SKIP_REASON_TEXT[status] || '概率空抽'),
+        reasonText: isSilence ? 'AI 判断本轮不宜插话：剧情紧凑，不打扰' : (SKIP_REASON_TEXT[status] || '概率空抽'),
         summaryTitle: '',
         charCount: 0,
         rawCue: '',

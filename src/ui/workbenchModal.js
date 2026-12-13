@@ -37,6 +37,7 @@ import {
   withButtonLock,
 } from './dom.js';
 import { clearDiagnostics, getDiagnostics, reportError } from '../core/diagnostics.js';
+import { createDefaultGlobalSettings } from '../core/schema.js';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
 const EXTENSION_VERSION = '3.2.1';
@@ -225,9 +226,9 @@ const RUN_TIER_PRESETS = {
 };
 
 const RUN_TIER_META = {
-  local: { icon: '🛜', name: '纯本地零 API', desc: '机械故事链 + 随机洗牌袋，零 API 调用' },
-  writer: { icon: '🤖', name: 'AI 编剧单核', desc: 'LLM 故事链 + 随机洗牌袋' },
-  dual: { icon: '⚡', name: '满血双核旗舰', desc: '双核故事链 + 决策智选' },
+  local: { icon: '🛜', name: '纯本地零 API', desc: '机械故事链 + 本地随机，零 API 调用' },
+  writer: { icon: '🤖', name: 'AI 编剧单核', desc: 'AI 故事链 + 本地随机' },
+  dual: { icon: '⚡', name: '满血双核旗舰', desc: 'AI 故事链 + AI 智能选卡' },
 };
 
 /** 由当前设置反推所处档位；返回 '' 表示自定义组合。 */
@@ -252,11 +253,21 @@ const AMMO_WEIGHT_FIELDS = [
 const AMMO_WEIGHT_DEFAULTS = { card: 65, slot: 20, furnace: 15 };
 
 const HUBS = [
-  { id: 'rules', label: '⚙️ 导演规则' },
-  { id: 'models', label: '🔌 模型通道' },
-  { id: 'studio', label: '🎨 创意工坊' },
-  { id: 'debug', label: '🧪 调试与备份' },
+  { id: 'rules', label: '导演规则' },
+  { id: 'models', label: '模型通道' },
+  { id: 'studio', label: '创意工坊' },
+  { id: 'debug', label: '调试与备份' },
 ];
+
+// 统一的内联 SVG 图标：不依赖系统 emoji 字体，四个页签风格与对齐完全一致。
+const HUB_ICONS = {
+  rules: '<path d="M4 6h8M16 6h4M4 12h4M12 12h8M4 18h10M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="18" r="2"/>',
+  models: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  studio: '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 0-4h-1a2 2 0 0 1 0-4h3a5 5 0 0 0 5-5c0-3-3.5-5-8-5Z"/><circle cx="8" cy="9" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16" cy="9" r="1"/>',
+  debug: '<rect x="8" y="7" width="8" height="10" rx="4"/><path d="M8 11H4M20 11h-4M8 15H5M19 15h-3M9 7 7 5M15 7l2-2M9 17l-2 2M15 17l2 2"/>',
+};
+
+const hubIcon = (id) => `<svg class="fd-nav-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${HUB_ICONS[id] || ''}</svg>`;
 
 // 主题色板只做视觉预览，真实配色仍由 themeManager / CSS 变量提供。
 const THEME_SWATCHES = {
@@ -284,10 +295,23 @@ export function createWorkbenchModal({
   let dryRunResults = [];
   let cardSearchQuery = '';
   let cardModuleFilter = 'ALL';
+  let cardStatusFilter = 'all';
   let newCardModule = 'life_friction';
   let newCardTitle = '';
   let newCardLevel = 'L1';
   let newCardText = '';
+  let newCardFormOpen = false;
+  let editingCardId = null;
+  let pendingDeleteCardId = null;
+  // 展开全文的卡片 id（跨 render 保留）。
+  const expandedCardIds = new Set();
+  // 首屏全量渲染阈值：≤500 条一次画完；更多则用 IntersectionObserver 滚动追加，绝不设不可达上限。
+  const CARD_RENDER_ALL_LIMIT = 500;
+  const CARD_RENDER_CHUNK = 200;
+  let cardRenderLimit = CARD_RENDER_ALL_LIMIT;
+  let cardSentinelObserver = null;
+  // 危险操作的二次确认：null | 'soft' | 'hard'。
+  let pendingReset = null;
   let apiTestStatus = '';
   let importText = '';
   let dataNotice = { type: '', msg: '' };
@@ -396,8 +420,8 @@ export function createWorkbenchModal({
       attrName: 'data-fd-inj-mode',
       size: 'sm',
       options: [
-        { value: 'user_tail', label: '消息尾注' },
-        { value: 'd0_system', label: '@D0 系统槽' },
+        { value: 'user_tail', label: '跟在消息末尾' },
+        { value: 'd0_system', label: '系统提示位' },
       ],
     });
     const strengthSeg = segmented({
@@ -406,9 +430,9 @@ export function createWorkbenchModal({
       attrName: 'data-fd-strength',
       size: 'sm',
       options: [
-        { value: 'gentle', label: '柔推' },
+        { value: 'gentle', label: '轻微' },
         { value: 'standard', label: '标准' },
-        { value: 'strong', label: '强导演' },
+        { value: 'strong', label: '强烈' },
       ],
     });
     const swipeSeg = segmented({
@@ -417,9 +441,9 @@ export function createWorkbenchModal({
       attrName: 'data-fd-swipe-policy',
       size: 'sm',
       options: [
-        { value: 'lock', label: '锁定' },
-        { value: 'reroll', label: '重抽' },
-        { value: 'free', label: '自由' },
+        { value: 'lock', label: '锁定本轮' },
+        { value: 'reroll', label: '重新抽' },
+        { value: 'free', label: '完全自由' },
       ],
     });
     const l2Seg = segmented({
@@ -436,8 +460,8 @@ export function createWorkbenchModal({
       size: 'sm',
       options: [
         { value: 'coexist_full', label: '完整共存' },
-        { value: 'coexist_l1', label: 'L1 轻量' },
-        { value: 'arc_only', label: '仅故事链' },
+        { value: 'coexist_l1', label: '只给轻量卡' },
+        { value: 'arc_only', label: '只要故事链' },
       ],
     });
     const arcSpiceSeg = segmented({
@@ -455,62 +479,33 @@ export function createWorkbenchModal({
     return `
       <div class="fd-hub-head">
         <div class="fd-hub-title">⚙️ 导演规则</div>
-        <span class="fd-muted-note fd-num">配置体积 ${estimateGlobalSizeBytes(gs)} B</span>
+        <span class="fd-muted-note fd-num">配置大小约 ${(estimateGlobalSizeBytes(gs) / 1024).toFixed(1)} KB</span>
       </div>
 
       ${renderRunTierCard(gs)}
 
       <section class="fd-section-card">
-        <div class="fd-section-title">🎯 触发与节奏</div>
-        ${settingRow({ title: '注入方式', desc: '消息尾注随用户正文瞬时附着；@D0 走传统系统提示槽位。', controlHtml: injectionSeg })}
-        ${settingRow({ title: '默认力度', desc: '统一导演简报的措辞强度。', controlHtml: strengthSeg })}
+        <div class="fd-section-title">🎯 常用设置</div>
+        <div class="fd-setting-desc" style="margin-bottom:4px;">平时最常动的几项；数字阈值和底层选项都收进下方「进阶调参」。</div>
         ${settingRow({
-          title: '日常触发率',
-          desc: '每轮日常微导演的命中概率。',
+          title: '日常插话概率',
+          desc: '每一轮有多大概率给出日常小事件。',
           controlHtml: `<input type="range" min="0" max="100" step="5" value="${triggerRate}" id="fd_wb_trig" style="width:150px;"> <span class="fd-num" id="fd_wb_trig_val">${triggerRate}%</span>`,
         })}
-        ${settingRow({
-          title: '防连空保底',
-          desc: '连续空 N 轮后触发率拉至 95%。',
-          controlHtml: `<input type="number" class="fd-input" min="1" max="10" value="${clampInt(gs.pityThreshold, 1, 10, 2)}" id="fd_wb_pity">`,
-        })}
-        ${settingRow({
-          title: '高热自动回退轮数',
-          desc: '0 = 关闭；擦边/亲密模块激活时倒计时。',
-          controlHtml: `<input type="number" class="fd-input" min="0" max="30" value="${clampInt(gs.highHeatRevertTurns, 0, 30, 6)}" id="fd_wb_heat_turns">`,
-        })}
-        ${settingRow({
-          title: 'L2/L3 后冷静一轮',
-          desc: '触发高能后下一轮休息，避免连续轰炸。',
-          controlHtml: `<input type="checkbox" id="fd_wb_cd" ${gs.cooldownOnHighLevel !== false ? 'checked' : ''}>`,
-        })}
-        ${settingRow({ title: 'Swipe 策略', desc: '锁定本轮命运 / 重生成时重抽 / 完全自由。', controlHtml: swipeSeg })}
-        ${settingRow({
-          title: '群聊仅首条',
-          desc: '群聊每轮只让首个回复角色触发。',
-          controlHtml: `<input type="checkbox" id="fd_wb_group_first" ${gs.groupFirstOnly !== false ? 'checked' : ''}>`,
-        })}
-        ${settingRow({
-          title: '故事链上下文层数',
-          desc: '读取最近对话的层数（0~80）。',
-          controlHtml: `<input type="number" class="fd-input" min="0" max="80" id="fd_arc_ctx_turns" value="${clampInt(gs.arcContextTurns, 0, 80, 20)}">`,
-        })}
-        ${settingRow({
-          title: '单节轮数上限',
-          desc: '0 = 不限，AI 裁判可一直 STAY。',
-          controlHtml: `<input type="number" class="fd-input" min="0" max="30" id="fd_arc_node_max_turns" value="${clampInt(gs.arcNodeMaxTurns, 0, 30, 0)}">`,
-        })}
+        ${settingRow({ title: '导演力度', desc: '简报措辞有多强：轻微更含蓄，强烈更明确。', controlHtml: strengthSeg })}
+        ${settingRow({ title: '重新生成时', desc: '锁定本轮结果、重新抽一张，还是完全自由。', controlHtml: swipeSeg })}
+        ${settingRow({ title: '故事链和日常同时开着时', desc: '故事链运行期间，日常卡怎么参与。', controlHtml: arcDailySeg })}
       </section>
 
       <section class="fd-section-card">
         <div class="fd-section-title">🛡️ 安全与外观</div>
         ${settingRow({
-          title: 'R18 物理安全锁',
+          title: 'R18 内容锁',
           desc: '锁定亲密实战模块；关闭后才会放出。',
           controlHtml: `<input type="checkbox" id="fd_r18_main" ${gs.r18Lock !== false ? 'checked' : ''}>`,
         })}
         ${settingRow({
-          title: '连同极致擦边一并锁定',
+          title: '连同擦边内容一起锁',
           desc: '把「⑨ 极致擦边」也纳入安全锁。',
           controlHtml: `<input type="checkbox" id="fd_r18_edge" ${gs.lockEdgeTease ? 'checked' : ''}>`,
         })}
@@ -526,38 +521,69 @@ export function createWorkbenchModal({
             </button>
           `).join('')}
         </div>
-        ${settingRow({ title: '角标位置', desc: 'L2 楼层角标在消息里的落点。', controlHtml: `<div id="fd_l2_pos">${l2Seg}</div>` })}
+        ${settingRow({ title: '楼层角标位置', desc: '每层消息上的小角标放在哪里。', controlHtml: `<div id="fd_l2_pos">${l2Seg}</div>` })}
         ${settingRow({
-          title: '显示顶栏控制条',
-          desc: '三引擎独立开关 + 即时重 roll。',
+          title: '显示楼层控制条',
+          desc: '最新一楼的三引擎开关 + 即时重掷。',
           controlHtml: `<input type="checkbox" id="fd_show_topbar" ${gs.showInputTopbar !== false ? 'checked' : ''}>`,
         })}
         ${settingRow({
           title: '启用快捷键',
-          desc: 'Alt+D 面板 / Alt+R 掷骰。',
+          desc: 'Alt+D 打开面板，Alt+R 掷骰。',
           controlHtml: `<input type="checkbox" id="fd_hotkeys" ${gs.hotkeysEnabled !== false ? 'checked' : ''}>`,
         })}
       </section>
 
-      <details class="fd-expert-fold" id="fd_advanced_fold" data-fd-fold${foldAttr('fd_advanced_fold')}>
-        <summary>高级调优</summary>
-        <div class="fd-muted-note" style="margin-bottom:6px;">此前只能改 JSON 的隐藏配置，改动即时保存。</div>
+      <details class="fd-advanced-fold" id="fd_advanced_fold" data-fd-fold${foldAttr('fd_advanced_fold')}>
+        <summary>🔧 进阶调参（数字阈值 / 底层选项）</summary>
+        <div class="fd-muted-note" style="margin-bottom:6px;">不常用；不确定就保持默认，改错也不会坏档。</div>
 
-        <div class="fd-setting-title">🎲 全随机安全底池勾选（14 模块）</div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        ${settingRow({ title: '插话放在哪里', desc: '跟在消息末尾最稳；系统提示位更隐蔽。', controlHtml: injectionSeg })}
+        ${settingRow({
+          title: '连续空抽保底',
+          desc: '连续空 N 轮后，下一轮概率拉到 95%。',
+          controlHtml: `<input type="number" class="fd-input" min="1" max="10" value="${clampInt(gs.pityThreshold, 1, 10, 2)}" id="fd_wb_pity">`,
+        })}
+        ${settingRow({
+          title: '高能后降温轮数',
+          desc: '0 = 关闭；擦边 / 亲密内容激活时开始倒计时。',
+          controlHtml: `<input type="number" class="fd-input" min="0" max="30" value="${clampInt(gs.highHeatRevertTurns, 0, 30, 6)}" id="fd_wb_heat_turns">`,
+        })}
+        ${settingRow({
+          title: '高能后冷静一轮',
+          desc: '避免连续轰炸。',
+          controlHtml: `<input type="checkbox" id="fd_wb_cd" ${gs.cooldownOnHighLevel !== false ? 'checked' : ''}>`,
+        })}
+        ${settingRow({
+          title: '群聊只触发首条',
+          desc: '群聊每轮只让第一个回复的角色触发。',
+          controlHtml: `<input type="checkbox" id="fd_wb_group_first" ${gs.groupFirstOnly !== false ? 'checked' : ''}>`,
+        })}
+        ${settingRow({
+          title: '故事链读取上下文层数',
+          desc: '0~80；越大越懂前文，也越费 token。',
+          controlHtml: `<input type="number" class="fd-input" min="0" max="80" id="fd_arc_ctx_turns" value="${clampInt(gs.arcContextTurns, 0, 80, 20)}">`,
+        })}
+        ${settingRow({
+          title: '故事链单节轮数上限',
+          desc: '0 = 不限，由 AI 裁判自行决定。',
+          controlHtml: `<input type="number" class="fd-input" min="0" max="30" id="fd_arc_node_max_turns" value="${clampInt(gs.arcNodeMaxTurns, 0, 30, 0)}">`,
+        })}
+
+        <div class="fd-setting-title">🎲 本地随机池（14 模块）</div>
+        <div class="fd-chip-wrap">
           ${MODULE_ORDER.map((m) => `
-            <label class="fd-muted-note" style="display:inline-flex;align-items:center;gap:3px;">
+            <label class="fd-muted-note fd-check-chip">
               <input type="checkbox" data-fd-safe-mod="${m.id}" ${safeSet.has(m.id) ? 'checked' : ''}> ${escapeHtml(`${m.icon}${m.short}`)}
             </label>
           `).join('')}
         </div>
 
-        ${settingRow({ title: '故事链单轮触发率', desc: '故事链运行时的单轮触发概率（0~100）。', controlHtml: `<input type="number" class="fd-input" id="fd_adv_arc_freq" min="0" max="100" value="${clampInt(gs.arcSingleTurnFreq, 0, 100, 35)}">` })}
-        ${settingRow({ title: '故事链日常降频', desc: '故事链运行期间日常微导演的共存策略。', controlHtml: arcDailySeg })}
-        ${settingRow({ title: '异质风味掺杂', desc: '给故事链混入一个调剂模块，增加反差。', controlHtml: arcSpiceSeg })}
+        ${settingRow({ title: '故事链单轮触发率', desc: '故事链运行时每轮的触发概率（0~100）。', controlHtml: `<input type="number" class="fd-input" id="fd_adv_arc_freq" min="0" max="100" value="${clampInt(gs.arcSingleTurnFreq, 0, 100, 35)}">` })}
+        ${settingRow({ title: '故事链混入调剂模块', desc: '偶尔换一种风味，增加反差。', controlHtml: arcSpiceSeg })}
         ${settingRow({ title: '审稿室战争迷雾', desc: '未揭晓的节点只显示模糊提示。', controlHtml: `<input type="checkbox" id="fd_adv_arc_fog" ${gs.arcFogOfWar !== false ? 'checked' : ''}>` })}
 
-        <div class="fd-muted-note" style="margin-top:6px;">弹药权重 ammoWeights（合计 ${totalAmmo}；三项相对比例决定卡牌 / 槽位 / 熔炉的抽取概率）</div>
+        <div class="fd-muted-note" style="margin-top:6px;">抽卡权重（合计 ${totalAmmo}；三项相对比例决定卡牌 / 槽位 / 熔炉的抽取概率）</div>
         <div class="fd-grid-2">
           ${AMMO_WEIGHT_FIELDS.map(({ key, label, icon }) => `
             <label class="fd-muted-note">${icon} ${escapeHtml(label)}
@@ -605,8 +631,8 @@ export function createWorkbenchModal({
         <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_writer_card" data-fd-focus-card="writer"${focused ? ' data-fd-focused="writer"' : ''}>
           <div class="fd-hub-head">
             <div>
-              <div class="fd-setting-title">🤖 编剧模型 ${pill(status.tone, status.text)}</div>
-              <div class="fd-setting-desc">长线编剧引擎 · 负责故事链规划与裁判</div>
+              <div class="fd-setting-title">🤖 AI 编剧 ${pill(status.tone, status.text)}</div>
+              <div class="fd-setting-desc">负责故事链的长线规划与节拍裁判；填好接口即可启用。</div>
             </div>
             ${focusChip}
           </div>
@@ -704,8 +730,8 @@ export function createWorkbenchModal({
       <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_writer_card" data-fd-focus-card="writer"${focused ? ' data-fd-focused="writer"' : ''}>
         <div class="fd-hub-head">
           <div>
-            <div class="fd-setting-title">🤖 编剧模型 ${pill(status.tone, status.text)}</div>
-            <div class="fd-setting-desc">长线编剧引擎 · 负责故事链规划与裁判</div>
+            <div class="fd-setting-title">🤖 AI 编剧 ${pill(status.tone, status.text)}</div>
+            <div class="fd-setting-desc">负责故事链的长线规划与节拍裁判；填好接口即可启用。</div>
           </div>
           <div class="fd-row" style="gap:4px;">
             ${focusChip}
@@ -796,7 +822,7 @@ export function createWorkbenchModal({
             ${modelOptions}
             <option value="__custom__"${modelInList ? '' : ' selected'}>自定义…</option>
           </select>
-          ${provider.supportsModelFetch ? '<button type="button" class="fd-btn fd-mini-chip" id="fd_decision_model_refresh" title="拉取该渠道的决策模型列表">🔄</button>' : ''}
+          ${provider.supportsModelFetch ? '<button type="button" class="fd-btn fd-mini-chip" id="fd_decision_model_refresh" title="拉取该渠道可用模型">🔄</button>' : ''}
         </span>
         <input type="text" class="fd-input" id="fd_decision_model_custom" value="${escapeHtml(modelInList ? '' : modelValue)}" placeholder="手填模型名（留空则用下拉选择）" style="margin-top:4px;">
       </label>
@@ -850,8 +876,8 @@ export function createWorkbenchModal({
       attrName: 'data-fd-daily-selector',
       size: 'sm',
       options: [
-        { value: 'random', label: '🎲 随机洗牌袋' },
-        { value: 'decision', label: '🧠 决策智选' },
+        { value: 'random', label: '🎲 本地随机' },
+        { value: 'decision', label: '🧠 AI 智能挑选' },
       ],
     });
 
@@ -860,13 +886,13 @@ export function createWorkbenchModal({
         <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_decision_card" data-fd-focus-card="decision"${focused ? ' data-fd-focused="decision"' : ''}>
           <div class="fd-hub-head">
             <div>
-              <div class="fd-setting-title">🧠 决策模型 ${pill(status.tone, status.text)}</div>
-              <div class="fd-setting-desc">快速判别引擎 · 负责日常智选与节拍判定</div>
+              <div class="fd-setting-title">🧠 AI 智能选卡 ${pill(status.tone, status.text)}</div>
+              <div class="fd-setting-desc">让 AI 帮你挑最合适的下一张卡；不配置也能玩，会自动用本地随机。</div>
             </div>
             ${focusChip}
           </div>
-          <div class="fd-muted-note">未启用时自动降级为本地随机洗牌袋；启用后可参与日常智选与故事链节拍裁判。</div>
-          <button type="button" class="fd-btn fd-btn-primary" id="fd_enable_decision">启用决策通道</button>
+          <div class="fd-muted-note">未启用时自动用本地随机；启用后 AI 会参与挑卡与故事链节拍判断。</div>
+          <button type="button" class="fd-btn fd-btn-primary" id="fd_enable_decision">启用 AI 智能选卡</button>
           <details class="fd-expert-fold" id="fd_decision_offline_fold" data-fd-fold${foldAttr('fd_decision_offline_fold')}>
             <summary>展开已有配置（可编辑，不启用）</summary>
             <div class="fd-row" style="justify-content:flex-start;">
@@ -874,21 +900,21 @@ export function createWorkbenchModal({
             </div>
             ${renderDecisionChannelForm(d)}
             <details class="fd-expert-fold" id="fd_decision_adv_fold" data-fd-fold${foldAttr('fd_decision_adv_fold')}>
-              <summary>高级：端点 / 协议 / 节流</summary>
+              <summary>高级：接口地址 / 协议 / 限速</summary>
               ${renderDecisionAdvanced(d)}
             </details>
             ${settingRow({
-              title: '启用决策模型网关',
+              title: '启用 AI 智能选卡',
               desc: '关闭后所有决策自动降级本地随机。',
               controlHtml: `<input type="checkbox" id="fd_decision_enabled" ${d.enabled ? 'checked' : ''}>`,
             })}
             ${settingRow({ title: '高热策略', desc: '擦边/色色内容是否切本地防审查。', controlHtml: `<div id="fd_decision_heat">${heatSeg}</div>` })}
             ${settingRow({
               title: '智能静默门控',
-              desc: '跑输静默哨兵时不插嘴；rerank 协议自动关闭。',
+              desc: '判断为「不适合插话」时自动跳过；纯排序协议不支持该功能。',
               controlHtml: `<input type="checkbox" id="fd_decision_silence" ${d.smartSilence !== false ? 'checked' : ''}>`,
             })}
-            ${settingRow({ title: '日常选择器', desc: '随机洗牌袋或决策模型智选。', controlHtml: dailySeg })}
+            ${settingRow({ title: '日常选择器', desc: '本地随机，或让 AI 按剧情挑。', controlHtml: dailySeg })}
           </details>
         </section>
       `;
@@ -898,8 +924,8 @@ export function createWorkbenchModal({
       <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_decision_card" data-fd-focus-card="decision"${focused ? ' data-fd-focused="decision"' : ''}>
         <div class="fd-hub-head">
           <div>
-            <div class="fd-setting-title">🧠 决策模型 ${pill(status.tone, status.text)}</div>
-            <div class="fd-setting-desc">快速判别引擎 · 负责日常智选与节拍判定</div>
+            <div class="fd-setting-title">🧠 AI 智能选卡 ${pill(status.tone, status.text)}</div>
+            <div class="fd-setting-desc">让 AI 帮你挑最合适的下一张卡；不配置也能玩，会自动用本地随机。</div>
           </div>
           <div class="fd-row" style="gap:4px;">
             ${focusChip}
@@ -908,39 +934,39 @@ export function createWorkbenchModal({
         </div>
 
         ${settingRow({
-          title: '启用决策模型网关',
+          title: '启用 AI 智能选卡',
           desc: '关闭后所有决策自动降级本地随机。',
           controlHtml: `<input type="checkbox" id="fd_decision_enabled" ${d.enabled ? 'checked' : ''}>`,
         })}
         ${renderDecisionChannelForm(d)}
 
         <details class="fd-expert-fold" id="fd_decision_net_fold" data-fd-fold${foldAttr('fd_decision_net_fold')}>
-          <summary>高级：端点 / 协议 / 节流 / 引擎参数</summary>
+          <summary>高级：接口 / 限速 / 引擎参数</summary>
           ${renderDecisionAdvanced(d)}
           <div class="fd-grid-2">
-            <label class="fd-muted-note">batchSize（每批候选上限）
+            <label class="fd-muted-note">每批最多几道题
               <input type="number" class="fd-input" id="fd_decision_batch" min="4" max="200" value="${clampInt(d.batchSize, 4, 200, 50)}">
             </label>
-            <label class="fd-muted-note">concurrency（最大并发批数）
+            <label class="fd-muted-note">同时发几批
               <input type="number" class="fd-input" id="fd_decision_conc" min="1" max="6" value="${clampInt(d.concurrency, 1, 6, 2)}">
             </label>
-            <label class="fd-muted-note">timeoutMs（日常硬超时）
+            <label class="fd-muted-note">日常超时（毫秒）
               <input type="number" class="fd-input" id="fd_decision_timeout" min="500" max="60000" value="${clampInt(d.timeoutMs, 500, 60000, 4500)}">
             </label>
-            <label class="fd-muted-note">arcTimeoutMs（起幕/裁判超时）
+            <label class="fd-muted-note">起幕 / 裁判超时（毫秒）
               <input type="number" class="fd-input" id="fd_decision_arc_timeout" min="1000" max="120000" value="${clampInt(d.arcTimeoutMs, 1000, 120000, 12000)}">
             </label>
-            <label class="fd-muted-note">惊喜度 temperature（0.45 稳健 / 0.85 平衡 / 1.35 大胆）
+            <label class="fd-muted-note">惊喜度（0.45 稳健 / 0.85 平衡 / 1.35 大胆）
               <input type="number" class="fd-input" id="fd_decision_temp" min="0.1" max="3" step="0.05" value="${Number(d.temperature) || 0.85}">
             </label>
           </div>
           ${settingRow({ title: '高热策略', desc: '擦边/色色内容是否切本地防审查。', controlHtml: `<div id="fd_decision_heat">${heatSeg}</div>` })}
           ${settingRow({
             title: '智能静默门控',
-            desc: '跑输静默哨兵时不插嘴；rerank 协议自动关闭。',
+            desc: '判断为「不适合插话」时自动跳过；纯排序协议不支持该功能。',
             controlHtml: `<input type="checkbox" id="fd_decision_silence" ${d.smartSilence !== false ? 'checked' : ''}>`,
           })}
-          ${settingRow({ title: '日常选择器', desc: '随机洗牌袋或决策模型智选。', controlHtml: dailySeg })}
+          ${settingRow({ title: '日常选择器', desc: '本地随机，或让 AI 按剧情挑。', controlHtml: dailySeg })}
         </details>
       </section>
     `;
@@ -1043,10 +1069,15 @@ export function createWorkbenchModal({
     `;
   }
 
-  function renderCardsPane(gs, _cs, runtimeData) {
+  function moduleNameOf(moduleId) {
+    return MODULE_ORDER.find((m) => m.id === moduleId)?.name || moduleId || '未分组';
+  }
+
+  function renderCardsPane(gs, cs, runtimeData) {
     const pool = runtimeData?.singleTurnPool;
     const modules = pool?.modules || [];
-    const customCards = gs.customCards || [];
+    const customCards = Array.isArray(gs.customCards) ? gs.customCards : [];
+    const customIds = new Set(customCards.map((c) => c.id));
     const allCards = [];
     for (const m of modules) {
       for (const c of m.cards || []) {
@@ -1054,81 +1085,155 @@ export function createWorkbenchModal({
       }
     }
     for (const c of customCards) {
-      if (!allCards.some((x) => x.id === c.id)) allCards.push({ ...c, isCustom: true });
+      if (!allCards.some((x) => x.id === c.id)) {
+        allCards.push({ ...c, moduleName: moduleNameOf(c.moduleId), isCustom: true });
+      }
     }
+    for (const c of allCards) if (customIds.has(c.id)) c.isCustom = true;
 
     const q = cardSearchQuery.trim().toLowerCase();
-    const filtered = allCards.filter((c) => {
+    const blockedChat = new Set(Array.isArray(cs?.blockedCardsChat) ? cs.blockedCardsChat : []);
+    const blockedGlobal = new Set(Array.isArray(gs.blockedCardsGlobal) ? gs.blockedCardsGlobal : []);
+    const isBlocked = (c) => blockedChat.has(c.id) || blockedGlobal.has(c.id);
+
+    const matched = allCards.filter((c) => {
       if (cardModuleFilter !== 'ALL' && c.moduleId !== cardModuleFilter) return false;
+      if (cardStatusFilter === 'custom' && c.isCustom !== true) return false;
+      if (cardStatusFilter === 'blocked' && !isBlocked(c)) return false;
       if (!q) return true;
       return `${c.title} ${c.text} ${c.id}`.toLowerCase().includes(q);
-    }).slice(0, 60);
+    });
+    const hasFilter = Boolean(q) || cardModuleFilter !== 'ALL' || cardStatusFilter !== 'all';
+    const countText = hasFilter ? `匹配 ${matched.length} / ${allCards.length} 条` : `共 ${allCards.length} 条`;
+    // ≤500 条一次渲染完；更多时由 IntersectionObserver 滚动追加，绝不设不可达上限。
+    const visible = matched.length > CARD_RENDER_ALL_LIMIT ? matched.slice(0, cardRenderLimit) : matched;
+    const hasMore = visible.length < matched.length;
+    const permaBlocked = Array.isArray(gs.blockedCardsGlobal) ? gs.blockedCardsGlobal : [];
 
-    const permBlocked = gs.blockedCardsGlobal || [];
-
-    return `
-      <details class="fd-expert-fold" id="fd_new_card_fold" data-fd-fold${foldAttr('fd_new_card_fold')}>
-        <summary>➕ 新建自定义卡</summary>
-        <div class="fd-grid-2">
-          <label class="fd-muted-note">所属模块
-            <select class="fd-input" id="fd_nc_mod">
-              ${MODULE_ORDER.map((m) => `<option value="${m.id}" ${newCardModule === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}
-            </select>
-          </label>
-          <div class="fd-muted-note">层级
-            <div id="fd_nc_lvl">
-              ${segmented({
-                name: 'new-card-level',
-                value: newCardLevel,
-                attrName: 'data-fd-nc-level',
-                size: 'sm',
-                options: [
-                  { value: 'L1', label: 'L1 轻摩擦' },
-                  { value: 'L2', label: 'L2 小波澜' },
-                  { value: 'L3', label: 'L3 戏剧转折' },
-                ],
-              })}
+    const rowHtml = (c) => {
+      const expanded = expandedCardIds.has(c.id);
+      const blocked = isBlocked(c);
+      const custom = c.isCustom === true;
+      const pendingDelete = pendingDeleteCardId === c.id;
+      return `
+        <article class="fd-card-row${expanded ? ' fd-card-open' : ''}${blocked ? ' fd-card-blocked' : ''}" data-fd-card-row="${escapeHtml(c.id)}">
+          <div class="fd-card-row-head">
+            <button type="button" class="fd-card-row-title" data-fd-card-toggle="${escapeHtml(c.id)}" title="点击展开 / 收起全文">${escapeHtml(c.title || '未命名卡片')}</button>
+            <span class="fd-mini-tag">${escapeHtml(c.moduleName || moduleNameOf(c.moduleId))}</span>
+            <span class="fd-mini-tag">${escapeHtml(c.level || 'L1')}</span>
+            ${custom ? '<span class="fd-mini-tag fd-mini-tag-accent">自定义</span>' : ''}
+            <div class="fd-card-row-actions">
+              ${pendingDelete ? `
+                <span class="fd-card-confirm">确认删除？</span>
+                <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" data-fd-card-delete-confirm="${escapeHtml(c.id)}">删除</button>
+                <button type="button" class="fd-btn fd-mini-chip" data-fd-card-delete-cancel="1">取消</button>
+              ` : `
+                <label class="fd-mini-check" title="${blocked ? '已屏蔽：点击启用' : '启用中：点击屏蔽'}">
+                  <input type="checkbox" data-fd-card-block="${escapeHtml(c.id)}" ${blocked ? '' : 'checked'}>
+                  <span>${blocked ? '已屏蔽' : '启用'}</span>
+                </label>
+                ${custom
+                  ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-card-edit="${escapeHtml(c.id)}">编辑</button>
+                     <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" data-fd-card-delete="${escapeHtml(c.id)}">删除</button>`
+                  : `<button type="button" class="fd-btn fd-mini-chip" data-fd-card-clone="${escapeHtml(c.id)}">复制并改写</button>`}
+              `}
             </div>
           </div>
-        </div>
-        <input type="text" class="fd-input" id="fd_nc_title" value="${escapeHtml(newCardTitle)}" placeholder="简短标题（如：藏不住的心虚）">
-        <input type="text" class="fd-input" id="fd_nc_text" value="${escapeHtml(newCardText)}" placeholder="纯方向演出指令文本">
-        <div class="fd-row" style="justify-content:flex-start;">
-          <button type="button" class="fd-btn fd-btn-primary" id="fd_nc_add">添加到自定义卡包</button>
-          <button type="button" class="fd-btn" id="fd_reset_bag">🔄 重置本档不重复抽牌堆</button>
-        </div>
-      </details>
+          <div class="fd-card-row-text" data-fd-card-toggle="${escapeHtml(c.id)}">${escapeHtml(c.text || '')}</div>
+          ${expanded ? `
+            <div class="fd-card-row-foot">
+              <code class="fd-card-id">${escapeHtml(c.id)}</code>
+              ${c.mood ? `<span>情绪：${escapeHtml(c.mood)}</span>` : ''}
+              ${Array.isArray(c.subtags) && c.subtags.length ? `<span>标签：${escapeHtml(c.subtags.join('、'))}</span>` : ''}
+              ${blockedGlobal.has(c.id) ? '<span class="fd-mini-tag fd-mini-tag-danger">已永久屏蔽</span>' : ''}
+            </div>` : ''}
+        </article>`;
+    };
 
-      ${permBlocked.length ? `
-        <div class="fd-card">
-          <div class="fd-card-title"><span>⛔ 已永久屏蔽卡牌（${permBlocked.length}）</span></div>
-          <div style="display:flex;flex-wrap:wrap;gap:4px;">
-            ${permBlocked.map((id) => `<button type="button" class="fd-btn fd-mini-chip" data-fd-unblock-perm="${escapeHtml(id)}">${escapeHtml(id)} ✕ 还原</button>`).join('')}
+    const moduleOptions = MODULE_ORDER
+      .map((m) => `<option value="${m.id}" ${cardModuleFilter === m.id ? 'selected' : ''}>${escapeHtml(m.short)}</option>`)
+      .join('');
+    const editing = editingCardId ? customCards.find((c) => c.id === editingCardId) || null : null;
+
+    return `
+      <div class="fd-studio-toolbar">
+        <input type="text" class="fd-input fd-studio-search" id="fd_card_search" value="${escapeHtml(cardSearchQuery)}" placeholder="搜索标题或内容...">
+        <select class="fd-input fd-studio-filter" id="fd_card_filter">
+          <option value="ALL">全部模块</option>
+          ${moduleOptions}
+        </select>
+        <select class="fd-input fd-studio-filter" id="fd_card_status">
+          <option value="all" ${cardStatusFilter === 'all' ? 'selected' : ''}>全部状态</option>
+          <option value="custom" ${cardStatusFilter === 'custom' ? 'selected' : ''}>仅自定义</option>
+          <option value="blocked" ${cardStatusFilter === 'blocked' ? 'selected' : ''}>已屏蔽</option>
+        </select>
+        <button type="button" class="fd-btn fd-btn-primary fd-studio-new" id="fd_new_card_toggle">${newCardFormOpen ? '✕ 收起' : '＋ 新建卡片'}</button>
+      </div>
+
+      ${newCardFormOpen ? `
+        <div class="fd-card fd-new-card-form" id="fd_new_card_form">
+          <div class="fd-card-title">
+            <span>${editing ? '✏️ 编辑自定义卡' : '➕ 新建自定义卡'}</span>
+            <button type="button" class="fd-btn fd-mini-chip" id="fd_nc_cancel">取消</button>
+          </div>
+          <div class="fd-grid-2">
+            <label class="fd-muted-note">所属模块
+              <select class="fd-input" id="fd_nc_mod">
+                ${MODULE_ORDER.map((m) => `<option value="${m.id}" ${newCardModule === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}
+              </select>
+            </label>
+            <div class="fd-muted-note">层级
+              <div id="fd_nc_lvl">
+                ${segmented({
+                  name: 'new-card-level',
+                  value: newCardLevel,
+                  attrName: 'data-fd-nc-level',
+                  size: 'sm',
+                  options: [
+                    { value: 'L1', label: 'L1 轻摩擦' },
+                    { value: 'L2', label: 'L2 小波澜' },
+                    { value: 'L3', label: 'L3 戏剧转折' },
+                  ],
+                })}
+              </div>
+            </div>
+          </div>
+          <input type="text" class="fd-input" id="fd_nc_title" value="${escapeHtml(newCardTitle)}" placeholder="简短标题（如：藏不住的心虚）">
+          <input type="text" class="fd-input" id="fd_nc_text" value="${escapeHtml(newCardText)}" placeholder="纯方向演出指令文本">
+          <div class="fd-row" style="justify-content:flex-start;">
+            <button type="button" class="fd-btn fd-btn-primary" id="fd_nc_add">${editing ? '保存修改' : '添加到自定义卡包'}</button>
           </div>
         </div>
       ` : ''}
 
-      <div class="fd-card">
-        <div class="fd-card-title"><span>🔍 浏览词库卡片（${allCards.length} 条，显示前 ${filtered.length} 条）</span></div>
-        <div class="fd-row">
-          <input type="text" class="fd-input" style="flex:1;" id="fd_card_search" value="${escapeHtml(cardSearchQuery)}" placeholder="搜索标题 / 文本 / ID...">
-          <select class="fd-input" style="width:160px;" id="fd_card_filter">
-            <option value="ALL">全部 14 模块</option>
-            ${MODULE_ORDER.map((m) => `<option value="${m.id}" ${cardModuleFilter === m.id ? 'selected' : ''}>${escapeHtml(m.short)}</option>`).join('')}
-          </select>
+      <div class="fd-card fd-card-list-card">
+        <div class="fd-card-title">
+          <span>🃏 词库卡片</span>
+          <span class="fd-muted-note fd-num">${countText}</span>
         </div>
-        <div style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto;">
-          ${filtered.map((c) => `
-            <div class="fd-code-box">
-              <div><strong>${escapeHtml(c.id)}</strong> [${escapeHtml(c.level || 'L1')}] ${escapeHtml(c.title)} ${c.isCustom ? '<span class="fd-btn fd-mini-chip">自定义</span>' : ''}</div>
-              <div class="fd-muted-note">${escapeHtml(c.text)}</div>
-            </div>
-          `).join('')}
+        <div class="fd-card-list">
+          ${visible.length ? visible.map(rowHtml).join('') : '<div class="fd-muted-note">没有匹配的卡片，试试清空搜索或切换模块。</div>'}
         </div>
+        ${hasMore ? `<div class="fd-card-more" id="fd_card_sentinel">向下滚动自动加载（已显示 ${visible.length} / ${matched.length}）</div>` : ''}
       </div>
+
+      ${permaBlocked.length ? `
+        <details class="fd-advanced-fold" id="fd_perm_block_fold" data-fd-fold${foldAttr('fd_perm_block_fold')}>
+          <summary>⛔ 已永久屏蔽（${permaBlocked.length}）</summary>
+          <div class="fd-chip-wrap">
+            ${permaBlocked.map((id) => `<button type="button" class="fd-btn fd-mini-chip" data-fd-unblock-perm="${escapeHtml(id)}">${escapeHtml(id)} ✕ 还原</button>`).join('')}
+          </div>
+        </details>` : ''}
+
+      <details class="fd-advanced-fold" id="fd_card_advanced_fold" data-fd-fold${foldAttr('fd_card_advanced_fold')}>
+        <summary>高级：抽牌堆与本档记录</summary>
+        <div class="fd-row" style="justify-content:flex-start;">
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_reset_bag">🔄 重置本档不重复抽牌堆</button>
+        </div>
+        <div class="fd-muted-note">重置后，本档已抽过的卡片会重新进入候选池。</div>
+      </details>
     `;
   }
-
   function renderDicePane(gs, runtimeData) {
     const scales = listDiceScales(gs, runtimeData);
     if (!scales.some((scale) => scale.id === activeDialId)) activeDialId = scales[0]?.id || 'daily';
@@ -1161,8 +1266,8 @@ export function createWorkbenchModal({
           </label>
         </div>
         <div class="fd-row" style="justify-content:flex-start;">
-          <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_scale_new">＋ 新建刻度方案</button>
-          <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_scale_copy">📄 复制当前方案</button>
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_dice_scale_new">＋ 新建刻度方案</button>
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_scale_copy">📄 复制一份来改</button>
           ${isOverridden ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_dice_scale_restore">↩️ 还原此方案默认</button>` : ''}
           ${isNewCustom ? `<button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_dice_scale_delete">🗑️ 删除方案</button>` : ''}
           <label class="fd-muted-note" style="display:inline-flex;align-items:center;gap:4px;">
@@ -1293,22 +1398,48 @@ export function createWorkbenchModal({
     `;
   }
 
-  function renderDataPane() {
+  function renderDebugHub(gs, cs) {
+    const dryHtml = dryRunResults.length
+      ? dryRunResults.map((r, i) => `
+          <div class="fd-code-box">
+            <strong>第 ${i + 1} 轮试抽</strong>（${escapeHtml(r.singleDecision?.title || r.arcDecision?.arcTitle || '自然留白')} · <span class="fd-num">${(r.cueText || '').length}</span> 字）
+            <div style="margin-top:4px;">${escapeHtml(r.cueText || '(本轮自然留白)')}</div>
+          </div>
+        `).join('')
+      : '<div class="fd-muted-note">点击按钮立即模拟抽取 3 轮，不消耗 API 也不修改存档。</div>';
+    const recentHistory = (cs.history || []).slice().reverse();
+
     return `
+      <div class="fd-hub-head">
+        <div class="fd-hub-title">🧪 调试与备份</div>
+        <span class="fd-muted-note">试抽 · 排障 · 导入导出</span>
+      </div>
+
       <section class="fd-section-card">
         <div class="fd-hub-head">
-          <div class="fd-hub-title">💾 数据导入导出</div>
-          <span class="fd-muted-note">配置与内容彻底解耦 · 导出时密钥自动脱敏</span>
+          <div class="fd-hub-title">🎁 分享卡包与刻度</div>
+          <span class="fd-muted-note">只含内容，不含任何密钥</span>
         </div>
-        <div class="fd-row" style="justify-content:flex-start;">
-          <button type="button" class="fd-btn" id="fd_exp_config">导出引擎配置 JSON</button>
+        <div class="fd-btn-row">
           <button type="button" class="fd-btn" id="fd_exp_pack">导出自定义卡包 JSON</button>
         </div>
+        <div class="fd-muted-note">把自定义卡片与命运刻度打包分享给朋友；对方导入后即可使用。</div>
+      </section>
+
+      <section class="fd-section-card">
+        <div class="fd-hub-head">
+          <div class="fd-hub-title">💾 配置备份</div>
+          <span class="fd-muted-note">默认不含密钥</span>
+        </div>
+        <div class="fd-btn-row">
+          <button type="button" class="fd-btn" id="fd_exp_config">导出引擎配置 JSON</button>
+        </div>
         <textarea class="fd-textarea" id="fd_import_area" placeholder="在此粘贴要导入的配置或卡包 JSON（也可点击导出按钮直接预览生成内容）">${escapeHtml(importText)}</textarea>
-        <div class="fd-row" style="justify-content:flex-start;">
+        <div class="fd-btn-row">
           <button type="button" class="fd-btn fd-btn-primary" id="fd_imp_config">校验并导入配置</button>
           <button type="button" class="fd-btn fd-btn-primary" id="fd_imp_pack">校验并导入卡包</button>
         </div>
+        <div class="fd-muted-note">导出的配置已自动隐去密钥；导入空密钥时保留本地原值。</div>
         ${pendingImport ? `
           <div class="fd-error-box" style="border:1px solid #d9843b;background:rgba(217,132,59,0.16);">
             <div><strong>⚠️ 导入将覆盖外部接口地址</strong>（二次确认后才会写入）</div>
@@ -1320,7 +1451,7 @@ export function createWorkbenchModal({
                 <strong>${escapeHtml(redactSensitiveString(change.newValue) || '(空)')}</strong>
               </div>
             `).join('')}
-            <div class="fd-row" style="margin-top:6px;">
+            <div class="fd-btn-row" style="margin-top:6px;">
               <button type="button" class="fd-btn fd-btn-warn" id="fd_imp_config_confirm">确认覆盖外部接口</button>
               <button type="button" class="fd-btn" id="fd_imp_config_cancel">取消导入</button>
             </div>
@@ -1328,36 +1459,17 @@ export function createWorkbenchModal({
         ` : ''}
         ${dataNotice.msg ? `<div class="${dataNotice.type === 'ok' ? 'fd-success-box' : 'fd-error-box'}">${escapeHtml(dataNotice.msg)}</div>` : ''}
       </section>
-    `;
-  }
-
-  function renderDebugHub(gs, cs) {
-    const dryHtml = dryRunResults.length
-      ? dryRunResults.map((r, i) => `
-          <div class="fd-code-box">
-            <strong>第 ${i + 1} 轮试抽</strong>（${escapeHtml(r.singleDecision?.title || r.arcDecision?.arcTitle || '自然留白')} · <span class="fd-num">${(r.cueText || '').length}</span> 字）
-            <div style="margin-top:4px;">${escapeHtml(r.cueText || '(本轮自然留白)')}</div>
-          </div>
-        `).join('')
-      : '<div class="fd-muted-note">点击按钮立即模拟抽取 3 轮，不消耗 API 也不修改存档洗牌袋。</div>';
-    const recent10 = (cs.history || []).slice(-10).reverse();
-
-    return `
-      <div class="fd-hub-head">
-        <div class="fd-hub-title">🧪 调试与备份</div>
-        <span class="fd-muted-note">沙盒试抽 · 诊断 · 导入导出</span>
-      </div>
 
       <section class="fd-section-card">
         <div class="fd-hub-head">
-          <div class="fd-hub-title">🎲 沙盒试抽</div>
-          <button type="button" class="fd-btn fd-btn-primary" id="fd_wb_dryrun">🧪 模拟试抽 3 轮</button>
+          <div class="fd-hub-title">🩺 问题排查与运行状态</div>
+          <button type="button" class="fd-btn fd-btn-primary" id="fd_wb_dryrun">模拟试抽 3 轮</button>
         </div>
-        <div class="fd-muted-note">零存档污染；展示完整拼装后的统一导演简报。</div>
+        <div class="fd-muted-note">零存档污染；展示完整拼装后的导演简报。</div>
         ${dryHtml}
-        <details class="fd-expert-fold" id="fd_recent_history_fold" data-fd-fold${foldAttr('fd_recent_history_fold')}>
-          <summary>📜 最近 10 轮注入记录（共 ${recent10.length} 条）</summary>
-          ${recent10.length ? recent10.map((h) => `
+        <details class="fd-advanced-fold" id="fd_recent_history_fold" data-fd-fold${foldAttr('fd_recent_history_fold')}>
+          <summary>📜 本档注入记录（共 ${recentHistory.length} 条）</summary>
+          ${recentHistory.length ? recentHistory.map((h) => `
             <div class="fd-code-box" style="margin-top:6px;">
               <div><strong>#${escapeHtml(h.msgIndex ?? '?')}</strong> · ${escapeHtml(h.status === 'injected' ? `已注入：${h.title}` : `未注入：${h.title || h.status}`)}（<span class="fd-num">${h.charCount || 0}</span>字）</div>
               ${h.rawCue ? `<div class="fd-muted-note" style="margin-top:3px;">${escapeHtml(h.rawCue)}</div>` : ''}
@@ -1367,7 +1479,29 @@ export function createWorkbenchModal({
       </section>
 
       ${renderDiagnosticsCard()}
-      ${renderDataPane()}
+
+      <section class="fd-section-card fd-danger-zone">
+        <div class="fd-hub-head">
+          <div class="fd-hub-title">🧨 重置与恢复</div>
+          <span class="fd-muted-note">危险操作，都会二次确认</span>
+        </div>
+        <div class="fd-btn-row">
+          <button type="button" class="fd-btn" id="fd_clear_history">清空本档注入记录</button>
+          <button type="button" class="fd-btn fd-btn-warn" id="fd_reset_settings">恢复默认设置…</button>
+        </div>
+        ${pendingReset ? `
+          <div class="fd-error-box">
+            <div><strong>${pendingReset === 'hard' ? '彻底清空' : '恢复默认设置'}</strong>：${pendingReset === 'hard'
+              ? '将同时清除已填的 API Key 与自定义词库，且不可撤销。'
+              : '保留已填的 API Key、模型通道配置与自定义词库，其余恢复默认。'}</div>
+            <div class="fd-btn-row" style="margin-top:6px;">
+              <button type="button" class="fd-btn fd-btn-warn" id="fd_reset_confirm">确认${pendingReset === 'hard' ? '彻底清空' : '恢复默认'}</button>
+              ${pendingReset === 'soft' ? '<button type="button" class="fd-btn fd-btn-warn" id="fd_reset_hard">改成彻底清空…</button>' : ''}
+              <button type="button" class="fd-btn" id="fd_reset_cancel">取消</button>
+            </div>
+          </div>` : ''}
+        <div class="fd-muted-note">恢复默认不会动你的 API Key 和自定义卡包 / 刻度；需要彻底清空请点「改成彻底清空」。</div>
+      </section>
     `;
   }
 
@@ -1375,13 +1509,18 @@ export function createWorkbenchModal({
 
   function render() {
     if (!backdrop) return;
+    cardSentinelObserver?.disconnect();
+    cardSentinelObserver = null;
     const gs = getGlobalSettings();
     const cs = getChatState();
     const runtimeData = getRuntimeData();
     backdrop.setAttribute('data-fd-theme', gs.theme || 'native');
-    // innerHTML 替换会丢失滚动位置：先记录，同中心+子页重绘后精确还原。
+    // innerHTML 替换会丢失滚动位置与输入焦点：先记录，重绘后精确还原。
     const paneBefore = backdrop.querySelector('.fd-modal-pane');
     const scrollBefore = paneBefore ? (paneBefore.scrollTop || 0) : 0;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    const activeId = activeEl?.id || '';
+    const activeSelection = typeof activeEl?.selectionStart === 'number' ? activeEl.selectionStart : null;
     const hubKey = `${activeHub}:${activeSubTab}`;
     const keepScroll = lastRenderedHubKey === hubKey;
 
@@ -1394,12 +1533,12 @@ export function createWorkbenchModal({
     backdrop.innerHTML = `
       <div class="fd-modal" role="dialog" aria-label="Fate Director 深度工作台">
         <div class="fd-modal-head">
-          <strong>⚙️ Fate Director 工作台 <span class="fd-scope-badge">全局默认</span></strong>
-          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" id="fd_wb_close">✕</button>
+          <strong class="fd-modal-title">Fate Director 工作台 <span class="fd-scope-badge">全局默认</span></strong>
+          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-modal-close" id="fd_wb_close" aria-label="关闭工作台">✕</button>
         </div>
         <div class="fd-modal-body">
           <nav class="fd-modal-nav">
-            ${HUBS.map((hub) => `<button type="button" class="fd-btn fd-nav-item${activeHub === hub.id ? ' fd-active' : ''}" data-fd-tab="${hub.id}">${escapeHtml(hub.label)}</button>`).join('')}
+            ${HUBS.map((hub) => `<button type="button" class="fd-btn fd-nav-item${activeHub === hub.id ? ' fd-active' : ''}" data-fd-tab="${hub.id}">${hubIcon(hub.id)}<span>${escapeHtml(hub.label)}</span></button>`).join('')}
           </nav>
           <div class="fd-modal-pane">${paneHtml}</div>
         </div>
@@ -1409,6 +1548,19 @@ export function createWorkbenchModal({
     bindEvents();
     const paneAfter = backdrop.querySelector('.fd-modal-pane');
     if (paneAfter) paneAfter.scrollTop = keepScroll ? scrollBefore : 0;
+    if (activeId) {
+      const restored = backdrop.querySelector(`#${activeId}`);
+      if (restored) {
+        restored.focus?.();
+        if (activeSelection !== null && typeof restored.setSelectionRange === 'function') {
+          try {
+            restored.setSelectionRange(activeSelection, activeSelection);
+          } catch {
+            // number / select 等输入不支持选区，忽略即可。
+          }
+        }
+      }
+    }
     lastRenderedHubKey = hubKey;
   }
 
@@ -1567,6 +1719,39 @@ export function createWorkbenchModal({
     });
 
     // ---------- 创意工坊：卡池 ----------
+    const findCardById = (id) => {
+      for (const m of runtimeData?.singleTurnPool?.modules || []) {
+        const found = (m.cards || []).find((c) => c.id === id);
+        if (found) return { ...found, moduleId: m.id, moduleName: m.name };
+      }
+      return (gs.customCards || []).find((c) => c.id === id) || null;
+    };
+    const openCardEditor = (card, { asCopy = false } = {}) => {
+      editingCardId = asCopy ? null : (card?.id || null);
+      newCardModule = card?.moduleId || newCardModule;
+      newCardLevel = ['L1', 'L2', 'L3'].includes(card?.level) ? card.level : 'L1';
+      newCardTitle = asCopy ? `${card?.title || '未命名'}（改写）` : (card?.title || '');
+      newCardText = card?.text || '';
+      newCardFormOpen = true;
+      pendingDeleteCardId = null;
+      render();
+    };
+    const closeCardEditor = () => {
+      editingCardId = null;
+      newCardTitle = '';
+      newCardText = '';
+      newCardFormOpen = false;
+      render();
+    };
+    backdrop.querySelector('#fd_new_card_toggle')?.addEventListener('click', () => {
+      if (newCardFormOpen) closeCardEditor();
+      else {
+        newCardFormOpen = true;
+        editingCardId = null;
+        render();
+      }
+    });
+    backdrop.querySelector('#fd_nc_cancel')?.addEventListener('click', closeCardEditor);
     backdrop.querySelector('#fd_nc_mod')?.addEventListener('change', (e) => { newCardModule = e.target.value; });
     bindSegmented('data-fd-nc-level', (value) => {
       newCardLevel = ['L1', 'L2', 'L3'].includes(value) ? value : 'L1';
@@ -1577,26 +1762,109 @@ export function createWorkbenchModal({
     backdrop.querySelector('#fd_nc_add')?.addEventListener('click', () => {
       if (!newCardTitle.trim() || !newCardText.trim()) return;
       gs.customCards = gs.customCards || [];
-      gs.customCards.push({
-        id: `CUSTOM_${Date.now().toString(36)}`,
-        moduleId: newCardModule,
-        title: newCardTitle.trim(),
-        text: newCardText.trim(),
-        level: newCardLevel,
-        mood: '轻松',
-        subtags: [],
-        isCustom: true,
-      });
+      if (editingCardId) {
+        const idx = gs.customCards.findIndex((c) => c.id === editingCardId);
+        if (idx >= 0) {
+          gs.customCards[idx] = {
+            ...gs.customCards[idx],
+            moduleId: newCardModule,
+            title: newCardTitle.trim(),
+            text: newCardText.trim(),
+            level: newCardLevel,
+          };
+        }
+      } else {
+        gs.customCards.push({
+          id: `CUSTOM_${Date.now().toString(36)}`,
+          moduleId: newCardModule,
+          title: newCardTitle.trim(),
+          text: newCardText.trim(),
+          level: newCardLevel,
+          mood: '轻松',
+          subtags: [],
+          isCustom: true,
+        });
+      }
+      editingCardId = null;
       newCardTitle = '';
       newCardText = '';
+      newCardFormOpen = false;
       saveGlobalSettings(host);
       rebuildRuntimeData?.();
       render();
     });
-    backdrop.querySelector('#fd_reset_bag')?.addEventListener('click', () => {
-      cs.shuffleBags = {};
+    backdrop.querySelector('#fd_card_search')?.addEventListener('input', (e) => {
+      cardSearchQuery = e.target.value;
+      cardRenderLimit = CARD_RENDER_ALL_LIMIT;
+      render();
+    });
+    backdrop.querySelector('#fd_card_filter')?.addEventListener('change', (e) => {
+      cardModuleFilter = e.target.value;
+      cardRenderLimit = CARD_RENDER_ALL_LIMIT;
+      render();
+    });
+    backdrop.querySelector('#fd_card_status')?.addEventListener('change', (e) => {
+      cardStatusFilter = ['custom', 'blocked'].includes(e.target.value) ? e.target.value : 'all';
+      cardRenderLimit = CARD_RENDER_ALL_LIMIT;
+      render();
+    });
+
+    // 卡片列表统一事件委托：即使未来上千条也不逐个绑定监听器。
+    const cardList = backdrop.querySelector('.fd-card-list-card');
+    cardList?.addEventListener('click', (e) => {
+      const target = e.target;
+      const toggle = target.closest?.('[data-fd-card-toggle]');
+      if (toggle) {
+        const id = toggle.getAttribute('data-fd-card-toggle');
+        if (expandedCardIds.has(id)) expandedCardIds.delete(id);
+        else expandedCardIds.add(id);
+        render();
+        return;
+      }
+      const cloneBtn = target.closest?.('[data-fd-card-clone]');
+      if (cloneBtn) {
+        const card = findCardById(cloneBtn.getAttribute('data-fd-card-clone'));
+        if (card) openCardEditor(card, { asCopy: true });
+        return;
+      }
+      const editBtn = target.closest?.('[data-fd-card-edit]');
+      if (editBtn) {
+        const card = findCardById(editBtn.getAttribute('data-fd-card-edit'));
+        if (card) openCardEditor(card);
+        return;
+      }
+      const delBtn = target.closest?.('[data-fd-card-delete]');
+      if (delBtn) {
+        pendingDeleteCardId = delBtn.getAttribute('data-fd-card-delete');
+        render();
+        return;
+      }
+      const delConfirm = target.closest?.('[data-fd-card-delete-confirm]');
+      if (delConfirm) {
+        const id = delConfirm.getAttribute('data-fd-card-delete-confirm');
+        gs.customCards = (gs.customCards || []).filter((c) => c.id !== id);
+        if (editingCardId === id) editingCardId = null;
+        pendingDeleteCardId = null;
+        saveGlobalSettings(host);
+        rebuildRuntimeData?.();
+        render();
+        return;
+      }
+      if (target.closest?.('[data-fd-card-delete-cancel]')) {
+        pendingDeleteCardId = null;
+        render();
+      }
+    });
+    cardList?.addEventListener('change', (e) => {
+      const box = e.target.closest?.('[data-fd-card-block]');
+      if (!box) return;
+      const id = box.getAttribute('data-fd-card-block');
+      if (!Array.isArray(cs.blockedCardsChat)) cs.blockedCardsChat = [];
+      if (box.checked) cs.blockedCardsChat = cs.blockedCardsChat.filter((x) => x !== id);
+      else if (!cs.blockedCardsChat.includes(id)) cs.blockedCardsChat.push(id);
       saveChatState(host);
       onStateChanged?.();
+      render();
     });
     for (const btn of backdrop.querySelectorAll('[data-fd-unblock-perm]')) {
       btn.addEventListener('click', () => {
@@ -1606,14 +1874,23 @@ export function createWorkbenchModal({
         render();
       });
     }
-    backdrop.querySelector('#fd_card_search')?.addEventListener('input', (e) => {
-      cardSearchQuery = e.target.value;
-      render();
+    backdrop.querySelector('#fd_reset_bag')?.addEventListener('click', () => {
+      cs.shuffleBags = {};
+      saveChatState(host);
+      onStateChanged?.();
     });
-    backdrop.querySelector('#fd_card_filter')?.addEventListener('change', (e) => {
-      cardModuleFilter = e.target.value;
-      render();
-    });
+
+    // 超过 500 条时才启用滚动追加；没有任何「仅显示前 N 条」的不可达上限。
+    const sentinel = backdrop.querySelector('#fd_card_sentinel');
+    if (sentinel && typeof IntersectionObserver !== 'undefined') {
+      cardSentinelObserver = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          cardRenderLimit += CARD_RENDER_CHUNK;
+          render();
+        }
+      }, { root: backdrop.querySelector('.fd-modal-pane'), rootMargin: '160px 0px' });
+      cardSentinelObserver.observe(sentinel);
+    }
 
     // ---------- 创意工坊：命运刻度 ----------
     backdrop.querySelector('#fd_dice_anom')?.addEventListener('change', (e) => {
@@ -2068,7 +2345,7 @@ export function createWorkbenchModal({
           });
           const noul = res.answers?.probe?.noul;
           clearDecisionFailureCooldown();
-          decisionTestStatus = `✅ 连接成功 · 协议 ${res.protocol} · 延迟 ${res.latencyMs}ms · 实际返回模型 ${res.model}${Number.isFinite(noul) ? ` · noul ${noul.toFixed(3)}` : ''}`;
+          decisionTestStatus = `✅ 连接成功 · 通道 ${res.protocol} · 延迟 ${res.latencyMs}ms · 实际返回模型 ${res.model}${Number.isFinite(noul) ? ` · 置信度 ${noul.toFixed(3)}` : ''}`;
         } catch (err) {
           reportError('workbench.testDecisionProvider', err);
           decisionTestStatus = `❌ ${err?.message || err}`;
@@ -2188,6 +2465,53 @@ export function createWorkbenchModal({
     backdrop.querySelector('#fd_diag_clear')?.addEventListener('click', () => {
       clearDiagnostics();
       diagNotice = { type: 'ok', msg: '诊断日志已清空。' };
+      render();
+    });
+
+    // ---------- 重置与恢复（危险操作，二次确认） ----------
+    backdrop.querySelector('#fd_clear_history')?.addEventListener('click', () => {
+      cs.history = [];
+      saveChatState(host);
+      onStateChanged?.();
+      dataNotice = { type: 'ok', msg: '本档注入记录已清空（不影响卡片与设置）。' };
+      render();
+    });
+    backdrop.querySelector('#fd_reset_settings')?.addEventListener('click', () => {
+      pendingReset = 'soft';
+      render();
+    });
+    backdrop.querySelector('#fd_reset_hard')?.addEventListener('click', () => {
+      pendingReset = 'hard';
+      render();
+    });
+    backdrop.querySelector('#fd_reset_cancel')?.addEventListener('click', () => {
+      pendingReset = null;
+      render();
+    });
+    backdrop.querySelector('#fd_reset_confirm')?.addEventListener('click', () => {
+      const mode = pendingReset;
+      const defaults = createDefaultGlobalSettings();
+      // 软恢复：保留 API Key、模型通道配置与用户自定义内容，其余回到默认。
+      const preserved = mode === 'soft'
+        ? {
+          writerApi: JSON.parse(JSON.stringify(gs.writerApi || {})),
+          decision: JSON.parse(JSON.stringify(gs.decision || {})),
+          customCards: JSON.parse(JSON.stringify(gs.customCards || [])),
+          customDiceScales: JSON.parse(JSON.stringify(gs.customDiceScales || {})),
+        }
+        : {};
+      for (const key of Object.keys(gs)) delete gs[key];
+      Object.assign(gs, defaults, preserved);
+      pendingReset = null;
+      clearDecisionFailureCooldown();
+      saveGlobalSettings(host);
+      rebuildRuntimeData?.();
+      applyTheme(gs.theme);
+      onStateChanged?.();
+      dataNotice = {
+        type: 'ok',
+        msg: mode === 'hard' ? '已彻底清空并恢复默认（含密钥与自定义内容）。' : '已恢复默认设置（API Key 与自定义内容已保留）。',
+      };
       render();
     });
 

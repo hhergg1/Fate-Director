@@ -421,16 +421,16 @@ export function createStatusBadge({
   function decisionMetaLine(meta) {
     if (!meta) return '';
     if (meta.silence) {
-      return '<div class="fd-pop-line">🧠 决策智能静默 · 静默哨兵领先，本轮不打扰剧情</div>';
+      return '<div class="fd-pop-line">🧠 本轮判断为「不宜插话」，不打扰剧情</div>';
     }
     if (meta.source === 'decision') {
       const score = Number(meta.score || 0).toFixed(2);
       const sentinel = Number(meta.sentinel || 0).toFixed(2);
       const secs = ((Number(meta.durationMs) || 0) / 1000).toFixed(1);
-      return `<div class="fd-pop-line">🧠 决策智选 · 得分 ${score}（哨兵 ${sentinel}）· ${secs}s · 合格池 ${Number(meta.poolSize) || 0} 张（重roll 0ms 瞬切）</div>`;
+      return `<div class="fd-pop-line">🧠 AI 智能挑选 · 得分 ${score}（静默线 ${sentinel}）· ${secs}s · 可选项 ${Number(meta.poolSize) || 0} 张（重roll 0ms 瞬切）</div>`;
     }
     if (meta.degraded) {
-      return `<div class="fd-pop-line">⚠️ 决策降级：${escapeHtml(meta.reason || '已回退本地洗牌袋')}</div>`;
+      return `<div class="fd-pop-line">⚠️ AI 选卡暂不可用：${escapeHtml(meta.reason || '已回退本地随机')}</div>`;
     }
     return '';
   }

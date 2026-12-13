@@ -28,11 +28,11 @@ export const ZH_CN = {
   'mode.local.desc': '只用本地词库与骰子驱动导演，不调用任何大模型接口，零延迟、零费用。',
   'mode.local.short': '纯本地',
   'mode.writer.name': '编剧 LLM 单核',
-  'mode.writer.desc': '只让故事链总编剧走 LLM，日常微导演仍由本地引擎完成。',
-  'mode.writer.short': '编剧单核',
+  'mode.writer.desc': '只让故事链编剧走 AI，日常小事件仍由本地引擎完成。',
+  'mode.writer.short': 'AI 编剧',
   'mode.dual.name': '满血双核',
-  'mode.dual.desc': '决策网关与总编剧双通道齐开，AI 判断和故事链规划全部启用。',
-  'mode.dual.short': '双核',
+  'mode.dual.desc': '选卡与故事链规划都由 AI 负责，效果最完整。',
+  'mode.dual.short': 'AI 双通道',
 
   // ---------- 导演状态 ----------
   'director.state.label': '导演状态',
@@ -54,7 +54,7 @@ export const ZH_CN = {
 
   // ---------- 抽屉卡片 ----------
   'drawer.title': 'Fate Director（命运导演）',
-  'drawer.subtitle': 'v3.2',
+  'drawer.subtitle': 'v3.2.1',
   'drawer.quick.microPanel': '打开微面板',
   'drawer.quick.workbench': '深度工作台',
   'drawer.quick.arcReview': '故事链审稿室',
@@ -83,8 +83,8 @@ export const ZH_CN = {
   'xray.title': '决策透视（X-Ray）',
   'xray.topCandidates': '最高分候选',
   'xray.candidateLine': '{rank}. {title} · {score} 分',
-  'xray.sentinel': '静默哨兵：{reason}',
-  'xray.sentinel.silent': '静默哨兵：本轮判定不插嘴',
+  'xray.sentinel': '静默参考线：{reason}',
+  'xray.sentinel.silent': '静默参考线：本轮判定不插嘴',
   'xray.noise': '噪声扰动：{value}',
   'xray.noise.none': '噪声扰动：无',
   'xray.aggressiveness.title': '插嘴积极度',
