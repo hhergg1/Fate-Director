@@ -57,8 +57,22 @@ export function createArcReviewModal({
   let draftingNodeIndex = null;
   let nodeDraftBusy = false;
   let nodeDraftMessage = '';
+  // 在飞请求的代次与中止器：关窗 / 新请求 / 结构变更时立即失效，迟到的结果绝不回写。
+  let draftRequestSeq = 0;
+  let activeDraftController = null;
+  // 未保存修改保护：节点目标 / 线头 / 增删 / AI 回写都会置脏。
+  let isDirty = false;
+  let discardConfirm = false;
+
+  function abortActiveDraft() {
+    draftRequestSeq += 1;
+    activeDraftController?.abort();
+    activeDraftController = null;
+    nodeDraftBusy = false;
+  }
 
   function close() {
+    abortActiveDraft();
     escapeUnsubscribe?.();
     escapeUnsubscribe = null;
     actionInFlight = false;
@@ -68,10 +82,27 @@ export function createArcReviewModal({
     revealAll = false;
     revealedNodes = new Set();
     draftingNodeIndex = null;
-    nodeDraftBusy = false;
     nodeDraftMessage = '';
+    isDirty = false;
+    discardConfirm = false;
     backdrop?.remove();
     backdrop = null;
+  }
+
+  /** 关闭入口统一走这里：有未保存修改时先展开内联确认，无修改一秒即关。 */
+  function requestClose() {
+    if (!backdrop) return;
+    if (discardConfirm) {
+      discardConfirm = false;
+      render();
+      return;
+    }
+    if (!isDirty) {
+      close();
+      return;
+    }
+    discardConfirm = true;
+    render();
   }
 
   /**
@@ -348,6 +379,14 @@ export function createArcReviewModal({
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" id="fd_review_close">✕</button>
         </div>
         ${metaStripHtml(arc, pacingMode, decisionAvailable, plannedText, hasDebugContent)}
+        ${discardConfirm ? `
+          <div class="fd-notice fd-notice-warn" id="fd_discard_confirm">
+            <span class="fd-notice-text">有未保存修改，确定放弃？</span>
+            <span class="fd-notice-actions">
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_discard_no">继续编辑</button>
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_discard_yes">放弃修改</button>
+            </span>
+          </div>` : ''}
         ${arc.needsReweave ? `
           <div class="fd-notice fd-notice-warn" style="margin:6px 10px 0;">
             <span class="fd-notice-text">已跨幕回退，建议重构本幕以对齐当前剧情</span>
@@ -381,7 +420,15 @@ export function createArcReviewModal({
       </div>
     `;
 
-    backdrop.querySelector('#fd_review_close')?.addEventListener('click', close);
+    backdrop.querySelector('#fd_review_close')?.addEventListener('click', requestClose);
+    backdrop.querySelector('#fd_discard_yes')?.addEventListener('click', () => {
+      isDirty = false;
+      close();
+    });
+    backdrop.querySelector('#fd_discard_no')?.addEventListener('click', () => {
+      discardConfirm = false;
+      render();
+    });
 
     backdrop.querySelector('#fd_review_toggle_debug')?.addEventListener('click', () => {
       showDebug = !showDebug;
@@ -394,6 +441,7 @@ export function createArcReviewModal({
         if (btn.getAttribute('disabled') !== null || btn.disabled) return;
         const value = btn.getAttribute('data-fd-pacing');
         mutateArc(arc, (a) => { a.pacingMode = value; });
+        isDirty = true;
         saveChatState(host);
         onStateChanged?.();
         render();
@@ -432,6 +480,7 @@ export function createArcReviewModal({
           return;
         }
         hookInput = '';
+        isDirty = true;
         saveChatState(host);
         onStateChanged?.();
         render();
@@ -442,6 +491,7 @@ export function createArcReviewModal({
       btn.addEventListener('click', () => {
         lockAction(btn, async () => {
           removeRealHook(arc, btn.getAttribute('data-fd-del-hook'));
+          isDirty = true;
           saveChatState(host);
           onStateChanged?.();
           render();
@@ -458,6 +508,7 @@ export function createArcReviewModal({
         mutateArc(arc, (a) => {
           if (a.nodes?.[idx]) a.nodes[idx].situationGoal = value;
         });
+        isDirty = true;
         saveChatState(host);
         onStateChanged?.();
       });
@@ -470,6 +521,7 @@ export function createArcReviewModal({
         mutateArc(arc, (a) => {
           if (a.nodes?.[idx]) a.nodes[idx].exitCriteria = value;
         });
+        isDirty = true;
         saveChatState(host);
         onStateChanged?.();
       });
@@ -478,6 +530,7 @@ export function createArcReviewModal({
     backdrop.querySelector('#fd_add_beat')?.addEventListener('click', (e) => {
       const btn = e.currentTarget;
       lockAction(btn, async () => {
+        abortActiveDraft();
         const nodes = arc.nodes || [];
         if (nodes.length >= 20) { busyMessage = '单幕最多 20 节。'; render(); return; }
         const insertAt = nodes.length;
@@ -499,6 +552,7 @@ export function createArcReviewModal({
         draftingNodeIndex = insertAt;
         nodeDraftMessage = '';
         revealedNodes.add(insertAt);
+        isDirty = true;
         const res = calibrateArc(arc);
         busyMessage = `已添加第 ${arc.nodes.length} 节（待演 ${res.pending} 节 · 剩余 ${res.remaining} 轮预算）`;
         saveChatState(host);
@@ -529,6 +583,19 @@ export function createArcReviewModal({
       if (idx == null || nodeDraftBusy) return;
       const hint = String(backdrop.querySelector('#fd_node_hint_input')?.value || '').trim();
       lockAction(btn, async () => {
+        // 新请求立即开启新代次，并中止上一笔仍在飞的生成。
+        activeDraftController?.abort();
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        activeDraftController = controller;
+        const reqSeq = ++draftRequestSeq;
+        // 目标身份一律用 node.id：缺失时先补一个稳定 id，绝不靠会偏移的数组下标回写。
+        if (!arc.nodes?.[idx]) { nodeDraftBusy = false; render(); return; }
+        if (!arc.nodes[idx].id) {
+          mutateArc(arc, (a) => {
+            if (a.nodes?.[idx] && !a.nodes[idx].id) a.nodes[idx].id = `node_${idx + 1}_${String(arc.arcId || 'arc').slice(-6)}`;
+          });
+        }
+        const targetId = arc.nodes[idx].id;
         nodeDraftBusy = true;
         render();
         try {
@@ -540,13 +607,18 @@ export function createArcReviewModal({
             runtimeData: getRuntimeData(),
             host,
             probe: getProbe?.(),
+            signal: controller?.signal || null,
           });
+          // 已中止 / 已被新请求取代 / 弹窗已关闭：迟到的结果一律丢弃。
+          if (controller?.signal.aborted || reqSeq !== draftRequestSeq || !backdrop) return;
           if (!draft) {
             nodeDraftMessage = '生成失败：没有可用向量。';
             return;
           }
+          const stillThere = arc.nodes?.find((n) => n.id === targetId);
+          if (!stillThere) return;
           mutateArc(arc, (a) => {
-            const target = a.nodes?.[idx];
+            const target = a.nodes?.find((n) => n.id === targetId);
             if (!target) return;
             target.stage = draft.stage;
             target.title = draft.stage;
@@ -556,18 +628,19 @@ export function createArcReviewModal({
             target.exitCriteria = draft.exitCriteria;
             target.suggestedTurns = draft.suggestedTurns || target.suggestedTurns || '1-2';
             target.budgetTurns = draft.budgetTurns || target.budgetTurns;
-            target.id = target.id || draft.id;
           });
           nodeDraftMessage = draft.source === 'ai'
             ? '✅ AI 编剧已生成，可继续微调'
             : `🎲 已用向量算法生成${draft.fallbackReason ? `（${draft.fallbackReason}）` : ''}`;
           busyMessage = nodeDraftMessage;
           draftingNodeIndex = null;
+          isDirty = true;
           calibrateArc(arc);
           saveChatState(host);
           onStateChanged?.();
         } finally {
           nodeDraftBusy = false;
+          if (reqSeq === draftRequestSeq) activeDraftController = null;
         }
         render();
       }, '⏳ 生成中…');
@@ -576,7 +649,10 @@ export function createArcReviewModal({
     backdrop.querySelector('#fd_review_normalize')?.addEventListener('click', (e) => {
       const btn = e.currentTarget;
       lockAction(btn, async () => {
+        abortActiveDraft();
         const res = calibrateArc(arc);
+        isDirty = false;
+        discardConfirm = false;
         saveChatState(host);
         busyMessage = `已校准：${arc.nodes.length} 节 · 待演 ${res.pending} 节 · 剩余 ${res.remaining} 轮（每节保底 1 轮）`;
         onStateChanged?.();
@@ -587,6 +663,7 @@ export function createArcReviewModal({
     for (const btn of backdrop.querySelectorAll('[data-fd-delete-node]')) {
       btn.addEventListener('click', () => {
         lockAction(btn, async () => {
+          abortActiveDraft();
           const idx = Number(btn.getAttribute('data-fd-delete-node'));
           if ((arc.nodes || []).length <= 1) { busyMessage = '至少要保留 1 节。'; render(); return; }
           if (idx <= (arc.currentNodeIndex || 0)) { busyMessage = '不能删除已演完或正在演的历史节。'; render(); return; }
@@ -596,6 +673,7 @@ export function createArcReviewModal({
             a.totalStages = a.nodes.length;
             if (a.currentNodeIndex >= a.nodes.length) a.currentNodeIndex = a.nodes.length - 1;
           });
+          isDirty = true;
           saveChatState(host);
           onStateChanged?.();
           render();
@@ -675,17 +753,19 @@ export function createArcReviewModal({
       backdrop.className = 'fd-modal-backdrop fd-portal-root';
       // 背景点击关闭只在创建时绑定一次：render() 反复重建内容，绝不能重复累积监听。
       backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) close();
+        if (e.target === backdrop) requestClose();
       });
       document.body.appendChild(backdrop);
     }
     // 审稿室可反复打开：仅在未绑定时挂一次 Esc，close() 里解绑。
-    if (!escapeUnsubscribe) escapeUnsubscribe = bindEscapeToClose(() => Boolean(backdrop), close);
+    if (!escapeUnsubscribe) escapeUnsubscribe = bindEscapeToClose(() => Boolean(backdrop), requestClose);
     busyMessage = '';
     showDebug = false;
     hookInput = '';
     revealAll = false;
     revealedNodes = new Set();
+    isDirty = false;
+    discardConfirm = false;
     render();
     const pane = backdrop?.querySelector('.fd-modal-pane');
     if (pane) pane.scrollTop = 0;

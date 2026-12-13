@@ -1209,7 +1209,7 @@ export function createWorkbenchModal({
       ${newCardFormOpen ? `
         <div class="fd-card fd-new-card-form" id="fd_new_card_form">
           <div class="fd-card-title">
-            <span>${editing ? '✏️ 编辑自定义卡' : '➕ 新建自定义卡'}</span>
+            <span>${editing ? '✏️ 编辑自定义卡' : '➕ 新建自定义卡'}${!editing && (newCardTitle || newCardText) ? ' · <span class="fd-muted-note">草稿已暂存</span>' : ''}</span>
             <button type="button" class="fd-btn fd-mini-chip" id="fd_nc_cancel">取消</button>
           </div>
           <div class="fd-grid-2">

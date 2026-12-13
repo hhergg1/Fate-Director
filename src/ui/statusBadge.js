@@ -60,19 +60,32 @@ export function createStatusBadge({
     const dot = document.createElement('span');
     dot.className = 'fd-mes-dot';
     sw.appendChild(dot);
-    sw.addEventListener('click', (e) => {
+    sw.addEventListener('click', async (e) => {
       stopEvent(e);
-      if (key === 'dice') runAction('dice-switch', onToggleDiceAuto);
-      else if (key === 'daily') {
+      if (key === 'dice') {
+        await runAction('dice-switch', onToggleDiceAuto);
+        showToast(lastArgs?.chatState?.diceAutoEveryTurn ? '🎲 每轮自动掷骰已开启' : '🎲 每轮自动掷骰已关闭');
+      } else if (key === 'daily') {
         const arc = lastArgs?.chatState?.activeArc;
         const arcActive = Boolean(arc && !arc.paused && lastArgs?.globalSettings?.enabled !== false && !(lastArgs?.chatState?.snoozeTurns > 0));
         const mutedByArc = arcActive && (lastArgs?.chatState?.arcDailyMode || 'coexist_full') === 'arc_only';
-        runAction('daily-switch', mutedByArc ? () => onSetArcDailyMode?.('coexist_full') : onToggleDaily);
+        await runAction('daily-switch', mutedByArc ? () => onSetArcDailyMode?.('coexist_full') : onToggleDaily);
+        const cs = lastArgs?.chatState || {};
+        showToast(mutedByArc
+          ? '📖 已切回日常并行'
+          : Number(cs.snoozeTurns) > 0
+            ? `💤 休眠中：还剩 ${Number(cs.snoozeTurns)} 轮`
+            : cs.skipNextTurn
+              ? '⏭️ 已跳过下轮'
+              : cs.dailyEnabled === false ? '🃏 日常已关闭' : '🃏 日常已开启');
       } else {
-        runAction('arc-switch', () => {
+        await runAction('arc-switch', () => {
           const hasArc = Boolean(lastArgs?.chatState?.activeArc?.nodes?.length);
           return hasArc ? onToggleArc?.() : onOpenArcPanel?.(viewBtn);
         });
+        if (lastArgs?.chatState?.activeArc) {
+          showToast(lastArgs.chatState.activeArc.paused ? '📖 故事链已暂停' : '📖 故事链已恢复');
+        }
       }
     });
 
@@ -287,9 +300,9 @@ export function createStatusBadge({
     emptyBtn = document.createElement('button');
     emptyBtn.type = 'button';
     emptyBtn.className = 'fd-empty-entry';
-    emptyBtn.title = 'Fate Director（当前为空存档，打开微面板起链）';
-    emptyBtn.setAttribute('aria-label', '打开 Fate Director 微面板');
-    emptyBtn.textContent = '🎨';
+    emptyBtn.title = 'Fate Director（当前为空存档：点这里查看 3 步上手并起链）';
+    emptyBtn.setAttribute('aria-label', '打开 Fate Director 微面板与 3 步上手引导');
+    emptyBtn.textContent = '🎨 上手';
     emptyBtn.addEventListener('click', (e) => {
       stopEvent(e);
       onTogglePanel?.(emptyBtn);
@@ -354,12 +367,18 @@ export function createStatusBadge({
     } else if (armedDaily) {
       text = `🃏 下轮·${clampText(armedDaily.title || '已挂起', 6)}`;
       title = `下轮已挂起：${armedDaily.title || ''}（${armedDaily.moduleName || ''}）${armedDaily.lens?.name ? ` · 副透镜 ${armedDaily.lens.name}` : ''}`;
+    } else if (Number(chatState.snoozeTurns) > 0) {
+      text = `💤 休眠 ${Number(chatState.snoozeTurns)}`;
+      title = `日常与故事链休眠中（还剩 ${Number(chatState.snoozeTurns)} 轮）· 点左段开关立即唤醒`;
+    } else if (chatState.skipNextTurn) {
+      text = '⏭️ 跳过下轮';
+      title = '已挂起：跳过下轮 · 点左段开关取消';
     } else if (mutedByArc) {
       text = '🃏 链中静音';
       title = '故事链运行中，日常被设为静音（点左段开关一键切回并行并立即启用）';
     } else if (enabled && blocked) {
-      text = '🃏 待唤醒';
-      title = chatState.skipNextTurn ? '已挂起：跳过下轮' : '已休眠或总开关关闭';
+      text = '🃏 已暂停';
+      title = '总开关已关闭 · 点左段开关重新开启';
     } else if (enabled) {
       if (lastReport && lastReport.status !== 'never') {
         if (lastReport.status === 'injected') {
@@ -444,8 +463,14 @@ export function createStatusBadge({
     }
 
     const dailyView = resolveDailyView(lastArgs);
-    latestBar.daily.dot.className = `fd-mes-dot${dailyView.active ? ' fd-mes-dot-on' : ''}`;
-    latestBar.daily.sw.title = dailyView.active ? '关闭日常微导演' : '开启日常微导演（自动唤醒休眠/跳过）';
+    const dailySnoozed = Number(chatState.snoozeTurns) > 0;
+    const dailySkipped = Boolean(chatState.skipNextTurn);
+    latestBar.daily.dot.className = `fd-mes-dot${dailyView.active ? ' fd-mes-dot-on' : ''}${dailySnoozed ? ' fd-mes-dot-sleep' : ''}${dailySkipped ? ' fd-mes-dot-skip' : ''}`;
+    latestBar.daily.sw.title = dailySnoozed
+      ? `休眠中（还剩 ${Number(chatState.snoozeTurns)} 轮）：点击立即唤醒`
+      : dailySkipped
+        ? '已跳过下轮：点击取消并恢复日常'
+        : dailyView.active ? '关闭日常微导演' : '开启日常微导演（自动唤醒休眠/跳过）';
     latestBar.daily.sw.classList.toggle('fd-mes-off', !dailyView.active);
     setSegmentText(latestBar.daily.view, 'daily-view', dailyView.text);
     latestBar.daily.view.classList.toggle('fd-mes-dim', !dailyView.active);

@@ -129,6 +129,41 @@ const META_DEPTH_MAX = 4;
 const META_MARKER = '…[已裁剪]';
 const textEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 
+// 元数据裁剪优先级：核心展示字段永远先保留；纯辅助 / 大体积字段最先被压缩。
+const CORE_PRIORITY_META_KEYS = new Set([
+  'status', 'timestamp', 'turnIndex', 'summaryTitle', 'charCount',
+  'diceRoll', 'diceTier', 'diceTierShort', 'diceTierColor', 'diceVisibility', 'diceDirective', 'diceAnomaly',
+  'roll', 'tierLabel', 'tierShort', 'mode', 'arcDailyMode', 'cardId', 'title', 'moduleName',
+  'singlePhase', 'singleLens', 'arcStep', 'arcCursor',
+]);
+const LOW_PRIORITY_META_KEYS = new Set([
+  'appendedTail', 'rawCue', 'tailPreview', 'debug', 'candidates', 'topCandidates',
+  'lastRawPreview', 'lastError', 'eventVectors', 'vectors', 'actHistory',
+  'alreadyHappened', 'diagnosis', 'selectionReason',
+]);
+
+function metadataPriority(key) {
+  if (CORE_PRIORITY_META_KEYS.has(key)) return 0;
+  if (LOW_PRIORITY_META_KEYS.has(key)) return 2;
+  return 1;
+}
+
+/** 稳定排序：核心字段 → 普通字段 → 低优先级大字段（各自保持原有相对顺序）。 */
+function prioritizedEntries(value) {
+  return Object.entries(value)
+    .map((entry, idx) => ({ entry, idx, rank: metadataPriority(entry[0]) }))
+    .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+    .map((x) => x.entry);
+}
+
+/** 低优先级字段的温和压缩：保留可读摘要而不是直接消失。 */
+function compactLowPriority(value) {
+  if (typeof value === 'string') return value.length > 120 ? `${value.slice(0, 120)}${META_MARKER}` : value;
+  if (Array.isArray(value)) return value.slice(0, 2).map((item) => shrinkMetadataValue(item, 1));
+  if (value && typeof value === 'object') return shrinkMetadataValue(value, 1);
+  return value;
+}
+
 function metadataByteLength(value) {
   try {
     const json = JSON.stringify(value);
@@ -151,7 +186,7 @@ function shrinkMetadataValue(value, depth = 0) {
     if (value.length > META_ARRAY_MAX) head.push(`${META_MARKER}+${value.length - META_ARRAY_MAX}`);
     return head;
   }
-  const entries = Object.entries(value);
+  const entries = prioritizedEntries(value);
   const out = {};
   for (const [key, item] of entries.slice(0, META_KEYS_MAX)) out[key] = shrinkMetadataValue(item, depth + 1);
   if (entries.length > META_KEYS_MAX) out.__trimmedKeys = entries.length - META_KEYS_MAX;
@@ -163,7 +198,8 @@ function fallbackToCoreMetadata(value, maxBytes) {
   const out = {};
   let remaining = Math.max(0, maxBytes - 24); // 预留裁剪标记的空间
   let trimmed = 0;
-  for (const [key, item] of Object.entries(value)) {
+  // 核心字段优先入座：即使预算只够一部分，骰面 / 卡片摘要也绝不先被丢弃。
+  for (const [key, item] of prioritizedEntries(value)) {
     const size = metadataByteLength(item) + key.length + 4;
     if (size > remaining) {
       trimmed += 1;
@@ -180,8 +216,17 @@ export function capMetadataObject(value, maxBytes = MAX_METADATA_FIELD_BYTES) {
   const obj = asObjectOrNull(value);
   if (!obj) return null;
   if (metadataByteLength(obj) <= maxBytes) return obj;
-  const shrunk = shrinkMetadataValue(obj);
+  // 第一步：只压缩低优先级大字段（appendedTail / rawCue / debug / candidates 明细…），
+  // 核心骰面与卡片摘要保持原样，避免「先截长字符串」误伤。
+  const compacted = {};
+  for (const [key, item] of Object.entries(obj)) {
+    compacted[key] = LOW_PRIORITY_META_KEYS.has(key) ? compactLowPriority(item) : item;
+  }
+  if (metadataByteLength(compacted) <= maxBytes) return compacted;
+  // 第二步：常规逐级裁剪（内部按优先级排序键）。
+  const shrunk = shrinkMetadataValue(compacted);
   if (metadataByteLength(shrunk) <= maxBytes) return shrunk;
+  // 第三步：按预算保留核心字段。
   return fallbackToCoreMetadata(shrunk, maxBytes);
 }
 

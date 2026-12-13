@@ -1446,8 +1446,12 @@ test('P4-6 审稿室分镜时间轴：节点状态 / 目标与里程碑编辑 / 
     assert.equal(ui.cs.activeArc.nodes.length, 3, '删除一节必须落盘');
     assert.equal(ui.cs.activeArc.nodes[2].index, 3, '删除后索引必须重排');
 
+    // 有未保存修改时 Esc 先拦截确认；确认放弃后才真正关闭。
     dispatchKeydown('Escape');
-    assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 0, 'Esc 必须关闭审稿室');
+    assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 1, '有脏修改时 Esc 不得直接关闭');
+    assert.ok(backdrop.querySelector('#fd_discard_confirm'), '必须展开防误丢确认');
+    dispatchClick(backdrop.querySelector('#fd_discard_yes'));
+    assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 0, '放弃修改后必须关闭审稿室');
     assert.equal(problemDiagnostics().length, 0, `审稿室操作不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
   } finally {
     await tick(5);
@@ -2190,6 +2194,178 @@ test('P6-5 删楼回退：最新楼层删除后回退上一有效快照，删空
     assert.equal(problemDiagnostics().length, 0);
   } finally {
     await tick(5);
+    ui.dom.restore();
+  }
+});
+
+// ===================== 封版收口：顶栏可读性 / 引导 / 草稿 / 中止 =====================
+
+test('P4-12 顶栏休眠与跳过状态：文本、圆点态与 title 清晰可读', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.cs.snoozeTurns = 2;
+    ui.refresh();
+    let daily = ui.dom.document.querySelectorAll('.fd-mes-daily')[0];
+    assert.match(daily.querySelector('.fd-mes-view').textContent, /休眠 2/, '休眠必须显示剩余轮数');
+    assert.ok(daily.querySelector('.fd-mes-dot').classList.contains('fd-mes-dot-sleep'), '休眠圆点必须有专属态');
+    assert.match(daily.querySelector('.fd-mes-switch').title, /还剩 2 轮/, 'title 必须说明点击会唤醒');
+
+    ui.cs.snoozeTurns = 0;
+    ui.cs.skipNextTurn = true;
+    ui.refresh();
+    daily = ui.dom.document.querySelectorAll('.fd-mes-daily')[0];
+    assert.match(daily.querySelector('.fd-mes-view').textContent, /跳过下轮/);
+    assert.ok(daily.querySelector('.fd-mes-dot').classList.contains('fd-mes-dot-skip'), '跳过圆点必须有专属态');
+    assert.match(daily.querySelector('.fd-mes-switch').title, /取消/, 'title 必须说明可取消');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+test('P4-13 首启空态：三步引导卡只在 !firstHintDismissed 时出现，点「知道了」持久收起', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.gs.firstHintDismissed = false;
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'vibe');
+    let panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    const card = panel.querySelector('.fd-onboard-card');
+    assert.ok(card, '首启必须展示引导卡');
+    assert.match(card.textContent, /3 步上手/);
+    assert.match(card.textContent, /直接发消息/);
+    assert.match(card.textContent, /想提前定调/);
+    assert.match(card.textContent, /跑长线剧本/);
+
+    dispatchClick(panel.querySelector('#fd_onboard_ok'));
+    assert.equal(ui.gs.firstHintDismissed, true, '点「知道了」必须写入持久标志');
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.equal(panel.querySelector('.fd-onboard-card'), null, '关闭后必须立即隐藏');
+
+    ui.microPanel.close();
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'vibe');
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.equal(panel.querySelector('.fd-onboard-card'), null, '重开也不得再出现');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+test('P4-14 起链草稿：关闭重开自动恢复，点「清空」后复位', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const anchor = ui.statusBadge.getAnchorElement();
+    ui.microPanel.open(anchor, 'arc');
+    let panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    dispatchInput(panel.querySelector('#fd_arc_pitch'), '雨夜追凶草稿');
+    dispatchClick(panel.querySelector('[data-fd-launch-beats="custom"]'));
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    dispatchInput(panel.querySelector('#fd_arc_custom_beat'), '7');
+
+    ui.microPanel.close();
+    ui.microPanel.open(anchor, 'arc');
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.equal(panel.querySelector('#fd_arc_pitch').getAttribute('value'), '雨夜追凶草稿', 'pitch 草稿必须恢复');
+    assert.equal(panel.querySelector('#fd_arc_custom_beat').getAttribute('value'), '7', '节点数草稿必须恢复');
+
+    dispatchClick(panel.querySelector('#fd_arc_clear_draft'));
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.equal(panel.querySelector('#fd_arc_pitch').getAttribute('value'), '', '清空后 pitch 复位');
+    assert.equal(panel.querySelector('#fd_arc_custom_beat'), null, '清空后回到自动节点数');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+test('P4-15 审稿室：关窗立即中止在飞 AI 生成，迟到结果绝不写脏节点', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    ui.gs.writerApi = {
+      ...ui.gs.writerApi,
+      mode: 'openai',
+      endpoint: 'https://api.test/v1',
+      model: 'm',
+      apiKey: 'k',
+      timeoutMs: 60000,
+    };
+    ui.cs.activeArc.nodes.forEach((node, i) => { node.id = `node_${i}`; });
+    ui.arcReview.open();
+    const find = (sel) => ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0]?.querySelector(sel);
+    const before = JSON.stringify(ui.cs.activeArc.nodes[0]);
+
+    dispatchClick(find('[data-fd-ai-node="0"]'));
+    let captured = null;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+      captured = init?.signal || null;
+      init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    });
+    try {
+      dispatchClick(find('#fd_node_hint_generate'));
+      assert.equal(await waitFor(() => captured !== null), true, 'AI 请求必须真实发出');
+      dispatchClick(find('#fd_review_close'));
+      assert.equal(captured.aborted, true, '关闭审稿室必须 abort 在飞请求');
+      await tick(40);
+      assert.equal(JSON.stringify(ui.cs.activeArc.nodes[0]), before, '中止后绝不写脏节点');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-16 审稿室脏态关闭：先内联确认，可继续编辑或放弃修改', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    ui.arcReview.open();
+    const find = (sel) => ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0]?.querySelector(sel);
+    dispatchInput(find('[data-fd-edit-goal="0"]'), '脏目标');
+    dispatchClick(find('#fd_review_close'));
+    assert.ok(find('#fd_discard_confirm'), '有未保存修改时必须先确认');
+    dispatchClick(find('#fd_discard_no'));
+    assert.equal(find('#fd_discard_confirm'), null, '继续编辑必须收起确认');
+    assert.ok(find('#fd_review_close'), '弹窗必须仍在');
+
+    dispatchClick(find('#fd_review_close'));
+    dispatchClick(find('#fd_discard_yes'));
+    assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 0, '放弃修改后关闭');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+test('P4-17 注入原文透视：appendedTail 在微面板中可渲染且严格转义', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.cs.lastTurnReport = {
+      status: 'injected',
+      timestamp: 1,
+      turnIndex: 0,
+      summaryTitle: '测试卡',
+      charCount: 20,
+      arcDailyMode: 'coexist_full',
+      rawCue: '原始 Cue',
+      deliveryCheck: {
+        attached: true,
+        channel: 'user_tail',
+        position: '最后一条 user 消息尾部',
+        appendedTail: '<img src=x onerror="window.__xss = 1">危险尾巴',
+        charCount: 20,
+        estTokens: 14,
+        tailPreview: '预览',
+      },
+    };
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'vibe');
+    const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    dispatchClick(panel.querySelector('#fd_toggle_report_detail'));
+    const details = panel.querySelector('.fd-inject-inspect');
+    assert.ok(details, '注入原文抽屉必须渲染');
+    assert.equal(details.querySelector('img'), null, '注入文本绝不能被解析成 HTML 元素');
+    assert.ok(details.querySelector('.fd-report-raw').textContent.includes('<img src=x'), '必须原样以纯文本展示');
+    assert.equal(globalThis.window.__xss, undefined, '不得执行任何注入脚本');
+  } finally {
+    ui.microPanel.close();
+    await tick(20);
     ui.dom.restore();
   }
 });

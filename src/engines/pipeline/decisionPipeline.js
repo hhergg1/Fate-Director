@@ -370,7 +370,9 @@ export async function runDecisionPipeline({
     stagedCueId: swipeStagedCue && chatState?.stagedCue && swipeStagedCue === chatState.stagedCue
       ? (chatState.stagedCue.id || 'staged')
       : null,
-    usedStagedCue: Boolean(swipeStagedCue) && !armedDailyCue,
+    // 只有真正消费了 chatState.stagedCue 才算「用过待命卡」；
+    // Swipe reroll 现场新抽的卡不是待命卡，绝不能借此让调度状态二次推进。
+    usedStagedCue: Boolean(swipeStagedCue) && !armedDailyCue && swipeStagedCue === chatState?.stagedCue,
     // 内联骰优先于挂起骰：此时挂起槽绝不能被顺带核销。
     hadArmedRoll: Boolean(armedOneShotRoll) && !inlineSpec,
     armedRollId: inlineSpec ? null : (armedOneShotRoll?.armedId || null),
@@ -416,28 +418,48 @@ export async function runDecisionPipeline({
       ? `${decision.singleDecision.moduleIcon || '🃏'} ${decision.singleDecision.title}`
       : decision.diceDecision ? `🎲 ${decision.diceDecision.roll} · ${decision.diceDecision.tierLabel}` : '✦ 命运微导演';
 
+  const d0Cue = injectionMode === 'd0_system' ? String(decision.cueText || '').slice(0, 600) : '';
   const deliveryCheck = injectionMode === 'd0_system'
-    ? { attached: true, channel: 'd0_system', targetRole: 'system', tailPreview: decision.cueText.slice(-220) }
-    : { attached: false, channel: 'user_tail', targetRole: 'user', tailPreview: '' };
+    ? {
+      attached: true,
+      channel: 'd0_system',
+      targetRole: 'system',
+      position: 'IN_CHAT @0 · 系统提示',
+      appendedTail: d0Cue,
+      charCount: d0Cue.length,
+      estTokens: Math.ceil(d0Cue.length / 1.5),
+      tailPreview: decision.cueText.slice(-220),
+    }
+    : {
+      attached: false,
+      channel: 'user_tail',
+      targetRole: 'user',
+      position: '最后一条 user 消息尾部',
+      appendedTail: '',
+      charCount: 0,
+      estTokens: 0,
+      tailPreview: '',
+    };
 
   const diceOnly = Boolean(decision.diceDecision && !decision.arcDecision && !decision.singleDecision?.triggered);
+  // 字段顺序即裁剪优先级：核心摘要 / 骰面在前，大体积辅助详情在后。
   const report = {
     status: 'injected',
     timestamp: Date.now(),
     turnIndex: probe?.turnCount || 0,
-    reasonText: diceOnly
-      ? (globalSettings?.enabled === false ? '独立掷骰（总开关暂停）' : '独立掷骰（日常/故事链未参与）')
-      : (decision.diceDecision ? '独立掷骰（随消息尾部附着）' : (swipeStagedCue ? '已采用预抽待命卡' : `模式：${injectionMode}`)),
     summaryTitle,
     charCount: decision.cueText.length,
-    rawCue: decision.cueText,
-    deliveryCheck,
     arcDailyMode,
-    dailyDecisionMeta: decision.singleDecision?.decisionMeta || null,
     // 本轮落地后的可展示细节：正交副透镜与阶段标签（只在提交后才进入 UI）。
     singleLens: decision.singleDecision?.lens || null,
     singlePhase: decision.singleDecision?.phase || null,
     ...diceReportFields(decision.diceDecision),
+    reasonText: diceOnly
+      ? (globalSettings?.enabled === false ? '独立掷骰（总开关暂停）' : '独立掷骰（日常/故事链未参与）')
+      : (decision.diceDecision ? '独立掷骰（随消息尾部附着）' : (swipeStagedCue ? '已采用预抽待命卡' : `模式：${injectionMode}`)),
+    dailyDecisionMeta: decision.singleDecision?.decisionMeta || null,
+    rawCue: decision.cueText,
+    deliveryCheck,
   };
 
   return {

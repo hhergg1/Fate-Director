@@ -272,6 +272,15 @@
   background: var(--fd-ctrl-accent, #7cc4fa);
   box-shadow: 0 0 5px rgba(124, 196, 250, 0.55);
 }
+.fd-mes-dot-sleep {
+  border-color: #a1a7b8;
+  background: repeating-linear-gradient(135deg, #a1a7b8 0 2px, transparent 2px 4px);
+}
+.fd-mes-dot-skip {
+  border-color: #e0b25a;
+  background: #e0b25a;
+  box-shadow: 0 0 5px rgba(224, 178, 90, 0.5);
+}
 
 .fd-mes-palette {
   appearance: none;
@@ -442,6 +451,12 @@
 .fd-report-dot-off { color: var(--fd-text-muted); margin-right: 3px; }
 .fd-report-raw { max-height: 130px; overflow-y: auto; padding: 6px; border-radius: 5px; background: var(--fd-well-bg); border: 1px solid var(--fd-border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; color: var(--fd-text); }
 .fd-delivery-ok { color: #4ade80; font-size: 10.5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 3px; border-top: 1px dashed var(--fd-border); }
+.fd-inject-inspect { border: 1px solid var(--fd-border); border-radius: 6px; padding: 4px 6px; background: var(--fd-well-bg); min-width: 0; }
+.fd-inject-inspect > summary { cursor: pointer; font-size: 10.5px; color: var(--fd-text-muted); user-select: none; }
+.fd-inject-inspect[open] > summary { margin-bottom: 4px; }
+.fd-inject-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; font-size: 10px; color: var(--fd-text-muted); margin-bottom: 4px; min-width: 0; }
+.fd-inject-meta .fd-btn { margin-left: auto; }
+@media (max-width: 600px) { .fd-inject-meta .fd-btn { margin-left: 0; } }
 .fd-delivery-warn { color: #fbbf24; font-size: 10.5px; padding-top: 3px; border-top: 1px dashed var(--fd-border); }
 .fd-mini-chip { padding: 2px 5px; font-size: 10.5px; border-radius: 4px; }
 .fd-arc-strip { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 6px; border-radius: 6px; background: var(--fd-surface); border: 1px solid var(--fd-border); font-size: 10.5px; }
@@ -930,6 +945,14 @@
 .fd-notice-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .fd-notice-warn { color: #fcd34d; background: var(--fd-warn-bg); border-color: rgba(251, 191, 36, 0.42); }
 .fd-notice-muted { color: var(--fd-text-muted); background: var(--fd-surface); border-color: var(--fd-border); }
+.fd-onboard-card { display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
+.fd-onboard-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.fd-onboard-title { font-weight: 600; color: var(--fd-text); font-size: 11px; }
+.fd-onboard-steps { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; color: var(--fd-text-muted); }
+.fd-onboard-steps li { line-height: 1.45; }
+.fd-onboard-steps strong { color: var(--fd-text); font-weight: 600; }
+.fd-onboard-steps code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; background: var(--fd-well-bg); border-radius: 3px; padding: 0 3px; }
+.fd-onboard-foot { font-size: 10px; color: var(--fd-text-muted); opacity: .85; }
 
 /* ---------- 命运骰控制台 ---------- */
 .fd-dice-hero {

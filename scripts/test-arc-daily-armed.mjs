@@ -483,3 +483,68 @@ test('D14 决策裁判 O(1) 窗口：推进到审稿室新增节点后只读该�
   assert.ok(prompt.includes('余韵'), '必须带下一节预览');
   assert.equal(prompt.includes('前节目标'), false, '绝不能回读远端已演节点');
 });
+
+test('D15 capMetadataObject：核心骰面 / 卡片摘要优先保留，低优先级大字段先裁', () => {
+  const bytes = (v) => new TextEncoder().encode(JSON.stringify(v)).length;
+  const core = {
+    status: 'injected',
+    timestamp: 1730000000000,
+    turnIndex: 9,
+    summaryTitle: '📖 第3幕·第2节·推进',
+    charCount: 320,
+    arcDailyMode: 'coexist_full',
+    diceRoll: 87,
+    diceTier: '神技逆转',
+    diceTierShort: '神技',
+    diceTierColor: '#7c3aed',
+  };
+  const auxiliary = {
+    rawCue: '长'.repeat(900),
+    deliveryCheck: {
+      attached: true,
+      channel: 'user_tail',
+      position: '最后一条 user 消息尾部',
+      appendedTail: '尾'.repeat(900),
+      tailPreview: '尾'.repeat(500),
+      charCount: 900,
+      estTokens: 600,
+    },
+    debug: { lastRawPreview: 'x'.repeat(800), lastError: 'err' },
+    dailyDecisionMeta: {
+      source: 'decision',
+      topCandidates: Array.from({ length: 3 }, (_, i) => ({ id: `c${i}`, title: '候选'.repeat(20), moduleName: '模块', score: 0.9 })),
+    },
+  };
+  // 最坏顺序：核心字段排在最后，仍必须全部保留。
+  const oversized = { ...auxiliary, ...core };
+  assert.ok(bytes(oversized) > 4096, `样本必须超过 4KB，实际 ${bytes(oversized)}B`);
+  const capped = capMetadataObject(oversized);
+  assert.ok(bytes(capped) <= 4096, `裁剪后必须 <= 4KB，实际 ${bytes(capped)}B`);
+  for (const [key, value] of Object.entries(core)) {
+    assert.deepEqual(capped[key], value, `核心字段 ${key} 必须 100% 保留`);
+  }
+  assert.ok(!capped.deliveryCheck?.appendedTail || capped.deliveryCheck.appendedTail.length < 900, 'appendedTail 必须优先被压缩');
+
+  // 真实全开负载（含 appendedTail）稳定 < 4096B，不触发任何裁剪。
+  const realistic = {
+    ...core,
+    singleLens: { id: 'F08', name: '感官微距聚焦', reason: '保持风格连续' },
+    singlePhase: 'nsfw_play:climax',
+    diceDirective: '宛如预知未来般的极限操作与华丽反杀，以小博大彻底改写攻守格局。'.repeat(2).slice(0, 180),
+    diceAnomaly: '双数共鸣 · 命运回响',
+    reasonText: '独立掷骰（随消息尾部附着）',
+    dailyDecisionMeta: auxiliary.dailyDecisionMeta,
+    rawCue: '【本幕局势】'.repeat(30).slice(0, 320),
+    deliveryCheck: {
+      attached: true,
+      channel: 'user_tail',
+      position: '最后一条 user 消息尾部',
+      appendedTail: '【命运导演】'.repeat(40).slice(0, 400),
+      tailPreview: '尾'.repeat(220),
+      charCount: 400,
+      estTokens: 267,
+    },
+  };
+  assert.ok(bytes(realistic) < 4096, `真实负载 ${bytes(realistic)}B 必须 < 4096`);
+  assert.equal(capMetadataObject(realistic), realistic, '未超限必须原样返回同一引用');
+});

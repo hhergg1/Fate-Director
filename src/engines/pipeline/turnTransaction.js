@@ -39,6 +39,27 @@ const TERMINAL_STATES = new Set([TURN_STATES.COMMITTED, TURN_STATES.ABORTED]);
  * 当前聊天身份指纹：优先 ST 的 chatId，其次角色/群组 + 首条消息指纹。
  * 注意：不含 chat.length，避免生成中新增楼层导致同聊天误判。
  */
+/**
+ * 「实际注入原文」描述：精确记录本次追加给 LLM 的文本（600 字硬上限保护元数据），
+ * 同时保留 220 字尾预览供旧 UI 使用。纯函数，便于单测。
+ */
+export function buildDeliveryCheck(baseText, fullText, cueText = '') {
+  const base = String(baseText ?? '');
+  const full = String(fullText ?? '');
+  const appended = full.startsWith(base) ? full.slice(base.length) : String(cueText || '');
+  const appendedTail = appended.slice(0, 600);
+  return {
+    attached: true,
+    channel: 'user_tail',
+    targetRole: 'user',
+    position: '最后一条 user 消息尾部',
+    appendedTail,
+    charCount: appendedTail.length,
+    estTokens: Math.ceil(appendedTail.length / 1.5),
+    tailPreview: full.slice(-220),
+  };
+}
+
 export function computeChatToken(host) {
   const ctx = host?.getContext?.() || {};
   const chatId = ctx.chatId;
@@ -330,13 +351,9 @@ export function createTurnTransactionManager({
     chat[targetIdx] = { ...origMsg, content: nextContent };
     tx.state = TURN_STATES.ATTACHED;
 
+    const baseText = extractTextFromMessageContent(baseContent);
     const fullText = extractTextFromMessageContent(nextContent);
-    tx.report.deliveryCheck = {
-      attached: true,
-      channel: 'user_tail',
-      targetRole: 'user',
-      tailPreview: fullText.slice(-220),
-    };
+    tx.report.deliveryCheck = buildDeliveryCheck(baseText, fullText, tx.cueText);
     // 只更新在途事务的 report；主视图必须等 commit 落地后才允许看到本轮结果。
     onStateUpdated?.();
     return { attached: true, targetIdx };
@@ -523,8 +540,10 @@ export function createTurnTransactionManager({
     }
 
     // ---- v5.1 调度状态：只有真正落地才推进，prepare / 取消绝不污染游标 ----
+    // Swipe / Regenerate 是同一楼层的重录：无论 swipePolicy 是 lock / reroll / free，
+    // 都绝不二次推进 phaseCursors、不重复扣 motifCooldowns、不累加 consecutiveFlatTurns。
     updateSchedulingState(chatState, st, {
-      dailyActive: tx.dailyActive !== false && (!tx.isSwipeOrRegen || tx.reserved.usedStagedCue),
+      dailyActive: tx.dailyActive !== false && !tx.isSwipeOrRegen,
     });
 
     if (chatState.arcCooldownRemaining > 0) {

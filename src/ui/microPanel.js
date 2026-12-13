@@ -464,6 +464,7 @@ export function createMicroPanel({
         },
       });
       chatState.activeArc = arc;
+      resetLauncherDraft();
       setEphemeralState('arcCreationStatus', null);
       saveChatState(host);
       clearProgressTimer();
@@ -657,9 +658,17 @@ export function createMicroPanel({
     }
     if (globalSettings.firstHintDismissed === false) {
       notices.push(`
-        <div class="fd-notice fd-notice-muted" data-fd-notice="hint">
-          <span class="fd-notice-text">${t('l1.notice.firstHint')}</span>
-          <span class="fd-notice-actions"><button type="button" class="fd-btn fd-mini-chip fd-onboard-btn" id="fd_onboard_ok">${t('l1.notice.gotIt')}</button></span>
+        <div class="fd-notice fd-notice-muted fd-onboard-card" data-fd-notice="hint">
+          <div class="fd-onboard-head">
+            <span class="fd-onboard-title">🚀 3 步上手</span>
+            <button type="button" class="fd-btn fd-mini-chip fd-onboard-btn" id="fd_onboard_ok">${t('l1.notice.gotIt')}</button>
+          </div>
+          <ol class="fd-onboard-steps">
+            <li><strong>直接发消息</strong>：默认随机盲盒触发，回复落地后再揭晓本轮彩蛋。</li>
+            <li><strong>想提前定调</strong>：点顶栏卡片或骰子旁的 <code>🔄</code> 随时手抽下轮，不满意重抽或点 <code>✕</code> 取消。</li>
+            <li><strong>跑长线剧本</strong>：切到「故事链」自选轮数与节点数开拍（零 API Key 机械词库也能直接跑）。</li>
+          </ol>
+          <div class="fd-onboard-foot">${t('l1.notice.firstHint')}</div>
         </div>`);
     }
     return notices.join('');
@@ -806,6 +815,15 @@ export function createMicroPanel({
   // ---------- Tab 2：故事链 ----------
 
   /** 起链节点数：'auto' 或 1..20 的整数；非法输入一律安全回落自动。 */
+  /** 起链草稿复位：成功后或用户点「清空」时调用；关闭面板本身不清空（重开自动恢复）。 */
+  function resetLauncherDraft() {
+    launcherPitch = '';
+    launcherTurns = '12';
+    launcherCustomTurns = 12;
+    launcherBeatCount = null;
+    launcherCustomBeat = 6;
+  }
+
   function normalizeBeatChoice(value) {
     if (value === 'auto' || value == null || value === '') return 'auto';
     const n = Math.floor(Number(value));
@@ -1033,7 +1051,10 @@ export function createMicroPanel({
             <span class="fd-tab-title">📖 ${t('l1.arc.launchTitle')}</span>
             <span class="fd-scope-badge">${decisionAvailable || hasWriterChannel ? 'AI 编剧可用' : '纯本地机械'}</span>
           </div>
-          <input type="text" class="fd-input" id="fd_arc_pitch" value="${escapeHtml(launcherPitch)}" placeholder="${t('l1.arc.pitch')}">
+          <div class="fd-row" style="gap:4px;">
+            <input type="text" class="fd-input" id="fd_arc_pitch" style="flex:1;min-width:0;" value="${escapeHtml(launcherPitch)}" placeholder="${t('l1.arc.pitch')}">
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_arc_clear_draft" title="清空未提交的起链草稿">清空</button>
+          </div>
           <div class="fd-tab-hint">${t('l1.arc.turns')}</div>
           ${turnsSeg}
           ${launcherTurns === 'custom' ? `
@@ -1255,14 +1276,27 @@ export function createMicroPanel({
         <span class="fd-muted-note">${t('l1.report.aggrHint')}</span>
       </div>` : '';
 
+    // 实际注入原文：新档优先 appendedTail（精确追加文本），旧档自动回退 rawCue。
+    const injectedText = report?.deliveryCheck?.appendedTail || report?.rawCue || '';
+    const injectedChars = Number(report?.deliveryCheck?.charCount) || injectedText.length;
+    const injectedTokens = Number(report?.deliveryCheck?.estTokens) || Math.ceil(injectedText.length / 1.5);
+    const injectedChannel = report?.deliveryCheck?.channel || 'cue';
+    const injectedPosition = report?.deliveryCheck?.position || '';
+
     const detailHtml = showReportDetail ? `
       <div class="fd-report-detail">
-        ${report?.rawCue ? `
-          <div class="fd-row">
-            <span class="fd-muted-note">完整注入原文</span>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_copy_raw">${t('l1.report.copy')}</button>
-          </div>
-          <div class="fd-report-raw">${escapeHtml(showPayloadTail && report.deliveryCheck?.tailPreview ? report.deliveryCheck.tailPreview : report.rawCue)}</div>
+        ${injectedText ? `
+          <details class="fd-inject-inspect" ${showPayloadTail ? 'open' : ''}>
+            <summary>查看实际发送给 AI 的注入原文（约 ${injectedTokens} tokens · ${injectedChars} 字）</summary>
+            <div class="fd-inject-meta">
+              <span>注入方式：${escapeHtml(injectedChannel)}</span>
+              <span>位置：${escapeHtml(injectedPosition || '默认')}</span>
+              <span>${injectedChars} 字</span>
+              <span>≈ ${injectedTokens} tokens</span>
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_copy_injected">📋 复制实际注入原文</button>
+            </div>
+            <div class="fd-report-raw">${escapeHtml(injectedText)}</div>
+          </details>
         ` : `<div class="fd-muted-note">${t('common.empty')}</div>`}
         ${deliveryHtml}
         <div class="fd-row" style="justify-content:flex-start;">
@@ -1717,6 +1751,11 @@ export function createMicroPanel({
       launcherPitch = e.target.value;
     });
 
+    el.querySelector('#fd_arc_clear_draft')?.addEventListener('click', () => {
+      resetLauncherDraft();
+      render();
+    });
+
     el.querySelector('#fd_arc_open_review')?.addEventListener('change', (e) => {
       launcherOpenReview = e.target.checked;
     });
@@ -2022,6 +2061,14 @@ export function createMicroPanel({
       const text = showPayloadTail && report?.deliveryCheck?.tailPreview ? report.deliveryCheck.tailPreview : (report?.rawCue || '');
       const ok = await copyText(text);
       swipeTipText = ok ? t('l1.report.copied') : '复制失败：当前环境不支持剪贴板';
+      render();
+    }));
+
+    el.querySelector('#fd_copy_injected')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      const report = lifecycle.getLastTurnReport();
+      const text = report?.deliveryCheck?.appendedTail || report?.rawCue || '';
+      const ok = await copyText(text);
+      swipeTipText = ok ? '已复制实际注入原文' : '复制失败：当前环境不支持剪贴板';
       render();
     }));
 

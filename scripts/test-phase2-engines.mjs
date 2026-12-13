@@ -25,7 +25,7 @@ import { composeCuePrompt } from '../src/promptComposer.js';
 import { cleanMessageText } from '../src/storyArcContext.js';
 import { MAX_CUE_CHARS, MAX_CUE_WITH_DICE_CHARS } from '../src/constants.js';
 import { runDecisionPipeline } from '../src/engines/pipeline/decisionPipeline.js';
-import { computeChatToken, TURN_STATES } from '../src/engines/pipeline/turnTransaction.js';
+import { buildDeliveryCheck, computeChatToken, TURN_STATES } from '../src/engines/pipeline/turnTransaction.js';
 
 function createMockHost({ chat = [{ is_user: true, mes: '开场第一句' }], chatId = 'chat-A' } = {}) {
   let currentChatId = chatId;
@@ -436,4 +436,70 @@ test('P2-11 arcStateMachine：revision 单调递增，游标字段完整', () =>
   const task = beginArcTask(arc, ARC_BG_STATUS.JUDGING, 't');
   assert.equal(task.expectedRev, arc.revision);
   task.finish();
+});
+
+// ===================== 7. 封版收口：Swipe 幂等与注入原文 =====================
+
+test('P2-12 Swipe / Regenerate 幂等：reroll / lock / free 均不二次推进调度状态', async () => {
+  const { host, gs, lifecycle, cs } = await makeLifecycle({ triggerRate: 100 });
+  gs.triggerRate = 100;
+
+  const runTurn = async (type) => {
+    await lifecycle.handleGenerateInterceptor(host.chat, 0, () => {}, type);
+    lifecycle.handleChatCompletionPromptReady({ dryRun: false, chat: [{ role: 'user', content: host.chat[host.chat.length - 1].mes }] });
+    host.chat.push({ is_user: false, mes: `AI ${type} 回复 ${host.chat.length}` });
+    const res = await lifecycle.commitReceivedMessage(host.chat.length - 1);
+    assert.equal(res.committed, true, `${type} 必须真实落地`);
+  };
+  const snapshot = () => JSON.stringify({
+    phaseCursors: cs.phaseCursors,
+    motifCooldowns: cs.motifCooldowns,
+    lastMood: cs.lastMood,
+    consecutiveFlatTurns: cs.consecutiveFlatTurns,
+    postHighCooldown: cs.postHighCooldown,
+    emptyStreak: cs.emptyStreak,
+    cooldownTurns: cs.cooldownTurns,
+  });
+
+  const armed = await lifecycle.armNextDailyCue();
+  assert.ok(armed?.armedId, '挂起日常卡必须带 armedId');
+  await runTurn('normal');
+  assert.equal(lifecycle.getArmedDailyCue(), null, '落地后必须核销挂起');
+  const afterFirst = snapshot();
+
+  for (const policy of ['reroll', 'lock', 'free']) {
+    gs.swipePolicy = policy;
+    await runTurn('swipe');
+    assert.equal(snapshot(), afterFirst, `swipePolicy=${policy} 时 Swipe 不得二次推进调度状态`);
+    assert.equal(lifecycle.getArmedDailyCue(), null, `swipePolicy=${policy} 时不得复活挂起`);
+    await runTurn('regenerate');
+    assert.equal(snapshot(), afterFirst, `swipePolicy=${policy} 时 Regenerate 不得二次推进调度状态`);
+  }
+});
+
+test('P2-13 实际注入原文：appendedTail 精确记录且不被 220 字尾预览截断', async () => {
+  const longTail = `【命运导演】${'长'.repeat(300)}`;
+  const dc = buildDeliveryCheck('用户正文', `用户正文${longTail}`, longTail);
+  assert.equal(dc.attached, true);
+  assert.equal(dc.channel, 'user_tail');
+  assert.equal(dc.appendedTail, longTail, '必须完整记录实际追加文本');
+  assert.ok(dc.appendedTail.length > 220, '必须超过旧 tailPreview 的 220 字上限');
+  assert.equal(dc.charCount, longTail.length);
+  assert.ok(dc.estTokens > 0);
+  assert.equal(dc.tailPreview.length, 220, '旧尾预览保持 220 字不变');
+
+  const capped = buildDeliveryCheck('', 'x'.repeat(900), 'x'.repeat(900));
+  assert.equal(capped.appendedTail.length, 600, '600 字硬上限保护元数据');
+
+  const { host, gs, lifecycle, cs } = await makeLifecycle({ triggerRate: 100 });
+  gs.triggerRate = 100;
+  await lifecycle.armNextDailyCue();
+  await lifecycle.handleGenerateInterceptor(host.chat, 0, () => {}, 'normal');
+  lifecycle.handleChatCompletionPromptReady({ dryRun: false, chat: [{ role: 'user', content: host.chat[host.chat.length - 1].mes }] });
+  host.chat.push({ is_user: false, mes: 'AI 回复' });
+  await lifecycle.commitReceivedMessage(host.chat.length - 1);
+  const report = cs.lastTurnReport;
+  assert.ok(report?.deliveryCheck?.appendedTail, '落地报告必须带 appendedTail');
+  assert.equal(report.deliveryCheck.charCount, report.deliveryCheck.appendedTail.length);
+  assert.ok(report.deliveryCheck.position.includes('user'));
 });
