@@ -49,10 +49,6 @@ function cleanField(value) {
 /**
  * 仅作极端防失控上限（260字），优先在最近的中文标点处安全收尾，绝不拦腰切断词语。
  */
-
-/**
- * 仅作极端防失控上限（260字），优先在最近的中文标点处安全收尾，绝不拦腰切断词语。
- */
 function safeTextCap(value, max = 260) {
   const text = String(value ?? '').trim();
   if (text.length <= max) return text;

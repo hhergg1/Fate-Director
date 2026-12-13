@@ -54,7 +54,7 @@ export const ZH_CN = {
 
   // ---------- 抽屉卡片 ----------
   'drawer.title': 'Fate Director（命运导演）',
-  'drawer.subtitle': 'v3.2.1',
+  'drawer.subtitle': 'v3.3.0',
   'drawer.quick.microPanel': '打开微面板',
   'drawer.quick.workbench': '深度工作台',
   'drawer.quick.arcReview': '故事链审稿室',

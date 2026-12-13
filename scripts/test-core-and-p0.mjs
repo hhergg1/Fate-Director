@@ -479,3 +479,34 @@ test('CORE-13 promptComposer：directiveStrength 对故事链生效且纪律尾�
     assert.ok(cue.length <= MAX_CUE_WITH_DICE_CHARS);
   }
 });
+
+test('CORE-14 chat_metadata 快照字段超长时兜底裁剪：保留核心结构、限制体积且幂等', () => {
+  const byteLen = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
+  const hugeText = '长'.repeat(3000);
+  const hugeList = Array.from({ length: 40 }, (_, i) => ({ id: `c${i}`, text: hugeText, score: i }));
+  const raw = {
+    version: 3,
+    stagedCue: { id: 'staged-1', title: '待命卡', cueText: hugeText, candidates: hugeList },
+    lastTurnReport: { status: 'injected', timestamp: 123, rawCue: hugeText, dailyDecisionMeta: { entries: hugeList } },
+    lastTurnLock: { userHash: 'h1', decision: { cueText: hugeText, singleDecision: { cardId: 'card-1', entries: hugeList } } },
+    activeArc: {
+      plannedTurns: 10,
+      nodes: [{ eventVectors: [{ id: 'v1' }], situationGoal: 'g', exitCriteria: 'e' }],
+      debug: { lastRawPreview: hugeText, lastError: 'x'.repeat(2000) },
+    },
+  };
+  const migrated = migrateChatState(raw);
+  for (const key of ['stagedCue', 'lastTurnReport', 'lastTurnLock']) {
+    assert.ok(migrated[key], `${key} 不应被整体丢弃`);
+    assert.ok(byteLen(migrated[key]) <= 4096, `${key} 必须裁剪到 4KB 内（实际 ${byteLen(migrated[key])}）`);
+  }
+  assert.equal(migrated.stagedCue.id, 'staged-1');
+  assert.equal(migrated.lastTurnReport.status, 'injected');
+  assert.equal(migrated.lastTurnLock.userHash, 'h1');
+  assert.ok(migrated.activeArc.debug);
+  assert.ok(byteLen(migrated.activeArc.debug) <= 4096, 'arc.debug 必须裁剪到 4KB 内');
+  assert.ok(migrated.activeArc.debug.lastError.length > 0, 'arc.debug 核心错误信息必须保留');
+
+  const clone = JSON.parse(JSON.stringify(migrated));
+  assert.deepEqual(migrateChatState(clone), migrated, '裁剪后再次迁移必须幂等');
+});

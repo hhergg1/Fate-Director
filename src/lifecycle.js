@@ -6,7 +6,7 @@ import { stripInlineRoll } from './inlineRollParser.js';
 import { registerDiceRuntimeProvider } from './diceEngine.js';
 import { planSingleTurnSmart } from './singleTurnEngine.js';
 import { composeCuePrompt } from './promptComposer.js';
-import { reportError } from './core/diagnostics.js';
+import { reportError, debugLog } from './core/diagnostics.js';
 import { getEphemeralState, setEphemeralState } from './core/store.js';
 import {
   rerollCurrentArcNode as rerollArcNodeWithAI,
@@ -358,7 +358,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       if (result.blocked) {
         clearLiveCue('blocked_type');
         recordTurnReport(chatState, result.report);
-        console.log(`[FateDirector] Interceptor fired | type=${type} | status=${result.report.status} | chars=0`);
+        debugLog('interceptor', `fired | type=${type} | status=${result.report.status} | chars=0`);
         onStateUpdated?.();
         return;
       }
@@ -373,7 +373,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
         injectionMode: globalSettings.injectionMode || 'user_tail',
         turnHistory,
       });
-      if (result.cueText) console.log(`[FateDirector] Interceptor fired | type=${type || 'normal'} | mode=${result.arcDailyMode} | status=${result.status} | chars=${result.cueText.length}`);
+      if (result.cueText) debugLog('interceptor', `fired | type=${type || 'normal'} | mode=${result.arcDailyMode} | status=${result.status} | chars=${result.cueText.length}`);
       onStateUpdated?.();
     } finally {
       guard.release();

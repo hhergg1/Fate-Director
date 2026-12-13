@@ -97,6 +97,76 @@ function normalizeShuffleBags(value, fallback) {
   return out;
 }
 
+// ---------- 聊天元数据兜底裁剪 ----------
+/**
+ * `lastTurnReport` / `lastTurnLock` / `stagedCue` / `arc.debug` 是运行时快照，不是长期存档。
+ * 异常超长（默认 >4KB）时裁掉冗余明细但保留核心结构，避免整份 chat_metadata 无限膨胀。
+ * 正常体量的档原样返回（保持对象引用），绝大多数情况零拷贝。
+ */
+export const MAX_METADATA_FIELD_BYTES = 4096;
+const META_STRING_MAX = 400;
+const META_ARRAY_MAX = 8;
+const META_KEYS_MAX = 32;
+const META_DEPTH_MAX = 4;
+const META_MARKER = '…[已裁剪]';
+const textEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+
+function metadataByteLength(value) {
+  try {
+    const json = JSON.stringify(value);
+    if (json === undefined) return 0;
+    // 无 TextEncoder 时用 3 字节/UTF-16 单元作保守上界。
+    return textEncoder ? textEncoder.encode(json).length : json.length * 3;
+  } catch {
+    return Infinity;
+  }
+}
+
+function shrinkMetadataValue(value, depth = 0) {
+  if (typeof value === 'string') {
+    return value.length > META_STRING_MAX ? `${value.slice(0, META_STRING_MAX)}${META_MARKER}` : value;
+  }
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= META_DEPTH_MAX) return META_MARKER;
+  if (Array.isArray(value)) {
+    const head = value.slice(0, META_ARRAY_MAX).map((item) => shrinkMetadataValue(item, depth + 1));
+    if (value.length > META_ARRAY_MAX) head.push(`${META_MARKER}+${value.length - META_ARRAY_MAX}`);
+    return head;
+  }
+  const entries = Object.entries(value);
+  const out = {};
+  for (const [key, item] of entries.slice(0, META_KEYS_MAX)) out[key] = shrinkMetadataValue(item, depth + 1);
+  if (entries.length > META_KEYS_MAX) out.__trimmedKeys = entries.length - META_KEYS_MAX;
+  return out;
+}
+
+function fallbackToCoreMetadata(value, maxBytes) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const out = {};
+  let remaining = Math.max(0, maxBytes - 24); // 预留裁剪标记的空间
+  let trimmed = 0;
+  for (const [key, item] of Object.entries(value)) {
+    const size = metadataByteLength(item) + key.length + 4;
+    if (size > remaining) {
+      trimmed += 1;
+      continue;
+    }
+    out[key] = item;
+    remaining -= size;
+  }
+  if (trimmed > 0) out.__trimmedKeys = trimmed;
+  return out;
+}
+
+export function capMetadataObject(value, maxBytes = MAX_METADATA_FIELD_BYTES) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  if (metadataByteLength(obj) <= maxBytes) return obj;
+  const shrunk = shrinkMetadataValue(obj);
+  if (metadataByteLength(shrunk) <= maxBytes) return shrunk;
+  return fallbackToCoreMetadata(shrunk, maxBytes);
+}
+
 // ---------- activeArc 规范化（自 storage.js 迁移） ----------
 const normalizedArcObjects = new WeakSet();
 
@@ -139,9 +209,9 @@ export function normalizeActiveArc(arc) {
   arc.bgStatusText = '';
   arc.paused = arc.paused === true;
   arc.isFadingOut = Boolean(arc.isFadingOut);
-  arc.debug = arc.debug && typeof arc.debug === 'object'
-    ? arc.debug
-    : { lastRawPreview: '', lastError: '' };
+  arc.debug = capMetadataObject(
+    arc.debug && typeof arc.debug === 'object' ? arc.debug : { lastRawPreview: '', lastError: '' },
+  );
   // 只有完整规范化成功后才登记，避免中途异常把半成品误标为「已处理」。
   normalizedArcObjects.add(arc);
   return arc;
@@ -258,10 +328,10 @@ export const CHAT_STATE_SCHEMA = {
   likedCards: { default: {}, normalize: asPlainObject },
   blockedCardsChat: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((id) => typeof id === 'string') },
   history: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((e) => e && typeof e === 'object').slice(-30) },
-  stagedCue: { default: null, normalize: asObjectOrNull },
+  stagedCue: { default: null, normalize: (value) => capMetadataObject(value) },
   skipNextTurn: { default: false, normalize: asBool },
-  lastTurnReport: { default: null, normalize: asObjectOrNull },
-  lastTurnLock: { default: null, normalize: asObjectOrNull },
+  lastTurnReport: { default: null, normalize: (value) => capMetadataObject(value) },
+  lastTurnLock: { default: null, normalize: (value) => capMetadataObject(value) },
   lastGroupUserHash: { default: '', normalize: asString },
   stagedRoll: { default: null, normalize: asObjectOrNull },
   diceAutoEveryTurn: { default: false, normalize: asBool },

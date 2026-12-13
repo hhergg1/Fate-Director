@@ -14,6 +14,11 @@ build/
 *.bak
 npm-debug.log*
 
+# Local probes / scratch scripts (never commit)
+.fd_*.mjs
+*.probe.mjs
+probe-*.mjs
+
 # Editor / local env
 .vscode/
 .idea/

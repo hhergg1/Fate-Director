@@ -40,7 +40,7 @@ import { clearDiagnostics, getDiagnostics, reportError } from '../core/diagnosti
 import { createDefaultGlobalSettings } from '../core/schema.js';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
-const EXTENSION_VERSION = '3.2.1';
+const EXTENSION_VERSION = '3.3.0';
 
 // ---------- 纯函数工具（可导出复用，不在顶层触碰 DOM / 全局设置） ----------
 

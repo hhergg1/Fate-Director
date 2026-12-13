@@ -295,11 +295,6 @@ function shuffleInPlace(arr, rng = Math.random) {
  * 事件杠杆候选池：严格隔离微表情维度，强制 14 条 M 模块 + 最多 6 条宏观底层轴。
  * 返回 20 条 E1~E20 真实词条（不足时安全降级，但仍不会抽微观维度）。
  */
-
-/**
- * 事件杠杆候选池：严格隔离微表情维度，强制 14 条 M 模块 + 最多 6 条宏观底层轴。
- * 返回 20 条 E1~E20 真实词条（不足时安全降级，但仍不会抽微观维度）。
- */
 function buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, extraExcludeIds = null, moduleCount = 14, macroCount = 6 }) {
   const allModules = runtimeData?.storyArcVectors?.modules || [];
   const allDimensions = runtimeData?.storyArcVectors?.dimensions || [];
@@ -519,10 +514,6 @@ function suggestedMaxTurns(node) {
   const nums = String(node?.suggestedTurns || '1-2').match(/\d+/g);
   return nums && nums.length ? Number(nums[nums.length - 1]) : 2;
 }
-
-/**
- * System One 节拍裁判：三句判别句并行打分 + 非对称滞回（防早切误杀）。
- */
 
 /**
  * System One 节拍裁判：三句判别句并行打分 + 非对称滞回（防早切误杀）。
@@ -854,10 +845,6 @@ export async function rollNextActWithAI(arc, ctx = {}) {
 /**
  * 推进到下一节；本幕最后一节完成时自动滚入下一幕（终幕则圆满归档）。
  */
-
-/**
- * 推进到下一节；本幕最后一节完成时自动滚入下一幕（终幕则圆满归档）。
- */
 export async function advanceArcNode(arc, ctx = {}) {
   if (!arc) return null;
   if (arc.bgStatus === 'rolling_act') return arc;
@@ -892,10 +879,6 @@ export async function advanceArcNode(arc, ctx = {}) {
 /**
  * 手动“提前滚入下一幕”：跳过本幕剩余节点，直接归档并滚动。
  */
-
-/**
- * 手动“提前滚入下一幕”：跳过本幕剩余节点，直接归档并滚动。
- */
 export async function forceNextAct(arc, ctx = {}) {
   if (!arc) return null;
   for (let i = arc.currentNodeIndex || 0; i < (arc.nodes?.length || 0); i += 1) {
@@ -917,10 +900,6 @@ export async function manualAdvanceArc(chatState, ctx = {}) {
   if (!chatState?.activeArc) return null;
   return advanceArcNode(chatState.activeArc, { ...ctx, chatState });
 }
-
-/**
- * 重构本幕：保留 actIndex / 累计轮数，重新采样事件杠杆并生成新的 3~4 节脊梁。
- */
 
 /**
  * 重构本幕：保留 actIndex / 累计轮数，重新采样事件杠杆并生成新的 3~4 节脊梁。
@@ -956,11 +935,6 @@ export async function reweaveCurrentAct(arc, ctx = {}) {
 export async function reweaveRemainingArc(chatState, ctx = {}) {
   return reweaveCurrentAct(chatState?.activeArc, { ...ctx, chatState });
 }
-
-/**
- * 单节即时重roll：只换当前节的推力向量/局势目标，不动故事链进度。
- * AI 模式走一次极轻量单节微调用；失败或机械模式下降级为毫秒级机械重抽 2 条向量。
- */
 
 /**
  * 单节即时重roll：只换当前节的推力向量/局势目标，不动故事链进度。
@@ -1424,10 +1398,6 @@ export async function regenerateArcWithFreshVectors(arc, ctx = {}) {
     pacingMode: arc.pacingMode || null,
   });
 }
-
-/**
- * 兼容旧调用：把“扩幕”解释为直接滚入下一幕。
- */
 
 /**
  * 兼容旧调用：把“扩幕”解释为直接滚入下一幕。

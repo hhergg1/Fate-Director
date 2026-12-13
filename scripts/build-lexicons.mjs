@@ -550,30 +550,23 @@ function main() {
     throw new Error(`Count mismatch: ${totalDimVectors}/${totalModVectors}/${storyArc.skeletons.length}/${totalSingleCards}/${furnaceCount}`);
   }
 
-  const manifestMeta = {
-    version: '2.0.0',
-    generatedAt: new Date().toISOString(),
-    counts: {
-      storyDimensions: storyArc.dimensions.length, storyDimensionVectors: totalDimVectors,
-      storyModules: storyArc.modules.length, storyModuleVectors: totalModVectors,
-      storyTotalVectors: totalDimVectors + totalModVectors, storySkeletons: storyArc.skeletons.length,
-      singleGravityDimensions: singleTurn.gravityDimensions.length, singleModules: singleTurn.modules.length,
-      singleCards: totalSingleCards, delayedSeeds: singleTurn.delayedSeeds.length,
-      slotTemplates: singleTurn.slotTemplates.length, slotBankCount: Object.keys(singleTurn.slotBanks).length,
-      furnaceCombinations: furnaceCount, diceDials: Object.keys(diceAndPresets.dials).length,
-      quickPresets: diceAndPresets.presets.length,
-    },
-    rewrittenStoryItems: storyRewriteLog,
-    rewrittenSingleTurnItems: singleRewriteLog,
-  };
-
   fs.writeFileSync(path.join(DATA_DIR, 'story_arc_vectors.json'), JSON.stringify({ dimensions: storyArc.dimensions, modules: storyArc.modules }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'story_arc_skeletons.json'), JSON.stringify({ skeletons: storyArc.skeletons }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'single_turn_pool.json'), JSON.stringify({ gravityDimensions: singleTurn.gravityDimensions, modules: singleTurn.modules, delayedSeeds: singleTurn.delayedSeeds }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'furnace_and_slots.json'), JSON.stringify({ slotTemplates: singleTurn.slotTemplates, slotBanks: singleTurn.slotBanks, furnace: singleTurn.furnace }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'dice_and_presets.json'), JSON.stringify(diceAndPresets, null, 2), 'utf8');
-  fs.writeFileSync(path.join(DATA_DIR, 'manifest.meta.json'), JSON.stringify(manifestMeta, null, 2), 'utf8');
-  console.log('Lexicon build OK:', JSON.stringify(manifestMeta.counts));
+  console.log('Lexicon build OK:', JSON.stringify({
+    storyDimensions: storyArc.dimensions.length,
+    storyModules: storyArc.modules.length,
+    storySkeletons: storyArc.skeletons.length,
+    singleModules: singleTurn.modules.length,
+    singleCards: totalSingleCards,
+    furnaceCombinations: furnaceCount,
+    diceDials: Object.keys(diceAndPresets.dials).length,
+    quickPresets: diceAndPresets.presets.length,
+    rewrittenStoryItems: storyRewriteLog.length,
+    rewrittenSingleTurnItems: singleRewriteLog.length,
+  }));
 }
 
 main();
