@@ -17,6 +17,7 @@ import {
 import { listAvailableProfiles, testWriterConnection } from '../storyArcEngine.js';
 import { callDecisionModel, fetchDecisionProviderModels } from '../decisionAdapter.js';
 import { describeDecisionProvider, getDecisionProvider, listDecisionProviders } from '../decisionProviders.js';
+import { clearDecisionFailureCooldown, getDecisionReadiness } from '../decisionGateway.js';
 import {
   DICE_TIER_COLORS,
   autoAlignDiceScale,
@@ -333,13 +334,26 @@ export function createWorkbenchModal({
   }
 
   function decisionStatus(gs) {
-    const d = gs.decision || {};
     if (decisionTestStatus.startsWith('❌')) return { tone: 'err', text: '上次测试失败' };
     if (decisionTestStatus.startsWith('⚠️')) return { tone: 'warn', text: '判别倒挂' };
     if (decisionTestStatus.startsWith('✅')) return { tone: 'ok', text: '已就绪' };
-    if (!d.enabled) return { tone: 'muted', text: '未启用' };
-    if (d.baseUrl) return { tone: 'ok', text: '已就绪' };
-    return { tone: 'muted', text: '未配置' };
+    // 与运行时 isDecisionAvailable 共用同一就绪度判定，杜绝「显示已就绪但实际不可用」。
+    const { reason } = getDecisionReadiness(gs);
+    if (reason === 'disabled') return { tone: 'muted', text: '未启用' };
+    if (reason === 'no_endpoint') return { tone: 'muted', text: '未配置端点' };
+    if (reason === 'no_key') return { tone: 'warn', text: '缺 Key' };
+    if (reason === 'cooldown') return { tone: 'warn', text: '失败冷却中' };
+    return { tone: 'ok', text: '已就绪' };
+  }
+
+  /** 就地刷新决策状态胶囊：输入 Key 时不重绘整个表单，避免丢失焦点。 */
+  function updateDecisionStatusPill() {
+    const pillEl = backdrop?.querySelector('#fd_decision_card .fd-status-pill');
+    if (!pillEl) return;
+    const status = decisionStatus(getGlobalSettings());
+    const tone = ['ok', 'warn', 'err'].includes(status.tone) ? status.tone : 'muted';
+    pillEl.className = `fd-status-pill fd-pill-${tone}`;
+    pillEl.textContent = status.text;
   }
 
   // ---------- 导演规则中心 ----------
@@ -1301,9 +1315,9 @@ export function createWorkbenchModal({
             ${pendingImport.changes.map((change) => `
               <div style="margin-top:3px;">
                 <code>${escapeHtml(change.field)}</code>：
-                <span style="text-decoration:line-through;opacity:0.75;">${escapeHtml(change.oldValue || '(空)')}</span>
+                <span style="text-decoration:line-through;opacity:0.75;">${escapeHtml(redactSensitiveString(change.oldValue) || '(空)')}</span>
                 →
-                <strong>${escapeHtml(change.newValue || '(空)')}</strong>
+                <strong>${escapeHtml(redactSensitiveString(change.newValue) || '(空)')}</strong>
               </div>
             `).join('')}
             <div class="fd-row" style="margin-top:6px;">
@@ -1920,13 +1934,19 @@ export function createWorkbenchModal({
     backdrop.querySelector('#fd_enable_decision')?.addEventListener('click', () => {
       gs.decision = gs.decision || {};
       gs.decision.enabled = true;
+      clearDecisionFailureCooldown();
       syncLegacyDecisionFields();
       saveGlobalSettings(host);
       onStateChanged?.();
       render();
     });
     backdrop.querySelector('#fd_decision_enabled')?.addEventListener('change', (e) => {
-      saveDecisionField('enabled', e.target.checked);
+      gs.decision = gs.decision || {};
+      gs.decision.enabled = e.target.checked;
+      if (e.target.checked) syncLegacyDecisionFields();
+      clearDecisionFailureCooldown();
+      saveGlobalSettings(host);
+      onStateChanged?.();
       render();
     });
     backdrop.querySelector('#fd_decision_provider')?.addEventListener('change', (e) => {
@@ -1934,6 +1954,7 @@ export function createWorkbenchModal({
       const provider = getDecisionProvider(pid);
       gs.decision.providerId = pid;
       gs.decision.minIntervalMs = provider.defaultMinIntervalMs;
+      clearDecisionFailureCooldown();
       syncLegacyDecisionFields();
       saveGlobalSettings(host);
       onStateChanged?.();
@@ -1941,9 +1962,13 @@ export function createWorkbenchModal({
     });
     backdrop.querySelector('#fd_decision_key')?.addEventListener('input', (e) => {
       const value = e.target.value;
-      providerMap('apiKeysByProvider')[currentProviderId()] = value;
+      const pid = currentProviderId();
+      providerMap('apiKeysByProvider')[pid] = value;
       gs.decision.apiKey = value;
+      clearDecisionFailureCooldown(pid);
+      syncLegacyDecisionFields();
       saveGlobalSettings(host);
+      updateDecisionStatusPill();
     });
     backdrop.querySelector('#fd_decision_key_toggle')?.addEventListener('click', () => {
       const input = backdrop.querySelector('#fd_decision_key');
@@ -1958,6 +1983,7 @@ export function createWorkbenchModal({
       }
       providerMap('modelsByProvider')[currentProviderId()] = value;
       gs.decision.model = value;
+      clearDecisionFailureCooldown();
       saveGlobalSettings(host);
       onStateChanged?.();
       render();
@@ -1967,6 +1993,7 @@ export function createWorkbenchModal({
       if (!value) return;
       providerMap('modelsByProvider')[currentProviderId()] = value;
       gs.decision.model = value;
+      clearDecisionFailureCooldown();
       saveGlobalSettings(host);
     });
     backdrop.querySelector('#fd_decision_model_refresh')?.addEventListener('click', (e) => lockClick(e.currentTarget, async () => {
@@ -1981,8 +2008,10 @@ export function createWorkbenchModal({
       } catch (err) {
         reportError('workbench.fetchDecisionModels', err);
         decisionTestStatus = `❌ ${err?.message || err}`;
+      } finally {
+        // 无论成功、失败还是超时都重绘：按钮锁定由 withButtonLock 的 finally 解除。
+        render();
       }
-      render();
     }));
     backdrop.querySelector('#fd_decision_endpoint')?.addEventListener('input', (e) => {
       const pid = currentProviderId();
@@ -1991,10 +2020,12 @@ export function createWorkbenchModal({
       gs.decision.baseUrl = (value || getDecisionProvider(pid).endpoint || '').replace(/\/+$/, '');
       gs.decision.detectedProtocol = null;
       gs.decision.detectedProtocolBaseUrl = '';
+      clearDecisionFailureCooldown(pid);
       saveGlobalSettings(host);
     });
     backdrop.querySelector('#fd_decision_custom_protocol')?.addEventListener('change', (e) => {
       saveDecisionField('customProtocol', e.target.value);
+      clearDecisionFailureCooldown();
     });
     backdrop.querySelector('#fd_decision_batch')?.addEventListener('change', (e) => saveDecisionField('batchSize', Number(e.target.value) || 50));
     backdrop.querySelector('#fd_decision_conc')?.addEventListener('change', (e) => saveDecisionField('concurrency', Number(e.target.value) || 2));
@@ -2036,6 +2067,7 @@ export function createWorkbenchModal({
             timeoutMs: Number(gs.decision.timeoutMs) || 4500,
           });
           const noul = res.answers?.probe?.noul;
+          clearDecisionFailureCooldown();
           decisionTestStatus = `✅ 连接成功 · 协议 ${res.protocol} · 延迟 ${res.latencyMs}ms · 实际返回模型 ${res.model}${Number.isFinite(noul) ? ` · noul ${noul.toFixed(3)}` : ''}`;
         } catch (err) {
           reportError('workbench.testDecisionProvider', err);

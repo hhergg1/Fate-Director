@@ -112,7 +112,8 @@ test('P0-1 decision_judge 节拍裁判在 commit 后被调度并可推进节点'
   const { host, gs, lifecycle } = await makeLifecycle();
   const cs = getChatState(host);
   cs.activeArc = makeArc({ pacingMode: 'decision_judge' });
-  gs.decision = { ...gs.decision, enabled: true, baseUrl: 'https://decision.test/v1', protocol: 'state', model: 'm' };
+  // 显式 /score 端点 = 旧版打分网关：保留协议探测/候选数组载荷的旧链路语义。
+  gs.decision = { ...gs.decision, enabled: true, baseUrl: 'https://decision.test/v1/score', protocol: 'state', model: 'm' };
 
   const originalFetch = globalThis.fetch;
   let calls = 0;
@@ -240,7 +241,7 @@ test('P0-6 cleanMessageText 完整剥离五种导演块与 director_cue', () => 
 test('P0-7 decisionGateway auto 协议不重复全量发包，且 baseUrl 变化后重新协商', async () => {
   const host = createMockHost();
   const gs = getGlobalSettings(host);
-  gs.decision = { ...gs.decision, enabled: true, baseUrl: 'https://d1.test/v1', protocol: 'auto', model: 'm' };
+  gs.decision = { ...gs.decision, enabled: true, baseUrl: 'https://d1.test/v1/score', protocol: 'auto', model: 'm' };
   const bodies = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -262,7 +263,7 @@ test('P0-7 decisionGateway auto 协议不重复全量发包，且 baseUrl 变化
     assert.equal(bodies[0].candidates.length, 2, '协商仅发送最小样本');
     assert.equal(bodies[1].candidates.length, 4, '正式打分才发送全量');
 
-    gs.decision.baseUrl = 'https://d2.test/v1';
+    gs.decision.baseUrl = 'https://d2.test/v1/score';
     assert.equal(getDecisionConfig(gs).detectedProtocol, null, 'baseUrl 变化必须清除旧协议');
   } finally {
     globalThis.fetch = originalFetch;
@@ -412,7 +413,7 @@ test('CORE-11 transport：CORS 回退附 CSRF、超时归一、决策网关可�
   );
 
   const gs = getGlobalSettings(host);
-  gs.decision = { ...gs.decision, enabled: true, protocol: 'auto', baseUrl: 'https://decision.example/v1', model: 'm' };
+  gs.decision = { ...gs.decision, enabled: true, protocol: 'auto', baseUrl: 'https://decision.example/v1/score', model: 'm' };
   const decisionCalls = [];
   const decisionFetch = async (url) => {
     decisionCalls.push(String(url));

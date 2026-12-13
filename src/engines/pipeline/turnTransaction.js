@@ -5,7 +5,7 @@
  * - chatToken 指纹隔离跨聊天脏写。
  * - 300ms 兜底回收僵尸事务。
  */
-import { createDefaultBlocks } from '../../constants.js';
+import { createDefaultBlocks, PROMPT_TAG } from '../../constants.js';
 import { getChatState, saveChatState, saveGlobalSettings, appendHistory, writeFloorSnapshot } from '../../storage.js';
 import { createStagedRoll, getDiceSettings, rollOnce, stageSwipeReroll } from '../../diceEngine.js';
 import { probeContext } from '../../contextProbe.js';
@@ -124,7 +124,7 @@ export function createTurnTransactionManager({
   function injectD0(cueText) {
     try {
       const promptType = host?.extension_prompt_types?.IN_CHAT ?? 1;
-      host?.setExtensionPrompt?.('fate_director_live_cue', cueText || '', promptType, 0, false);
+      host?.setExtensionPrompt?.(PROMPT_TAG, cueText || '', promptType, 0, false);
     } catch (err) {
       recordDiagnostic({
         scope: 'turnTransaction.injectD0',
@@ -156,6 +156,12 @@ export function createTurnTransactionManager({
 
   function clearArmedRoll() {
     armedOneShotRoll = null;
+  }
+
+  /** 切换聊天时清空所有进程内一次性状态，避免暗骰/强制触发串台到新聊天。 */
+  function resetTransient() {
+    armedOneShotRoll = null;
+    forceNextTrigger = false;
   }
 
   function getForceNextTrigger() {
@@ -715,6 +721,7 @@ export function createTurnTransactionManager({
     getArmedRoll,
     setArmedRoll,
     clearArmedRoll,
+    resetTransient,
     getForceNextTrigger,
     setForceNextTrigger,
     toggleForceNextTrigger,

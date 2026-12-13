@@ -103,7 +103,6 @@ const normalizedArcObjects = new WeakSet();
 export function normalizeActiveArc(arc) {
   if (!arc || typeof arc !== 'object' || Array.isArray(arc)) return null;
   if (normalizedArcObjects.has(arc)) return arc;
-  normalizedArcObjects.add(arc);
 
   arc.revision = Math.max(1, Number(arc.revision) || 1);
   // 旧版纯向量微表情故事链（pickedVectors）与宏观局势模型不兼容，安全丢弃旧链。
@@ -120,7 +119,9 @@ export function normalizeActiveArc(arc) {
   arc.actTitle = String(arc.actTitle || '');
   arc.actPremise = String(arc.actPremise || '');
   arc.alreadyHappened = String(arc.alreadyHappened || '');
-  arc.nodes = arc.nodes.map((node, idx) => ({
+  // 外部工具或旧版本可能写坏 nodes（null / 字符串 / 缺失）：先过滤再读取，
+  // 绝不让一条坏数据把整个聊天状态迁移打崩。
+  arc.nodes = arc.nodes.filter((node) => node && typeof node === 'object').map((node, idx) => ({
     ...node,
     index: idx + 1,
     status: node.status === 'done' ? 'done' : 'ready',
@@ -141,6 +142,8 @@ export function normalizeActiveArc(arc) {
   arc.debug = arc.debug && typeof arc.debug === 'object'
     ? arc.debug
     : { lastRawPreview: '', lastError: '' };
+  // 只有完整规范化成功后才登记，避免中途异常把半成品误标为「已处理」。
+  normalizedArcObjects.add(arc);
   return arc;
 }
 

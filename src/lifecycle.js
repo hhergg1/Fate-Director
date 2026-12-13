@@ -22,6 +22,9 @@ const PENDING_CLEAR_REASONS = new Set(['stopped', 'chat_changed', 'blocked_type'
 export function createLifecycleController({ host, getRuntimeData, onStateUpdated = null, onLivePulse = null }) {
   let lastTurnReportMemory = null;
   let turnHistory = null;
+  // 拦截器代次守卫：新请求 / 切聊天 / 停止生成都会让在途旧请求失效。
+  let interceptSeq = 0;
+  let activeInterceptController = null;
 
   registerDiceRuntimeProvider(getRuntimeData);
 
@@ -179,8 +182,69 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     } catch (err) {
       reportError('lifecycle.clearLiveCue', err, { reason });
     }
-    if (PENDING_CLEAR_REASONS.has(reason)) turn.abort(reason);
-    if (reason === 'chat_changed') turnHistory = null;
+    if (PENDING_CLEAR_REASONS.has(reason)) {
+      invalidateIntercept();
+      turn.abort(reason);
+    }
+    if (reason === 'chat_changed') {
+      resetTurnMemory();
+      turn.resetTransient();
+    }
+  }
+
+  /** 清空跨回合内存记忆：上一轮报告与同轮去重历史不得串到新聊天。 */
+  function resetTurnMemory() {
+    lastTurnReportMemory = null;
+    turnHistory = null;
+  }
+
+  /** 清空一次性武装状态（暗骰 / 强制触发）。 */
+  function resetTransient() {
+    turn.resetTransient();
+  }
+
+  // 酒馆当前传入的 abort 是「请求中止生成」的函数，无法被监听；若未来版本改传
+  // AbortSignal 则自动联动。停止生成 / 切聊天的取消由 GENERATION_STOPPED / CHAT_CHANGED 兜底。
+  function toAbortSignal(value) {
+    return value && typeof value.addEventListener === 'function' && typeof value.aborted === 'boolean'
+      ? value
+      : null;
+  }
+
+  /**
+   * 开始一次拦截：递增代次、取消上一轮在途请求，并把酒馆的 abort 信号与本次
+   * AbortController 联动。返回的 isStale() 用于 await 之后丢弃过期结果。
+   */
+  function beginIntercept(externalAbort) {
+    interceptSeq += 1;
+    activeInterceptController?.abort();
+    if (typeof AbortController === 'undefined') {
+      const seq = interceptSeq;
+      return { signal: null, isStale: () => seq !== interceptSeq, release: () => {} };
+    }
+    const controller = new AbortController();
+    activeInterceptController = controller;
+    const externalSignal = toAbortSignal(externalAbort);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const seq = interceptSeq;
+    return {
+      signal: controller.signal,
+      isStale: () => seq !== interceptSeq || controller.signal.aborted,
+      release: () => {
+        externalSignal?.removeEventListener?.('abort', onExternalAbort);
+        if (activeInterceptController === controller) activeInterceptController = null;
+      },
+    };
+  }
+
+  function invalidateIntercept() {
+    interceptSeq += 1;
+    activeInterceptController?.abort();
+    activeInterceptController = null;
   }
 
   function rememberTurn(userHash, decision) {
@@ -263,48 +327,57 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   }
 
   // ---------- 决策管线 / 事务机 ----------
-  async function handleGenerateInterceptor(chat, _contextSize, _abort, type) {
-    const chatState = getChatState(host);
-    const globalSettings = getGlobalSettings(host);
-    const probe = probeContext(host, chat);
-    const inlineStripped = probe.lastUserIndex >= 0 && Array.isArray(chat) && chat[probe.lastUserIndex]
-      ? stripInlineRoll(chat[probe.lastUserIndex].mes || '')
-      : { rollSpec: null };
-    const runtimeData = await getRuntimeData();
+  async function handleGenerateInterceptor(chat, _contextSize, abort, type) {
+    const guard = beginIntercept(abort);
+    try {
+      const chatState = getChatState(host);
+      const globalSettings = getGlobalSettings(host);
+      const probe = probeContext(host, chat);
+      const inlineStripped = probe.lastUserIndex >= 0 && Array.isArray(chat) && chat[probe.lastUserIndex]
+        ? stripInlineRoll(chat[probe.lastUserIndex].mes || '')
+        : { rollSpec: null };
+      const runtimeData = await getRuntimeData();
 
-    const result = await runDecisionPipeline({
-      host,
-      chatState,
-      globalSettings,
-      runtimeData,
-      probe,
-      type,
-      inlineSpec: inlineStripped.rollSpec || null,
-      armedOneShotRoll: turn.getArmedRoll(),
-      forceNextTrigger: turn.getForceNextTrigger(),
-      turnHistory,
-    });
+      const result = await runDecisionPipeline({
+        host,
+        chatState,
+        globalSettings,
+        runtimeData,
+        probe,
+        type,
+        inlineSpec: inlineStripped.rollSpec || null,
+        armedOneShotRoll: turn.getArmedRoll(),
+        forceNextTrigger: turn.getForceNextTrigger(),
+        turnHistory,
+        signal: guard.signal,
+      });
 
-    if (result.blocked) {
-      clearLiveCue('blocked_type');
+      // 过期请求（新发送 / 切聊天 / 停止生成）绝不 prepare，也绝不注入。
+      if (guard.isStale()) return;
+
+      if (result.blocked) {
+        clearLiveCue('blocked_type');
+        recordTurnReport(chatState, result.report);
+        console.log(`[FateDirector] Interceptor fired | type=${type} | status=${result.report.status} | chars=0`);
+        onStateUpdated?.();
+        return;
+      }
+
+      rememberTurn(probe.lastUserHash, result.decision);
       recordTurnReport(chatState, result.report);
-      console.log(`[FateDirector] Interceptor fired | type=${type} | status=${result.report.status} | chars=0`);
+
+      if ((globalSettings.injectionMode || 'user_tail') !== 'd0_system') clearLiveCue('user_tail_mode');
+      turn.prepare(result, {
+        userHash: probe.lastUserHash,
+        isGroup: probe.isGroup,
+        injectionMode: globalSettings.injectionMode || 'user_tail',
+        turnHistory,
+      });
+      if (result.cueText) console.log(`[FateDirector] Interceptor fired | type=${type || 'normal'} | mode=${result.arcDailyMode} | status=${result.status} | chars=${result.cueText.length}`);
       onStateUpdated?.();
-      return;
+    } finally {
+      guard.release();
     }
-
-    rememberTurn(probe.lastUserHash, result.decision);
-    recordTurnReport(chatState, result.report);
-
-    if ((globalSettings.injectionMode || 'user_tail') !== 'd0_system') clearLiveCue('user_tail_mode');
-    turn.prepare(result, {
-      userHash: probe.lastUserHash,
-      isGroup: probe.isGroup,
-      injectionMode: globalSettings.injectionMode || 'user_tail',
-      turnHistory,
-    });
-    if (result.cueText) console.log(`[FateDirector] Interceptor fired | type=${type || 'normal'} | mode=${result.arcDailyMode} | status=${result.status} | chars=${result.cueText.length}`);
-    onStateUpdated?.();
   }
 
   function handleChatCompletionPromptReady(eventData) {
@@ -375,6 +448,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     getForceNextTrigger, setForceNextTrigger, toggleForceNextTrigger,
     getLastTurnReport, stageNextCue, discardStagedCue, toggleSkipNextTurn, rerollForSwipe,
     checkArcTimelineDrift, rollbackArcToLatestFloor, dismissArcDrift,
+    resetTurnMemory, resetTransient,
     getTransactionState: () => turn.getTransactionState(),
     getChatToken: () => turn.computeChatToken(),
     getTurnHistory: () => (turnHistory

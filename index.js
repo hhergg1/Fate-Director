@@ -19,7 +19,7 @@ import { createWorkbenchModal } from './src/ui/workbenchModal.js';
 import { createArcReviewModal } from './src/ui/arcReviewModal.js';
 import { createSettingsDrawer } from './src/st/drawerSettings.js';
 import { registerFdSlashCommands } from './src/st/slashCommands.js';
-import { getDiagnostics } from './src/core/diagnostics.js';
+import { getDiagnostics, reportError } from './src/core/diagnostics.js';
 
 function createHostProxy() {
   const getCtx = () => globalThis.SillyTavern?.getContext?.() || {};
@@ -333,17 +333,22 @@ async function initFateDirector() {
 
     if (event_types.MESSAGE_RECEIVED) {
       eventSource.on(event_types.MESSAGE_RECEIVED, async (msgId) => {
-        const res = await lifecycle.commitReceivedMessage(msgId);
-        liveInlineRoll = null;
-        if (res?.committed && res.msgIndex >= 0) {
-          renderBadgeForMessageId(res.msgIndex, {
-            host,
-            globalSettings: getGlobalSettings(host),
-            chatState: getChatState(host),
-            onRefresh: refreshUI,
-          });
+        try {
+          const res = await lifecycle.commitReceivedMessage(msgId);
+          liveInlineRoll = null;
+          if (res?.committed && res.msgIndex >= 0) {
+            renderBadgeForMessageId(res.msgIndex, {
+              host,
+              globalSettings: getGlobalSettings(host),
+              chatState: getChatState(host),
+              onRefresh: refreshUI,
+            });
+          }
+        } catch (err) {
+          reportError('index.messageReceived', err);
+        } finally {
+          refreshUI();
         }
-        refreshUI();
       });
     }
 
@@ -366,6 +371,10 @@ async function initFateDirector() {
       eventSource.on(event_types.CHAT_CHANGED, () => {
         abortArcTasks('all', 'chat_changed');
         lifecycle.clearLiveCue('chat_changed');
+        // 进程内瞬态不属于任何聊天存档：切换聊天必须同时清空，防止串台。
+        lifecycle.resetTransient();
+        lifecycle.resetTurnMemory();
+        clearTimeout(inputDebounceTimer);
         resetEphemeralState();
         clearDecisionPoolCache();
         liveInlineRoll = null;

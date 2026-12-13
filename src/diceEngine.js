@@ -116,6 +116,18 @@ export function shortTierLabel(label) {
   return text.slice(0, 2) || '判定';
 }
 
+function tierDistance(roll, tier) {
+  if (roll < tier.min) return tier.min - roll;
+  if (roll > tier.max) return roll - tier.max;
+  return 0;
+}
+
+/** 自定义刻度存在区间空洞时，取边界距离最近的档位，绝不硬编码某一档。 */
+function nearestTier(tiers, roll) {
+  if (!tiers.length) return null;
+  return tiers.reduce((best, tier) => (tierDistance(roll, tier) < tierDistance(roll, best) ? tier : best));
+}
+
 function normalizeTiers(scale) {
   return (scale?.tiers || [])
     .filter((tier) => tier && Number.isFinite(Number(tier.min)) && Number.isFinite(Number(tier.max)))
@@ -137,7 +149,7 @@ export function rollWithScale(scale, rollSpec = {}, globalSettings = {}, rng = M
 
   const finalRoll = clamp(baseRoll + modifier, 1, 100);
   const tiers = normalizeTiers(scale);
-  const matchedTier = tiers.find((t) => finalRoll >= t.min && finalRoll <= t.max) || tiers[2] || {
+  const matchedTier = tiers.find((t) => finalRoll >= t.min && finalRoll <= t.max) || nearestTier(tiers, finalRoll) || {
     min: 26, max: 55, tier: 'mixed', label: '平稳有微澜', cue: '结果大致顺利，唯独在细枝末节处留下一丝耐人寻味的小插曲。',
   };
 

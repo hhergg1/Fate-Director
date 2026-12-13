@@ -177,7 +177,7 @@ test('P2-1 arcParser：未闭合 think、宽松 JSON、保留 arc_title、结构
 test('P2-2 arcStateMachine：慢速裁判返回后 revision 已变，结果被丢弃并记录诊断', async () => {
   const host = createMockHost();
   const gs = getGlobalSettings(host);
-  gs.decision = { ...gs.decision, enabled: true, baseUrl: 'https://decision.test/v1', protocol: 'state', model: 'm' };
+  gs.decision = { ...gs.decision, enabled: true, baseUrl: 'https://decision.test/v1/score', protocol: 'state', model: 'm' };
   const arc = makeArc({ pacingMode: 'decision_judge' });
   const chatState = { activeArc: arc };
 

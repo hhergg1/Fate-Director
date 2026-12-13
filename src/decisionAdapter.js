@@ -19,6 +19,10 @@ import {
 export const DECISION_PROTOCOLS = Object.freeze(['systemone', 'gemini_decisions', 'openai_decisions']);
 export const RETRYABLE_STATUS = Object.freeze([429, 502, 503, 504]);
 export const MAX_RETRIES = 2;
+/** Retry-After 的硬上限：厂商可能要求等待数十分钟，绝不能据此阻塞酒馆发送。 */
+export const MAX_RETRY_AFTER_MS = 5000;
+/** state 最多占用渠道上下文窗口的比例（按 1 token ≈ 1 字符的最坏情况估算）。 */
+const STATE_BUDGET_RATIO = 0.5;
 
 /** 适配器统一错误：code 为分类结果，status 为 HTTP 状态码（如有）。 */
 export class DecisionAdapterError extends Error {
@@ -57,6 +61,23 @@ export function stringifyState(state) {
   } catch {
     return String(state);
   }
+}
+
+/**
+ * 按渠道上下文窗口对 state 做防御性截断：只在超出保守预算时裁剪，
+ * 保留末尾最新对话片段（头部标注被截断），未超预算时原样返回（保持对象类型）。
+ *
+ * @param {string|object} state
+ * @param {{ contextWindow?: number }} provider
+ * @returns {string|object}
+ */
+export function truncateStateForProvider(state, provider) {
+  const contextWindow = Math.max(1000, Number(provider?.contextWindow) || 128000);
+  const maxChars = Math.max(1000, Math.floor(contextWindow * STATE_BUDGET_RATIO));
+  const text = stringifyState(state);
+  if (text.length <= maxChars) return state;
+  const marker = '…（前文已按渠道上下文窗口截断，保留最近对话）\n';
+  return marker + text.slice(-(maxChars - marker.length));
 }
 
 /** 剥离用户误填的 google/ 或 models/ 前缀，Gemini 只接受裸模型名。 */
@@ -337,9 +358,9 @@ function parseRetryAfterMs(headers) {
   const raw = headers?.get?.('retry-after') ?? headers?.['retry-after'] ?? headers?.['Retry-After'];
   if (raw === undefined || raw === null || raw === '') return null;
   const seconds = Number(raw);
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  if (Number.isFinite(seconds)) return Math.max(0, Math.min(seconds * 1000, MAX_RETRY_AFTER_MS));
   const date = Date.parse(String(raw));
-  if (Number.isFinite(date)) return Math.max(0, date - Date.now());
+  if (Number.isFinite(date)) return Math.max(0, Math.min(date - Date.now(), MAX_RETRY_AFTER_MS));
   return null;
 }
 
@@ -373,9 +394,16 @@ async function readResponseJson(res) {
   return res?.body && typeof res.body === 'object' ? res.body : {};
 }
 
-async function requestJsonOnce({ endpoint, headers, body, timeoutMs, signal, fetchImpl }) {
+async function requestJsonOnce({ endpoint, headers, body, timeoutMs, signal, fetchImpl, deadline = null }) {
   const fetchFn = fetchImpl || (typeof fetch === 'function' ? fetch : null);
   if (!fetchFn) throw new DecisionAdapterError('当前环境不支持 fetch。', { code: 'NO_API' });
+
+  // 总预算优先：单次请求的超时必须夹在剩余预算内，避免多次请求各自计时累加。
+  const remainingBudget = deadline ? deadline - Date.now() : Infinity;
+  if (remainingBudget <= 0) {
+    throw new DecisionAdapterError('决策模型请求超出总预算。', { code: 'TIMEOUT' });
+  }
+  const effectiveTimeout = Number.isFinite(remainingBudget) ? Math.min(timeoutMs, remainingBudget) : timeoutMs;
 
   const controller = new AbortController();
   let externallyAborted = false;
@@ -385,15 +413,15 @@ async function requestJsonOnce({ endpoint, headers, body, timeoutMs, signal, fet
     if (signal.aborted) onExternalAbort();
     else signal.addEventListener('abort', onExternalAbort, { once: true });
   }
-  const timer = timeoutMs > 0
-    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)
+  const timer = effectiveTimeout > 0
+    ? setTimeout(() => { timedOut = true; controller.abort(); }, effectiveTimeout)
     : null;
 
   const abortOutcome = () => {
     if (externallyAborted || (!timedOut && signal?.aborted)) {
       return new DecisionAdapterError('请求已取消。', { code: 'ABORTED' });
     }
-    return new DecisionAdapterError(`请求超时（${Math.round(timeoutMs / 1000)}s）。`, { code: 'TIMEOUT' });
+    return new DecisionAdapterError(`请求超时（${Math.round(effectiveTimeout / 1000)}s）。`, { code: 'TIMEOUT' });
   };
 
   try {
@@ -426,20 +454,28 @@ async function requestJsonOnce({ endpoint, headers, body, timeoutMs, signal, fet
 }
 
 async function requestWithRetry(options) {
-  const { retryBaseDelayMs = 400, sleep = defaultSleep } = options;
+  const { retryBaseDelayMs = 400, sleep = defaultSleep, deadline = null, signal = null } = options;
   let attempt = 0;
   for (;;) {
+    if (signal?.aborted) throw new DecisionAdapterError('请求已取消。', { code: 'ABORTED' });
+    if (deadline && Date.now() >= deadline) {
+      throw new DecisionAdapterError('决策模型请求超出总预算。', { code: 'TIMEOUT' });
+    }
     try {
       return await requestJsonOnce(options);
     } catch (err) {
       const adapterErr = toAdapterError(err);
       const retryable = RETRYABLE_STATUS.includes(Number(adapterErr.status));
       if (!retryable || attempt >= MAX_RETRIES) throw adapterErr;
-      const delay = Number.isFinite(adapterErr.retryAfterMs)
+      const rawDelay = Number.isFinite(adapterErr.retryAfterMs)
         ? adapterErr.retryAfterMs
         : retryBaseDelayMs * (2 ** attempt);
+      const remaining = deadline ? Math.max(0, deadline - Date.now()) : Infinity;
+      if (deadline && remaining <= 0) throw adapterErr;
+      const delay = Math.min(rawDelay, remaining);
       attempt += 1;
-      await sleep(Math.max(0, delay));
+      if (delay > 0) await sleep(delay);
+      if (signal?.aborted) throw new DecisionAdapterError('请求已取消。', { code: 'ABORTED' });
     }
   }
 }
@@ -448,12 +484,19 @@ async function requestWithRetry(options) {
 const lastStartedAt = new Map();
 const throttleQueue = new Map();
 
-function withThrottle(key, minIntervalMs, task) {
+function withThrottle(key, minIntervalMs, task, { deadline = null, signal = null } = {}) {
   if (!minIntervalMs || minIntervalMs <= 0) return task();
   const previous = throttleQueue.get(key) || Promise.resolve();
   const run = previous.then(async () => {
-    const wait = Math.max(0, (lastStartedAt.get(key) || 0) + minIntervalMs - Date.now());
+    if (signal?.aborted) throw new DecisionAdapterError('请求已取消。', { code: 'ABORTED' });
+    let wait = Math.max(0, (lastStartedAt.get(key) || 0) + minIntervalMs - Date.now());
+    // 节流等待同样受总预算约束：宁可立即超时，也不空等超出预算。
+    if (deadline) wait = Math.min(wait, Math.max(0, deadline - Date.now()));
     if (wait > 0) await defaultSleep(wait);
+    if (signal?.aborted) throw new DecisionAdapterError('请求已取消。', { code: 'ABORTED' });
+    if (deadline && Date.now() >= deadline) {
+      throw new DecisionAdapterError('决策模型请求超出总预算。', { code: 'TIMEOUT' });
+    }
     lastStartedAt.set(key, Date.now());
     return task();
   });
@@ -511,16 +554,19 @@ export async function callDecisionModel({
 
   const minIntervalMs = clampInt(merged.minIntervalMs ?? provider.defaultMinIntervalMs, 0, 10000, 0);
   const effectiveTimeout = clampInt(timeoutMs ?? merged.timeoutMs ?? 4500, 300, 120000, 4500);
+  const deadline = Date.now() + effectiveTimeout;
   const sleep = typeof sleepImpl === 'function' ? sleepImpl : defaultSleep;
   const autoProtocol = requestedProtocol === 'auto' && provider.id === 'custom';
   if (autoProtocol && autoProtocolCache.has(endpoint)) protocol = autoProtocolCache.get(endpoint);
+  const safeState = truncateStateForProvider(state, provider);
 
   const runOnce = async (activeProtocol) => {
     const payload = await requestWithRetry({
       endpoint,
       headers: buildDecisionHeaders(merged, activeProtocol),
-      body: JSON.stringify(buildDecisionRequestBody(activeProtocol, { model, state, questions })),
+      body: JSON.stringify(buildDecisionRequestBody(activeProtocol, { model, state: safeState, questions })),
       timeoutMs: effectiveTimeout,
+      deadline,
       signal,
       fetchImpl,
       retryBaseDelayMs,
@@ -542,7 +588,7 @@ export async function callDecisionModel({
       }
       throw err;
     }
-  });
+  }, { deadline, signal });
 
   return {
     model: result.model || cleanGeminiModelId(model),
@@ -557,7 +603,7 @@ export async function callDecisionModel({
  * 拉取支持在线模型列表的渠道（如 OpenRouter）的可用模型。
  * @returns {Promise<string[]>}
  */
-export async function fetchDecisionProviderModels(providerConfig = {}, { fetchImpl = null, signal = null } = {}) {
+export async function fetchDecisionProviderModels(providerConfig = {}, { fetchImpl = null, signal = null, timeoutMs = 8000 } = {}) {
   const provider = getDecisionProvider(providerConfig.providerId);
   const url = provider.modelsEndpoint;
   if (!url) return [];
@@ -566,24 +612,44 @@ export async function fetchDecisionProviderModels(providerConfig = {}, { fetchIm
 
   const headers = buildDecisionHeaders({ ...provider, ...providerConfig }, provider.protocol === 'auto' ? 'systemone' : provider.protocol);
   delete headers['Content-Type'];
-  let res;
+
+  // 模型列表是可选功能：必须有独立超时，绝不因为一个不响应的端点永久锁死按钮。
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, Math.max(1, Number(timeoutMs) || 8000));
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) onExternalAbort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
   try {
-    res = await fetchFn(url, { method: 'GET', headers, signal });
+    const res = await fetchFn(url, { method: 'GET', headers, signal: controller.signal });
+    if (!res || res.ok === false) {
+      const status = Number(res?.status) || 500;
+      const cls = classifyDecisionError({ status });
+      throw new DecisionAdapterError(cls.message, { code: cls.code, status });
+    }
+    // json 读取同样受超时信号保护，避免响应头已到、响应体悬挂。
+    const payload = typeof res.json === 'function' ? await res.json() : {};
+    const list = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.models) ? payload.models : [];
+    return list
+      .map((item) => String(item?.id || item?.name || item || ''))
+      .map((id) => id.replace(/^models\//, ''))
+      .filter(Boolean);
   } catch (err) {
+    if (err instanceof DecisionAdapterError) throw err;
+    if (timedOut || err?.name === 'AbortError') {
+      throw new DecisionAdapterError(timedOut ? '模型列表请求超时（8s）。' : '模型列表请求已取消。', {
+        code: timedOut ? 'TIMEOUT' : 'ABORTED',
+      });
+    }
     const cls = classifyDecisionError(err);
     throw new DecisionAdapterError(cls.message, { code: cls.code });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener?.('abort', onExternalAbort);
   }
-  if (!res || res.ok === false) {
-    const status = Number(res?.status) || 500;
-    const cls = classifyDecisionError({ status });
-    throw new DecisionAdapterError(cls.message, { code: cls.code, status });
-  }
-  const payload = typeof res.json === 'function' ? await res.json() : {};
-  const list = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.models) ? payload.models : [];
-  return list
-    .map((item) => String(item?.id || item?.name || item || ''))
-    .map((id) => id.replace(/^models\//, ''))
-    .filter(Boolean);
 }
 
 /**

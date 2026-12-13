@@ -134,6 +134,7 @@ export async function runDecisionPipeline({
   forceNextTrigger = false,
   turnHistory = null,
   rng = Math.random,
+  signal = null,
 }) {
   const injectionMode = globalSettings?.injectionMode || 'user_tail';
   const stripInlineFromUserTail = Boolean(inlineSpec);
@@ -225,6 +226,7 @@ export async function runDecisionPipeline({
           dailyFull,
           host,
           force: true,
+          signal,
         });
         if (fresh?.triggered) {
           swipeStagedCue = { singleDecision: fresh, cardId: fresh.cardId || '', title: fresh.title || '', rawCue: '' };
@@ -311,6 +313,7 @@ export async function runDecisionPipeline({
           dailyFull,
           host,
           force: swipeRerollActive || Boolean(swipeStagedCue?.manualStaged),
+          signal,
         }))
       : null;
 

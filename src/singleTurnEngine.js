@@ -500,7 +500,7 @@ function meanStd(values) {
   return { mean, sigma: Math.sqrt(variance) };
 }
 
-async function ensureDecisionPool({ chatState, globalSettings, runtimeData, probe, host, rng, excludeIds, force, l1Only = false }) {
+async function ensureDecisionPool({ chatState, globalSettings, runtimeData, probe, host, rng, excludeIds, force, l1Only = false, signal = null }) {
   const key = `${probe?.lastUserHash || ''}|${buildDecksSignature(chatState, globalSettings)}|${l1Only ? 'l1' : 'full'}`;
   const excludes = new Set(excludeIds || []);
 
@@ -525,6 +525,7 @@ async function ensureDecisionPool({ chatState, globalSettings, runtimeData, prob
     instructions: DECISION_INSTRUCTIONS,
     globalSettings,
     host,
+    signal,
   });
 
   const scored = entries.map((entry, idx) => ({ ...entry, score: Number(res.scores[idx]) || 0 }));
@@ -677,6 +678,7 @@ export async function planSingleTurnSmart(chatState, globalSettings, runtimeData
       excludeIds: options.excludeCardIds,
       force: options.force,
       l1Only: Boolean(options.arcActive && options.dailyFull !== true),
+      signal: options.signal || null,
     });
     const gated = gateDecisionPool(pool, { smartSilence: cfg.smartSilence, force: options.force, silenceBias: cfg.silenceBias });
     const baseMeta = {

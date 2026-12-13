@@ -1201,6 +1201,23 @@ test('P4-3 决策模型未配置时智选快控与 X-Ray 不渲染，配置后�
     assert.ok(xray.includes('fd-xray'), '有元数据时必须渲染透视条');
     assert.ok(xray.includes('甲') && xray.includes('乙'), '候选必须展示');
     assert.ok(xray.includes('静默哨兵线'));
+
+    // XSS 回归：候选标题 / id / 模块名都来自自定义卡包或模型输出，必须全部转义。
+    const evil = renderDecisionXray({
+      source: 'decision',
+      topCandidates: [{
+        id: '<img src=x onerror=alert(1)>',
+        title: '<img src=x onerror=alert(1)>',
+        moduleName: '<script>alert(2)</script>',
+        score: 0.9,
+      }],
+      threshold: 0.1,
+      noiseScore: 0,
+    });
+    assert.equal(evil.includes('<img'), false, '绝不能把候选标题当 HTML 注入');
+    assert.equal(evil.includes('<script'), false, '绝不能把模块名当 HTML 注入');
+    assert.ok(evil.includes('&lt;img'), '必须保留转义后的可读文本');
+    assert.ok(evil.includes('&lt;script&gt;'), '模块名也必须转义');
     assert.equal(problemDiagnostics().length, 0);
   } finally {
     await tick(5);

@@ -59,9 +59,11 @@ export function renderDecisionXray(decisionMeta, { open = false } = {}) {
     Math.abs(threshold),
     Math.abs(noise),
   );
+  // label 由调用方负责转义后再传入：动态内容（候选标题/模块名）必须在来源处 escapeHtml，
+  // 避免这里二次转义把 &lt;img&gt; 变成 &amp;lt;img&amp;gt;。
   const row = (label, value, cls) => `
     <div class="fd-xray-row ${cls}">
-      <span class="fd-xray-label">${escapeHtml(label)}</span>
+      <span class="fd-xray-label">${label}</span>
       <div class="fd-xray-track"><div class="fd-xray-fill" style="width:${Math.max(2, Math.min(100, (Math.abs(Number(value) || 0) / maxAbs) * 100))}%"></div></div>
       <span class="fd-num">${(Number(value) || 0).toFixed(2)}</span>
     </div>`;
@@ -69,9 +71,9 @@ export function renderDecisionXray(decisionMeta, { open = false } = {}) {
     <details class="fd-xray" ${open ? 'open' : ''}>
       <summary>🔍 ${t('l1.report.xray')}</summary>
       <div class="fd-xray-body">
-        ${candidates.map((c, i) => row(`${i + 1}. ${c?.title || c?.id || '候选'}${c?.moduleName ? ` · ${c.moduleName}` : ''}`, c?.score, 'fd-xray-cand')).join('')}
-        ${row('静默哨兵线', threshold, 'fd-xray-threshold')}
-        ${row('噪音线', noise, 'fd-xray-noise')}
+        ${candidates.map((c, i) => row(`${i + 1}. ${escapeHtml(c?.title || c?.id || '候选')}${c?.moduleName ? ` · ${escapeHtml(c.moduleName)}` : ''}`, c?.score, 'fd-xray-cand')).join('')}
+        ${row(escapeHtml('静默哨兵线'), threshold, 'fd-xray-threshold')}
+        ${row(escapeHtml('噪音线'), noise, 'fd-xray-noise')}
       </div>
     </details>`;
 }
