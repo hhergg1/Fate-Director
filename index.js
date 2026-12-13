@@ -94,6 +94,8 @@ function refreshUI() {
     lastL2Position = l2Position;
     renderAllMessageBadges({ host, globalSettings: gs, chatState: cs, onRefresh: refreshUI });
   }
+  // 抽屉只重绘自身、不再回调 onStateChanged，因此这里不会递归。
+  settingsDrawer?.refresh();
 }
 
 const lifecycle = createLifecycleController({
@@ -271,6 +273,7 @@ async function initFateDirector() {
     onOpenArcReview: () => arcReviewModal?.open(),
     onOpenDiagnostics: () => workbenchModal?.open('debug'),
     getDiagnostics,
+    onStateChanged: refreshUI,
   });
   settingsDrawer.mount();
 
@@ -299,6 +302,9 @@ async function initFateDirector() {
       },
       openArcReview: () => arcReviewModal?.open(),
       diceVisibility: () => getGlobalSettings(host).dice?.visibilityMode || 'visible',
+      onStateChanged: refreshUI,
+      arcPause: () => lifecycle.setArcPaused(true),
+      arcResume: () => lifecycle.setArcPaused(false),
     },
   });
 

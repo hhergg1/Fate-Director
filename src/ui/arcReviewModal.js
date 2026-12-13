@@ -319,6 +319,13 @@ export function createArcReviewModal({
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" id="fd_review_close">✕</button>
         </div>
         ${metaStripHtml(arc, pacingMode, decisionAvailable, plannedText, hasDebugContent)}
+        ${arc.needsReweave ? `
+          <div class="fd-notice fd-notice-warn" data-fd-needs-reweave="1">
+            <span class="fd-notice-text">已跨幕回退，建议重构本幕以对齐当前剧情</span>
+            <span class="fd-notice-actions">
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_review_reweave_hint">立即重构本幕</button>
+            </span>
+          </div>` : ''}
         <div class="fd-modal-pane">
           <div class="fd-card fd-section-card">${openingHtml}</div>
           ${historyDetails}
@@ -344,9 +351,6 @@ export function createArcReviewModal({
     `;
 
     backdrop.querySelector('#fd_review_close')?.addEventListener('click', close);
-    backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) close();
-    });
 
     backdrop.querySelector('#fd_review_toggle_debug')?.addEventListener('click', () => {
       showDebug = !showDebug;
@@ -440,8 +444,7 @@ export function createArcReviewModal({
       });
     }
 
-    backdrop.querySelector('#fd_review_reweave_act')?.addEventListener('click', (e) => {
-      const btn = e.currentTarget;
+    const runReweaveAct = (btn) => {
       lockAction(btn, async () => {
         busyMessage = '🤖 正在重新规划本幕 3~4 节宏观局势脊梁...';
         render();
@@ -458,7 +461,10 @@ export function createArcReviewModal({
         onStateChanged?.();
         render();
       }, '⏳ 重构中...');
-    });
+    };
+    backdrop.querySelector('#fd_review_reweave_act')?.addEventListener('click', (e) => runReweaveAct(e.currentTarget));
+    // 跨幕回退提示条上的「立即重构本幕」与操作栏按钮走同一条加锁路径。
+    backdrop.querySelector('#fd_review_reweave_hint')?.addEventListener('click', (e) => runReweaveAct(e.currentTarget));
 
     backdrop.querySelector('#fd_review_force_next')?.addEventListener('click', (e) => {
       const btn = e.currentTarget;
@@ -508,6 +514,10 @@ export function createArcReviewModal({
     if (!backdrop) {
       backdrop = document.createElement('div');
       backdrop.className = 'fd-modal-backdrop fd-portal-root';
+      // 只在首次创建时绑定一次：render() 会反复重建内容，绝不能每次叠加监听。
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) close();
+      });
       document.body.appendChild(backdrop);
     }
     // 审稿室可反复打开：仅在未绑定时挂一次 Esc，close() 里解绑。

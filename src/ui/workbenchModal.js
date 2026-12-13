@@ -37,7 +37,7 @@ import {
 import { clearDiagnostics, getDiagnostics, reportError } from '../core/diagnostics.js';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
-const EXTENSION_VERSION = '3.2.0';
+const EXTENSION_VERSION = '3.2.1';
 
 // ---------- 纯函数工具（可导出复用，不在顶层触碰 DOM / 全局设置） ----------
 
@@ -293,6 +293,12 @@ export function createWorkbenchModal({
   let escapeUnsubscribe = null;
   let pendingImport = null;
   let diagNotice = { type: '', msg: '' };
+  // 上一次成功渲染的「中心:子页」键：用于区分同页重渲染与真实切换。
+  let lastRenderKey = '';
+  // 异步测试按钮的状态锁：render() 会重建按钮，按钮级锁挡不住重建后的第二次点击。
+  let writerTestInFlight = false;
+  let decisionTestInFlight = false;
+  let dryRunInFlight = false;
 
   // <details> 的 open 状态按元素 id 跨 render 保留，避免调参时面板反复收起。
   const foldOpenState = {};
@@ -307,6 +313,7 @@ export function createWorkbenchModal({
     escapeUnsubscribe = null;
     backdrop?.remove();
     backdrop = null;
+    lastRenderKey = '';
   }
 
   // ---------- 状态胶囊：模型通道实时状态 ----------
@@ -583,7 +590,7 @@ export function createWorkbenchModal({
           <div class="fd-hub-head">
             <div>
               <div class="fd-setting-title">🤖 编剧模型 ${pill(status.tone, status.text)}</div>
-              <div class="fd-setting-desc">System Two · 故事链架构</div>
+              <div class="fd-setting-desc">长线编剧引擎 · 负责故事链规划与裁判</div>
             </div>
             ${focusChip}
           </div>
@@ -682,7 +689,7 @@ export function createWorkbenchModal({
         <div class="fd-hub-head">
           <div>
             <div class="fd-setting-title">🤖 编剧模型 ${pill(status.tone, status.text)}</div>
-            <div class="fd-setting-desc">System Two · 故事链架构</div>
+            <div class="fd-setting-desc">长线编剧引擎 · 负责故事链规划与裁判</div>
           </div>
           <div class="fd-row" style="gap:4px;">
             ${focusChip}
@@ -781,7 +788,7 @@ export function createWorkbenchModal({
           <div class="fd-hub-head">
             <div>
               <div class="fd-setting-title">🧠 决策模型 ${pill(status.tone, status.text)}</div>
-              <div class="fd-setting-desc">System One · 日常智选与节拍裁判</div>
+              <div class="fd-setting-desc">快速判别引擎 · 负责日常智选与节拍判定</div>
             </div>
             ${focusChip}
           </div>
@@ -848,7 +855,7 @@ export function createWorkbenchModal({
         <div class="fd-hub-head">
           <div>
             <div class="fd-setting-title">🧠 决策模型 ${pill(status.tone, status.text)}</div>
-            <div class="fd-setting-desc">System One · 日常智选与节拍裁判</div>
+            <div class="fd-setting-desc">快速判别引擎 · 负责日常智选与节拍判定</div>
           </div>
           <div class="fd-row" style="gap:4px;">
             ${focusChip}
@@ -1339,6 +1346,10 @@ export function createWorkbenchModal({
 
   function render() {
     if (!backdrop) return;
+    // 同一中心 + 子页内重渲染保留滚动位置；切换中心/子页时归零回到顶部。
+    const prevPane = backdrop.querySelector('.fd-modal-pane');
+    const prevScrollTop = prevPane ? Number(prevPane.scrollTop) || 0 : 0;
+    const prevKey = lastRenderKey;
     const gs = getGlobalSettings();
     const cs = getChatState();
     const runtimeData = getRuntimeData();
@@ -1365,7 +1376,16 @@ export function createWorkbenchModal({
       </div>
     `;
 
+    // 焦点高亮标记只落在目标卡片上（旧入口 arc / decision 精准定位，绝不误标另一张卡）。
+    if (focusCard) {
+      backdrop.querySelector(focusCard === 'writer' ? '#fd_writer_card' : '#fd_decision_card')
+        ?.setAttribute('data-fd-focused', focusCard);
+    }
     bindEvents();
+    const currentKey = `${activeHub}:${activeSubTab}`;
+    const nextPane = backdrop.querySelector('.fd-modal-pane');
+    if (nextPane) nextPane.scrollTop = prevKey === currentKey ? prevScrollTop : 0;
+    lastRenderKey = currentKey;
   }
 
   // ---------- 事件绑定（每次 render 后重建；选择器只用最简形式） ----------
@@ -1825,30 +1845,36 @@ export function createWorkbenchModal({
       render();
     });
     backdrop.querySelector('#fd_test_writer_api')?.addEventListener('click', async () => {
-      const api = gs.writerApi || {};
-      if (api.mode === 'mechanical') {
-        apiTestStatus = '当前为纯机械组装模式，无需外部 API。';
-        render();
-        return;
-      }
-      apiTestStatus = '正在发送测试请求...';
-      render();
+      if (writerTestInFlight) return;
+      writerTestInFlight = true;
       try {
-        const res = await testWriterConnection(gs, host);
-        const parts = [`${res.durationMs}ms`];
-        if (res.viaProxy) parts.push('经酒馆 /proxy/ 转发');
-        if (res.headerCount) parts.push(`含 ${res.headerCount} 项自定义标头`);
-        apiTestStatus = `✅ 连通成功（${parts.join(' · ')}）`;
-      } catch (err) {
-        reportError('workbench.testWriterConnection', err);
-        const msg = err?.code === 'NO_API'
-          ? '请先填写 Base URL 与 Model 名称（或选择 Connection Profile）'
-          : err?.name === 'AbortError' || String(err?.message).includes('timeout')
-            ? '请求超时'
-            : (err?.message || String(err));
-        apiTestStatus = `❌ 失败：${msg}`;
+        const api = gs.writerApi || {};
+        if (api.mode === 'mechanical') {
+          apiTestStatus = '当前为纯机械组装模式，无需外部 API。';
+          render();
+          return;
+        }
+        apiTestStatus = '正在发送测试请求...';
+        render();
+        try {
+          const res = await testWriterConnection(gs, host);
+          const parts = [`${res.durationMs}ms`];
+          if (res.viaProxy) parts.push('经酒馆 /proxy/ 转发');
+          if (res.headerCount) parts.push(`含 ${res.headerCount} 项自定义标头`);
+          apiTestStatus = `✅ 连通成功（${parts.join(' · ')}）`;
+        } catch (err) {
+          reportError('workbench.testWriterConnection', err);
+          const msg = err?.code === 'NO_API'
+            ? '请先填写 Base URL 与 Model 名称（或选择 Connection Profile）'
+            : err?.name === 'AbortError' || String(err?.message).includes('timeout')
+              ? '请求超时'
+              : (err?.message || String(err));
+          apiTestStatus = `❌ 失败：${msg}`;
+        }
+        render();
+      } finally {
+        writerTestInFlight = false;
       }
-      render();
     });
 
     // ---------- 模型通道：决策 ----------
@@ -1898,29 +1924,46 @@ export function createWorkbenchModal({
       render();
     });
     backdrop.querySelector('#fd_decision_test')?.addEventListener('click', async () => {
-      const d = gs.decision || {};
-      // 优先读取当前输入框（可能尚未 change 落盘），假 DOM / 缺元素时回退已保存值。
-      const domValue = (selector) => backdrop.querySelector(selector)?.value;
-      const draft = {
-        ...d,
-        enabled: true,
-        protocol: d.protocol || 'auto',
-        baseUrl: String(domValue('#fd_decision_base') ?? d.baseUrl ?? '').trim(),
-        apiKey: domValue('#fd_decision_key') ?? d.apiKey ?? '',
-        model: String(domValue('#fd_decision_model') ?? d.model ?? '').trim(),
-        timeoutMs: Number(domValue('#fd_decision_timeout')) || Number(d.timeoutMs) || 4500,
-      };
-      decisionTestStatus = '⏳ 正在发起双候选实测...';
-      render();
-      const res = await testDecisionGateway(draft);
-      decisionTestStatus = `${res.message}${res.supportsSilenceGate === false ? '\n（rerank 协议：已自动关闭智能静默门控，仅作相对排序）' : ''}`;
-      render();
+      if (decisionTestInFlight) return;
+      decisionTestInFlight = true;
+      try {
+        const d = gs.decision || {};
+        // 优先读取当前输入框（可能尚未 change 落盘），假 DOM / 缺元素时回退已保存值。
+        const domValue = (selector) => backdrop.querySelector(selector)?.value;
+        const draft = {
+          ...d,
+          enabled: true,
+          protocol: d.protocol || 'auto',
+          baseUrl: String(domValue('#fd_decision_base') ?? d.baseUrl ?? '').trim(),
+          apiKey: domValue('#fd_decision_key') ?? d.apiKey ?? '',
+          model: String(domValue('#fd_decision_model') ?? d.model ?? '').trim(),
+          timeoutMs: Number(domValue('#fd_decision_timeout')) || Number(d.timeoutMs) || 4500,
+        };
+        decisionTestStatus = '⏳ 正在发起双候选实测...';
+        render();
+        const res = await testDecisionGateway(draft);
+        decisionTestStatus = `${res.message}${res.supportsSilenceGate === false ? '\n（rerank 协议：已自动关闭智能静默门控，仅作相对排序）' : ''}`;
+      } catch (err) {
+        reportError('workbench.testDecisionGateway', err);
+        decisionTestStatus = `❌ 实测失败：${err?.message || err}`;
+      } finally {
+        decisionTestInFlight = false;
+        render();
+      }
     });
 
     // ---------- 调试与备份 ----------
     backdrop.querySelector('#fd_wb_dryrun')?.addEventListener('click', async () => {
-      dryRunResults = await lifecycle.dryRunPreview(3);
-      render();
+      if (dryRunInFlight) return;
+      dryRunInFlight = true;
+      try {
+        dryRunResults = await lifecycle.dryRunPreview(3);
+      } catch (err) {
+        reportError('workbench.dryRunPreview', err);
+      } finally {
+        dryRunInFlight = false;
+        render();
+      }
     });
     backdrop.querySelector('#fd_import_area')?.addEventListener('input', (e) => {
       importText = e.target.value;

@@ -179,7 +179,6 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   arcSingleTurnFreq: { default: 35, normalize: asInt(0, 100) },
   arcContextTurns: { default: 20, normalize: asInt(0, 80) },
   arcSpiceMix: { default: 'light', normalize: asEnum(['off', 'light', 'bold']) },
-  arcManualAdvance: { default: false, normalize: asBool },
   arcFogOfWar: { default: true, normalize: asBool },
   arcNodeMaxTurns: { default: 0, normalize: asInt(0, 30) },
   diceDoubleAnomaly: { default: true, normalize: asBool },

@@ -47,14 +47,22 @@ function themeNameOf(themeId) {
   return THEMES.find((theme) => theme.id === themeId)?.name || THEMES[0].name;
 }
 
-/** 三种快捷运行模式：decision 开 + daily 用 decision + 双核 → 满血双核。 */
+/**
+ * 三种快捷运行模式的展示派生（只读，不改设置）：
+ * - 决策模型已启用，且故事链处于双核/决策极速 → 满血双核；
+ * - 故事链走纯 LLM，或已启用外部编剧但未开决策 → 编剧模式；
+ * - 其余（含纯机械、全部关闭）→ 本地模式。
+ */
 export function deriveRunMode(globalSettings) {
   const gs = globalSettings || {};
   const decisionEnabled = gs?.decision?.enabled === true;
-  if (decisionEnabled && gs.dailySelectorMode === 'decision' && gs.arcEngineMode === 'dual_core') {
+  const arcEngineMode = gs.arcEngineMode || 'dual_core';
+  if (decisionEnabled && (arcEngineMode === 'dual_core' || arcEngineMode === 'decision_fast')) {
     return 'dual';
   }
-  if (gs.arcEngineMode === 'llm_only') return 'writer';
+  if (arcEngineMode === 'llm_only' || (arcEngineMode !== 'mechanical' && !decisionEnabled)) {
+    return 'writer';
+  }
   return 'local';
 }
 
@@ -78,6 +86,7 @@ export function createSettingsDrawer({
   onOpenDiagnostics,
   getDiagnostics,
   getErrorCount,
+  onStateChanged,
 }) {
   let rootEl = null;
   let headerEl = null;
@@ -214,6 +223,10 @@ export function createSettingsDrawer({
       </div>`;
   }
 
+  /**
+   * 只重绘自身，绝不回调 onStateChanged：
+   * index.refreshUI() 末尾会调用 refresh()，若这里再回调就会形成无限递归。
+   */
   function refresh() {
     if (!rootEl || rootEl.isConnected === false) return false;
     try {
@@ -246,6 +259,7 @@ export function createSettingsDrawer({
     }
     persistGlobal();
     refresh();
+    onStateChanged?.();
     return true;
   }
 
@@ -254,6 +268,7 @@ export function createSettingsDrawer({
     gs.enabled = gs.enabled === false;
     persistGlobal();
     refresh();
+    onStateChanged?.();
   }
 
   function runAction(action) {

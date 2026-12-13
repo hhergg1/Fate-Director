@@ -458,7 +458,7 @@
   /* 三段骨架：中部滚动区交给面板高度约束，不再强制 368px 上限。 */
   .fd-l1-body {
     max-height: none !important;
-    min-height: min(248px, 42dvh);
+    min-height: clamp(160px, 42dvh, 248px);
   }
   .fd-l1-top { padding-top: 6px; }
 
@@ -820,7 +820,9 @@
 .fd-l1-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fd-ok); box-shadow: 0 0 4px rgba(74, 222, 128, 0.7); flex: 0 0 auto; }
 .fd-l1-body {
   flex: 1 1 auto;
-  min-height: 248px;
+  /* 极短视口（横屏手机等）下让出高度，底部实况条不被裁切；160px 为可读下限。 */
+  min-height: min(248px, 42vh);
+  min-height: clamp(160px, 42dvh, 248px);
   max-height: 368px;
   overflow-y: auto;
   overscroll-behavior: contain;

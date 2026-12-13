@@ -260,11 +260,28 @@ export async function requestLlmBypass({
   }
 
   if ((mode === 'st_profile' || (mode === 'auto' && api.profileId)) && host?.ConnectionManagerRequestService?.sendRequest) {
-    const controller = new AbortController();
-    const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(new Error('timeout')), timeoutMs) : null;
+    // 外部 signal（故事链取消）与内部超时必须同时生效，且异常要能区分 ABORTED / TIMEOUT。
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let externallyAborted = false;
+    let timedOut = false;
+    let abortListener = null;
+    const onExternalAbort = () => {
+      externallyAborted = true;
+      controller?.abort();
+    };
+    if (signal && controller) {
+      if (signal.aborted) onExternalAbort();
+      else signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timer = controller && timeoutMs > 0
+      ? setTimeout(() => {
+        timedOut = true;
+        controller.abort(new Error('timeout'));
+      }, timeoutMs)
+      : null;
     try {
       const yamlHeaders = formatCustomHeadersAsYaml(api.customHeaders);
-      const customOpts = { stream: false, extractData: true, includePreset: true, signal: controller.signal };
+      const customOpts = { stream: false, extractData: true, includePreset: true, signal: controller?.signal };
       const overridePayload = yamlHeaders ? { custom_include_headers: yamlHeaders } : undefined;
       const request = host.ConnectionManagerRequestService.sendRequest(
         api.profileId,
@@ -276,23 +293,32 @@ export async function requestLlmBypass({
         customOpts,
         overridePayload,
       );
-      const resp = timeoutMs > 0
-        ? await Promise.race([
-          request,
-          new Promise((_, reject) => {
-            controller.signal.addEventListener('abort', () => reject(Object.assign(new Error('timeout'), { name: 'AbortError' })), { once: true });
-          }),
-        ])
-        : await request;
+      let resp;
+      if (controller) {
+        const abortPromise = new Promise((_, reject) => {
+          abortListener = () => reject(Object.assign(new Error(timedOut ? 'timeout' : 'aborted'), { name: 'AbortError' }));
+          if (controller.signal.aborted) abortListener();
+          else controller.signal.addEventListener('abort', abortListener, { once: true });
+        });
+        resp = await Promise.race([request, abortPromise]);
+      } else {
+        resp = await request;
+      }
       const content = typeof resp === 'string' ? resp : resp?.content || resp?.choices?.[0]?.message?.content || '';
       return { content, modelName: resolveProfileName(host, api.profileId), viaProxy: false };
     } catch (err) {
       if (err?.name === 'AbortError') {
-        throw new TransportError(`请求超时（${Math.round(timeoutMs / 1000)}s）`, { code: 'TIMEOUT', detail: err?.message || '' });
+        const abortedByCaller = externallyAborted || (!timedOut && Boolean(signal?.aborted));
+        throw new TransportError(
+          abortedByCaller ? '请求已取消' : `请求超时（${Math.round(timeoutMs / 1000)}s）`,
+          { code: abortedByCaller ? 'ABORTED' : 'TIMEOUT', detail: err?.message || '' },
+        );
       }
       throw err;
     } finally {
       if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
+      if (abortListener && controller) controller.signal.removeEventListener('abort', abortListener);
     }
   }
 

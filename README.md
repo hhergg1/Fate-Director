@@ -1,4 +1,4 @@
-# Fate Director（命运导演）· SillyTavern 扩展 v3.2.0
+# Fate Director（命运导演）· SillyTavern 扩展 v3.2.1
 
 **给 RP 加一层「不抢戏的导演」。** Fate Director 是一个零构建、零外部依赖的 SillyTavern 第三方扩展：它同时驱动三个互不干扰的引擎，在合适的时机往对话里轻轻推一把。
 
@@ -104,4 +104,4 @@ node scripts/check-imports.mjs
 
 ## 版本
 
-当前版本 **3.2.0**：在 v3 架构（schema / store / transport / diagnostics 四件套）、故事链四模块拆分与 revision 并发锁、统一导演简报、显式回合事务机、Decision X-Ray 透视面板、O(1) 楼层角标增量渲染与移动端抽屉适配之上，完成 v3.2 UX 与视觉体系重构：统一设计系统、L1 三标签导演台与下轮预告、分镜时间轴审稿室、4 大场景中心工作台与命运刻度可视化条。
+当前版本 **3.2.1**：在 v3 架构（schema / store / transport / diagnostics 四件套）、故事链四模块拆分与 revision 并发锁、统一导演简报、显式回合事务机、Decision X-Ray 透视面板、O(1) 楼层角标增量渲染与移动端抽屉适配之上，完成 v3.2 UX 与视觉体系重构：统一设计系统、L1 三标签导演台与下轮预告、分镜时间轴审稿室、4 大场景中心工作台与命运刻度可视化条。

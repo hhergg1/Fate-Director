@@ -564,12 +564,21 @@ export function createTurnTransactionManager({
     };
 
     if (settings.visibilityMode === 'stealth') {
+      // 暗骰只进入内存级 armedOneShotRoll，绝不写入 chatState.stagedRoll。
+      // 但仍返回规范占位对象（roll=null），让 /fd roll 等调用方知道「已成功武装」。
       chatState.stagedRoll = null;
       setArmedRoll({ ...merged, visibility: 'stealth', manualStaged: spec.manualStaged === true });
       chatState.lastTurnLock = null;
       saveChatState(host);
       onStateUpdated?.();
-      return null;
+      return {
+        visibility: 'stealth',
+        mode: merged.mode,
+        modifier: merged.modifier,
+        intent: merged.intent,
+        scaleId: merged.scaleId,
+        roll: null,
+      };
     }
 
     const runtimeData = await getRuntimeData();

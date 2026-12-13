@@ -147,8 +147,10 @@ async function runRoll(rest, deps) {
   }
 
   // stageDice 若已自行写入则不重复覆盖/保存；否则落到 chatState.stagedRoll。
+  // 暗骰占位对象（visibility='stealth' / roll=null）只代表已武装，绝不能写入 stagedRoll。
   const chatState = deps.getChatState();
-  if (chatState && typeof chatState === 'object' && chatState.stagedRoll !== staged) {
+  const isStealth = staged.visibility === 'stealth';
+  if (!isStealth && chatState && typeof chatState === 'object' && chatState.stagedRoll !== staged) {
     chatState.stagedRoll = staged;
     deps.saveChatState?.();
   }
@@ -229,10 +231,16 @@ async function runArc(rest, deps) {
   const handler = wantsPause ? deps.arcPause : deps.arcResume;
   if (typeof handler === 'function') {
     await handler();
+  } else if (typeof deps.mutateArc === 'function') {
+    // 回退分支也走唯一合法入口，确保 revision 递增、并发任务能识别状态变更。
+    deps.mutateArc(arc, (a) => { a.paused = wantsPause; });
+    deps.saveChatState?.();
+    deps.onStateChanged?.();
   } else {
     // 没有注入控制器时也能用：直接翻转 activeArc.paused 并落盘。
     arc.paused = wantsPause;
     deps.saveChatState?.();
+    deps.onStateChanged?.();
   }
 
   return {
@@ -253,6 +261,7 @@ function runSnooze(rest, deps) {
   if (chatState && typeof chatState === 'object') {
     chatState.snoozeTurns = turns;
     deps.saveChatState?.();
+    deps.onStateChanged?.();
   }
   return {
     ok: true,
@@ -298,8 +307,11 @@ function runStatus(deps) {
  *        预掷一颗命运骰并返回 stagedRoll 对象；缺省时 roll 子命令返回「掷骰引擎未就绪」。
  * @param {() => Promise<object|null>} [deps.drawDaily] 预抽一张日常卡，返回 stagedCue 或 null。
  * @param {() => any} [deps.arcNext] 推进故事链下一节。
- * @param {() => any} [deps.arcPause] 暂停故事链（缺省时直接翻转 activeArc.paused）。
- * @param {() => any} [deps.arcResume] 恢复故事链（缺省时直接翻转 activeArc.paused）。
+ * @param {() => any} [deps.arcPause] 暂停故事链（缺省时经 mutateArc 翻转 activeArc.paused）。
+ * @param {() => any} [deps.arcResume] 恢复故事链（缺省时经 mutateArc 翻转 activeArc.paused）。
+ * @param {(arc: object, mutator: (arc: object) => void) => object} [deps.mutateArc]
+ *        回退分支使用的唯一合法 activeArc 变更入口（递增 revision）。
+ * @param {() => void} [deps.onStateChanged] 状态落盘后通知宿主刷新 UI。
  * @param {() => void} [deps.openArcReview] 打开故事链审稿室。
  * @param {() => 'visible'|'stealth'} [deps.diceVisibility] 骰面可见性；缺省回退 globalSettings.dice.visibilityMode。
  * @param {() => number} [deps.rng] 仅用于确定性测试（调度器本身不直接掷骰）。

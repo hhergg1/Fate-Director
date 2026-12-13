@@ -12,6 +12,7 @@ import {
   rerollCurrentArcNode as rerollArcNodeWithAI,
   detectArcTimelineDrift,
   rollbackArcToCursor,
+  mutateArc,
 } from './storyArcEngine.js';
 import { runDecisionPipeline } from './engines/pipeline/decisionPipeline.js';
 import { createTurnTransactionManager } from './engines/pipeline/turnTransaction.js';
@@ -121,6 +122,17 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     if (!arc) return null;
     const next = !arc.paused && !(gs.enabled === false || cs.snoozeTurns > 0);
     arc.paused = next;
+    if (!next) { wakeMasterIfNeeded(); cs.skipNextTurn = false; }
+    saveChatState(host); onStateUpdated?.(); return { paused: next, arc };
+  }
+
+  /** 幂等设置故事链暂停态：走 mutateArc，保证 revision 递增且并发任务能识别状态变更。 */
+  function setArcPaused(paused) {
+    const cs = getChatState(host);
+    const arc = cs.activeArc;
+    if (!arc) return null;
+    const next = Boolean(paused);
+    mutateArc(arc, (a) => { a.paused = next; });
     if (!next) { wakeMasterIfNeeded(); cs.skipNextTurn = false; }
     saveChatState(host); onStateUpdated?.(); return { paused: next, arc };
   }
@@ -364,7 +376,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     toggleDiceAutoEveryTurn, rerollTopbarDice,
     isDailyEnabled, toggleDailyEnabled, rerollDailyCue,
     setArcDailyMode, setDailySelectorMode, setRerollOnSwipe, setArcEngineMode,
-    toggleArcPaused, rerollCurrentArcNode,
+    toggleArcPaused, setArcPaused, rerollCurrentArcNode,
     getForceNextTrigger, setForceNextTrigger, toggleForceNextTrigger,
     getLastTurnReport, stageNextCue, discardStagedCue, toggleSkipNextTurn, rerollForSwipe,
     checkArcTimelineDrift, rollbackArcToLatestFloor, dismissArcDrift,

@@ -54,7 +54,7 @@ export const ZH_CN = {
 
   // ---------- 抽屉卡片 ----------
   'drawer.title': 'Fate Director（命运导演）',
-  'drawer.subtitle': 'v3.0',
+  'drawer.subtitle': 'v3.2',
   'drawer.quick.microPanel': '打开微面板',
   'drawer.quick.workbench': '深度工作台',
   'drawer.quick.arcReview': '故事链审稿室',
@@ -118,11 +118,7 @@ export const ZH_CN = {
   'drawer.section.quick': '快捷入口',
   'drawer.mode.current': '当前：{name}',
   'drawer.mode.active': '当前',
-  'drawer.topbar.capsule': '胶囊',
-  'drawer.topbar.full': '完整',
   'drawer.footer.theme': '主题：{name}',
-  'drawer.footer.topbar': '顶栏：{style}',
-  'drawer.footer.topbarToggle': '点击切换顶栏样式（胶囊 ⇄ 完整）',
 
   // ---------- 斜杠指令（st/slashCommands） ----------
   'slash.helpString': '/fd roll | draw | arc | snooze | status · 命运导演指令',
@@ -168,9 +164,6 @@ export const ZH_CN = {
   'slash.status.diceNone': '无',
   'slash.status.diceStealth': '暗骰',
   'slash.status.diceLine': '{mode} · 修正 {modifier} · 点数 {roll}',
-  'slash.status.topbar': '顶栏样式：{style}',
-  'slash.status.topbarCapsule': '胶囊',
-  'slash.status.topbarFull': '完整',
 
   // ---------- Phase 4A：L1 导演台 ----------
   'l1.title': '命运导演',
@@ -389,9 +382,9 @@ export const ZH_CN = {
   'wb.rules.arcSpice': '故事链日常降频',
   'wb.rules.fog': '审稿室战争迷雾',
   'wb.models.writer': '编剧模型',
-  'wb.models.writerSub': 'System Two · 故事链架构',
+  'wb.models.writerSub': '长线编剧引擎 · 负责故事链规划与裁判',
   'wb.models.decision': '决策模型',
-  'wb.models.decisionSub': 'System One · 日常智选与节拍裁判',
+  'wb.models.decisionSub': '快速判别引擎 · 负责日常智选与节拍判定',
   'wb.models.status.none': '未配置',
   'wb.models.status.ready': '已就绪',
   'wb.models.status.failed': '上次测试失败',
