@@ -19,7 +19,8 @@ import { ZH_CN, t, hasKey } from '../src/core/i18n.js';
 import { executeFdCommand } from '../src/st/slashCommands.js';
 import { detectExternalEndpointChanges, buildDiagnosticsReport } from '../src/ui/workbenchModal.js';
 import { createStatusBadge } from '../src/ui/statusBadge.js';
-import { createMicroPanel } from '../src/ui/microPanel.js';
+import { createMicroPanel, renderDecisionXray } from '../src/ui/microPanel.js';
+import { setEphemeralState } from '../src/core/store.js';
 import { createWorkbenchModal } from '../src/ui/workbenchModal.js';
 import { createArcReviewModal } from '../src/ui/arcReviewModal.js';
 import { createLifecycleController } from '../src/lifecycle.js';
@@ -940,6 +941,10 @@ test('E2E-5 故事链审稿室：微面板 👁️ 真实打开，activeArc 渲�
     dispatchClick(palette);
     const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
     assert.ok(panel, '微面板必须真实挂载');
+    // v3.2 起 L1 改为三标签导演台，故事链动作收纳在「故事链」Tab。
+    const arcTab = panel.querySelector('[data-fd-tab="arc"]');
+    assert.ok(arcTab, '微面板必须有故事链 Tab');
+    dispatchClick(arcTab);
     const reviewBtn = panel.querySelector('#fd_arc_review');
     assert.ok(reviewBtn, '故事链激活时微面板必须有审稿入口');
     dispatchClick(reviewBtn);
@@ -1098,4 +1103,210 @@ test('P3-8 Schema：decision.silenceBias 与 topbarStyle 的默认值、钳制�
   assert.deepEqual(again, migrated, '迁移必须幂等');
   const third = migrateGlobalSettings(again);
   assert.deepEqual(third, again, '迁移必须幂等（第三次）');
+});
+
+// ===================== Phase 4A：L1 三标签导演台 =====================
+
+/** 打开 L1 微面板并返回面板节点。 */
+function openMicroPanel(ui) {
+  const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
+  const palette = controls.children.find((c) => c.classList.contains('fd-mes-palette'));
+  dispatchClick(palette);
+  return ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+}
+
+test('P4-1 L1 三段骨架：下轮预告条 + 3 标签 + 上轮实况条，默认停在氛围 Tab', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    const panel = openMicroPanel(ui);
+    assert.ok(panel, '微面板必须真实挂载');
+    assert.ok(panel.querySelector('.fd-l1-top'), '必须有顶部固定区');
+    assert.ok(panel.querySelector('.fd-next-preview'), '必须有下轮预告条');
+    const tabs = [...panel.querySelectorAll('[data-fd-tab]')];
+    assert.equal(tabs.length, 3, '必须恰好 3 个标签');
+    assert.deepEqual(tabs.map((x) => x.getAttribute('data-fd-tab')), ['vibe', 'arc', 'dice']);
+    assert.ok(tabs[0].classList.contains('fd-active'), '默认应停在氛围 Tab');
+    assert.ok(panel.querySelector('[data-fd-pane="vibe"]'), '氛围面板必须渲染');
+    assert.ok(panel.querySelector('.fd-l1-body'), '必须有中部独立滚动区');
+    assert.ok(panel.querySelector('.fd-l1-bottom'), '必须有底部固定区');
+    assert.ok(panel.querySelector('#fd_toggle_report_detail'), '必须有上轮实况条');
+    assert.equal(problemDiagnostics().length, 0, `不得有错误诊断：${JSON.stringify(problemDiagnostics())}`);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-2 预告芯片精准切 Tab，且三段骨架外框不随 Tab 重建', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    const panel = openMicroPanel(ui);
+
+    dispatchClick(panel.querySelector('[data-fd-goto="dice"]'));
+    assert.ok(panel.querySelector('[data-fd-tab="dice"]').classList.contains('fd-active'), '点预告芯片必须切到命运骰');
+    assert.ok(panel.querySelector('[data-fd-pane="dice"]'), '命运骰面板必须渲染');
+    assert.ok(panel.querySelector('[data-fd-dice-hero]'), '必须有大号待命点数卡');
+
+    dispatchClick(panel.querySelector('[data-fd-goto="arc"]'));
+    assert.ok(panel.querySelector('[data-fd-tab="arc"]').classList.contains('fd-active'), '点预告芯片必须切到故事链');
+    assert.ok(panel.querySelector('[data-fd-pane="arc"]'), '故事链面板必须渲染');
+    assert.ok(panel.querySelector('#fd_arc_pitch'), '未开链时必须渲染开拍卡片');
+
+    // 切 Tab 后三段骨架结构必须完整保留（固定骨架，不随 Tab 增删）。
+    assert.equal(panel.querySelectorAll('.fd-l1-top').length, 1);
+    assert.equal(panel.querySelectorAll('.fd-l1-tabs').length, 1);
+    assert.equal(panel.querySelectorAll('.fd-l1-body').length, 1);
+    assert.equal(panel.querySelectorAll('.fd-l1-bottom').length, 1);
+    assert.equal(problemDiagnostics().length, 0);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-3 决策模型未配置时智选快控与 X-Ray 不渲染，配置后立即可见', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    const panel = openMicroPanel(ui);
+    assert.equal(panel.querySelectorAll('[data-fd-selector]').length, 0, '未配置决策模型不得占位');
+    dispatchClick(panel.querySelector('#fd_toggle_report_detail'));
+    assert.equal(panel.querySelectorAll('[data-fd-silence-bias]').length, 0, '未配置时不得渲染积极度');
+
+    ui.gs.decision.enabled = true;
+    ui.gs.decision.baseUrl = 'https://decision.test/v1';
+    ui.microPanel.render();
+    assert.ok(panel.querySelectorAll('[data-fd-selector]').length >= 1, '配置后必须出现智选快控');
+    assert.ok(panel.querySelectorAll('[data-fd-silence-bias]').length >= 1, '配置后必须出现积极度');
+
+    // X-Ray 只在上一轮真的走了决策模型时出现；纯函数可直接验证。
+    assert.equal(panel.querySelector('.fd-xray'), null, '没有决策元数据时不得渲染 X-Ray');
+    assert.equal(renderDecisionXray(null), '');
+    assert.equal(renderDecisionXray({ source: 'local' }), '');
+    const xray = renderDecisionXray({
+      source: 'decision',
+      topCandidates: [{ id: 'a', title: '甲', score: 0.9 }, { id: 'b', title: '乙', score: 0.4 }],
+      threshold: 0.3,
+      noiseScore: 0.1,
+      silenceBias: 0,
+    });
+    assert.ok(xray.includes('fd-xray'), '有元数据时必须渲染透视条');
+    assert.ok(xray.includes('甲') && xray.includes('乙'), '候选必须展示');
+    assert.ok(xray.includes('静默哨兵线'));
+    assert.equal(problemDiagnostics().length, 0);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-4 头部 1 键总开关点击立即联动总开关与日常开关', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const panel = openMicroPanel(ui);
+    assert.equal(ui.gs.enabled, true);
+    assert.equal(ui.cs.dailyEnabled, true);
+    dispatchClick(panel.querySelector('#fd_main_switch'));
+    assert.equal(ui.gs.enabled, false, '总开关必须立即关闭');
+    assert.equal(ui.cs.dailyEnabled, false, '日常必须同步收起');
+    assert.equal(panel.querySelector('#fd_main_switch').getAttribute('aria-checked'), 'false');
+    dispatchClick(panel.querySelector('#fd_main_switch'));
+    assert.equal(ui.gs.enabled, true);
+    assert.equal(ui.cs.dailyEnabled, true);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-5 arcDrift 回溯提示在任意 Tab 均置顶可见，忽略后消失', async () => {
+  const ui = await bootUiHarness();
+  try {
+    setEphemeralState('arcDrift', { drifted: true, targetCursor: { actIndex: 2, nodeIndex: 1 } });
+    const panel = openMicroPanel(ui);
+    for (const tabId of ['vibe', 'arc', 'dice']) {
+      dispatchClick(panel.querySelector(`[data-fd-tab="${tabId}"]`));
+      const notice = panel.querySelector('[data-fd-notice="drift"]');
+      assert.ok(notice, `Tab ${tabId} 必须显示回溯提示`);
+      assert.ok(notice.querySelector('#fd_arc_drift_rollback'), '必须有一键回退');
+      assert.ok(notice.querySelector('#fd_arc_drift_dismiss'), '必须有忽略');
+    }
+    dispatchClick(panel.querySelector('#fd_arc_drift_dismiss'));
+    assert.equal(panel.querySelector('[data-fd-notice="drift"]'), null, '忽略后提示必须消失');
+  } finally {
+    setEphemeralState('arcDrift', null);
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+/** 直接触发假 DOM 元素上已注册的监听器。 */
+function fireEvent(el, type, event = {}) {
+  for (const fn of el.listeners?.get(type) || []) {
+    fn({ type, target: el, preventDefault() {}, stopPropagation() {}, ...event });
+  }
+}
+
+test('P4-6 审稿室分镜时间轴：节点状态 / 目标与里程碑编辑 / 伏笔增删 / 节拍分段 / Esc', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    clearDiagnostics();
+    ui.arcReview.open();
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop, '审稿室必须真实挂载');
+    assert.ok(backdrop.querySelector('.fd-timeline'), '必须渲染分镜时间轴');
+    assert.equal(backdrop.querySelectorAll('.fd-timeline-node').length, 3, '三个节点都要在场');
+    assert.ok(backdrop.querySelector('.fd-node-current'), '当前节必须高亮');
+    assert.ok(backdrop.querySelector('.fd-node-upcoming'), '后续节点必须存在');
+    assert.ok(backdrop.querySelector('.fd-node-fog'), '迷雾开启时后续节点必须磨砂隐藏');
+
+    // 当前节可编辑局势目标与推进会里程碑，逐键落盘。
+    const goal = backdrop.querySelector('[data-fd-edit-goal="0"]');
+    assert.ok(goal, '当前节必须有目标编辑框');
+    goal.value = '新的局势目标';
+    fireEvent(goal, 'input');
+    assert.equal(ui.cs.activeArc.nodes[0].situationGoal, '新的局势目标', '目标必须实时落盘');
+    const exit = backdrop.querySelector('[data-fd-edit-exit="0"]');
+    assert.ok(exit, '当前节必须有里程碑编辑框');
+    exit.value = '新的里程碑';
+    fireEvent(exit, 'input');
+    assert.equal(ui.cs.activeArc.nodes[0].exitCriteria, '新的里程碑', '里程碑必须实时落盘');
+
+    // 揭开迷雾后，后续节点同样可读可编辑。
+    dispatchClick(backdrop.querySelector('[data-fd-reveal-node="1"]'));
+    assert.ok(backdrop.querySelector('[data-fd-edit-goal="1"]'), '揭开后必须可编辑');
+
+    // 伏笔池：输入 → 新增 → 删除。
+    const input = backdrop.querySelector('#fd_add_hook_input');
+    input.value = '雨夜的车票';
+    fireEvent(input, 'input');
+    dispatchClick(backdrop.querySelector('#fd_add_hook_btn'));
+    await tick(5);
+    assert.equal(ui.cs.activeArc.realHooks.length, 1, '新增伏笔必须落盘');
+    const tag = backdrop.querySelector('.fd-hook-tag');
+    assert.ok(tag, '伏笔 Tag 必须渲染');
+    dispatchClick(tag.querySelector('[data-fd-del-hook]'));
+    await tick(5);
+    assert.equal(ui.cs.activeArc.realHooks.length, 0, '删除伏笔必须落盘');
+
+    // 节拍模式：决策模型未启用时禁用决策裁判，其余可切换。
+    const decisionBtn = backdrop.querySelector('[data-fd-pacing="decision_judge"]');
+    assert.ok(decisionBtn, '必须渲染决策裁判选项');
+    assert.notEqual(decisionBtn.getAttribute('disabled'), null, '决策模型未启用时必须禁用');
+    dispatchClick(backdrop.querySelector('[data-fd-pacing="manual"]'));
+    assert.equal(ui.cs.activeArc.pacingMode, 'manual', '节拍模式必须落盘');
+
+    // 全揭迷雾后所有节点都可编辑。
+    dispatchClick(backdrop.querySelector('#fd_review_reveal_all'));
+    assert.ok(backdrop.querySelectorAll('[data-fd-edit-goal]').length >= 3, '全揭迷雾后所有节点可编辑');
+
+    dispatchKeydown('Escape');
+    assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 0, 'Esc 必须关闭审稿室');
+    assert.equal(problemDiagnostics().length, 0, `审稿室操作不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
 });

@@ -108,6 +108,81 @@ export function escapeHtml(str) {
 }
 
 /**
+ * 渲染统一样式的状态胶囊（6px 语义圆点由 CSS ::before 提供）。
+ * tone 只接受 ok / warn / err / muted，未知值一律降级为 muted。
+ *
+ * @param {{ tone?: 'ok'|'warn'|'err'|'muted', text?: unknown }} [opts]
+ * @returns {string} 规范 HTML 片段（文案已转义）
+ */
+export function renderStatusPill({ tone, text } = {}) {
+  const safeTone = tone === 'ok' || tone === 'warn' || tone === 'err' ? tone : 'muted';
+  return `<span class="fd-status-pill fd-pill-${safeTone}">${escapeHtml(text)}</span>`;
+}
+
+/**
+ * 渲染作用域徽章：标明配置属于「当前聊天」还是「全局默认」。
+ *
+ * @param {unknown} scope 作用域文案（如 '当前聊天' / '全局默认'）
+ * @returns {string} 规范 HTML 片段
+ */
+export function renderScopeBadge(scope) {
+  const text = String(scope ?? '').trim();
+  if (!text) return '';
+  return `<span class="fd-scope-badge">${escapeHtml(text)}</span>`;
+}
+
+/**
+ * 渲染分段控制器（替代原生 select 的按钮组）。
+ *
+ * 每个选项输出一枚 `<button type="button" class="fd-segmented-item">`，
+ * 激活项附加 `fd-active` 与 `aria-pressed="true"`；调用方用 attrName 指定的
+ * data 属性统一事件委托，例如 attrName='data-fd-strength' → `[data-fd-strength="gentle"]`。
+ *
+ * @param {{
+ *   name?: string,
+ *   value?: unknown,
+ *   options?: Array<string|{ value?: unknown, id?: unknown, label?: unknown, dot?: boolean, disabled?: boolean }>,
+ *   attrName?: string,
+ *   size?: 'sm'|'md',
+ *   block?: boolean
+ * }} [opts]
+ * @returns {string} 规范 HTML 片段（全部文案与属性值已转义）
+ */
+export function renderSegmented({ name, value, options, attrName, size, block } = {}) {
+  const list = Array.isArray(options) ? options : [];
+  const attr = String(attrName || 'data-fd-seg');
+  const current = value === null || value === undefined ? '' : String(value);
+  const items = list.map((option) => {
+    const opt = option !== null && typeof option === 'object' ? option : { value: option, label: option };
+    const rawValue = opt.value ?? opt.id ?? opt.label ?? '';
+    const optValue = String(rawValue);
+    const active = optValue === current;
+    const label = opt.label ?? optValue;
+    const dot = opt.dot ? '<span class="fd-segmented-dot"></span>' : '';
+    const disabled = opt.disabled ? ' disabled' : '';
+    return `<button type="button" class="fd-segmented-item${active ? ' fd-active' : ''}" ${attr}="${escapeHtml(optValue)}" aria-pressed="${active ? 'true' : 'false'}"${disabled}>${escapeHtml(label)}${dot}</button>`;
+  }).join('');
+  const classes = ['fd-segmented'];
+  if (size === 'sm') classes.push('fd-segmented-sm');
+  if (block) classes.push('fd-segmented-block');
+  return `<div class="${classes.join(' ')}" data-fd-segmented="${escapeHtml(name ?? '')}" role="group">${items}</div>`;
+}
+
+/**
+ * 渲染设定行：左侧主标题 + 一句浅色副说明（+ 可选作用域徽章），右侧控件。
+ * controlHtml 是调用方用受信任模板拼好的片段，本函数只负责版式，不再转义。
+ *
+ * @param {{ title?: unknown, desc?: unknown, controlHtml?: string, scope?: unknown }} [opts]
+ * @returns {string} 规范 HTML 片段
+ */
+export function renderSettingRow({ title, desc, controlHtml, scope } = {}) {
+  const descHtml = desc === null || desc === undefined || String(desc).trim() === ''
+    ? ''
+    : `<div class="fd-setting-desc">${escapeHtml(desc)}</div>`;
+  return `<div class="fd-setting-row"><div class="fd-setting-main"><div class="fd-setting-title">${escapeHtml(title)}${renderScopeBadge(scope)}</div>${descHtml}</div><div class="fd-setting-control">${controlHtml ?? ''}</div></div>`;
+}
+
+/**
  * 按钮防连点锁：同一按钮在异步任务完成前拒绝第二次调用。
  * 已持锁时返回 undefined；否则禁用按钮、可选替换文案，任务结束后还原。
  * 任务抛错时按原样向上传递（不吞错、不包装）。

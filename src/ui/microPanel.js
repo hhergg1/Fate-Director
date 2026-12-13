@@ -14,7 +14,104 @@ import {
   fadeOutArc,
   reweaveCurrentAct,
 } from '../storyArcEngine.js';
-import { escapeHtml, withButtonLock } from './dom.js';
+import { isDecisionAvailable } from '../decisionGateway.js';
+import { t } from '../core/i18n.js';
+import { recordDiagnostic } from '../core/diagnostics.js';
+import { escapeHtml, renderSegmented, renderSettingRow, withButtonLock } from './dom.js';
+
+/** L1 三标签定义：id 同时用于 DOM 定位与状态记忆。 */
+const L1_TABS = [
+  { id: 'vibe', icon: '🎭', labelKey: 'l1.tab.vibe' },
+  { id: 'arc', icon: '📖', labelKey: 'l1.tab.arc' },
+  { id: 'dice', icon: '🎲', labelKey: 'l1.tab.dice' },
+];
+
+/** 合法的 Tab id 集合。 */
+const L1_TAB_IDS = new Set(L1_TABS.map((tab) => tab.id));
+
+/**
+ * 把任意输入归一化为合法 Tab id；非法值返回 null（调用方保留原状态）。
+ *
+ * @param {unknown} tab
+ * @returns {'vibe'|'arc'|'dice'|null}
+ */
+function normalizeTab(tab) {
+  const id = tab === null || tab === undefined ? '' : String(tab);
+  return L1_TAB_IDS.has(id) ? id : null;
+}
+
+/**
+ * 渲染 Decision X-Ray 透视条（纯函数，便于单测）。
+ * 仅在上一轮真实走了决策模型（source === 'decision'）时返回内容，否则返回空串。
+ *
+ * @param {object|null|undefined} decisionMeta
+ * @param {{ open?: boolean }} [opts]
+ * @returns {string}
+ */
+export function renderDecisionXray(decisionMeta, { open = false } = {}) {
+  if (!decisionMeta || decisionMeta.source !== 'decision') return '';
+  const candidates = Array.isArray(decisionMeta.topCandidates) ? decisionMeta.topCandidates.slice(0, 3) : [];
+  const threshold = Number(decisionMeta.threshold) || 0;
+  const noise = Number(decisionMeta.noiseScore ?? decisionMeta.sentinel) || 0;
+  const maxAbs = Math.max(
+    1e-6,
+    ...candidates.map((c) => Math.abs(Number(c?.score) || 0)),
+    Math.abs(threshold),
+    Math.abs(noise),
+  );
+  const row = (label, value, cls) => `
+    <div class="fd-xray-row ${cls}">
+      <span class="fd-xray-label">${escapeHtml(label)}</span>
+      <div class="fd-xray-track"><div class="fd-xray-fill" style="width:${Math.max(2, Math.min(100, (Math.abs(Number(value) || 0) / maxAbs) * 100))}%"></div></div>
+      <span class="fd-num">${(Number(value) || 0).toFixed(2)}</span>
+    </div>`;
+  return `
+    <details class="fd-xray" ${open ? 'open' : ''}>
+      <summary>🔍 ${t('l1.report.xray')}</summary>
+      <div class="fd-xray-body">
+        ${candidates.map((c, i) => row(`${i + 1}. ${c?.title || c?.id || '候选'}${c?.moduleName ? ` · ${c.moduleName}` : ''}`, c?.score, 'fd-xray-cand')).join('')}
+        ${row('静默哨兵线', threshold, 'fd-xray-threshold')}
+        ${row('噪音线', noise, 'fd-xray-noise')}
+      </div>
+    </details>`;
+}
+
+/**
+ * 复制文本到剪贴板：优先 Clipboard API，失败时回退到临时 textarea。
+ * 两条失败路径都会留下诊断记录，绝不静默。
+ *
+ * @param {string} text
+ * @returns {Promise<boolean>}
+ */
+async function copyText(text) {
+  const nav = globalThis.navigator;
+  if (nav?.clipboard?.writeText) {
+    try {
+      await nav.clipboard.writeText(text);
+      return true;
+    } catch (err) {
+      recordDiagnostic({ scope: 'microPanel.copy', level: 'debug', code: 'CLIPBOARD_FAILED', message: err?.message || '剪贴板写入失败' });
+    }
+  }
+  if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false;
+  let area = null;
+  try {
+    area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', 'readonly');
+    area.style.position = 'fixed';
+    area.style.top = '0';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    return Boolean(document.execCommand('copy'));
+  } catch (err) {
+    recordDiagnostic({ scope: 'microPanel.copyFallback', level: 'debug', code: 'COPY_FALLBACK_FAILED', message: err?.message || '复制回退失败' });
+    return false;
+  } finally {
+    area?.remove();
+  }
+}
 
 export function createMicroPanel({
   host,
@@ -30,16 +127,16 @@ export function createMicroPanel({
   let panelEl = null;
   let isOpen = false;
   let snoozeMenuOpen = false;
-  let showRawReport = false;
   let showPayloadTail = false;
   let showStagedRaw = false;
-  let launcherOpen = false;
+  let showReportDetail = false;
   let launcherDeepOpen = false;
   let launcherPitch = '';
   let launcherOpenReview = true;
   let launcherModules = [];
   let launcherContextTurns = null;
   let launcherCustomTurns = 12;
+  let launcherTurns = '12';
   let cancelArcConfirm = false;
   let swipeTipText = '';
   let xrayOpen = false;
@@ -48,6 +145,9 @@ export function createMicroPanel({
   let progressTimer = null;
   let panelResizeObserver = null;
   let windowResizeHandler = null;
+  // 同会话记忆：关闭再打开时回到上次停留的 Tab；openLauncher 会强制切到「故事链」。
+  let rememberedTab = 'vibe';
+  let activeTab = 'vibe';
 
   function clearProgressTimer() {
     if (progressTimer) {
@@ -122,7 +222,7 @@ export function createMicroPanel({
     panelEl.style.bottom = 'auto';
     panelEl.style.maxHeight = 'none';
     const panelRect = panelEl.getBoundingClientRect();
-    const panelWidth = panelRect.width || 344;
+    const panelWidth = panelRect.width || 364;
     const measuredH = panelRect.height || 0;
 
     const anchorRect = anchor && typeof anchor.getBoundingClientRect === 'function'
@@ -307,8 +407,8 @@ export function createMicroPanel({
     const openReviewAfter = launcherOpenReview;
     const ctxTurns = launcherContextTurns ?? globalSettings.arcContextTurns ?? 20;
 
-    launcherOpen = false;
     launcherDeepOpen = false;
+    rememberedTab = 'arc';
     setEphemeralState('arcCreationStatus', {
       active: true,
       phaseText: '🤖 1/2 读上下文诊断选库',
@@ -369,6 +469,610 @@ export function createMicroPanel({
     }
   }
 
+  // ---------- 派生状态 ----------
+
+  /** 每个引擎当前是否真的在跑（用于 Tab 上的 6px 绿点）。 */
+  function getEngineActivity({ globalSettings, chatState, activeDice }) {
+    const masterOn = globalSettings.enabled !== false;
+    const snoozed = Number(chatState.snoozeTurns) > 0;
+    const arc = chatState.activeArc;
+    return {
+      vibe: masterOn && !snoozed && chatState.dailyEnabled !== false,
+      arc: Boolean(arc && !arc.paused && masterOn && !snoozed),
+      dice: Boolean(chatState.diceAutoEveryTurn || activeDice),
+    };
+  }
+
+  /** 解析本次要展示的 Tab：显式指定优先，其次记忆值。 */
+  function resolveTab(tab) {
+    const explicit = normalizeTab(tab);
+    if (explicit) rememberedTab = explicit;
+    activeTab = rememberedTab;
+    return activeTab;
+  }
+
+  // ---------- 顶部区 ----------
+
+  function buildHeaderHtml({ globalSettings, chatState }) {
+    const snoozeLabel = Number(chatState.snoozeTurns) > 0 ? String(chatState.snoozeTurns) : '💤';
+    return `
+      <div class="fd-l1-header">
+        <div class="fd-l1-title-group">
+          <span class="fd-l1-status-label">🎭 ${t('l1.title')}</span>
+          <span class="fd-scope-badge">${t('l1.scope.chat')}</span>
+        </div>
+        <div class="fd-l1-tools">
+          <button type="button" class="fd-switch" id="fd_main_switch" role="switch" aria-checked="${globalSettings.enabled ? 'true' : 'false'}" title="Fate Director 总开关"></button>
+          <button type="button" class="fd-btn fd-icon-btn${chatState.snoozeTurns > 0 ? ' fd-active' : ''}" id="fd_btn_snooze" title="休眠倒计时">${snoozeLabel}</button>
+          <button type="button" class="fd-btn fd-icon-btn${chatState.blindMode ? ' fd-active' : ''}" id="fd_btn_blind" title="${chatState.blindMode ? '盲抽模式已开启（防剧透）' : '盲抽模式已关闭'}">${chatState.blindMode ? '🙈' : '👁️'}</button>
+          <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_workbench" title="打开工作台（设置 / API / 试抽）">⚙️</button>
+        </div>
+      </div>
+      ${snoozeMenuOpen ? `
+        <div class="fd-snooze-menu">
+          <span>${t('l1.snooze.title')}</span>
+          <div style="display:flex;gap:3px;">
+            <button type="button" class="fd-btn fd-mini-chip" data-fd-snooze="3">${t('l1.snooze.3')}</button>
+            <button type="button" class="fd-btn fd-mini-chip" data-fd-snooze="5">${t('l1.snooze.5')}</button>
+            <button type="button" class="fd-btn fd-mini-chip" data-fd-snooze="0">${t('l1.snooze.resume')}</button>
+          </div>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  function buildPreviewHtml({ globalSettings, chatState, activeDice, activeDiceVisible, diceTierText }) {
+    const chip = (tab, cls, text) => `<button type="button" class="fd-preview-chip${cls ? ` ${cls}` : ''}" data-fd-goto="${tab}">${text}</button>`;
+    const chips = [];
+    const masterOn = globalSettings.enabled !== false;
+    const snoozed = Number(chatState.snoozeTurns) > 0;
+
+    if (!masterOn) chips.push(chip('vibe', 'fd-muted', `⏸ ${t('l1.preview.disabled')}`));
+    if (snoozed) chips.push(chip('vibe', 'fd-staged', t('l1.preview.snooze', { turns: chatState.snoozeTurns })));
+    if (chatState.skipNextTurn) chips.push(chip('vibe', 'fd-staged', t('l1.preview.skip')));
+
+    const staged = chatState.stagedCue;
+    if (staged) {
+      const title = String(staged.title || '待命卡');
+      chips.push(chip('vibe', 'fd-staged', t('l1.preview.staged', { title: title.length > 8 ? `${title.slice(0, 8)}…` : title })));
+    }
+
+    if (chatState.dailyEnabled !== false) chips.push(chip('vibe', '', t('l1.preview.daily')));
+    else chips.push(chip('vibe', 'fd-muted', t('l1.preview.dailyOff')));
+
+    if (activeDiceVisible) {
+      chips.push(chip('dice', 'fd-active', t('l1.preview.dice', { roll: activeDice.roll, tier: diceTierText })));
+    } else if (activeDice) {
+      chips.push(chip('dice', 'fd-staged', t('l1.preview.diceHidden')));
+    } else if (chatState.diceAutoEveryTurn) {
+      chips.push(chip('dice', '', t('l1.preview.diceAuto')));
+    } else {
+      chips.push(chip('dice', 'fd-muted', '🎲 手动'));
+    }
+
+    const arc = chatState.activeArc;
+    if (arc) {
+      const actNodes = arc.nodes?.length || 1;
+      const idx = Math.min((arc.currentNodeIndex || 0) + 1, actNodes);
+      chips.push(chip('arc', arc.paused ? 'fd-staged' : 'fd-active', arc.paused
+        ? t('l1.preview.arcPaused')
+        : t('l1.preview.arc', { act: arc.actIndex || 1, node: idx, total: actNodes })));
+    } else {
+      chips.push(chip('arc', 'fd-muted', t('l1.preview.arcNone')));
+    }
+
+    return `<div class="fd-next-preview" title="${t('l1.preview.clickHint')}"><span class="fd-next-preview-label">${t('l1.preview.label')}</span>${chips.join('')}</div>`;
+  }
+
+  function buildNoticesHtml({ globalSettings, chatState, drift, heatActive }) {
+    const notices = [];
+    // 删楼/分支回溯提示永远置顶，且与当前 Tab 无关。
+    if (drift?.drifted) {
+      notices.push(`
+        <div class="fd-notice fd-notice-warn" data-fd-notice="drift">
+          <span class="fd-notice-text">${t('l1.notice.drift', { act: drift.targetCursor?.actIndex || 1, node: (drift.targetCursor?.nodeIndex || 0) + 1 })}</span>
+          <span class="fd-notice-actions">
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_drift_rollback">${t('l1.notice.driftRollback')}</button>
+            <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_drift_dismiss">${t('l1.notice.driftDismiss')}</button>
+          </span>
+        </div>`);
+    }
+    if (heatActive && Number(chatState.highHeatTurnsLeft) > 0) {
+      notices.push(`
+        <div class="fd-notice fd-notice-warn" data-fd-notice="heat">
+          <span class="fd-notice-text">${t('l1.notice.heat', { turns: chatState.highHeatTurnsLeft })}</span>
+          <span class="fd-notice-actions"><button type="button" class="fd-btn fd-mini-chip" id="fd_heat_reset_now">${t('l1.notice.heatNow')}</button></span>
+        </div>`);
+    }
+    if (globalSettings.firstHintDismissed === false) {
+      notices.push(`
+        <div class="fd-notice fd-notice-muted" data-fd-notice="hint">
+          <span class="fd-notice-text">${t('l1.notice.firstHint')}</span>
+          <span class="fd-notice-actions"><button type="button" class="fd-btn fd-mini-chip fd-onboard-btn" id="fd_onboard_ok">${t('l1.notice.gotIt')}</button></span>
+        </div>`);
+    }
+    return notices.join('');
+  }
+
+  function buildTabsHtml(engineActivity) {
+    return `<nav class="fd-l1-tabs">${L1_TABS.map((tab) => `
+      <button type="button" class="fd-l1-tab${activeTab === tab.id ? ' fd-active' : ''}" data-fd-tab="${tab.id}">
+        ${tab.icon} ${t(tab.labelKey)}${engineActivity[tab.id] ? '<span class="fd-l1-tab-dot"></span>' : ''}
+      </button>`).join('')}</nav>`;
+  }
+
+  // ---------- Tab 1：氛围 ----------
+
+  function buildVibeTab({
+    globalSettings,
+    chatState,
+    presets,
+    presetsHtml,
+    cellsHtml,
+    randomBtnCell,
+    r18BtnCell,
+    ratioHtml,
+    activeEntries,
+    randomPool,
+    staged,
+    decisionAvailable,
+  }) {
+    const dailyOn = chatState.dailyEnabled !== false;
+    const strengthSeg = renderSegmented({
+      name: 'strength',
+      value: globalSettings.directiveStrength || 'standard',
+      attrName: 'data-fd-strength',
+      size: 'sm',
+      options: [
+        { value: 'gentle', label: '柔' },
+        { value: 'standard', label: '标' },
+        { value: 'strong', label: '强' },
+      ],
+    });
+    const selectorSeg = decisionAvailable ? renderSegmented({
+      name: 'selector',
+      value: globalSettings.dailySelectorMode === 'decision' ? 'decision' : 'random',
+      attrName: 'data-fd-selector',
+      size: 'sm',
+      options: [{ value: 'random', label: '🎲 随机' }, { value: 'decision', label: '🧠 智选' }],
+    }) : '';
+    const surpriseSeg = globalSettings.dailySelectorMode === 'decision' && decisionAvailable ? renderSegmented({
+      name: 'surprise',
+      value: Number(globalSettings.decision?.temperature) || 0.85,
+      attrName: 'data-fd-surprise',
+      size: 'sm',
+      options: [
+        { value: 0.45, label: '稳健' },
+        { value: 0.85, label: '平衡' },
+        { value: 1.35, label: '大胆' },
+      ],
+    }) : '';
+
+    return `
+      <div class="fd-tab-pane" data-fd-pane="vibe">
+        <div class="fd-tab-title-row">
+          <span class="fd-tab-title">🎭 ${t('l1.daily.title')}</span>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+            <button type="button" class="fd-btn fd-mini-chip${dailyOn ? ' fd-btn-primary' : ''}" id="fd_btn_daily_toggle" title="日常微导演独立开关（与骰点、故事链互不误伤）">🃏 日常${dailyOn ? '开' : '关'}</button>
+            <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" id="fd_btn_skip_next">${chatState.skipNextTurn ? t('l1.daily.skipActive') : t('l1.daily.skip')}</button>
+          </div>
+        </div>
+
+        ${presets.length ? `<div class="fd-presets-row" id="fd_presets_row">${presetsHtml}</div>` : ''}
+
+        <div class="fd-blocks-grid">${cellsHtml}${randomBtnCell}${r18BtnCell}</div>
+        <div class="fd-ratio-bar">${ratioHtml}</div>
+        ${activeEntries.length === 0
+          ? `<div class="fd-muted-note">🌀 ${t('l1.daily.ratioSafe', { count: randomPool.size })}</div>`
+          : `<div class="fd-muted-note">左键 关→×1→×2 · 右键/长按 屏蔽 · 点 ×1/×2 徽章切换权重</div>`}
+
+        <div class="fd-section-card">
+          <div class="fd-section-title">🃏 ${t('l1.daily.staged')}</div>
+          ${staged ? `
+            <div class="fd-row">
+              <span class="fd-report-summary">${escapeHtml(staged.title)}</span>
+              <div style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end;">
+                <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_staged_raw">${showStagedRaw ? '收起' : t('l1.daily.preview')}</button>
+                <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_stage_draw">${t('l1.daily.swap')}</button>
+                <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_staged_discard">${t('l1.daily.discard')}</button>
+              </div>
+            </div>
+            ${showStagedRaw ? `<div class="fd-report-raw">${escapeHtml(staged.rawCue)}</div>` : ''}
+          ` : `
+            <div class="fd-row">
+              <span class="fd-muted-note">${t('l1.daily.stagedEmpty')}</span>
+              <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_btn_stage_draw">${t('l1.daily.preDraw')}</button>
+            </div>
+          `}
+        </div>
+
+        <div class="fd-section-card fd-quick-bar">
+          ${renderSettingRow({ title: t('l1.daily.strength'), controlHtml: strengthSeg })}
+          ${decisionAvailable ? renderSettingRow({ title: t('l1.daily.selector'), controlHtml: selectorSeg }) : ''}
+          ${renderSettingRow({
+            title: 'Swipe 联动重抽',
+            controlHtml: `<button type="button" class="fd-btn fd-mini-chip${globalSettings.swipePolicy === 'reroll' ? ' fd-btn-primary' : ''}" id="fd_reroll_on_swipe">${globalSettings.swipePolicy === 'reroll' ? '🔄 开' : '🔄 关'}</button>`,
+          })}
+          ${surpriseSeg ? renderSettingRow({
+            title: t('l1.daily.surprise'),
+            controlHtml: `${surpriseSeg}<label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-size:10.5px;"><input type="checkbox" id="fd_smart_silence" ${globalSettings.decision?.smartSilence !== false ? 'checked' : ''}> ${t('l1.daily.smartSilence')}</label>`,
+          }) : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // ---------- Tab 2：故事链 ----------
+
+  function buildArcTab({ globalSettings, chatState, runtimeData, drift }) {
+    const arc = chatState.activeArc;
+    const creatingArc = getEphemeralState('arcCreationStatus')?.active;
+    const decisionAvailable = isDecisionAvailable(globalSettings);
+    const writerApi = globalSettings.writerApi || {};
+    const hasWriterChannel = Boolean(
+      writerApi.mode && writerApi.mode !== 'mechanical' &&
+      (writerApi.mode === 'st_profile' || writerApi.endpoint),
+    );
+
+    if (creatingArc) {
+      const creation = getEphemeralState('arcCreationStatus') || {};
+      const elapsed = Math.max(0, Math.floor((Date.now() - (creation.startedAt || Date.now())) / 1000));
+      return `
+        <div class="fd-tab-pane" data-fd-pane="arc">
+          <div class="fd-section-card">
+            <div class="fd-section-title">📖 故事链</div>
+            <div class="fd-arc-strip"><span class="fd-arc-strip-text">${escapeHtml(creation.phaseText || '🤖 AI 构思中')}（<span class="fd-num">${elapsed}s</span>）</span></div>
+            <div class="fd-tab-hint">正在读上下文、诊断场景并挑选骨架与模块，请稍候…</div>
+          </div>
+        </div>`;
+    }
+
+    if (arc) {
+      const actNodes = arc.nodes?.length || 1;
+      const node = arc.nodes?.[arc.currentNodeIndex] || arc.nodes?.[0];
+      const idx = Math.min((arc.currentNodeIndex || 0) + 1, actNodes);
+      const plannedText = arc.plannedTurns > 0 ? `${arc.plannedTurns}轮` : '∞';
+      const pct = arc.plannedTurns > 0
+        ? Math.min(100, Math.round(((arc.totalTurnsSpent || 0) / arc.plannedTurns) * 100))
+        : 0;
+      const engBadge = arc.decisionFast ? '🧠 决策' : arc.engineType === 'ai' ? '🤖 AI' : '⚙️ 机械';
+      const vectorText = (node?.eventVectors || []).map((v) => v.text).join(' ＋ ');
+      const goalText = node?.situationGoal || vectorText || '局势推进';
+      const judgeText = node?.lastJudge
+        ? `${node.lastJudge.decision === 'STAY' ? '留1轮' : node.lastJudge.decision === 'WRAP' ? '收尾' : '推进'}：${node.lastJudge.reason || ''}`
+        : '';
+      const bgText = arc.bgStatus === 'judging'
+        ? '⏳ 裁判中…'
+        : arc.bgStatus === 'rolling_act'
+          ? `⏳ ${arc.bgStatusText || '续编下一幕…'}`
+          : arc.bgStatus === 'rerolling_node'
+            ? '⏳ 即时重roll中…'
+            : '';
+      const canSwitchEngine = Boolean(decisionAvailable || hasWriterChannel);
+      const engineSeg = renderSegmented({
+        name: 'arc-engine',
+        value: globalSettings.arcEngineMode || 'dual_core',
+        attrName: 'data-fd-arc-engine',
+        size: 'sm',
+        options: [
+          { value: 'dual_core', label: '⚡ 双核', disabled: !decisionAvailable && !hasWriterChannel },
+          { value: 'decision_fast', label: '🧠 决策', disabled: !decisionAvailable },
+          { value: 'llm_only', label: '🤖 LLM', disabled: !hasWriterChannel },
+          { value: 'mechanical', label: '⚙️ 机械' },
+        ],
+      });
+      const dailySeg = renderSegmented({
+        name: 'arc-daily',
+        value: chatState.arcDailyMode || 'coexist_full',
+        attrName: 'data-fd-arc-daily',
+        size: 'sm',
+        options: [
+          { value: 'coexist_full', label: t('l1.arc.dailyFull') },
+          { value: 'coexist_l1', label: t('l1.arc.dailyL1') },
+          { value: 'arc_only', label: t('l1.arc.dailyMute') },
+        ],
+      });
+      const seedsLine = Array.isArray(chatState.activeSeeds) && chatState.activeSeeds.length
+        ? `<div class="fd-tab-hint">⏳ 活跃延迟伏笔 ${chatState.activeSeeds.length} 条（最近 ${Math.min(...chatState.activeSeeds.map((s) => s.turnsLeft ?? 1))} 轮后回响）</div>`
+        : '';
+
+      return `
+        <div class="fd-tab-pane" data-fd-pane="arc">
+          <div class="fd-arc-card">
+            <div class="fd-arc-card-head">
+              <span class="fd-tab-title">📖 第${arc.actIndex || 1}幕「${escapeHtml(arc.actTitle || arc.arcTitle || '')}」</span>
+              <span class="fd-status-pill ${arc.paused ? 'fd-pill-warn' : 'fd-pill-ok'}">${arc.paused ? '已暂停' : '运行中'}</span>
+            </div>
+            <div class="fd-arc-progress"><div class="fd-arc-progress-fill" style="width:${pct}%"></div></div>
+            <div class="fd-arc-progress-meta">
+              <span>第 ${idx}/${actNodes} 节 · ${escapeHtml(node?.stage || '推进')}</span>
+              <span>${arc.totalTurnsSpent || 0}/${plannedText} · ${engBadge}</span>
+            </div>
+            <div class="fd-tab-hint" title="${escapeHtml(`${goalText}｜${arc.selectionReason || ''}`)}">目标：${escapeHtml(goalText)}</div>
+            ${judgeText ? `<div class="fd-tab-hint">⚖️ ${escapeHtml(judgeText)}</div>` : ''}
+            ${bgText ? `<div class="fd-tab-hint">${escapeHtml(bgText)}</div>` : ''}
+            ${seedsLine}
+
+            <div class="fd-action-grid">
+              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_review">${t('l1.arc.review')}</button>
+              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_next">${t('l1.arc.next')}</button>
+              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_reroll_node">🔄 重编本节</button>
+              <button type="button" class="fd-btn fd-action-btn${arc.paused ? ' fd-btn-warn' : ''}" id="fd_arc_pause">${arc.paused ? t('l1.arc.resume') : t('l1.arc.pause')}</button>
+            </div>
+
+            <div class="fd-row fd-arc-secondary">
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_extend">${t('l1.arc.extend')}</button>
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_reweave">${t('l1.arc.rewrap')}</button>
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_fade">${t('l1.arc.fade')}</button>
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_cancel_btn">${t('l1.arc.cancel')}</button>
+            </div>
+            ${cancelArcConfirm ? `
+              <div class="fd-notice fd-notice-warn">
+                <span class="fd-notice-text">${t('l1.arc.cancelConfirm')}</span>
+                <span class="fd-notice-actions">
+                  <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_cancel_yes">${t('l1.arc.cancelYes')}</button>
+                  <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_cancel_no">${t('l1.arc.cancelNo')}</button>
+                </span>
+              </div>` : ''}
+
+            ${renderSettingRow({ title: t('l1.arc.dailyMode'), controlHtml: dailySeg })}
+            ${canSwitchEngine ? renderSettingRow({ title: t('l1.arc.engine'), controlHtml: engineSeg }) : ''}
+            ${!decisionAvailable && !hasWriterChannel ? `
+              <div class="fd-tab-hint fd-row" style="justify-content:flex-start;">
+                <span>${t('l1.arc.localOnly')}</span>
+                <button type="button" class="fd-btn fd-mini-chip" data-fd-open-writer="1">${t('l1.arc.configureAi')}</button>
+              </div>` : ''}
+          </div>
+        </div>`;
+    }
+
+    // 未开链：优雅开拍卡片
+    const ctxVal = launcherContextTurns ?? globalSettings.arcContextTurns ?? 20;
+    const all28 = runtimeData?.storyArcVectors?.modules || [];
+    const turnsSeg = renderSegmented({
+      name: 'arc-turns',
+      value: launcherTurns,
+      attrName: 'data-fd-launch-turns',
+      size: 'sm',
+      options: [
+        { value: '6', label: '6轮短剧' },
+        { value: '12', label: '12轮中篇' },
+        { value: '30', label: '30轮长篇' },
+        { value: '0', label: '∞ 连载' },
+        { value: 'custom', label: '自定义' },
+      ],
+    });
+    const spiceSeg = renderSegmented({
+      name: 'arc-spice',
+      value: globalSettings.arcSpiceMix || 'light',
+      attrName: 'data-fd-spice',
+      size: 'sm',
+      options: [
+        { value: 'off', label: '不掺杂' },
+        { value: 'light', label: '轻度' },
+        { value: 'bold', label: '大胆' },
+      ],
+    });
+    const seedsLine = Array.isArray(chatState.activeSeeds) && chatState.activeSeeds.length
+      ? `<div class="fd-tab-hint">⏳ 活跃延迟伏笔 ${chatState.activeSeeds.length} 条（最近 ${Math.min(...chatState.activeSeeds.map((s) => s.turnsLeft ?? 1))} 轮后回响）</div>`
+      : '';
+
+    return `
+      <div class="fd-tab-pane" data-fd-pane="arc">
+        <div class="fd-section-card fd-arc-launcher-card">
+          <div class="fd-tab-title-row">
+            <span class="fd-tab-title">📖 ${t('l1.arc.launchTitle')}</span>
+            <span class="fd-scope-badge">${decisionAvailable || hasWriterChannel ? 'AI 编剧可用' : '纯本地机械'}</span>
+          </div>
+          <input type="text" class="fd-input" id="fd_arc_pitch" value="${escapeHtml(launcherPitch)}" placeholder="${t('l1.arc.pitch')}">
+          <div class="fd-tab-hint">${t('l1.arc.turns')}</div>
+          ${turnsSeg}
+          ${launcherTurns === 'custom' ? `
+            <div class="fd-row">
+              <input type="number" min="0" class="fd-input" id="fd_arc_custom_turns" value="${escapeHtml(launcherCustomTurns)}" placeholder="0=∞">
+              <span class="fd-muted-note">0 或留空 = ∞ 无限连载</span>
+            </div>` : ''}
+          <button type="button" class="fd-btn fd-btn-primary fd-w-full" id="fd_arc_start">🎬 ${t('l1.arc.start')}</button>
+          ${seedsLine}
+
+          <details class="fd-expert-fold" ${launcherDeepOpen ? 'open' : ''}>
+            <summary>${t('l1.arc.expert')}</summary>
+            <div class="fd-setting-row">
+              <div class="fd-setting-main"><div class="fd-setting-title">${t('l1.arc.contextTurns')}</div></div>
+              <div class="fd-setting-control">
+                ${[10, 20, 40].map((n) => `<button type="button" class="fd-btn fd-mini-chip${Number(ctxVal) === n ? ' fd-btn-primary' : ''}" data-fd-ctx-turns="${n}">${n} 层</button>`).join('')}
+              </div>
+            </div>
+            ${renderSettingRow({ title: t('l1.arc.spice'), controlHtml: spiceSeg })}
+            <div class="fd-row" style="justify-content:flex-start;margin-top:4px;">
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-size:10.5px;">
+                <input type="checkbox" id="fd_arc_open_review" ${launcherOpenReview ? 'checked' : ''}> ${t('l1.arc.openReview')}
+              </label>
+            </div>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_arc_toggle_deep">${launcherDeepOpen ? '▴ 收起' : '▾ 展开'} ${t('l1.arc.deepModules')}（默认由 AI 场记自主精选）</button>
+            ${launcherDeepOpen ? `
+              <div style="display:flex;flex-wrap:wrap;gap:3px;max-height:110px;overflow-y:auto;margin-top:4px;">
+                ${all28.map((m) => `<button type="button" class="fd-btn fd-mini-chip${launcherModules.includes(m.id) ? ' fd-btn-primary' : ''}" data-fd-pick-m="${m.id}">${escapeHtml(m.id)} ${escapeHtml(m.name)}</button>`).join('')}
+              </div>` : ''}
+          </details>
+        </div>
+      </div>`;
+  }
+
+  // ---------- Tab 3：命运骰 ----------
+
+  function buildDiceTab({
+    globalSettings,
+    chatState,
+    activeDice,
+    activeDiceVisible,
+    activeDiceVisibility,
+    diceMode,
+    diceModifier,
+    diceIntent,
+    diceTierColor,
+    diceTierText,
+    diceScales,
+    currentScaleId,
+    diceDirective,
+  }) {
+    const anomaly = activeDice?.anomalyText || activeDice?.anomaly || '';
+    const modeLabel = diceMode === 'adv' ? '优势' : diceMode === 'dis' ? '劣势' : '普通';
+    const heroHtml = activeDiceVisible ? `
+      <div class="fd-dice-hero" data-fd-dice-hero="visible">
+        <div class="fd-dice-hero-num" style="color:${escapeHtml(diceTierColor)};">${activeDice.roll}</div>
+        <div class="fd-dice-hero-tier" style="color:${escapeHtml(diceTierColor)};">${escapeHtml(diceTierText)}</div>
+        <div class="fd-dice-hero-meta">
+          <span class="fd-intent-tag">${modeLabel}${diceModifier ? ` · 修正 ${diceModifier > 0 ? '+' : ''}${diceModifier}` : ''}</span>
+          ${diceIntent ? `<span class="fd-intent-tag">意图：${escapeHtml(diceIntent)}</span>` : ''}
+          ${anomaly ? `<span class="fd-intent-tag fd-anomaly-tag">异变：${escapeHtml(anomaly)}</span>` : ''}
+        </div>
+        <div class="fd-dice-hero-actions">
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_reroll">${t('l1.dice.reroll')}</button>
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_cancel">${t('l1.dice.clear')}</button>
+        </div>
+        ${diceDirective ? `<div class="fd-tab-hint">${escapeHtml(diceDirective)}</div>` : ''}
+      </div>
+    ` : `
+      <div class="fd-dice-hero" data-fd-dice-hero="idle">
+        <div class="fd-dice-hero-idle">${activeDice ? '🙈 暗骰待命 · 发送后无感判定' : '🎲 暂无待命骰 · 发送时自动 1d100'}</div>
+        <div class="fd-dice-hero-actions">
+          <button type="button" class="fd-btn fd-btn-primary" id="fd_btn_arm_dice">${t('l1.dice.preRoll')}</button>
+          ${activeDice ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_dice_reroll">${t('l1.dice.reroll')}</button><button type="button" class="fd-btn fd-mini-chip" id="fd_dice_cancel">${t('l1.dice.clear')}</button>` : ''}
+        </div>
+      </div>
+    `;
+
+    return `
+      <div class="fd-tab-pane" data-fd-pane="dice">
+        <div class="fd-tab-hint">🎲 ${t('l1.dice.independent')}</div>
+        ${renderSettingRow({
+          title: t('l1.dice.auto'),
+          controlHtml: `<button type="button" class="fd-btn fd-mini-chip${chatState.diceAutoEveryTurn ? ' fd-btn-primary' : ''}" id="fd_dice_auto_toggle">${chatState.diceAutoEveryTurn ? '开' : '关'}</button>`,
+        })}
+        ${renderSettingRow({
+          title: t('l1.dice.visibility'),
+          controlHtml: renderSegmented({
+            name: 'dice-vis',
+            value: activeDiceVisibility,
+            attrName: 'data-fd-dice-vis',
+            size: 'sm',
+            options: [{ value: 'visible', label: t('l1.dice.visible') }, { value: 'stealth', label: t('l1.dice.stealth') }],
+          }),
+        })}
+        ${heroHtml}
+        <div class="fd-section-card">
+          <div class="fd-section-title">🎛️ 掷骰参数</div>
+          ${renderSettingRow({
+            title: t('l1.dice.mode'),
+            controlHtml: renderSegmented({
+              name: 'dice-mode',
+              value: diceMode,
+              attrName: 'data-fd-dice-mode',
+              size: 'sm',
+              options: [
+                { value: 'dis', label: t('l1.dice.mode.dis') },
+                { value: 'normal', label: t('l1.dice.mode.normal') },
+                { value: 'adv', label: t('l1.dice.mode.adv') },
+              ],
+            }),
+          })}
+          ${renderSettingRow({
+            title: t('l1.dice.modifier'),
+            controlHtml: `<div class="fd-stepper">
+              <button type="button" class="fd-btn fd-mini-chip fd-stepper-btn" data-fd-mod-delta="-1">−</button>
+              <span class="fd-stepper-value fd-num" id="fd_dice_modifier_value">${diceModifier > 0 ? '+' : ''}${diceModifier}</span>
+              <button type="button" class="fd-btn fd-mini-chip fd-stepper-btn" data-fd-mod-delta="1">＋</button>
+            </div>`,
+          })}
+          ${renderSettingRow({
+            title: t('l1.dice.intent'),
+            controlHtml: `<input type="text" class="fd-input" id="fd_dice_intent" value="${escapeHtml(diceIntent)}" placeholder="${t('l1.dice.intentPlaceholder')}" style="min-width:130px;">`,
+          })}
+          ${renderSettingRow({
+            title: t('l1.dice.scale'),
+            controlHtml: `${renderSegmented({
+              name: 'dice-scale',
+              value: currentScaleId,
+              attrName: 'data-fd-scale',
+              size: 'sm',
+              options: diceScales.map((scale) => ({ value: scale.id, label: `${scale.icon || '🎲'} ${scale.name}` })),
+            })}<button type="button" class="fd-btn fd-mini-chip" id="fd_dice_diy" title="打开工作台命运刻度 DIY">${t('l1.dice.diy')}</button>`,
+          })}
+        </div>
+      </div>
+    `;
+  }
+
+  // ---------- 底部：上轮实况 ----------
+
+  function buildFooterHtml({ report, lastDiceHtml, decisionAvailable, decisionMeta, forceNext }) {
+    let reportIcon = '○';
+    let reportText = t('l1.report.none');
+    if (report?.status === 'injected') {
+      reportIcon = '●';
+      const score = Number(decisionMeta?.score);
+      reportText = `${t('l1.report.injected')}：🃏 ${report.summaryTitle || '日常卡'}（${report.charCount || 0}字）${Number.isFinite(score) ? ` · ${score.toFixed(2)}分` : ''}`;
+    } else if (report && report.status !== 'never') {
+      reportText = `${t('l1.report.notInjected')}（${report.reasonText || report.status}）`;
+    }
+
+    const deliveryHtml = report?.status === 'injected'
+      ? (report.deliveryCheck?.attached
+        ? `<div class="fd-delivery-ok"><span>${t('l1.report.deliveryOk')}</span><button type="button" class="fd-btn fd-mini-chip" id="fd_toggle_tail">${showPayloadTail ? t('l1.report.payloadHide') : t('l1.report.payloadTail')}</button></div>`
+        : `<div class="fd-delivery-warn">${t('l1.report.deliveryWarn')}</div>`)
+      : '';
+
+    const bias = Number(decisionMeta?.silenceBias ?? getGlobalSettings().decision?.silenceBias) || 0;
+    const aggrHtml = decisionAvailable ? `
+      <div class="fd-row" style="justify-content:flex-start;gap:6px;">
+        <span class="fd-muted-note">${t('l1.report.aggr')}</span>
+        ${renderSegmented({
+          name: 'aggr',
+          value: bias,
+          attrName: 'data-fd-silence-bias',
+          size: 'sm',
+          options: [
+            { value: -0.15, label: t('l1.report.aggr.eager') },
+            { value: 0, label: t('l1.report.aggr.balanced') },
+            { value: 0.15, label: t('l1.report.aggr.reserved') },
+          ],
+        })}
+        <span class="fd-muted-note">${t('l1.report.aggrHint')}</span>
+      </div>` : '';
+
+    const detailHtml = showReportDetail ? `
+      <div class="fd-report-detail">
+        ${report?.rawCue ? `
+          <div class="fd-row">
+            <span class="fd-muted-note">完整注入原文</span>
+            <button type="button" class="fd-btn fd-mini-chip" id="fd_copy_raw">${t('l1.report.copy')}</button>
+          </div>
+          <div class="fd-report-raw">${escapeHtml(showPayloadTail && report.deliveryCheck?.tailPreview ? report.deliveryCheck.tailPreview : report.rawCue)}</div>
+        ` : `<div class="fd-muted-note">${t('common.empty')}</div>`}
+        ${deliveryHtml}
+        <div class="fd-row" style="justify-content:flex-start;">
+          ${report?.status === 'injected' ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_swipe_reroll">${t('l1.report.swipe')}</button>` : ''}
+          ${report?.diceRoll != null ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_reroll_last_dice">${t('l1.report.rerollDice')}</button>` : ''}
+          <button type="button" class="fd-btn fd-mini-chip${forceNext ? ' fd-btn-primary' : ''}" id="fd_btn_force_next">${forceNext ? t('l1.report.forceNextActive') : t('l1.report.forceNext')}</button>
+        </div>
+        ${swipeTipText ? `<div class="fd-muted-note">${escapeHtml(swipeTipText)}</div>` : ''}
+        ${aggrHtml}
+        ${renderDecisionXray(decisionMeta, { open: xrayOpen })}
+      </div>` : '';
+
+    return `
+      <div class="fd-report-line">
+        <span class="fd-report-summary" title="${escapeHtml(reportText)}"><span class="${reportIcon === '●' ? 'fd-report-dot-on' : 'fd-report-dot-off'}">${reportIcon}</span>${escapeHtml(reportText)}</span>
+        ${lastDiceHtml}
+        <button type="button" class="fd-btn fd-mini-chip" id="fd_toggle_report_detail">${showReportDetail ? '收起 ▴' : '展开 ▾'}</button>
+      </div>
+      ${detailHtml}
+    `;
+  }
+
+  // ---------- 主渲染 ----------
+
   function render() {
     const el = ensureEl();
     if (!el || !isOpen) return;
@@ -378,8 +1082,8 @@ export function createMicroPanel({
     const chatState = getChatState();
     const runtimeData = getRuntimeData();
     el.setAttribute('data-fd-theme', globalSettings.theme || 'native');
-    el.classList.toggle('fd-expanded-drawer', launcherDeepOpen || showRawReport || showStagedRaw);
 
+    // ---- 日常模块与占比 ----
     const blocks = chatState.blocks || {};
     const activeEntries = MODULE_ORDER.map((m) => ({
       mod: m,
@@ -390,16 +1094,6 @@ export function createMicroPanel({
     const randomPool = new Set(globalSettings.safeRandomPool || DEFAULT_SAFE_RANDOM_POOL);
 
     const presets = [...(runtimeData?.diceAndPresets?.presets || [])];
-    const matchedPreset = presets.find((p) => p.id === chatState.activePresetId || p.name === chatState.activePresetId);
-
-    const statusText = !globalSettings.enabled
-      ? '已停用'
-      : chatState.snoozeTurns > 0
-        ? `休眠中 · 剩${chatState.snoozeTurns}轮`
-        : isRandomMode
-          ? '全随机池'
-          : matchedPreset?.name || `已选 ${activeEntries.length} 项`;
-
     const presetsHtml = presets
       .map((p) => {
         const active = (p.id && chatState.activePresetId === p.id) || (p.isFullRandom && isRandomMode);
@@ -408,9 +1102,6 @@ export function createMicroPanel({
       .join('');
 
     const heatActive = blocks.edge_tease === 'x1' || blocks.edge_tease === 'x2' || blocks.nsfw_play === 'x1' || blocks.nsfw_play === 'x2';
-    const heatHtml = heatActive && chatState.highHeatTurnsLeft > 0
-      ? `<div class="fd-heat-bar"><span>高热运行中 · 剩 <span class="fd-num">${chatState.highHeatTurnsLeft}</span> 轮回退</span><button type="button" class="fd-btn fd-mini-chip" id="fd_heat_reset_now">🕊️ 一键回日常</button></div>`
-      : '';
 
     const cellsHtml = MODULE_ORDER.map((m) => {
       const state = blocks[m.id] || 'off';
@@ -430,57 +1121,18 @@ export function createMicroPanel({
 
     const ratioHtml = activeEntries.length > 0
       ? activeEntries.map(({ mod, weight }) => {
-          const pct = Math.round((weight / totalWeight) * 100);
-          return `<div class="fd-ratio-seg" style="width:${(weight / totalWeight) * 100}%;background:${mod.color};" title="${escapeHtml(mod.name)} ${pct}%"></div>`;
-        }).join('')
+        const pct = Math.round((weight / totalWeight) * 100);
+        return `<div class="fd-ratio-seg" style="width:${(weight / totalWeight) * 100}%;background:${mod.color};" title="${escapeHtml(mod.name)} ${pct}%"></div>`;
+      }).join('')
       : `<div class="fd-ratio-seg" style="width:100%;background:var(--fd-accent);opacity:0.45;" title="安全全随机底池（${randomPool.size} 模块）"></div>`;
 
     const report = lifecycle.getLastTurnReport();
     const forceNext = lifecycle.getForceNextTrigger();
     const staged = chatState.stagedCue;
-
-    let reportLineHtml = `<span class="fd-report-summary"><span class="fd-report-dot-off">○</span>尚未拦截到发送（发一条消息即生效）</span>`;
-    if (report?.status === 'injected') {
-      reportLineHtml = `<span class="fd-report-summary" title="${escapeHtml(report.summaryTitle)}"><span class="fd-report-dot-on">●</span>上轮已注入：🃏 ${escapeHtml(report.summaryTitle)}（<span class="fd-num">${report.charCount}</span>字）</span>`;
-    } else if (report && report.status !== 'never') {
-      reportLineHtml = `<span class="fd-report-summary"><span class="fd-report-dot-off">○</span>上轮未注入（${escapeHtml(report.reasonText)}）</span>`;
-    }
-
-    const deliveryHtml = report?.status === 'injected'
-      ? report.deliveryCheck?.attached
-        ? `<div class="fd-delivery-ok"><span>✅ 实发包已确认附着于最终用户消息尾部</span><button type="button" class="fd-btn fd-mini-chip" id="fd_toggle_tail">${showPayloadTail ? '收起尾部' : '看发包尾部'}</button></div>`
-        : `<div class="fd-delivery-warn">⚠️ 未在最终发包中检测到附着（请检查 API 模式或预设钩子顺序）</div>`
-      : '';
-
     const decisionMeta = report?.dailyDecisionMeta;
-    const xrayHtml = decisionMeta?.source === 'decision' ? (() => {
-      const candidates = Array.isArray(decisionMeta.topCandidates) ? decisionMeta.topCandidates.slice(0, 3) : [];
-      const threshold = Number(decisionMeta.threshold) || 0;
-      const noise = Number(decisionMeta.noiseScore ?? decisionMeta.sentinel) || 0;
-      const bias = Number(decisionMeta.silenceBias) || 0;
-      const maxAbs = Math.max(1e-6, ...candidates.map((c) => Math.abs(Number(c.score) || 0)), Math.abs(threshold), Math.abs(noise));
-      const row = (label, value, cls) => `
-        <div class="fd-xray-row ${cls}">
-          <span class="fd-xray-label">${escapeHtml(label)}</span>
-          <div class="fd-xray-track"><div class="fd-xray-fill" style="width:${Math.max(2, Math.min(100, (Math.abs(Number(value) || 0) / maxAbs) * 100))}%"></div></div>
-          <span class="fd-num">${(Number(value) || 0).toFixed(2)}</span>
-        </div>`;
-      return `
-        <details class="fd-xray" ${xrayOpen ? 'open' : ''}>
-          <summary>🔍 决策透视（X-Ray）</summary>
-          <div class="fd-xray-body">
-            ${candidates.map((c, i) => row(`${i + 1}. ${c.title || c.id || '候选'}${c.moduleName ? ` · ${c.moduleName}` : ''}`, c.score, 'fd-xray-cand')).join('')}
-            ${row('静默哨兵线', threshold, 'fd-xray-threshold')}
-            ${row('噪音线', noise, 'fd-xray-noise')}
-            <div class="fd-xray-bias">
-              <span>插嘴积极度</span>
-              ${[['-0.15', '积极'], ['0', '均衡'], ['0.15', '克制']].map(([val, label]) => `<button type="button" class="fd-btn fd-mini-chip${Math.abs(bias - Number(val)) < 1e-9 ? ' fd-btn-primary' : ''}" data-fd-silence-bias="${val}">${label}</button>`).join('')}
-              <span class="fd-muted-note">负值更积极 · 正值更克制</span>
-            </div>
-          </div>
-        </details>`;
-    })() : '';
+    const decisionAvailable = isDecisionAvailable(globalSettings);
 
+    // ---- 命运骰 ----
     const armedRoll = lifecycle.getArmedRoll();
     const diceState = typeof lifecycle.getDiceState === 'function'
       ? lifecycle.getDiceState()
@@ -497,261 +1149,57 @@ export function createMicroPanel({
     const diceTierText = activeDice?.tierShort || activeDice?.tierLabel || '判定';
     const diceDirective = activeDice?.directive || '';
     const lastDiceHtml = report?.diceRoll != null
-      ? `<span class="fd-report-summary" style="color:${escapeHtml(report.diceTierColor || 'var(--fd-text-muted)')};" title="${escapeHtml(report.diceDirective || '')}">🎲 ${report.diceVisibility === 'stealth' ? '无感盲掷' : `${report.diceRoll}/100 · ${report.diceTierShort || report.diceTier || ''}`}</span>`
+      ? `<span class="fd-report-summary" style="flex:0 0 auto;color:${escapeHtml(report.diceTierColor || 'var(--fd-text-muted)')};" title="${escapeHtml(report.diceDirective || '')}">🎲 ${report.diceVisibility === 'stealth' ? '盲掷' : `${report.diceRoll}`}</span>`
       : '';
-    const diceConsoleHtml = (activeDice || chatState.diceAutoEveryTurn) ? `
-      <div class="fd-dice-console">
-        <div class="fd-row" style="gap:6px;">
-          <span style="font-weight:600;color:${escapeHtml(diceTierColor)};">
-            ${activeDiceVisible ? `🎲 当前点数：${activeDice.roll}/100 · ${escapeHtml(diceTierText)}` : '🎲 无感盲掷待命中 · 发送后自动判定'}
-          </span>
-          <div style="display:flex;gap:3px;flex-wrap:wrap;">
-            <button type="button" class="fd-btn fd-mini-chip${chatState.diceAutoEveryTurn ? ' fd-btn-primary' : ''}" id="fd_dice_auto_toggle" title="每轮自动 1d100（独立于总开关/休眠/日常/故事链）">${chatState.diceAutoEveryTurn ? '每轮自动·开' : '每轮自动·关'}</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_reroll" title="重新掷一次并覆盖当前待命骰">🔄 重roll</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_visibility_toggle" title="切换明骰/无感">${activeDiceVisibility === 'stealth' ? '👁️ 明骰' : '🙈 无感'}</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_cancel" title="取消待命骰">✕ 取消</button>
-          </div>
-        </div>
-        <div class="fd-muted-note" style="max-height:52px;overflow-y:auto;">${activeDiceVisible ? escapeHtml(diceDirective || '命中档位后按档位指令生效。') : '无感盲掷待命中 · 发送后自动判定'}</div>
-        <div class="fd-row" style="gap:4px;flex-wrap:wrap;font-size:10.5px;">
-          <select class="fd-btn fd-mini-chip" id="fd_dice_scale_select" style="max-width:135px;padding:2px 4px;" title="命运刻度方案">
-            ${diceScales.map((scale) => `<option value="${escapeHtml(scale.id)}" ${scale.id === currentScaleId ? 'selected' : ''}>${escapeHtml(`${scale.icon || '🎲'} ${scale.name}`)}</option>`).join('')}
-          </select>
-          <button type="button" class="fd-btn fd-mini-chip${diceMode === 'normal' ? ' fd-btn-primary' : ''}" data-fd-dice-mode="normal">普通</button>
-          <button type="button" class="fd-btn fd-mini-chip${diceMode === 'adv' ? ' fd-btn-primary' : ''}" data-fd-dice-mode="adv">优势</button>
-          <button type="button" class="fd-btn fd-mini-chip${diceMode === 'dis' ? ' fd-btn-primary' : ''}" data-fd-dice-mode="dis">劣势</button>
-          <input type="number" class="fd-input" id="fd_dice_modifier" value="${diceModifier}" style="width:54px;padding:2px 4px;" title="修正值">
-          <input type="text" class="fd-input" id="fd_dice_intent" value="${escapeHtml(diceIntent)}" placeholder="意图（可选）" style="flex:1;min-width:80px;padding:2px 4px;">
-          <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_diy" title="打开工作台 1d100 命运刻度页">⚙️ DIY档位</button>
-        </div>
-      </div>
-    ` : '';
-    const arc = chatState.activeArc;
-    const creatingArc = getEphemeralState('arcCreationStatus')?.active;
 
-    let arcZoneHtml = '';
-    if (creatingArc) {
-      const creation = getEphemeralState('arcCreationStatus') || {};
-      const elapsed = Math.max(0, Math.floor((Date.now() - (creation.startedAt || Date.now())) / 1000));
-      arcZoneHtml = `<div class="fd-arc-strip"><span class="fd-arc-strip-text">${escapeHtml(creation.phaseText || '🤖 AI 构思中')}（<span class="fd-num">${elapsed}s</span>）</span></div>`;
-    } else if (arc) {
-      const drift = getEphemeralState('arcDrift');
-      const actNodes = arc.nodes?.length || 1;
-      const idx = Math.min((arc.currentNodeIndex || 0) + 1, actNodes);
-      const node = arc.nodes?.[arc.currentNodeIndex] || arc.nodes?.[0];
-      const engBadge = arc.decisionFast ? '🧠 决策' : arc.engineType === 'ai' ? '🤖 AI' : '⚙️ 机械';
-      const judgeText = node?.lastJudge
-        ? ` · [AI踩点:${node.lastJudge.decision === 'STAY' ? '留1轮' : node.lastJudge.decision === 'WRAP' ? '收尾' : '推进'}]`
-        : '';
-      const bgText = arc.bgStatus === 'judging'
-        ? ' · ⏳裁判中...'
-        : arc.bgStatus === 'rolling_act'
-          ? ` · ⏳${arc.bgStatusText || '续编下一幕...'}`
-          : arc.bgStatus === 'rerolling_node'
-            ? ' · ⏳即时重roll中...'
-            : '';
-      const pausedText = arc.paused ? ' · ⏸已暂停' : '';
-      const vectorText = (node?.eventVectors || []).map((v) => v.text).join(' ＋ ');
-      const goalText = node?.situationGoal || vectorText || '局势推进';
-      const plannedText = arc.plannedTurns > 0 ? `${arc.plannedTurns}轮` : '∞';
-      arcZoneHtml = `
-        <div class="fd-arc-strip">
-          <span class="fd-arc-strip-text" title="${escapeHtml(`${goalText}｜${arc.selectionReason || ''}`)}">📖 第${arc.actIndex || 1}幕「${escapeHtml(arc.actTitle || arc.arcTitle || '')}」 · ${idx}/${actNodes}节·${escapeHtml(node?.stage || '推进')} · 累计${arc.totalTurnsSpent || 0}/${plannedText}${judgeText}${bgText}${pausedText} · ${engBadge}</span>
-          <div style="display:flex;gap:2px;flex-shrink:0;">
-            <button type="button" class="fd-btn fd-mini-chip${arc.paused ? ' fd-btn-warn' : ''}" id="fd_arc_pause" title="${arc.paused ? '恢复故事链注入与后台裁判' : '暂停故事链注入与后台裁判（保留全部进度与伏笔）'}">${arc.paused ? '▶ 恢复' : '⏸ 暂停'}</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_review" title="打开导演审稿室">👁️审稿</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_extend" title="当前节多留1轮">＋1轮</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_next" title="提前滚入下一节/下一幕">⏭</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_reweave" title="重新规划本幕局势脊梁">🔄</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_fade" title="顺势淡出收尾">🌊</button>
-            <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_cancel_btn" title="立即取消故事链">🗑️</button>
-          </div>
-        </div>
-        <div class="fd-arc-meta-line" style="gap:4px;flex-wrap:wrap;">
-          <span>编剧：</span>
-          <select class="fd-btn fd-mini-chip" id="fd_arc_engine_mode" style="padding:2px 4px;">
-            <option value="dual_core" ${(globalSettings.arcEngineMode || 'dual_core') === 'dual_core' ? 'selected' : ''}>⚡双核旗舰</option>
-            <option value="decision_fast" ${globalSettings.arcEngineMode === 'decision_fast' ? 'selected' : ''}>🧠纯决策极速</option>
-            <option value="llm_only" ${globalSettings.arcEngineMode === 'llm_only' ? 'selected' : ''}>🤖纯LLM</option>
-            <option value="mechanical" ${globalSettings.arcEngineMode === 'mechanical' ? 'selected' : ''}>⚙️机械</option>
-          </select>
-          <span>链中日常：</span>
-          <select class="fd-btn fd-mini-chip" id="fd_arc_daily_mode" style="padding:2px 4px;">
-            <option value="coexist_full" ${(chatState.arcDailyMode || 'coexist_full') === 'coexist_full' ? 'selected' : ''}>并行开</option>
-            <option value="coexist_l1" ${chatState.arcDailyMode === 'coexist_l1' ? 'selected' : ''}>仅L1润色</option>
-            <option value="arc_only" ${chatState.arcDailyMode === 'arc_only' ? 'selected' : ''}>链中静音</option>
-          </select>
-        </div>
-        ${drift?.drifted ? `
-          <div class="fd-arc-meta-line" style="gap:4px;flex-wrap:wrap;color:#fbbf24;">
-            <span>⚠️ 检测到删楼/分支回溯：可回退至第 ${drift.targetCursor?.actIndex || 1} 幕第 ${(drift.targetCursor?.nodeIndex || 0) + 1} 节</span>
-            <div style="display:flex;gap:3px;">
-              <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_drift_rollback">一键回退</button>
-              <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_drift_dismiss">忽略</button>
-            </div>
-          </div>
-        ` : ''}
-        ${cancelArcConfirm ? `<div class="fd-arc-meta-line"><span>确认废弃当前故事链？</span><div style="display:flex;gap:4px;"><button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_cancel_yes">确定</button><button type="button" class="fd-btn fd-mini-chip" id="fd_arc_cancel_no">取消</button></div></div>` : ''}
-      `;
-    } else if (launcherOpen) {
-      const ctxVal = launcherContextTurns ?? globalSettings.arcContextTurns ?? 20;
-      const all28 = runtimeData?.storyArcVectors?.modules || [];
-      arcZoneHtml = `
-        <div class="fd-arc-launcher">
-          <div class="fd-row">
-            <strong>📖 开启故事链</strong>
-            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_arc_close_launcher">收起</button>
-          </div>
-          <input type="text" class="fd-input" id="fd_arc_pitch" value="${escapeHtml(launcherPitch)}" placeholder="可选一句话主题（如：圣诞节派对 / 雨夜独处）">
-          <div class="fd-row" style="font-size:10.5px;">
-            <span>读上下文：</span>
-            <div style="display:flex;gap:3px;">
-              ${[10, 20, 40].map((n) => `<button type="button" class="fd-btn fd-mini-chip${ctxVal === n ? ' fd-btn-primary' : ''}" data-fd-ctx-turns="${n}">${n}层</button>`).join('')}
-            </div>
-            <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;">
-              <input type="checkbox" id="fd_arc_open_review" ${launcherOpenReview ? 'checked' : ''}> 生成后审稿
-            </label>
-          </div>
-          <div style="display:flex;gap:4px;">
-            <button type="button" class="fd-btn fd-btn-primary" style="flex:1;" data-fd-launch-turns="6">短剧 6轮</button>
-            <button type="button" class="fd-btn fd-btn-primary" style="flex:1;" data-fd-launch-turns="12">单集 12轮</button>
-            <button type="button" class="fd-btn fd-btn-primary" style="flex:1;" data-fd-launch-turns="30">长篇 30轮</button>
-            <button type="button" class="fd-btn fd-btn-primary" style="flex:1;" data-fd-launch-turns="0">∞ 无限连载</button>
-          </div>
-          <div class="fd-row" style="font-size:10.5px;">
-            <input type="number" class="fd-input" min="0" id="fd_arc_custom_turns" value="${launcherCustomTurns}" style="width:100px;" placeholder="0=∞">
-            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_launch_custom">自定义轮数开启</button>
-            <span class="fd-muted-note">填 0 或留空 = ∞ 无限滚动连载</span>
-          </div>
-          <div>
-            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_arc_toggle_deep">${launcherDeepOpen ? '▴ 收起' : '▾ 展开'} 28 模块深度混搭（默认由 AI 场记自主精选）</button>
-            ${launcherDeepOpen ? `<div style="display:flex;flex-wrap:wrap;gap:3px;max-height:110px;overflow-y:auto;margin-top:4px;">${all28.map((m) => `<button type="button" class="fd-btn fd-mini-chip${launcherModules.includes(m.id) ? ' fd-btn-primary' : ''}" data-fd-pick-m="${m.id}">${escapeHtml(m.id)} ${escapeHtml(m.name)}</button>`).join('')}</div>` : ''}
-          </div>
-          <div class="fd-row" style="font-size:10.5px;flex-wrap:wrap;">
-            <span>编剧：</span>
-            <select class="fd-btn fd-mini-chip" id="fd_arc_engine_mode" style="padding:2px 4px;">
-              <option value="dual_core" ${(globalSettings.arcEngineMode || 'dual_core') === 'dual_core' ? 'selected' : ''}>⚡双核旗舰</option>
-              <option value="decision_fast" ${globalSettings.arcEngineMode === 'decision_fast' ? 'selected' : ''}>🧠纯决策极速</option>
-              <option value="llm_only" ${globalSettings.arcEngineMode === 'llm_only' ? 'selected' : ''}>🤖纯LLM</option>
-              <option value="mechanical" ${globalSettings.arcEngineMode === 'mechanical' ? 'selected' : ''}>⚙️机械</option>
-            </select>
-            <span>链中日常：</span>
-            <select class="fd-btn fd-mini-chip" id="fd_arc_daily_mode" style="padding:2px 4px;">
-              <option value="coexist_full" ${(chatState.arcDailyMode || 'coexist_full') === 'coexist_full' ? 'selected' : ''}>并行开</option>
-              <option value="coexist_l1" ${chatState.arcDailyMode === 'coexist_l1' ? 'selected' : ''}>仅L1润色</option>
-              <option value="arc_only" ${chatState.arcDailyMode === 'arc_only' ? 'selected' : ''}>链中静音</option>
-            </select>
-          </div>
-        </div>
-      `;
-    } else if (Array.isArray(chatState.activeSeeds) && chatState.activeSeeds.length > 0) {
-      arcZoneHtml = `<div class="fd-arc-meta-line"><span>⏳ 活跃延迟伏笔 ${chatState.activeSeeds.length} 条（最近 ${Math.min(...chatState.activeSeeds.map((s) => s.turnsLeft ?? 1))} 轮后回响）</span></div>`;
-    }
+    const drift = getEphemeralState('arcDrift');
+    const engineActivity = getEngineActivity({ globalSettings, chatState, activeDice });
+    resolveTab();
+
+    const bodyHtml = activeTab === 'arc'
+      ? buildArcTab({ globalSettings, chatState, runtimeData, drift })
+      : activeTab === 'dice'
+        ? buildDiceTab({
+          globalSettings,
+          chatState,
+          activeDice,
+          activeDiceVisible,
+          activeDiceVisibility,
+          diceMode,
+          diceModifier,
+          diceIntent,
+          diceTierColor,
+          diceTierText,
+          diceScales,
+          currentScaleId,
+          diceDirective,
+        })
+        : buildVibeTab({
+          globalSettings,
+          chatState,
+          presets,
+          presetsHtml,
+          cellsHtml,
+          randomBtnCell,
+          r18BtnCell,
+          ratioHtml,
+          activeEntries,
+          randomPool,
+          staged,
+          decisionAvailable,
+        });
 
     el.innerHTML = `
-      <div class="fd-l1-header">
-        <div class="fd-l1-title-group">
-          <button type="button" class="fd-switch" id="fd_main_switch" role="switch" aria-checked="${globalSettings.enabled ? 'true' : 'false'}" title="Fate Director 总开关"></button>
-          <span class="fd-l1-status-label">${escapeHtml(statusText)}</span>
-        </div>
-        <div class="fd-l1-tools">
-          <button type="button" class="fd-btn fd-icon-btn${chatState.snoozeTurns > 0 ? ' fd-active' : ''}" id="fd_btn_snooze" title="休眠倒计时">💤</button>
-          <button type="button" class="fd-btn fd-icon-btn${chatState.blindMode ? ' fd-active' : ''}" id="fd_btn_blind" title="${chatState.blindMode ? '盲抽模式已开启（防剧透）' : '盲抽模式已关闭'}">${chatState.blindMode ? '🙈' : '👁️'}</button>
-          <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_workbench" title="打开工作台（设置 / API / 试抽）">⚙️</button>
-        </div>
+      <div class="fd-l1-top">
+        ${buildHeaderHtml({ globalSettings, chatState })}
+        ${buildPreviewHtml({ globalSettings, chatState, activeDice, activeDiceVisible, diceTierText })}
+        ${buildNoticesHtml({ globalSettings, chatState, drift, heatActive })}
       </div>
-
-      ${snoozeMenuOpen ? `
-        <div class="fd-snooze-menu">
-          <span>休眠暂停：</span>
-          <div style="display:flex;gap:3px;">
-            <button type="button" class="fd-btn fd-mini-chip" data-fd-snooze="3">3轮</button>
-            <button type="button" class="fd-btn fd-mini-chip" data-fd-snooze="5">5轮</button>
-            <button type="button" class="fd-btn fd-mini-chip" data-fd-snooze="0">恢复</button>
-          </div>
-        </div>
-      ` : ''}
-
-      ${heatHtml}
-
-      <div class="fd-zone-label fd-zone-director">🎭 导演层 · 日常微火花 & 故事链</div>
-      <div class="fd-presets-row" id="fd_presets_row">${presetsHtml}</div>
-
-      <div class="fd-blocks-grid">${cellsHtml}${randomBtnCell}${r18BtnCell}</div>
-
-      <div class="fd-ratio-bar">${ratioHtml}</div>
-
-      <div class="fd-report-bar">
-        <div class="fd-report-line">
-          ${reportLineHtml}
-          ${lastDiceHtml}
-          <div class="fd-report-actions">
-            ${report?.diceRoll != null ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_reroll_last_dice" title="解除 Swipe 锁并重新掷点，点酒馆重生成即生效">🔄 重roll点数</button>` : ''}
-            ${report?.rawCue ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_toggle_raw">${showRawReport ? '收起' : '看原文'}</button>` : ''}
-            ${report?.status === 'injected' ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_swipe_reroll" title="重抽一张待命，点酒馆重生成立即换卡">🔄 换卡</button>` : ''}
-            <button type="button" class="fd-btn fd-mini-chip${forceNext ? ' fd-btn-primary' : ''}" id="fd_btn_force_next" title="下轮触发率临时拉满 100%">下轮必触发</button>
-          </div>
-        </div>
-        ${showRawReport && report?.rawCue ? `
-          <div class="fd-report-raw">${escapeHtml(showPayloadTail && report.deliveryCheck?.tailPreview ? report.deliveryCheck.tailPreview : report.rawCue)}</div>
-          ${deliveryHtml}
-        ` : ''}
-        <div class="fd-staged-bar">
-          <div style="display:flex;gap:4px;">
-            <button type="button" class="fd-btn fd-mini-chip${chatState.dailyEnabled !== false ? ' fd-btn-primary' : ''}" id="fd_btn_daily_toggle" title="日常微导演独立开关（与骰点、故事链互不误伤）">🃏 日常${chatState.dailyEnabled !== false ? '开' : '关'}</button>
-            <button type="button" class="fd-btn fd-mini-chip${globalSettings.dailySelectorMode === 'decision' ? ' fd-btn-primary' : ''}" id="fd_daily_selector_mode" title="随机洗牌袋 ⇄ 决策模型智选">${globalSettings.dailySelectorMode === 'decision' ? '🧠 智选' : '🎲 随机'}</button>
-            <button type="button" class="fd-btn fd-mini-chip${globalSettings.swipePolicy === 'reroll' ? ' fd-btn-primary' : ''}" id="fd_reroll_on_swipe" title="开启后每次 Swipe/重生成自动重抽骰点与日常卡">${globalSettings.swipePolicy === 'reroll' ? '🔄 联动重抽·开' : '🔄 联动重抽·关'}</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_stage_draw">${staged ? '🔄 换一张' : '🎲 预抽下轮'}</button>
-            <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" id="fd_btn_skip_next">${chatState.skipNextTurn ? '🚫 已取消本轮(点恢复)' : '🚫 跳过本轮'}</button>
-          </div>
-          <select class="fd-btn fd-mini-chip" id="fd_strength_select" title="导演指令力度" style="padding:2px 4px;">
-            <option value="gentle" ${globalSettings.directiveStrength === 'gentle' ? 'selected' : ''}>柔推</option>
-            <option value="standard" ${(globalSettings.directiveStrength || 'standard') === 'standard' ? 'selected' : ''}>标准</option>
-            <option value="strong" ${globalSettings.directiveStrength === 'strong' ? 'selected' : ''}>强导演</option>
-          </select>
-        </div>
-        ${globalSettings.dailySelectorMode === 'decision' ? `
-          <div class="fd-staged-bar" style="font-size:10.5px;">
-            <span>惊喜度：</span>
-            ${[['0.45', '稳健'], ['0.85', '平衡'], ['1.35', '大胆']].map(([val, label]) => `<button type="button" class="fd-btn fd-mini-chip${Number(globalSettings.decision?.temperature) === Number(val) ? ' fd-btn-primary' : ''}" data-fd-surprise="${val}">${label}</button>`).join('')}
-            <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;">
-              <input type="checkbox" id="fd_smart_silence" ${globalSettings.decision?.smartSilence !== false ? 'checked' : ''}> 智能静默
-            </label>
-          </div>
-        ` : ''}
-        ${staged ? `
-          <div class="fd-staged-bar">
-            <span class="fd-report-summary">下轮待命：🃏 ${escapeHtml(staged.title)}</span>
-            <div style="display:flex;gap:3px;">
-              <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_staged_raw">${showStagedRaw ? '收起' : '看原文'}</button>
-              <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_staged_discard">✕ 弃</button>
-            </div>
-          </div>
-          ${showStagedRaw ? `<div class="fd-report-raw">${escapeHtml(staged.rawCue)}</div>` : ''}
-        ` : ''}
-        ${swipeTipText ? `<div class="fd-muted-note">${escapeHtml(swipeTipText)}</div>` : ''}
-        ${xrayHtml}
+      ${buildTabsHtml(engineActivity)}
+      <div class="fd-l1-body">${bodyHtml}</div>
+      <div class="fd-l1-bottom">
+        ${buildFooterHtml({ report, lastDiceHtml, decisionAvailable, decisionMeta, forceNext })}
       </div>
-
-      <div class="fd-zone-label fd-zone-physical">🎲 物理层 · 1d100 命运骰（独立不受休眠 / 故事链影响）</div>
-      ${diceConsoleHtml}
-
-      <div class="fd-l1-footer">
-        <div class="fd-l1-actions">
-          <div class="fd-l1-dice-group">
-            <button type="button" class="fd-btn${activeDice ? ' fd-btn-primary' : ''}" id="fd_btn_arm_dice">🎲 下轮1d100</button>
-          </div>
-          ${!arc && !launcherOpen && !creatingArc ? `<button type="button" class="fd-btn" id="fd_btn_open_launcher">📖 故事链</button>` : ''}
-        </div>
-        ${arcZoneHtml}
-      </div>
-
-      ${!globalSettings.firstHintDismissed ? `
-        <div class="fd-hint-bar">
-          <span>左键开关 · 亮起后点×2加倍 · 右键/长按排除 · 句尾[r]/【r】掷骰</span>
-          <button type="button" class="fd-btn fd-mini-chip fd-onboard-btn" id="fd_onboard_ok">知道了</button>
-        </div>
-      ` : ''}
     `;
 
     bindEvents(el);
@@ -760,6 +1208,7 @@ export function createMicroPanel({
   }
 
   function bindEvents(el) {
+    // ---------- 头部 ----------
     el.querySelector('#fd_main_switch')?.addEventListener('click', () => {
       const gs = getGlobalSettings();
       const cs = getChatState();
@@ -802,6 +1251,25 @@ export function createMicroPanel({
       onOpenWorkbench?.();
     });
 
+    // ---------- Tab / 预告芯片 ----------
+    for (const tabBtn of el.querySelectorAll('[data-fd-tab]')) {
+      tabBtn.addEventListener('click', () => {
+        const next = normalizeTab(tabBtn.getAttribute('data-fd-tab'));
+        if (!next) return;
+        rememberedTab = next;
+        render();
+      });
+    }
+    for (const chip of el.querySelectorAll('[data-fd-goto]')) {
+      chip.addEventListener('click', () => {
+        const next = normalizeTab(chip.getAttribute('data-fd-goto'));
+        if (!next) return;
+        rememberedTab = next;
+        render();
+      });
+    }
+
+    // ---------- 通知槽 ----------
     el.querySelector('#fd_heat_reset_now')?.addEventListener('click', () => {
       const cs = getChatState();
       if (cs.previousCalmBlocks) {
@@ -817,6 +1285,14 @@ export function createMicroPanel({
       render();
     });
 
+    el.querySelector('#fd_onboard_ok')?.addEventListener('click', () => {
+      const gs = getGlobalSettings();
+      gs.firstHintDismissed = true;
+      saveGlobalSettings(host);
+      render();
+    });
+
+    // ---------- 氛围 Tab ----------
     const pRow = el.querySelector('#fd_presets_row');
     pRow?.addEventListener('wheel', (e) => {
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
@@ -892,40 +1368,55 @@ export function createMicroPanel({
       render();
     });
 
-    el.querySelector('#fd_toggle_raw')?.addEventListener('click', () => {
-      showRawReport = !showRawReport;
-      render();
-    });
-
-    el.querySelector('#fd_toggle_tail')?.addEventListener('click', () => {
-      showPayloadTail = !showPayloadTail;
-      render();
-    });
-
-    el.querySelector('#fd_btn_force_next')?.addEventListener('click', () => {
-      lifecycle.toggleForceNextTrigger();
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_btn_swipe_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      const res = await lifecycle.rerollForSwipe();
-      swipeTipText = res ? `已换好新卡「${res.title}」，点酒馆重生成即可生效` : '暂无可抽取的替换卡';
-      onStateChanged?.();
-      render();
-    }));
-
     el.querySelector('#fd_btn_daily_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.toggleDailyEnabled();
       onStateChanged?.();
       render();
     }));
 
-    el.querySelector('#fd_daily_selector_mode')?.addEventListener('click', () => {
-      lifecycle.setDailySelectorMode(getGlobalSettings().dailySelectorMode === 'decision' ? 'random' : 'decision');
+    el.querySelector('#fd_btn_skip_next')?.addEventListener('click', () => {
+      lifecycle.toggleSkipNextTurn();
+      swipeTipText = '';
       onStateChanged?.();
       render();
     });
+
+    el.querySelector('#fd_btn_stage_draw')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      const res = await lifecycle.stageNextCue();
+      swipeTipText = res ? '' : '当前过滤条件下未抽到可用卡';
+      onStateChanged?.();
+      render();
+    }));
+
+    el.querySelector('#fd_btn_staged_raw')?.addEventListener('click', () => {
+      showStagedRaw = !showStagedRaw;
+      render();
+    });
+
+    el.querySelector('#fd_btn_staged_discard')?.addEventListener('click', () => {
+      lifecycle.discardStagedCue();
+      showStagedRaw = false;
+      onStateChanged?.();
+      render();
+    });
+
+    for (const btn of el.querySelectorAll('[data-fd-strength]')) {
+      btn.addEventListener('click', () => {
+        const gs = getGlobalSettings();
+        gs.directiveStrength = btn.getAttribute('data-fd-strength');
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+
+    for (const btn of el.querySelectorAll('[data-fd-selector]')) {
+      btn.addEventListener('click', () => {
+        lifecycle.setDailySelectorMode(btn.getAttribute('data-fd-selector') === 'decision' ? 'decision' : 'random');
+        onStateChanged?.();
+        render();
+      });
+    }
 
     el.querySelector('#fd_reroll_on_swipe')?.addEventListener('click', () => {
       lifecycle.setRerollOnSwipe(getGlobalSettings().swipePolicy !== 'reroll');
@@ -944,21 +1435,6 @@ export function createMicroPanel({
       });
     }
 
-    for (const btn of el.querySelectorAll('[data-fd-silence-bias]')) {
-      btn.addEventListener('click', () => {
-        const gs = getGlobalSettings();
-        gs.decision = gs.decision || {};
-        gs.decision.silenceBias = Number(btn.getAttribute('data-fd-silence-bias')) || 0;
-        saveGlobalSettings(host);
-        onStateChanged?.();
-        render();
-      });
-    }
-
-    el.querySelector('.fd-xray')?.addEventListener('toggle', (e) => {
-      xrayOpen = Boolean(e.target.open);
-    });
-
     el.querySelector('#fd_smart_silence')?.addEventListener('change', (e) => {
       const gs = getGlobalSettings();
       gs.decision = gs.decision || {};
@@ -966,140 +1442,7 @@ export function createMicroPanel({
       saveGlobalSettings(host);
     });
 
-    el.querySelector('#fd_arc_engine_mode')?.addEventListener('change', (e) => {
-      lifecycle.setArcEngineMode(e.target.value);
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_arc_daily_mode')?.addEventListener('change', (e) => {
-      lifecycle.setArcDailyMode(e.target.value);
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_btn_stage_draw')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      const res = await lifecycle.stageNextCue();
-      swipeTipText = res ? '' : '当前过滤条件下未抽到可用卡';
-      onStateChanged?.();
-      render();
-    }));
-
-    el.querySelector('#fd_btn_skip_next')?.addEventListener('click', () => {
-      lifecycle.toggleSkipNextTurn();
-      swipeTipText = '';
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_btn_staged_raw')?.addEventListener('click', () => {
-      showStagedRaw = !showStagedRaw;
-      render();
-    });
-
-    el.querySelector('#fd_btn_staged_discard')?.addEventListener('click', () => {
-      lifecycle.discardStagedCue();
-      showStagedRaw = false;
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_strength_select')?.addEventListener('change', (e) => {
-      const gs = getGlobalSettings();
-      gs.directiveStrength = e.target.value;
-      saveGlobalSettings(host);
-      onStateChanged?.();
-    });
-
-    el.querySelector('#fd_btn_arm_dice')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      if (lifecycle.getArmedRoll()) lifecycle.clearStagedRoll();
-      else await lifecycle.stageDiceRoll({ mode: 'normal', modifier: 0, intent: '' });
-      onStateChanged?.();
-      render();
-    }));
-
-    const applyDiceSpec = async (patch = {}) => {
-      const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
-      const base = state?.effective || lifecycle.getArmedRoll() || {};
-      await lifecycle.stageDiceRoll({
-        mode: patch.mode ?? base.mode ?? 'normal',
-        modifier: patch.modifier ?? base.modifier ?? 0,
-        intent: patch.intent ?? base.intent ?? '',
-        scaleId: patch.scaleId ?? base.scaleId ?? null,
-      });
-      onStateChanged?.();
-      render();
-    };
-
-    el.querySelector('#fd_dice_auto_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      await lifecycle.toggleDiceAutoEveryTurn();
-      onStateChanged?.();
-      render();
-    }));
-
-    el.querySelector('#fd_dice_reroll')?.addEventListener('click', () => applyDiceSpec({}));
-
-    el.querySelector('#fd_dice_cancel')?.addEventListener('click', () => {
-      lifecycle.clearStagedRoll();
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_dice_visibility_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
-      await lifecycle.setDiceVisibility(state?.visibility === 'stealth' ? 'visible' : 'stealth');
-      onStateChanged?.();
-      render();
-    }));
-
-    for (const btn of el.querySelectorAll('[data-fd-dice-mode]')) {
-      btn.addEventListener('click', () => {
-        const mode = btn.getAttribute('data-fd-dice-mode');
-        const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
-        const curMode = state?.effective?.mode || 'normal';
-        applyDiceSpec({ mode: curMode === mode ? 'normal' : mode });
-      });
-    }
-
-    el.querySelector('#fd_dice_scale_select')?.addEventListener('change', (e) => {
-      applyDiceSpec({ scaleId: e.target.value });
-    });
-
-    el.querySelector('#fd_dice_modifier')?.addEventListener('change', (e) => {
-      applyDiceSpec({ modifier: Number(e.target.value) || 0 });
-    });
-
-    el.querySelector('#fd_dice_intent')?.addEventListener('change', (e) => {
-      applyDiceSpec({ intent: e.target.value });
-    });
-
-    el.querySelector('#fd_dice_diy')?.addEventListener('click', () => {
-      close();
-      onOpenWorkbench?.('dice');
-    });
-
-    el.querySelector('#fd_btn_reroll_last_dice')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      const res = await lifecycle.rerollLastDiceForSwipe();
-      swipeTipText = res
-        ? (res.visibility === 'stealth'
-          ? '已重roll（无感态隐藏点数），点酒馆重生成即生效'
-          : `已重roll：🎲 ${res.roll}/100 · ${res.tierLabel}，点酒馆重生成即生效`)
-        : '本轮没有可重roll的命运骰';
-      onStateChanged?.();
-      render();
-    }));
-
-    el.querySelector('#fd_btn_open_launcher')?.addEventListener('click', () => {
-      launcherOpen = true;
-      render();
-    });
-
-    el.querySelector('#fd_arc_close_launcher')?.addEventListener('click', () => {
-      launcherOpen = false;
-      launcherDeepOpen = false;
-      render();
-    });
-
+    // ---------- 故事链 Tab ----------
     el.querySelector('#fd_arc_pitch')?.addEventListener('input', (e) => {
       launcherPitch = e.target.value;
     });
@@ -1108,6 +1451,23 @@ export function createMicroPanel({
       launcherOpenReview = e.target.checked;
     });
 
+    for (const btn of el.querySelectorAll('[data-fd-launch-turns]')) {
+      btn.addEventListener('click', () => {
+        launcherTurns = btn.getAttribute('data-fd-launch-turns') || '12';
+        render();
+      });
+    }
+
+    el.querySelector('#fd_arc_custom_turns')?.addEventListener('input', (e) => {
+      launcherCustomTurns = e.target.value;
+    });
+
+    el.querySelector('#fd_arc_start')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      const raw = launcherTurns === 'custom' ? String(launcherCustomTurns ?? '').trim() : String(launcherTurns);
+      const turns = raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0));
+      await handleStartArc(turns);
+    }, '⏳ 构思中…'));
+
     for (const btn of el.querySelectorAll('[data-fd-ctx-turns]')) {
       btn.addEventListener('click', () => {
         launcherContextTurns = Number(btn.getAttribute('data-fd-ctx-turns'));
@@ -1115,20 +1475,14 @@ export function createMicroPanel({
       });
     }
 
-    for (const btn of el.querySelectorAll('[data-fd-launch-turns]')) {
-      btn.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-        await handleStartArc(Number(btn.getAttribute('data-fd-launch-turns')) || 0);
-      }));
+    for (const btn of el.querySelectorAll('[data-fd-spice]')) {
+      btn.addEventListener('click', () => {
+        const gs = getGlobalSettings();
+        gs.arcSpiceMix = btn.getAttribute('data-fd-spice');
+        saveGlobalSettings(host);
+        render();
+      });
     }
-
-    el.querySelector('#fd_arc_custom_turns')?.addEventListener('input', (e) => {
-      launcherCustomTurns = e.target.value;
-    });
-
-    el.querySelector('#fd_arc_launch_custom')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      const raw = String(launcherCustomTurns ?? '').trim();
-      await handleStartArc(raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0)));
-    }));
 
     el.querySelector('#fd_arc_toggle_deep')?.addEventListener('click', () => {
       launcherDeepOpen = !launcherDeepOpen;
@@ -1182,6 +1536,12 @@ export function createMicroPanel({
       render();
     }));
 
+    el.querySelector('#fd_arc_reroll_node')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await lifecycle.rerollCurrentArcNode();
+      onStateChanged?.();
+      render();
+    }));
+
     el.querySelector('#fd_arc_fade')?.addEventListener('click', () => {
       const cs = getChatState();
       fadeOutArc(cs);
@@ -1211,17 +1571,6 @@ export function createMicroPanel({
       render();
     });
 
-    el.querySelector('#fd_arc_drift_rollback')?.addEventListener('click', () => {
-      lifecycle.rollbackArcToLatestFloor();
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_arc_drift_dismiss')?.addEventListener('click', () => {
-      lifecycle.dismissArcDrift();
-      render();
-    });
-
     el.querySelector('#fd_arc_cancel_no')?.addEventListener('click', () => {
       cancelArcConfirm = false;
       render();
@@ -1236,20 +1585,190 @@ export function createMicroPanel({
       render();
     });
 
-    el.querySelector('#fd_onboard_ok')?.addEventListener('click', () => {
-      const gs = getGlobalSettings();
-      gs.firstHintDismissed = true;
-      saveGlobalSettings(host);
+    for (const btn of el.querySelectorAll('[data-fd-arc-daily]')) {
+      btn.addEventListener('click', () => {
+        lifecycle.setArcDailyMode(btn.getAttribute('data-fd-arc-daily'));
+        onStateChanged?.();
+        render();
+      });
+    }
+
+    for (const btn of el.querySelectorAll('[data-fd-arc-engine]')) {
+      btn.addEventListener('click', () => {
+        lifecycle.setArcEngineMode(btn.getAttribute('data-fd-arc-engine'));
+        onStateChanged?.();
+        render();
+      });
+    }
+
+    el.querySelector('[data-fd-open-writer]')?.addEventListener('click', () => {
+      close();
+      onOpenWorkbench?.('arc');
+    });
+
+    // 回溯提示条始终置顶，与 Tab 无关。
+    el.querySelector('#fd_arc_drift_rollback')?.addEventListener('click', () => {
+      lifecycle.rollbackArcToLatestFloor();
+      onStateChanged?.();
       render();
+    });
+
+    el.querySelector('#fd_arc_drift_dismiss')?.addEventListener('click', () => {
+      lifecycle.dismissArcDrift();
+      render();
+    });
+
+    // ---------- 命运骰 Tab ----------
+    el.querySelector('#fd_dice_auto_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await lifecycle.toggleDiceAutoEveryTurn();
+      onStateChanged?.();
+      render();
+    }));
+
+    for (const btn of el.querySelectorAll('[data-fd-dice-vis]')) {
+      btn.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+        await lifecycle.setDiceVisibility(btn.getAttribute('data-fd-dice-vis') === 'stealth' ? 'stealth' : 'visible');
+        onStateChanged?.();
+        render();
+      }));
+    }
+
+    const applyDiceSpec = async (patch = {}) => {
+      const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
+      const base = state?.effective || state?.staged || lifecycle.getArmedRoll() || {};
+      await lifecycle.stageDiceRoll({
+        mode: patch.mode ?? base.mode ?? 'normal',
+        modifier: patch.modifier ?? base.modifier ?? 0,
+        intent: patch.intent ?? base.intent ?? '',
+        scaleId: patch.scaleId ?? base.scaleId ?? null,
+      });
+      onStateChanged?.();
+      render();
+    };
+
+    el.querySelector('#fd_btn_arm_dice')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      if (lifecycle.getArmedRoll() || lifecycle.getDiceState()?.staged) lifecycle.clearStagedRoll();
+      else await applyDiceSpec({});
+      onStateChanged?.();
+      render();
+    }));
+
+    el.querySelector('#fd_dice_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await applyDiceSpec({});
+    }));
+
+    el.querySelector('#fd_dice_cancel')?.addEventListener('click', () => {
+      lifecycle.clearStagedRoll();
+      onStateChanged?.();
+      render();
+    });
+
+    for (const btn of el.querySelectorAll('[data-fd-dice-mode]')) {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-fd-dice-mode');
+        const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
+        const curMode = state?.effective?.mode || state?.staged?.mode || 'normal';
+        applyDiceSpec({ mode: curMode === mode ? 'normal' : mode });
+      });
+    }
+
+    for (const btn of el.querySelectorAll('[data-fd-mod-delta]')) {
+      btn.addEventListener('click', () => {
+        const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
+        const base = state?.effective || state?.staged || lifecycle.getArmedRoll() || {};
+        const next = Math.max(-50, Math.min(50, Number(base.modifier || 0) + Number(btn.getAttribute('data-fd-mod-delta') || 0)));
+        applyDiceSpec({ modifier: next });
+      });
+    }
+
+    el.querySelector('#fd_dice_intent')?.addEventListener('change', (e) => {
+      applyDiceSpec({ intent: e.target.value });
+    });
+
+    for (const btn of el.querySelectorAll('[data-fd-scale]')) {
+      btn.addEventListener('click', () => {
+        applyDiceSpec({ scaleId: btn.getAttribute('data-fd-scale') });
+      });
+    }
+
+    el.querySelector('#fd_dice_diy')?.addEventListener('click', () => {
+      close();
+      onOpenWorkbench?.('dice');
+    });
+
+    // ---------- 底部实况 ----------
+    el.querySelector('#fd_toggle_report_detail')?.addEventListener('click', () => {
+      showReportDetail = !showReportDetail;
+      render();
+    });
+
+    el.querySelector('#fd_toggle_tail')?.addEventListener('click', () => {
+      showPayloadTail = !showPayloadTail;
+      render();
+    });
+
+    el.querySelector('#fd_copy_raw')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      const report = lifecycle.getLastTurnReport();
+      const text = showPayloadTail && report?.deliveryCheck?.tailPreview ? report.deliveryCheck.tailPreview : (report?.rawCue || '');
+      const ok = await copyText(text);
+      swipeTipText = ok ? t('l1.report.copied') : '复制失败：当前环境不支持剪贴板';
+      render();
+    }));
+
+    el.querySelector('#fd_btn_force_next')?.addEventListener('click', () => {
+      lifecycle.toggleForceNextTrigger();
+      onStateChanged?.();
+      render();
+    });
+
+    el.querySelector('#fd_btn_swipe_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      const res = await lifecycle.rerollForSwipe();
+      swipeTipText = res ? `已换好新卡「${res.title}」，点酒馆重生成即可生效` : '暂无可抽取的替换卡';
+      onStateChanged?.();
+      render();
+    }));
+
+    el.querySelector('#fd_btn_reroll_last_dice')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      const res = await lifecycle.rerollLastDiceForSwipe();
+      swipeTipText = res
+        ? (res.visibility === 'stealth'
+          ? '已重roll（无感态隐藏点数），点酒馆重生成即生效'
+          : `已重roll：🎲 ${res.roll}/100 · ${res.tierLabel}，点酒馆重生成即生效`)
+        : '本轮没有可重roll的命运骰';
+      onStateChanged?.();
+      render();
+    }));
+
+    for (const btn of el.querySelectorAll('[data-fd-silence-bias]')) {
+      btn.addEventListener('click', () => {
+        const gs = getGlobalSettings();
+        gs.decision = gs.decision || {};
+        gs.decision.silenceBias = Number(btn.getAttribute('data-fd-silence-bias')) || 0;
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+
+    el.querySelector('.fd-xray')?.addEventListener('toggle', (e) => {
+      xrayOpen = Boolean(e.target.open);
     });
   }
 
-  function toggle(anchorEl) {
+  function setTab(tab) {
+    const next = normalizeTab(tab);
+    if (!next) return;
+    rememberedTab = next;
+    if (isOpen) render();
+  }
+
+  function toggle(anchorEl, tab) {
     lastAnchorEl = anchorEl || lastAnchorEl;
     if (isOpen) {
       close();
       return;
     }
+    if (normalizeTab(tab)) rememberedTab = normalizeTab(tab);
     isOpen = true;
     ensureEl();
     attachPositionObservers();
@@ -1257,8 +1776,9 @@ export function createMicroPanel({
     positionPanel(lastAnchorEl);
   }
 
-  function open(anchorEl) {
+  function open(anchorEl, tab) {
     lastAnchorEl = anchorEl || lastAnchorEl;
+    if (normalizeTab(tab)) rememberedTab = normalizeTab(tab);
     isOpen = true;
     ensureEl();
     attachPositionObservers();
@@ -1267,13 +1787,7 @@ export function createMicroPanel({
   }
 
   function openLauncher(anchorEl) {
-    lastAnchorEl = anchorEl || lastAnchorEl;
-    isOpen = true;
-    launcherOpen = true;
-    ensureEl();
-    attachPositionObservers();
-    render();
-    positionPanel(lastAnchorEl);
+    open(anchorEl, 'arc');
   }
 
   return {
@@ -1281,7 +1795,9 @@ export function createMicroPanel({
     open,
     openLauncher,
     close,
+    setTab,
     render: () => { if (isOpen) render(); },
     isOpen: () => isOpen,
+    getActiveTab: () => activeTab,
   };
 }

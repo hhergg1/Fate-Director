@@ -1,3 +1,13 @@
+/**
+ * 宏观局势审稿室（Phase 4A.3：分镜时间轴）
+ *
+ * 版式自上而下分四段：
+ *  1. 顶部紧凑元信息带：幕标题 / 骨架 / 已演轮数 / 节拍模式分段控制器 / 全揭迷雾 / 排错原文；
+ *  2. 中部开场幕纲 + 分镜时间轴：已演节紧凑折叠，当前节可编辑，未演节受战争迷雾保护；
+ *  3. 底部真实伏笔池：横向可删 Tag + 单行新增；
+ *  4. 独立操作栏：左侧编排动作，右侧收尾动作。
+ * 事件绑定只使用简单选择器（#id / [attr] / .class），以兼容单元测试的手写解析型假 DOM。
+ */
 import { saveChatState } from '../storage.js';
 import {
   addRealHook,
@@ -8,15 +18,20 @@ import {
   removeRealHook,
   reweaveCurrentAct,
 } from '../storyArcEngine.js';
+import { isDecisionAvailable } from '../decisionGateway.js';
 import { escapeHtml, bindEscapeToClose, withButtonLock } from './dom.js';
 import { reportError } from '../core/diagnostics.js';
 
 const PACING_OPTIONS = [
-  { id: 'ai_judge', label: '🤖 AI自动踩点' },
-  { id: 'decision_judge', label: '🧠 决策裁判' },
-  { id: 'fixed_turns', label: '⏱ 固定轮数' },
-  { id: 'manual', label: '✋ 纯手动' },
+  { id: 'ai_judge', label: 'AI裁判' },
+  { id: 'decision_judge', label: '决策裁判' },
+  { id: 'fixed_turns', label: '固定轮数' },
+  { id: 'manual', label: '纯手动' },
 ];
+
+// 与旧版一致：局势目标以一句话为限；里程碑判据略长，但仍做上限保护。
+const GOAL_MAX_CHARS = 85;
+const EXIT_MAX_CHARS = 160;
 
 export function createArcReviewModal({
   host,
@@ -89,6 +104,138 @@ export function createArcReviewModal({
     };
   }
 
+  /** 节拍模式分段控制器：决策模型不可用时禁用「决策裁判」而不是报错。 */
+  function pacingSegmentedHtml(pacingMode, decisionAvailable) {
+    const items = PACING_OPTIONS.map((opt) => {
+      const active = pacingMode === opt.id;
+      const disabled = opt.id === 'decision_judge' && !decisionAvailable;
+      const disabledAttr = disabled ? ' disabled' : '';
+      const titleAttr = disabled ? ' title="决策模型未启用，不可选"' : '';
+      return `<button type="button" class="fd-segmented-item${active ? ' fd-active' : ''}" data-fd-pacing="${escapeHtml(opt.id)}" aria-pressed="${active ? 'true' : 'false'}"${disabledAttr}${titleAttr}>${escapeHtml(opt.label)}</button>`;
+    }).join('');
+    return `<div class="fd-segmented" role="group" aria-label="节拍模式">${items}</div>`;
+  }
+
+  /** 顶部紧凑元信息带：幕标题 / 骨架 / 已演轮数 / 节拍模式 / 全揭迷雾 / 排错原文。 */
+  function metaStripHtml(arc, pacingMode, decisionAvailable, plannedText, hasDebugContent) {
+    return `
+      <div class="fd-meta-strip">
+        <span class="fd-btn fd-mini-chip">🎬 第 ${arc.actIndex || 1} 幕 · ${escapeHtml(arc.actTitle || arc.arcTitle || '本幕')}</span>
+        <span class="fd-muted-note">骨架：${escapeHtml(arc.skeletonName || arc.skeletonId || '自然推进')}</span>
+        <span class="fd-btn fd-mini-chip fd-num">已演 ${arc.totalTurnsSpent || 0} 轮 / ${escapeHtml(plannedText)}</span>
+        ${pacingSegmentedHtml(pacingMode, decisionAvailable)}
+        <button type="button" class="fd-btn fd-mini-chip" id="fd_review_reveal_all">${revealAll ? '🌫️ 恢复未演迷雾' : '👁️ 全揭迷雾'}</button>
+        ${hasDebugContent ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_review_toggle_debug">${showDebug ? '🪵 收起排错' : '🪵 排错原文'}</button>` : ''}
+      </div>
+    `;
+  }
+
+  /**
+   * 单个分镜节点：
+   *  - 已演：紧凑单行，只保留 ✓ / stage / 已演轮数；
+   *  - 当前：高亮，展示向量胶囊、上次裁判理由徽章、可逐键编辑 goal / exitCriteria；
+   *  - 未演：战争迷雾开启时只给「揭开此节」，揭开后与当前节同样可读可编辑。
+   */
+  function timelineNodeHtml(node, idx, arc, actNodes, globalSettings) {
+    const currentIdx = Number.isInteger(arc.currentNodeIndex) ? arc.currentNodeIndex : 0;
+    const isDone = idx < currentIdx || node.status === 'done';
+    const isCurrent = !isDone && idx === currentIdx;
+    const isFogged = !isDone && !isCurrent
+      && Boolean(globalSettings.arcFogOfWar)
+      && !revealAll
+      && !revealedNodes.has(idx);
+    const turns = Number(node.turnsSpent) || 0;
+    const stage = escapeHtml(node.stage || '推进');
+
+    const classes = ['fd-timeline-node'];
+    if (isDone) classes.push('fd-node-done');
+    else if (isCurrent) classes.push('fd-node-current');
+    else classes.push('fd-node-upcoming');
+    if (isFogged) classes.push('fd-node-fog');
+
+    const statusPill = isDone
+      ? `<span class="fd-status-pill fd-pill-ok">✓ 已演 ${turns} 轮</span>`
+      : isCurrent
+        ? `<span class="fd-status-pill fd-pill-ok">● 当前节</span><span class="fd-muted-note">已演 ${turns} 轮</span>`
+        : isFogged
+          ? '<span class="fd-status-pill fd-pill-muted">🌫️ 迷雾</span>'
+          : '<span class="fd-status-pill fd-pill-muted">🎬 待演</span>';
+
+    const headHtml = `
+      <div class="fd-node-head">
+        <span class="fd-node-stage">第 ${idx + 1}/${actNodes} 节 · ${stage}</span>
+        ${statusPill}
+        ${isFogged ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-reveal-node="${idx}">👁️ 揭开此节</button>` : ''}
+      </div>
+    `;
+
+    if (isDone) {
+      return `<div class="${classes.join(' ')}">${headHtml}</div>`;
+    }
+
+    if (isFogged) {
+      return `
+        <div class="${classes.join(' ')}">
+          ${headHtml}
+          <div class="fd-node-body fd-muted-note">🌫️ 战争迷雾隐藏中（点击「👁️ 揭开此节」或顶部「全揭迷雾」查看）</div>
+        </div>
+      `;
+    }
+
+    const vectorsHtml = (node.eventVectors || []).length
+      ? (node.eventVectors || []).map((vec) => `
+          <span class="fd-preview-chip" title="模块 ${escapeHtml(vec.moduleId)}">
+            ${escapeHtml(vec.text)}
+            <span class="fd-muted">[${escapeHtml(vec.moduleId)}]</span>
+          </span>
+        `).join('')
+      : '<span class="fd-muted-note">（暂无事件向量）</span>';
+
+    const judgeHtml = node.lastJudge
+      ? `<div class="fd-row"><span class="fd-status-pill fd-pill-muted">🧠 上次裁判：${escapeHtml(node.lastJudge.decision)} · ${escapeHtml(node.lastJudge.reason)}</span></div>`
+      : '';
+
+    return `
+      <div class="${classes.join(' ')}">
+        ${headHtml}
+        <div class="fd-node-body">
+          <div class="fd-muted-note">事件推力向量</div>
+          <div class="fd-row">${vectorsHtml}</div>
+          ${node.boundHookText ? `<div class="fd-muted-note">回收真实线头：${escapeHtml(node.boundHookText)}</div>` : ''}
+          ${judgeHtml}
+          <div class="fd-muted-note">本节局势目标（可微调，零道具/零台词）</div>
+          <textarea class="fd-textarea" data-fd-edit-goal="${idx}">${escapeHtml(node.situationGoal || '')}</textarea>
+          <div class="fd-muted-note">推进里程碑 exitCriteria（达成即切下一节）</div>
+          <textarea class="fd-textarea" data-fd-edit-exit="${idx}">${escapeHtml(node.exitCriteria || '')}</textarea>
+        </div>
+      </div>
+    `;
+  }
+
+  /** 底部真实伏笔池：横向可删 Tag + 单行输入。 */
+  function hookPoolHtml(arc) {
+    const hooks = arc.realHooks || [];
+    const tagsHtml = hooks.length
+      ? hooks.map((hook) => `
+          <span class="fd-hook-tag${hook.used ? ' fd-muted' : ''}" title="${escapeHtml(hook.text)}${hook.used ? '（已回收）' : ''}">
+            <span>${escapeHtml(hook.id)} · ${escapeHtml(hook.text)}</span>
+            <button type="button" class="fd-btn fd-btn-ghost fd-mini-chip" data-fd-del-hook="${escapeHtml(hook.id)}" title="删除误判线头">✕</button>
+          </span>
+        `).join('')
+      : '<span class="fd-muted-note">尚未捞到真实线头（绝不编造，后续由节拍裁判增量捕捉）</span>';
+
+    return `
+      <div class="fd-hook-pool">
+        <div class="fd-section-title">🧵 真实伏笔池（仅来自真实对话，上限 5 条）</div>
+        <div class="fd-row">${tagsHtml}</div>
+        <div class="fd-row">
+          <input type="text" class="fd-input" id="fd_add_hook_input" maxlength="35" value="${escapeHtml(hookInput)}" placeholder="手动新增一条真实线头（≤35字）" style="flex:1;">
+          <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_add_hook_btn">＋ 新增</button>
+        </div>
+      </div>
+    `;
+  }
+
   function render() {
     if (!backdrop) return;
     const globalSettings = getGlobalSettings();
@@ -111,85 +258,59 @@ export function createArcReviewModal({
     const actNodes = arc.nodes?.length || 1;
     const pacingMode = arc.pacingMode || (isAi ? 'ai_judge' : 'fixed_turns');
     const plannedText = arc.plannedTurns > 0 ? `目标 ${arc.plannedTurns} 轮` : '∞ 无限滚动连载';
+    const decisionAvailable = isDecisionAvailable(globalSettings);
+    const hasDebugContent = Boolean(arc.fallbackReason || arc.debug?.lastError || arc.debug?.lastRawPreview);
+
+    const openingHtml = `
+      <div class="fd-card-title">
+        <span>🎬 ${escapeHtml(arc.actTitle || arc.arcTitle || '本幕')}</span>
+        <span class="fd-muted-note">${escapeHtml(arc.actPremise || '')}</span>
+      </div>
+      ${arc.selectionReason ? `<div class="fd-muted-note">${escapeHtml(arc.selectionReason)}</div>` : ''}
+      <div class="fd-grid-2">
+        <div class="fd-setting-main">
+          ${arc.themePrompt ? `<div class="fd-setting-title">主题</div><div class="fd-setting-desc">「${escapeHtml(arc.themePrompt)}」</div>` : ''}
+          <div class="fd-setting-title">骨架</div>
+          <div class="fd-setting-desc">${escapeHtml(arc.skeletonName || arc.skeletonId || '自然推进')}</div>
+          <div class="fd-setting-title">主模块</div>
+          <div class="fd-setting-desc">${(arc.primaryModuleIds || []).map((id) => escapeHtml(moduleLabel(runtimeData, id))).join('、')}${arc.spiceModuleId ? ` ｜ 调剂：${escapeHtml(moduleLabel(runtimeData, arc.spiceModuleId))}` : ''}</div>
+        </div>
+        <div class="fd-setting-main">
+          <div class="fd-setting-title">诊断</div>
+          <div class="fd-setting-desc">${escapeHtml(arc.diagnosis?.currentScene || '')} ｜ ${escapeHtml(arc.diagnosis?.atmosphere || '')} ｜ ${escapeHtml(arc.diagnosis?.relationship || '')}</div>
+          ${arc.alreadyHappened ? `<div class="fd-setting-title">已发生（禁止重演）</div><div class="fd-setting-desc">${escapeHtml(arc.alreadyHappened)}</div>` : ''}
+        </div>
+      </div>
+    `;
 
     const historyHtml = (arc.actHistory || []).length
       ? (arc.actHistory || []).map((item) => `<div class="fd-code-box">${escapeHtml(item)}</div>`).join('')
-      : `<div class="fd-muted-note">暂无已完结幕纲（本幕持续滚动中）</div>`;
+      : '';
+    const historyDetails = historyHtml
+      ? `<details class="fd-card fd-section-card"><summary class="fd-card-title"><span>📜 前情幕纲记录（最近 6 幕）</span></summary>${historyHtml}</details>`
+      : '';
 
-    const hooksHtml = (arc.realHooks || []).length
-      ? (arc.realHooks || []).map((hook) => `
-          <span class="fd-btn fd-mini-chip" style="${hook.used ? 'opacity:0.45;text-decoration:line-through;' : ''}" title="${escapeHtml(hook.text)}">
-            ${escapeHtml(hook.id)} · ${escapeHtml(hook.text)}
-            <button type="button" class="fd-btn fd-mini-chip" style="padding:0 3px;margin-left:3px;" data-fd-del-hook="${escapeHtml(hook.id)}" title="删除误判线头">✕</button>
-          </span>
-        `).join('')
-      : `<span class="fd-muted-note">尚未捞到真实线头（绝不编造，后续由节拍裁判增量捕捉）</span>`;
+    const nodesHtml = (arc.nodes || []).length
+      ? (arc.nodes || []).map((node, idx) => timelineNodeHtml(node, idx, arc, actNodes, globalSettings)).join('')
+      : '<div class="fd-muted-note">本幕暂无分镜节点。</div>';
 
-    const nodesHtml = (arc.nodes || []).map((node, idx) => {
-      const isCurrent = idx === arc.currentNodeIndex;
-      const isDone = node.status === 'done' || idx < arc.currentNodeIndex;
-      const unlocked = isDone || isCurrent || !globalSettings.arcFogOfWar || revealAll || revealedNodes.has(idx);
-      const stateTag = isDone
-        ? '✅ 已演完'
-        : isCurrent
-          ? `● 当前节（已演 ${node.turnsSpent || 0} 轮）`
-          : '🎬 待演';
-      const vectorsHtml = (node.eventVectors || []).length
-        ? (node.eventVectors || []).map((vec) => `
-            <span class="fd-btn fd-mini-chip" title="模块 ${escapeHtml(vec.moduleId)}">
-              ${escapeHtml(vec.text)}
-              <span class="fd-muted-note">[${escapeHtml(vec.moduleId)}]</span>
-            </span>
-          `).join('')
-        : `<span class="fd-muted-note">（暂无事件向量）</span>`;
-      const judgeHtml = node.lastJudge
-        ? `<div class="fd-muted-note"><strong>AI 节拍裁判：</strong>${escapeHtml(node.lastJudge.decision)}（${escapeHtml(node.lastJudge.reason)}）</div>`
-        : '';
-
-      return `
-        <div class="fd-card" style="${isCurrent ? 'border-color:var(--fd-accent);' : ''}">
-          <div class="fd-card-title">
-            <span>第 ${idx + 1}/${actNodes} 节 · ${escapeHtml(node.stage)} · ${stateTag}</span>
-            <div style="display:flex;gap:4px;">
-              ${!unlocked ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-reveal-node="${idx}">👁️ 揭雾</button>` : ''}
-            </div>
-          </div>
-          ${unlocked ? `
-            <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;">
-              <div><strong>事件推力向量：</strong></div>
-              <div style="display:flex;flex-wrap:wrap;gap:4px;">${vectorsHtml}</div>
-              ${node.boundHookText ? `<div><strong>回收真实线头：</strong>${escapeHtml(node.boundHookText)}</div>` : ''}
-              ${judgeHtml}
-              <label class="fd-muted-note">本节局势目标（可微调，零道具/零台词）：</label>
-              <textarea class="fd-textarea" style="min-height:66px;" data-fd-edit-goal="${idx}">${escapeHtml(node.situationGoal || '')}</textarea>
-              <div class="fd-muted-note"><strong>推进里程碑：</strong>${escapeHtml(node.exitCriteria || '')}</div>
-            </div>
-          ` : `<div class="fd-muted-note">🌫️ 战争迷雾隐藏中（点击「👁️ 揭雾」或顶部「全部揭雾」查看）</div>`}
-        </div>
-      `;
-    }).join('');
-
-    const debugHtml = (arc.fallbackReason || arc.debug?.lastError || arc.debug?.lastRawPreview)
+    const debugHtml = hasDebugContent && showDebug
       ? `
-        <details class="fd-card" ${showDebug ? 'open' : ''}>
-          <summary class="fd-card-title" style="cursor:pointer;">
-            <span>🪵 原始返回与排错</span>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_review_toggle_debug">${showDebug ? '收起' : '展开'}</button>
-          </summary>
+        <div class="fd-card fd-section-card">
+          <div class="fd-card-title"><span>🪵 原始返回与排错</span></div>
           ${arc.fallbackReason ? `<div class="fd-error-box">降级原因：${escapeHtml(arc.fallbackReason)}</div>` : ''}
           ${arc.debug?.lastError ? `<div class="fd-error-box">最近错误：${escapeHtml(arc.debug.lastError)}</div>` : ''}
-          <pre class="fd-report-raw" style="white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto;">${escapeHtml(arc.debug?.lastRawPreview || '（无原始返回）')}</pre>
-        </details>
+          <pre class="fd-report-raw">${escapeHtml(arc.debug?.lastRawPreview || '（无原始返回）')}</pre>
+        </div>
       `
       : '';
 
     backdrop.innerHTML = `
       <div class="fd-modal" role="dialog" aria-label="故事链宏观局势审稿室">
         <div class="fd-modal-head">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <strong>👁️ 宏观局势审稿室 · 第 ${arc.actIndex || 1} 幕</strong>
+          <div class="fd-row">
+            <strong>👁️ 宏观局势审稿室</strong>
             ${engineBadge}
-            <span class="fd-btn fd-mini-chip">累计 ${arc.totalTurnsSpent || 0} 轮 / ${escapeHtml(plannedText)}</span>
             ${arc.isFinalAct ? '<span class="fd-btn fd-mini-chip fd-btn-warn">终幕收束</span>' : ''}
             <span class="fd-muted-note fd-num">${escapeHtml(arc.modelName || '')}${arc.durationMs ? ` · ${(arc.durationMs / 1000).toFixed(1)}s` : ''}</span>
             ${arc.bgStatus === 'judging' ? '<span class="fd-btn fd-mini-chip">⏳ 裁判中...</span>' : ''}
@@ -197,57 +318,25 @@ export function createArcReviewModal({
           </div>
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" id="fd_review_close">✕</button>
         </div>
+        ${metaStripHtml(arc, pacingMode, decisionAvailable, plannedText, hasDebugContent)}
         <div class="fd-modal-pane">
-          <div class="fd-card">
-            <div class="fd-card-title"><span>🎬 ${escapeHtml(arc.actTitle || arc.arcTitle || '本幕')}</span><span class="fd-muted-note">${escapeHtml(arc.actPremise || '')}</span></div>
-            <div class="fd-grid-2">
-              <label>节拍模式
-                <select class="fd-input" id="fd_review_pacing">
-                  ${PACING_OPTIONS.map((opt) => `<option value="${opt.id}" ${pacingMode === opt.id ? 'selected' : ''}>${opt.label}</option>`).join('')}
-                </select>
-              </label>
-              <div class="fd-muted-note" style="align-self:end;">${escapeHtml(arc.selectionReason || '')}</div>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;margin-top:6px;">
-              ${arc.themePrompt ? `<div><strong>主题：</strong>「${escapeHtml(arc.themePrompt)}」</div>` : ''}
-              <div><strong>骨架：</strong>${escapeHtml(arc.skeletonName || arc.skeletonId || '自然推进')}</div>
-              <div><strong>主模块：</strong>${(arc.primaryModuleIds || []).map((id) => escapeHtml(moduleLabel(runtimeData, id))).join('、')}${arc.spiceModuleId ? ` ｜ 调剂：${escapeHtml(moduleLabel(runtimeData, arc.spiceModuleId))}` : ''}</div>
-              <div><strong>诊断：</strong>${escapeHtml(arc.diagnosis?.currentScene || '')} ｜ ${escapeHtml(arc.diagnosis?.atmosphere || '')} ｜ ${escapeHtml(arc.diagnosis?.relationship || '')}</div>
-              ${arc.alreadyHappened ? `<div><strong>已发生（禁止重演）：</strong>${escapeHtml(arc.alreadyHappened)}</div>` : ''}
-            </div>
+          <div class="fd-card fd-section-card">${openingHtml}</div>
+          ${historyDetails}
+          <div class="fd-section-card">
+            <div class="fd-section-title">🎞️ 分镜时间轴</div>
+            <div class="fd-timeline">${nodesHtml}</div>
           </div>
-
-          ${(arc.actHistory || []).length ? `
-            <details class="fd-card">
-              <summary class="fd-card-title" style="cursor:pointer;"><span>📜 前情幕纲记录（最近 6 幕）</span></summary>
-              <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px;">${historyHtml}</div>
-            </details>
-          ` : ''}
-
-          <div class="fd-card">
-            <div class="fd-card-title"><span>🧵 真实伏笔雷达（仅来自真实对话，上限 5 条）</span></div>
-            <div style="display:flex;flex-wrap:wrap;gap:4px;">${hooksHtml}</div>
-            <div class="fd-row" style="margin-top:6px;">
-              <input type="text" class="fd-input" style="flex:1;" id="fd_add_hook_input" maxlength="35" value="${escapeHtml(hookInput)}" placeholder="手动新增一条真实线头（≤35字）">
-              <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_add_hook_btn">＋ 新增</button>
-            </div>
-          </div>
-
-          <div class="fd-row" style="justify-content:flex-end;">
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_review_reveal_all">${revealAll ? '🌫️ 恢复未演迷雾' : '👁️ 全部揭雾'}</button>
-          </div>
-
-          ${nodesHtml}
+          ${hookPoolHtml(arc)}
           ${busyMessage ? `<div class="fd-success-box">${escapeHtml(busyMessage)}</div>` : ''}
           ${debugHtml}
         </div>
-        <div class="fd-modal-head" style="border-top:var(--fd-divider);border-bottom:none;">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <div class="fd-review-actions">
+          <div class="fd-review-actions-left">
             <button type="button" class="fd-btn" id="fd_review_reweave_act">🪄 重构本幕</button>
             <button type="button" class="fd-btn" id="fd_review_force_next">⏭ 提前滚入下一幕</button>
-            <button type="button" class="fd-btn" id="fd_review_fade">🌊 顺势淡出</button>
           </div>
-          <div style="display:flex;gap:6px;align-items:center;">
+          <div class="fd-review-actions-right">
+            <button type="button" class="fd-btn" id="fd_review_fade">🌊 顺势淡出</button>
             <button type="button" class="fd-btn fd-btn-warn" id="fd_review_cancel">🗑️ 立即取消故事链</button>
           </div>
         </div>
@@ -264,12 +353,17 @@ export function createArcReviewModal({
       render();
     });
 
-    backdrop.querySelector('#fd_review_pacing')?.addEventListener('change', (e) => {
-      mutateArc(arc, (a) => { a.pacingMode = e.target.value; });
-      saveChatState(host);
-      onStateChanged?.();
-      render();
-    });
+    // 分段控制器：点击即落盘节拍模式；决策模型未启用时按钮带 disabled，直接忽略点击。
+    for (const btn of backdrop.querySelectorAll('[data-fd-pacing]')) {
+      btn.addEventListener('click', () => {
+        if (btn.getAttribute('disabled') !== null || btn.disabled) return;
+        const value = btn.getAttribute('data-fd-pacing');
+        mutateArc(arc, (a) => { a.pacingMode = value; });
+        saveChatState(host);
+        onStateChanged?.();
+        render();
+      });
+    }
 
     backdrop.querySelector('#fd_review_reveal_all')?.addEventListener('click', () => {
       revealAll = !revealAll;
@@ -284,7 +378,14 @@ export function createArcReviewModal({
     }
 
     backdrop.querySelector('#fd_add_hook_input')?.addEventListener('input', (e) => {
-      hookInput = e.target.value;
+      hookInput = String(e.target.value ?? '');
+    });
+
+    // 回车即新增：与「＋ 新增」按钮走同一条路径。
+    backdrop.querySelector('#fd_add_hook_input')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault?.();
+      backdrop.querySelector('#fd_add_hook_btn')?.click?.();
     });
 
     backdrop.querySelector('#fd_add_hook_btn')?.addEventListener('click', (e) => {
@@ -318,8 +419,21 @@ export function createArcReviewModal({
     for (const ta of backdrop.querySelectorAll('[data-fd-edit-goal]')) {
       ta.addEventListener('input', () => {
         const idx = Number(ta.getAttribute('data-fd-edit-goal'));
+        const value = String(ta.value ?? '').slice(0, GOAL_MAX_CHARS);
         mutateArc(arc, (a) => {
-          if (a.nodes?.[idx]) a.nodes[idx].situationGoal = ta.value.slice(0, 85);
+          if (a.nodes?.[idx]) a.nodes[idx].situationGoal = value;
+        });
+        saveChatState(host);
+        onStateChanged?.();
+      });
+    }
+
+    for (const ta of backdrop.querySelectorAll('[data-fd-edit-exit]')) {
+      ta.addEventListener('input', () => {
+        const idx = Number(ta.getAttribute('data-fd-edit-exit'));
+        const value = String(ta.value ?? '').slice(0, EXIT_MAX_CHARS);
+        mutateArc(arc, (a) => {
+          if (a.nodes?.[idx]) a.nodes[idx].exitCriteria = value;
         });
         saveChatState(host);
         onStateChanged?.();
