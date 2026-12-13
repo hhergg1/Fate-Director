@@ -5,6 +5,8 @@ export function probeContext(host, chatSnapshot) {
     turnCount: 0,
     isGroup: false,
     npcCount: null,
+    presentNames: null,
+    soloScene: false,
     affinityTier: null,
     lastUserIndex: -1,
     lastUserText: '',
@@ -49,6 +51,7 @@ export function probeContext(host, chatSnapshot) {
             .split(/[、,，/]+/)
             .map((s) => s.trim())
             .filter(Boolean);
+          result.presentNames = names;
           if (names.length > 0) result.npcCount = names.length;
         }
         const affMatch = combined.match(/好感(?:度)?[：:]\s*(\d+)/);
@@ -63,6 +66,11 @@ export function probeContext(host, chatSnapshot) {
     reportError('contextProbe.probeContext', err);
   }
 
+  // 只有在拿到「明确的在场角色清单」或群聊成员数时才能判定独处，
+  // 信息不足时一律按「不是独处」处理，绝不凭空把 NPC 赶出场景。
+  result.soloScene =
+    (Array.isArray(result.presentNames) && result.presentNames.length === 0) ||
+    (result.isGroup && result.npcCount === 0);
   return result;
 }
 
@@ -89,6 +97,13 @@ export function checkItemEligibility(item, probe, globalSettings) {
       }
       if (req === 'affinity_mid' && probe.affinityTier === 'low') {
         return false;
+      }
+      if (req === 'solo_only' && probe.soloScene !== true) {
+        return false;
+      }
+      if ((req === 'stranger_low' || req === 'affinity_low')) {
+        const strangerOk = probe.affinityTier === 'low' || (Number(probe.turnCount) || 0) <= 2;
+        if (!strangerOk) return false;
       }
     }
   }

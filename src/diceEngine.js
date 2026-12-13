@@ -1,4 +1,5 @@
 import { reportError } from './core/diagnostics.js';
+import { pickFurnacePair } from './scheduling.js';
 
 function clamp(n, min, max) {
   return Math.max(min, Math.min(max, n));
@@ -52,7 +53,8 @@ export function resolveActiveDialId(chatState, diceAndPresets) {
 
 export function resolveFurnaceTrackForDial(dialId) {
   if (dialId === 'edge_tease' || dialId === 'nsfw_play') return 'intimate';
-  if (dialId === 'romance' || dialId === 'drama' || dialId === 'combat') return 'dramatic';
+  if (dialId === 'combat') return 'combat';
+  if (dialId === 'romance' || dialId === 'drama') return 'dramatic';
   return 'general';
 }
 
@@ -158,9 +160,15 @@ export function rollWithScale(scale, rollSpec = {}, globalSettings = {}, rng = M
     const trackName = resolveFurnaceTrackForDial(scale?.id);
     const track = runtimeData?.furnaceAndSlots?.furnace?.[trackName] || runtimeData?.furnaceAndSlots?.furnace?.general;
     if (track?.action?.length && track?.image?.length) {
-      const w1 = track.action[Math.floor(rng() * track.action.length)];
-      const w2 = track.image[Math.floor(rng() * track.image.length)];
-      anomaly = `${w1}×${w2}`;
+      // 异组反差配对：同一语义组的两词绝不组合，避免同义堆叠。
+      const pair = pickFurnacePair({
+        action: track.action,
+        image: track.image,
+        actionGroups: track.actionGroups,
+        imageGroups: track.imageGroups,
+        rng,
+      });
+      if (pair) anomaly = `${pair.left}×${pair.right}`;
     }
   }
 

@@ -96,11 +96,14 @@ function buildDailyBlock(single, strength, arcPresent) {
   const focusName = single.focus || single.moduleName || '角色当下反应';
   const title = single.title || '微导演调度';
   const header = arcPresent ? '[本轮日常微火花 · 与宏观局势并行叠加]' : '[本轮导演指令 · 请自然融入本回合剧情]';
+  const meta = [STRENGTH_TAILS[strength].single];
+  // 副透镜只做演出切角的半句微调：永远排在 meta 末尾，预算吃紧时第一个被裁掉。
+  if (single.lens?.name) meta.push(`演出切入：${single.lens.name}`);
   return {
     kind: 'daily',
     priority: 1,
     core: [header, `切入维度：${focusName}｜方向：${title}`, `具体演出要求：${single.cueText || ''}`].join('\n'),
-    meta: [STRENGTH_TAILS[strength].single],
+    meta,
   };
 }
 

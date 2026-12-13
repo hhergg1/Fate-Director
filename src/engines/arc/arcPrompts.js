@@ -141,6 +141,11 @@ function buildActSpinePrompt({
     `【本链未用完的真实伏笔池】:\n${hookLines}`,
     `【真实事件杠杆候选池 E1~E20（必须从这里选编号，禁止自造词/模块名充数）】:\n${eventLines || 'E1 | 暂无可用候选'}`,
     `【选定骨架「${arc.skeletonName || arc.skeletonId || '自然推进'}」拍位】: ${(arc.skeletonBeats || FALLBACK_BEATS).join(' → ')}`,
+    arc.mainModule ? `【本幕主模块】: ${arc.mainModule}（基调，约占 3~4 拍）` : '',
+    arc.spiceModule || arc.spiceModuleId ? `【本幕调味模块】: ${arc.spiceModule || arc.spiceModuleId}（只占 1~2 拍，制造反差）` : '',
+    arc.twistModifier
+      ? `【本幕骨架突变器】: ${arc.twistModifier.name}（作用于第 ${(arc.twistModifier.beats || []).join(' / ')} 拍）——${arc.twistModifier.directive}`
+      : '',
     wantHooks
       ? '【额外任务·真实伏笔】: 请顺手从最近真实对话中捞 0~3 条已经发生、尚未消化完的真实线头，用「 | 」分隔写在 <hooks>真实线头1 | 真实线头2</hooks>（无则填 none）。严禁编造未出现过的事件。'
       : '',

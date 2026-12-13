@@ -1,6 +1,15 @@
 import { MAX_ACTIVE_SEEDS, MODULE_ORDER } from './constants.js';
 import { checkItemEligibility } from './contextProbe.js';
 import { getDecisionConfig, isDecisionAvailable, scoreCandidates } from './decisionGateway.js';
+import {
+  RECENT_CARD_WINDOW,
+  computeCardWeight,
+  isPhaseAllowed,
+  phaseGate,
+  pickFurnacePair,
+  pickLens,
+  stratifiedDecisionSample,
+} from './scheduling.js';
 
 function pickWeighted(items, weightFn, rng = Math.random) {
   if (!items.length) return null;
@@ -21,6 +30,16 @@ function pickWeighted(items, weightFn, rng = Math.random) {
   return items[items.length - 1];
 }
 
+// 场景路由：独处时把镜头交给 solo_ambient 并压掉需要在场者的模块；
+// 其余情况不额外干预（stranger_clash 的门控本身交给 contextReq 处理）。
+function moduleRoutingMultiplier(mod, probe) {
+  const solo = probe?.soloScene === true;
+  let mult = 1;
+  if (mod.id === 'solo_ambient') mult *= solo ? 3 : 1;
+  if (solo && ['ensemble_banter', 'jealousy_arena', 'stranger_clash'].includes(mod.id)) mult *= 0.2;
+  return mult;
+}
+
 function getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe) {
   const blocks = chatState?.blocks || {};
   const modules = runtimeData?.singleTurnPool?.modules || [];
@@ -30,7 +49,7 @@ function getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe
     const st = blocks[mod.id] || 'off';
     if (st === 'x1' || st === 'x2') {
       if (!checkItemEligibility(mod, probe, globalSettings)) continue;
-      explicitActive.push({ mod, weight: st === 'x2' ? 2 : 1 });
+      explicitActive.push({ mod, weight: (st === 'x2' ? 2 : 1) * moduleRoutingMultiplier(mod, probe) });
     }
   }
 
@@ -50,12 +69,58 @@ function getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe
     if (st === 'blocked') continue;
     if (!safePool.has(mod.id)) continue;
     if (!checkItemEligibility(mod, probe, globalSettings)) continue;
-    fallback.push({ mod, weight: 1 });
+    fallback.push({ mod, weight: moduleRoutingMultiplier(mod, probe) });
   }
   return fallback;
 }
 
-function drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, excludeSet, rng = Math.random) {
+// 「收尾 / 高潮」字面信号：仅在正文已经明显走向收束时，才允许阶段机解锁终局阶段。
+const CLOSING_SIGNAL_RE = /(收尾|结束|高潮|最后|战后|善后|余韵|释放|落幕|告别|收场|不行了|要到了|瘫软|平复)/;
+
+function detectContextSignal(probe) {
+  return { closing: CLOSING_SIGNAL_RE.test(String(probe?.lastUserText || '')) };
+}
+
+/**
+ * 把聊天存档里的调度状态整理成纯函数参数：历史倒序提取最近抽过的卡与模块，
+ * 老存档缺字段时全部退化为「无衰减」，绝不因为读不到历史而改变正常随机。
+ */
+function buildSchedulingContext(chatState) {
+  const history = Array.isArray(chatState?.history) ? chatState.history : [];
+  const recentIds = [];
+  const historyModuleIds = [];
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const entry = history[i];
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.cardId && recentIds.length < RECENT_CARD_WINDOW) recentIds.push(entry.cardId);
+    // 楼层快照里模块 id 存在 `deck` 字段（历史兼容），自定义写入也可能叫 moduleId。
+    const moduleId = entry.moduleId || entry.deck;
+    if (moduleId) historyModuleIds.push(moduleId);
+  }
+  const presetId = String(chatState?.activePresetId || '');
+  return {
+    recentIds,
+    historyModuleIds,
+    motifCooldowns: chatState?.motifCooldowns || {},
+    lastMood: chatState?.lastMood || null,
+    consecutiveFlatTurns: Number(chatState?.consecutiveFlatTurns) || 0,
+    postHighCooldown: Number(chatState?.postHighCooldown) || 0,
+    // 只有明确选了「专门风味」预设时才让用户意图压过氛围惯性（daily / 全随机属于中性默认）。
+    presetLocked: Boolean(presetId) && presetId !== 'daily' && presetId !== 'random_all',
+    phaseCursors: chatState?.phaseCursors || {},
+  };
+}
+
+function resolveLens(moduleId, runtimeData, rng) {
+  const lens = pickLens({
+    moduleId,
+    lensPool: runtimeData?.singleTurnPool?.gravityDimensions || [],
+    rng,
+  });
+  return lens ? { id: lens.id, name: lens.name, guide: lens.guide } : null;
+}
+
+function drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, excludeSet, rng = Math.random, sched = null, gate = null) {
   const globalBlocked = new Set(globalSettings?.blockedCardsGlobal || []);
   const chatBlocked = new Set(chatState?.blockedCardsChat || []);
   const likedMap = chatState?.likedCards || {};
@@ -64,6 +129,7 @@ function drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, 
   const isCardAllowed = (card) => {
     if (globalBlocked.has(card.id) || chatBlocked.has(card.id)) return false;
     if (forceL1Only && card.level !== 'L1') return false;
+    if (!isPhaseAllowed(card, gate)) return false;
     return checkItemEligibility(card, probe, globalSettings);
   };
 
@@ -85,7 +151,11 @@ function drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, 
 
   const chosen = pickWeighted(
     candidates,
-    (c) => (likedMap[c.id] ? Number(likedMap[c.id]) : 1),
+    (c) => computeCardWeight({
+      base: likedMap[c.id] ? Number(likedMap[c.id]) : 1,
+      card: c,
+      ...(sched || {}),
+    }),
     rng
   );
   return { card: chosen, bagReset };
@@ -133,13 +203,23 @@ function drawFurnaceSparks(mod, runtimeData, rng = Math.random) {
 
   let trackKey = 'general';
   if (mod.id === 'edge_tease' || mod.id === 'nsfw_play') trackKey = 'intimate';
+  else if (mod.id === 'combat_tactic') trackKey = 'combat';
   else if (['mystery_hook', 'dilemma_bargain', 'bond_depth'].includes(mod.id)) trackKey = 'dramatic';
 
   const track = furnace[trackKey] || furnace.general;
   if (!track?.action?.length || !track?.image?.length) return null;
 
-  const a1 = track.action[Math.floor(rng() * track.action.length)];
-  const i1 = track.image[Math.floor(rng() * track.image.length)];
+  // 双词熔炉强制异组反差：彻底消灭「喘息 × 呼吸」这类同义废组合。
+  const pair = pickFurnacePair({
+    action: track.action,
+    image: track.image,
+    actionGroups: track.actionGroups,
+    imageGroups: track.imageGroups,
+    rng,
+  });
+  if (!pair) return null;
+  const a1 = pair.left;
+  const i1 = pair.right;
   let a2 = track.action[Math.floor(rng() * track.action.length)];
   if (a2 === a1 && track.action.length > 1) {
     a2 = track.action[(track.action.indexOf(a1) + 1) % track.action.length];
@@ -242,6 +322,9 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
   const ammoPicked = pickWeighted(ammoChoices, (a) => a.w, rng)?.kind || 'card';
   const focus = pickGravityFocus(runtimeData, probe, rng);
   const forceL1Only = arcSqueeze;
+  const sched = buildSchedulingContext(chatState);
+  const contextSignal = detectContextSignal(probe);
+  const gate = phaseGate({ moduleId: mod.id, cursor: sched.phaseCursors?.[mod.id] || 0, contextSignal });
 
   if (ammoPicked === 'slot') {
     const slotRes = fillSlotTemplate(mod, runtimeData, rng);
@@ -279,7 +362,7 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
     }
   }
 
-  const drawRes = drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, excludeSet, rng);
+  const drawRes = drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, excludeSet, rng, sched, gate);
   if (!drawRes || !drawRes.card) {
     const furnaceRes = drawFurnaceSparks(mod, runtimeData, rng);
     if (!furnaceRes) return { triggered: false, reason: 'empty_cards' };
@@ -315,6 +398,9 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
     mood: card.mood,
     focus: focus?.name || '',
     cueText,
+    phase: card.phase || null,
+    motifs: card.motifs || [],
+    lens: resolveLens(mod.id, runtimeData, rng),
     shuffleUpdate: { moduleId: mod.id, cardId: card.id, reset: bagReset },
   };
 }
@@ -409,40 +495,23 @@ function buildDecksSignature(chatState, globalSettings) {
   ].join('|');
 }
 
-function weightedSampleWithoutReplacement(entries, limit, rng) {
-  const pool = [...entries];
-  const picked = [];
-  while (pool.length > 0 && picked.length < limit) {
-    let total = 0;
-    const weights = pool.map((e) => {
-      const w = Math.max(0.001, Number(e.weight) || 1);
-      total += w;
-      return w;
-    });
-    let r = rng() * total;
-    let idx = pool.length - 1;
-    for (let i = 0; i < pool.length; i++) {
-      r -= weights[i];
-      if (r <= 0) { idx = i; break; }
-    }
-    picked.push(pool.splice(idx, 1)[0]);
-  }
-  return picked;
-}
-
 function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, excludeSet, rng, l1Only = false) {
   const eligibleMods = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe);
   const globalBlocked = new Set(globalSettings?.blockedCardsGlobal || []);
   const chatBlocked = new Set(chatState?.blockedCardsChat || []);
   const liked = chatState?.likedCards || {};
+  const sched = buildSchedulingContext(chatState);
+  const contextSignal = detectContextSignal(probe);
   const pool = [];
 
   for (const { mod, weight } of eligibleMods) {
     const bag = new Set(chatState?.shuffleBags?.[mod.id] || []);
+    const gate = phaseGate({ moduleId: mod.id, cursor: sched.phaseCursors?.[mod.id] || 0, contextSignal });
     for (const card of mod.cards || []) {
       if (globalBlocked.has(card.id) || chatBlocked.has(card.id)) continue;
       if (excludeSet.has(card.id)) continue;
       if (l1Only && card.level !== 'L1') continue;
+      if (!isPhaseAllowed(card, gate)) continue;
       if (!checkItemEligibility(card, probe, globalSettings)) continue;
       pool.push({
         id: card.id,
@@ -452,14 +521,19 @@ function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, e
         moduleName: mod.name,
         moduleIcon: mod.icon,
         card,
-        weight: weight * (bag.has(card.id) ? 0.35 : 1),
+        weight: computeCardWeight({
+          base: weight * (bag.has(card.id) ? 0.35 : 1),
+          card,
+          ...sched,
+        }),
         likeWeight: Number(liked[card.id]) || 1,
         selectable: true,
       });
     }
   }
 
-  const cardEntries = weightedSampleWithoutReplacement(pool, 70, rng);
+  // 分层多样性投喂：主氛围 40% / 相邻 30% / 反差 20% / 回忆伏笔 10%。
+  const cardEntries = stratifiedDecisionSample(pool, { rng, limit: 70, primaryMood: sched.lastMood });
 
   const seedEntries = l1Only ? [] : (chatState?.activeSeeds || []).slice(0, 2).map((seed) => ({
     id: `seed:${seed.id}`,
@@ -642,6 +716,9 @@ function entryToDecision(entry, runtimeData, probe, rng) {
     mood: card.mood,
     focus: focus?.name || '',
     cueText,
+    phase: card.phase || null,
+    motifs: card.motifs || [],
+    lens: resolveLens(entry.moduleId, runtimeData, rng),
     shuffleUpdate: { moduleId: entry.moduleId, cardId: card.id, reset: false },
   };
 }

@@ -11,6 +11,13 @@ import { createStagedRoll, getDiceSettings, rollOnce, stageSwipeReroll } from '.
 import { probeContext } from '../../contextProbe.js';
 import { recordDiagnostic } from '../../core/diagnostics.js';
 import {
+  advancePhaseCursor,
+  applyMotifCooldowns,
+  decayMotifCooldowns,
+  decayPhaseCursors,
+  isTerminalPhase,
+} from '../../scheduling.js';
+import {
   advanceArcNode,
   judgePacingAsync,
   mutateArc,
@@ -306,6 +313,37 @@ export function createTurnTransactionManager({
     return current;
   }
 
+  /**
+   * v5.1 调度状态推进（只在 commit 成功路径调用，prepare / 取消绝不污染）：
+   * - 阶段游标：未触发轨自然衰减，命中轨按阶段推进，终局归零；
+   * - 母题冷却：先衰减再给本轮命中的母题挂满冷却；
+   * - 氛围与张力：记录上一落地回合的氛围，L3 / 终局后进入降温，连续平淡累积熵增压力。
+   */
+  function updateSchedulingState(chatState, st, { dailyActive = true } = {}) {
+    // 日常引擎未参与本轮（纯故事链 / Swipe 重录）时整段不动，避免同一楼层被重复计数。
+    if (!dailyActive) return;
+    const triggered = Boolean(st?.triggered);
+    const moduleId = triggered ? st.moduleId : null;
+    const phase = triggered ? st.phase || null : null;
+    const level = triggered ? st.level : null;
+    const motifs = triggered && Array.isArray(st.motifs) ? st.motifs : [];
+
+    chatState.phaseCursors = advancePhaseCursor(
+      decayPhaseCursors(chatState.phaseCursors, moduleId),
+      { moduleId, phase },
+    );
+    chatState.motifCooldowns = applyMotifCooldowns(decayMotifCooldowns(chatState.motifCooldowns), motifs);
+
+    if (triggered && st.mood) chatState.lastMood = st.mood;
+    if (triggered && (level === 'L2' || level === 'L3')) chatState.consecutiveFlatTurns = 0;
+    else chatState.consecutiveFlatTurns = Math.min(99, (Number(chatState.consecutiveFlatTurns) || 0) + 1);
+
+    const prevCooldown = Number(chatState.postHighCooldown) || 0;
+    chatState.postHighCooldown = level === 'L3' || isTerminalPhase(moduleId, phase)
+      ? Math.max(prevCooldown, 2)
+      : Math.max(0, prevCooldown - 1);
+  }
+
   // ---------- 提交 ----------
   async function commit(msgIndex, msgObj = null) {
     const chat = host?.chat || [];
@@ -405,6 +443,11 @@ export function createTurnTransactionManager({
         else if (!tx.reserved.usedSkipNextTurn) chatState.emptyStreak = (chatState.emptyStreak || 0) + 1;
       }
     }
+
+    // ---- v5.1 调度状态：只有真正落地才推进，prepare / 取消绝不污染游标 ----
+    updateSchedulingState(chatState, st, {
+      dailyActive: tx.dailyActive !== false && (!tx.isSwipeOrRegen || tx.reserved.usedStagedCue),
+    });
 
     const arc = chatState.activeArc;
     let arcSnapshotStep = '';

@@ -11,6 +11,7 @@ import {
   THEMES,
   createDefaultBlocks,
 } from '../constants.js';
+import { MAX_PHASE_CURSOR, PHASE_CURSOR_IDS, normalizeMotifCooldowns } from '../scheduling.js';
 
 export const SCHEMA_VERSION = 3;
 
@@ -86,6 +87,23 @@ function normalizeBlocks(value, fallback) {
 }
 
 const blocksLeaf = () => ({ default: createDefaultBlocks, normalize: normalizeBlocks });
+
+// v5.1 调度状态：全部有界、可序列化，脏数据静默降级，永不抛异常。
+export function createDefaultPhaseCursors() {
+  return Object.fromEntries(PHASE_CURSOR_IDS.map((id) => [id, 0]));
+}
+
+function normalizePhaseCursors(value, fallback) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
+  const out = { ...fallback };
+  for (const id of PHASE_CURSOR_IDS) {
+    const n = Math.floor(Number(value[id]));
+    out[id] = Number.isFinite(n) ? Math.max(0, Math.min(MAX_PHASE_CURSOR, n)) : fallback[id];
+  }
+  return out;
+}
+
+const MOOD_TAGS = ['轻松', '搞怪', '温情', '走心', '暧昧', '擦边', '色色', '悬疑', '严肃'];
 
 function normalizeShuffleBags(value, fallback) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
@@ -209,6 +227,18 @@ export function normalizeActiveArc(arc) {
   arc.bgStatusText = '';
   arc.paused = arc.paused === true;
   arc.isFadingOut = Boolean(arc.isFadingOut);
+  // v5.1：主/调味模块与骨架突变器（旧档缺失时保持空值，绝不改写既有蓝图）。
+  arc.mainModule = typeof arc.mainModule === 'string' ? arc.mainModule : '';
+  arc.spiceModule = typeof arc.spiceModule === 'string' ? arc.spiceModule : '';
+  const twist = arc.twistModifier;
+  arc.twistModifier = twist && typeof twist === 'object' && typeof twist.id === 'string'
+    ? {
+      id: twist.id.slice(0, 40),
+      name: String(twist.name || '').slice(0, 40),
+      beats: Array.isArray(twist.beats) ? twist.beats.map(Number).filter((b) => Number.isFinite(b) && b >= 1 && b <= 5).slice(0, 5) : [],
+      directive: String(twist.directive || '').slice(0, 200),
+    }
+    : null;
   arc.debug = capMetadataObject(
     arc.debug && typeof arc.debug === 'object' ? arc.debug : { lastRawPreview: '', lastError: '' },
   );
@@ -279,6 +309,8 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     defaultScaleId: { default: '', normalize: asString },
   },
   showInputTopbar: { default: true, normalize: asBool },
+  // v5.1 一次性迁移标记：老配置的安全随机池补入新模块后置 true，之后用户的手动移除不再被覆盖。
+  safeRandomPoolV51: { default: false, normalize: asBool },
   // 已废弃：仅为旧配置向后兼容保留，顶栏不再有胶囊/完整两种模式（统一为三引擎直控顶栏）。
   topbarStyle: { default: 'full', normalize: asEnum(['capsule', 'full']) },
   dailySelectorMode: { default: 'random', normalize: asEnum(['random', 'decision']) },
@@ -337,6 +369,15 @@ export const CHAT_STATE_SCHEMA = {
   diceAutoEveryTurn: { default: false, normalize: asBool },
   dailyEnabled: { default: true, normalize: asBool },
   arcDailyMode: { default: 'coexist_full', normalize: asEnum(['coexist_full', 'coexist_l1', 'arc_only']) },
+  // ---- v5.1 调度状态（全部有界、可序列化，旧档缺字段即取默认值） ----
+  phaseCursors: { default: createDefaultPhaseCursors, normalize: normalizePhaseCursors },
+  motifCooldowns: {
+    default: {},
+    normalize: (value, fallback) => (value && typeof value === 'object' && !Array.isArray(value) ? normalizeMotifCooldowns(value) : fallback),
+  },
+  lastMood: { default: null, normalize: (value) => (MOOD_TAGS.includes(value) ? value : null) },
+  consecutiveFlatTurns: { default: 0, normalize: asInt(0, 99) },
+  postHighCooldown: { default: 0, normalize: asInt(0, 3) },
 };
 
 // ---------- 工厂 ----------
@@ -391,6 +432,14 @@ export function migrateGlobalSettings(raw) {
   delete pre.swipeLock;
   delete pre.rerollOnSwipe;
   delete pre.customDials;
+
+  // v5.1：安全随机池一次性补入新模块默认值（幂等，迁移后由标记封口）。
+  if (pre.safeRandomPoolV51 !== true && Array.isArray(pre.safeRandomPool)) {
+    const pool = [...pre.safeRandomPool];
+    for (const id of DEFAULT_SAFE_RANDOM_POOL) if (!pool.includes(id)) pool.push(id);
+    pre.safeRandomPool = pool;
+  }
+  pre.safeRandomPoolV51 = true;
 
   const result = normalizeNode(pre, GLOBAL_SETTINGS_SCHEMA);
   result.version = SCHEMA_VERSION;

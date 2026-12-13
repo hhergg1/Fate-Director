@@ -35,6 +35,89 @@ const MACRO_DIM_IDS = new Set(['V01', 'V04', 'V10', 'V11']);
 
 const DEFAULT_CONTEXT_LAYERS = 20;
 
+// 家族 → 代表性底层维度：模块向量没有维度 id，用家族代表维度作为亲和打分的提示位。
+const FAMILY_DIM_HINTS = {
+  A: ['V01', 'V08', 'V12'],
+  B: ['V06', 'V09'],
+  C: ['V05', 'V03', 'V12'],
+  D: ['V03', 'V08'],
+  E: ['V01', 'V07', 'V11'],
+  F: ['V04', 'V02', 'V11'],
+  G: ['V02', 'V05', 'V12'],
+};
+
+/**
+ * 节拍位置 → 优先维度：把实际的 3~4 节映射回 5 拍亲和表，起势不会上收束词、收尾不会还在挖坑。
+ */
+export function resolveBeatAffinity(affinityTable, beatIndex, beatCount) {
+  if (!affinityTable) return [];
+  const count = Math.max(1, Number(beatCount) || 1);
+  const pos = count <= 1 ? 1 : Math.round((beatIndex / (count - 1)) * 4) + 1;
+  return affinityTable[String(Math.max(1, Math.min(5, pos)))] || [];
+}
+
+export function candidateDimHint(candidate, familyByModule) {
+  const moduleId = String(candidate?.moduleId || '');
+  if (/^V\d{2}$/.test(moduleId)) return moduleId;
+  const family = familyByModule?.get?.(moduleId);
+  return FAMILY_DIM_HINTS[family]?.[0] || '';
+}
+
+/** 带权不重复抽样：权重为 0 时退化为等概率，永不返回空位。 */
+export function sampleUniqueWeighted(items, count, weightFn, rng = Math.random) {
+  const pool = items.map((item) => ({ item, weight: Math.max(0, Number(weightFn(item)) || 0) }));
+  const picked = [];
+  while (pool.length > 0 && picked.length < count) {
+    const total = pool.reduce((sum, entry) => sum + entry.weight, 0);
+    let idx = -1;
+    if (total <= 0) {
+      idx = Math.floor(rng() * pool.length);
+    } else {
+      let r = rng() * total;
+      for (let i = 0; i < pool.length; i += 1) {
+        r -= pool[i].weight;
+        if (r <= 0) { idx = i; break; }
+      }
+      if (idx < 0) idx = pool.length - 1;
+    }
+    picked.push(pool.splice(idx, 1)[0].item);
+  }
+  return picked;
+}
+
+/** 骨架突变器：45% 概率挂载 1 条，不额外消耗轮次。 */
+export function pickTwistModifier(runtimeData, rng = Math.random, probability = 0.45) {
+  const twists = runtimeData?.storyArcSkeletons?.twistModifiers || [];
+  if (twists.length === 0 || rng() >= probability) return null;
+  const twist = twists[Math.floor(rng() * twists.length)];
+  return {
+    id: twist.id,
+    name: twist.name,
+    beats: Array.isArray(twist.beats) ? twist.beats.slice(0, 5) : [],
+    directive: String(twist.directive || '').slice(0, 200),
+  };
+}
+
+function attachTwistToNodes(arc, twist) {
+  if (!arc || !twist) return;
+  for (const node of arc.nodes || []) {
+    if (!twist.beats.includes(Number(node.index) || 0)) continue;
+    node.situationGoal = safeTextCap(`${node.situationGoal || ''}｜突变器·${twist.name}：${twist.directive}`);
+  }
+}
+
+/** 70/30 混血：主模块决定基调，从兼容矩阵里挑一个调味模块，互斥家族绝不硬凑。 */
+export function pickHybridSpice(mainModule, targetModules, runtimeData, rng = Math.random) {
+  if (!mainModule) return null;
+  const rule = (runtimeData?.storyArcVectors?.hybridCompatibility || {})[mainModule.family];
+  if (!rule) return null;
+  const candidates = (targetModules || []).filter((m) => m && m.id !== mainModule.id && !(rule.exclude || []).includes(m.id));
+  if (candidates.length === 0) return null;
+  const preferred = candidates.filter((m) => (rule.spice || []).includes(m.id));
+  const pool = preferred.length > 0 ? preferred : candidates;
+  return pool[Math.floor(rng() * pool.length)];
+}
+
 function clampNumber(value, min, max, fallback) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -196,14 +279,22 @@ function pickStageNames(beats, count) {
   });
 }
 
-function buildMechanicalActSpine({ arc, eventCandidates, skeleton, actNodeCount, isFinalAct, rng = Math.random }) {
+function buildMechanicalActSpine({ arc, eventCandidates, skeleton, actNodeCount, isFinalAct, runtimeData = null, rng = Math.random }) {
   const stageNames = pickStageNames(skeleton?.beats, actNodeCount);
+  const affinityTable = runtimeData?.storyArcVectors?.beatRoleAffinity || null;
+  const familyByModule = new Map((runtimeData?.storyArcVectors?.modules || []).map((m) => [m.id, m.family]));
   const usedInAct = new Set();
   const nodes = stageNames.map((stageName, idx) => {
     const usable = eventCandidates.filter((v) => !usedInAct.has(v.id));
     // 候选不足时允许跨节复用，绝不产出空向量节点。
     const pool = usable.length > 0 ? usable : eventCandidates;
-    const picked = sampleUnique(pool, 2, rng);
+    const affinity = resolveBeatAffinity(affinityTable, idx, actNodeCount);
+    const picked = sampleUniqueWeighted(
+      pool,
+      2,
+      (v) => (affinity.includes(candidateDimHint(v, familyByModule)) ? 2.5 : 1),
+      rng,
+    );
     for (const vec of picked) usedInAct.add(vec.id);
     const stage = (stageName || `第${idx + 1}节`).slice(0, 12);
     const goalTail = idx === actNodeCount - 1
@@ -330,7 +421,27 @@ function buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, ex
     }
   }
 
-  const modulePicked = sampleUnique(modulePool, moduleLimit, rng);
+  // 70/30 混血配额：主模块约 70%、调味模块约 30%，其余模块只在有空位时补位。
+  let modulePicked;
+  const mainId = arc.mainModule;
+  const spiceId = arc.spiceModule || arc.spiceModuleId;
+  if (mainId && spiceId && mainId !== spiceId && moduleIds.includes(mainId) && moduleIds.includes(spiceId)) {
+    const byModule = new Map();
+    for (const vec of modulePool) {
+      if (!byModule.has(vec.moduleId)) byModule.set(vec.moduleId, []);
+      byModule.get(vec.moduleId).push(vec);
+    }
+    const spiceQuota = Math.max(1, Math.round(moduleLimit * 0.3));
+    const mainQuota = Math.max(1, moduleLimit - spiceQuota);
+    const mainPicked = sampleUnique(byModule.get(mainId) || [], mainQuota, rng);
+    const spicePicked = sampleUnique(byModule.get(spiceId) || [], spiceQuota, rng);
+    const taken = new Set([...mainPicked, ...spicePicked].map((v) => v.id));
+    const restPool = modulePool.filter((v) => !taken.has(v.id));
+    const restNeeded = Math.max(0, moduleLimit - mainPicked.length - spicePicked.length);
+    modulePicked = [...mainPicked, ...spicePicked, ...sampleUnique(restPool, restNeeded, rng)];
+  } else {
+    modulePicked = sampleUnique(modulePool, moduleLimit, rng);
+  }
   const macroPicked = sampleUnique(macroPool, macroLimit, rng);
   const combined = [...modulePicked, ...macroPicked];
   const seen = new Set(combined.map((v) => v.id));
@@ -409,6 +520,9 @@ function initArcMechanically({ chatState, globalSettings, runtimeData, probe, cu
   const targetModules = resolveArcModules(chatState, runtimeData, globalSettings, probe, customModuleIds);
   const skeleton = selectSkeleton(targetModules, runtimeData, globalSettings, probe, customSkeletonId, rng);
   const primaryIds = targetModules.slice(0, 3).map((m) => m.id);
+  const mainModule = targetModules[0] || null;
+  // 70/30 混血：主模块定基调，调味模块只在兼容矩阵允许的家族里挑。
+  const spiceModule = pickHybridSpice(mainModule, targetModules, runtimeData, rng);
   return {
     engineType: 'mechanical',
     modelName: '本地机械组装',
@@ -421,7 +535,8 @@ function initArcMechanically({ chatState, globalSettings, runtimeData, probe, cu
     alreadyHappened: '',
     skeletonId: skeleton?.id || customSkeletonId || '',
     primaryModuleIds: primaryIds.length ? primaryIds : ['M01', 'M02'],
-    spiceModuleId: primaryIds.length >= 3 ? primaryIds[2] : null,
+    mainModule: mainModule?.id || primaryIds[0] || '',
+    spiceModuleId: spiceModule?.id || (primaryIds.length >= 3 ? primaryIds[2] : null),
     selectionReason: '未配置旁路 AI，使用本地机械选库',
     turnsRead: contextLayers,
     rawPreview: '',
@@ -456,6 +571,7 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
       skeleton: { title: arc.skeletonName || arc.skeletonId, beats: arc.skeletonBeats || FALLBACK_BEATS },
       actNodeCount,
       isFinalAct,
+      runtimeData,
       rng,
     });
     applyActSpine(arc, spine, isFinalAct);
@@ -495,6 +611,7 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
       skeleton: { title: arc.skeletonName || arc.skeletonId, beats: arc.skeletonBeats || FALLBACK_BEATS },
       actNodeCount,
       isFinalAct,
+      runtimeData,
       rng,
     });
     applyActSpine(arc, spine, isFinalAct);
@@ -808,6 +925,7 @@ export async function rollNextActWithAI(arc, ctx = {}) {
         skeleton: skeletonForSpine,
         actNodeCount: computeActNodeCount(arc.plannedTurns, arc.totalTurnsSpent),
         isFinalAct: nextIsFinalAct,
+        runtimeData,
         rng,
       });
       applyActSpine(arc, spine, nextIsFinalAct);
@@ -1288,7 +1406,9 @@ export async function createStoryArc({
     skeletonName: skeleton.title || '',
     skeletonBeats: skeleton.beats || FALLBACK_BEATS,
     primaryModuleIds: init.primaryModuleIds || [],
+    mainModule: init.mainModule || (init.primaryModuleIds || [])[0] || '',
     spiceModuleId: init.spiceModuleId || null,
+    spiceModule: init.spiceModuleId || null,
     selectionReason: init.selectionReason || '',
     pacingMode: pacingMode || (init.engineType === 'ai' ? 'ai_judge' : 'fixed_turns'),
     contextLayers,
@@ -1330,6 +1450,9 @@ export async function createStoryArc({
     updatedAt: Date.now(),
   };
 
+  // 骨架突变器：起幕定骨后按概率挂载 1 条，只改写受影响节拍的局势目标，不增加轮次。
+  arc.twistModifier = pickTwistModifier(runtimeData, rng);
+
   const ctx = { chatState, globalSettings, runtimeData, probe, host, fetchImpl, rng };
 
   let decisionCandidates = null;
@@ -1351,6 +1474,7 @@ export async function createStoryArc({
       skeleton,
       actNodeCount: computeActNodeCount(plannedTurns, 0),
       isFinalAct: arc.isFinalAct,
+      runtimeData,
       rng,
     });
     applyActSpine(arc, spine, arc.isFinalAct);
@@ -1376,11 +1500,13 @@ export async function createStoryArc({
       skeleton,
       actNodeCount: computeActNodeCount(plannedTurns, 0),
       isFinalAct: arc.isFinalAct,
+      runtimeData,
       rng,
     });
     applyActSpine(arc, spine, arc.isFinalAct);
   }
 
+  attachTwistToNodes(arc, arc.twistModifier);
   arc.updatedAt = Date.now();
   arc.durationMs = Date.now() - startTime;
   return arc;
