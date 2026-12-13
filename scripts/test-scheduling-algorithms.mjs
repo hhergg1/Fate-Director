@@ -295,6 +295,8 @@ test('S2-8 落地才推进：prepare 不写阶段游标/母题冷却，commit �
   const gs = getGlobalSettings(host);
   gs.triggerRate = 100;
   gs.r18Lock = false;
+  // 固定只走「卡牌」弹药，保证抽到的一定是带阶段标记的 nsfw_play 卡片。
+  gs.ammoWeights = { card: 100, slot: 0, furnace: 0 };
   const chatState = getChatState(host);
   chatState.blocks = Object.fromEntries(MODULE_ORDER.map((m) => [m.id, 'off']));
   chatState.blocks.nsfw_play = 'x1';

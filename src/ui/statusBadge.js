@@ -1,5 +1,6 @@
 import { MODULE_ORDER } from '../constants.js';
 import {
+  describeArmedRoll,
   getDiceSettings,
   listDiceScales,
   resolveDiceScaleId,
@@ -263,17 +264,23 @@ export function createStatusBadge({
   }
 
   function resolveDiceView(args) {
-    const { chatState = {}, lastReport, inFlight } = args;
+    const { globalSettings = {}, chatState = {}, runtimeData, lastReport, inFlight } = args;
     const auto = chatState.diceAutoEveryTurn === true;
     const lastRoll = lastReport?.diceRoll ?? null;
     const lastShort = lastReport?.diceTierShort || lastReport?.diceTier || '';
     const lastStealth = lastReport?.diceVisibility === 'stealth';
+    // 玩家主动挂起的手掷骰：只锁点数，档位按当前激活刻度实时解析。
+    const armed = describeArmedRoll(chatState.stagedRoll || args.armedRoll, chatState, runtimeData, globalSettings);
 
     let text = '🎲 关';
     let color = '';
     if (inFlight) {
-      // 在途回合只显示非剧透状态：绝不提前露出新骰点。
-      text = '🎲 演算中';
+      // 在途回合只显示非剧透状态：系统现场抽取的内容绝不提前露出；
+      // 但玩家自己挂起的点数属于已知信息，允许以简短状态延续显示，避免闪烁消失。
+      text = armed && inFlight.armedUsedRoll != null ? `🎲 演算中 · 挂起 ${inFlight.armedUsedRoll}` : '🎲 演算中';
+    } else if (armed) {
+      text = armed.stealth ? '🎲 下轮已挂 · 暗骰' : `🎲 下轮已定 · ${armed.roll} ${armed.tierShort}`;
+      color = armed.stealth ? '' : armed.tierColor;
     } else if (lastRoll != null) {
       text = lastStealth ? '🎲 本轮盲掷' : `🎲 本轮${lastRoll}·${lastShort || '判定'}`;
       color = lastStealth ? '' : (lastReport.diceTierColor || '');
@@ -281,11 +288,13 @@ export function createStatusBadge({
       text = '🎲 每轮自动';
     }
     groupTitle('dice', inFlight
-      ? '本轮演算中：回复落地后揭晓'
-      : lastRoll != null
-        ? `本轮结果：${lastStealth ? '无感盲掷' : `${lastRoll}/100 · ${lastReport.diceTier || ''}`}${lastReport.diceAnomaly ? `（异变：${lastReport.diceAnomaly}）` : ''}`
-        : auto ? '每轮自动 1d100：发送时现场判定' : '每轮自动 1d100 已关闭');
-    return { text, color, active: auto };
+      ? (armed && inFlight.armedUsedRoll != null ? `本轮演算中 · 使用已挂起 ${inFlight.armedUsedRoll}：回复落地后揭晓其余内容` : '本轮演算中：回复落地后揭晓')
+      : armed
+        ? (armed.stealth ? '下轮已挂起暗骰：落地后揭晓' : `下轮已挂起：${armed.roll}/100 · ${armed.tierLabel}（${armed.scaleName}）\n点开可重掷或取消`)
+        : lastRoll != null
+          ? `本轮结果：${lastStealth ? '无感盲掷' : `${lastRoll}/100 · ${lastReport.diceTier || ''}`}${lastReport.diceAnomaly ? `（异变：${lastReport.diceAnomaly}）` : ''}`
+          : auto ? '每轮自动 1d100：发送时现场判定' : '每轮自动 1d100 已关闭');
+    return { text, color, active: auto, armed: Boolean(armed) };
   }
 
   function resolveDailyView(args) {
@@ -378,6 +387,7 @@ export function createStatusBadge({
     setSegmentText(latestBar.dice.view, 'dice-view', diceView.text);
     latestBar.dice.view.style.color = diceView.color || '';
     latestBar.dice.view.classList.toggle('fd-mes-dim', !diceView.active && !diceView.color);
+    latestBar.dice.view.classList.toggle('fd-mes-armed', Boolean(diceView.armed));
     latestBar.dice.roll.style.display = '';
     setSegmentText(latestBar.dice.roll, 'dice-roll', '🔄');
 
@@ -445,9 +455,10 @@ export function createStatusBadge({
     const { globalSettings = {}, chatState = {}, runtimeData, lastReport, inFlight } = lastArgs;
     const settings = getDiceSettings(globalSettings);
     const pending = chatState.stagedRoll || lastArgs.armedRoll || null;
+    const armed = describeArmedRoll(pending, chatState, runtimeData, globalSettings);
     const hasPending = Boolean(pending);
     const scales = listDiceScales(globalSettings, runtimeData);
-    const currentScaleId = pending?.scaleId || resolveDiceScaleId(chatState, runtimeData, globalSettings);
+    const currentScaleId = armed?.scaleId || resolveDiceScaleId(chatState, runtimeData, globalSettings);
     const lastRoll = lastReport?.diceRoll;
     const lastStealth = lastReport?.diceVisibility === 'stealth';
 
@@ -458,14 +469,16 @@ export function createStatusBadge({
            ${lastReport.diceDirective ? `<div class="fd-pop-quote">${escapeHtml(lastReport.diceDirective)}</div>` : ''}
            ${lastReport.diceAnomaly ? `<div class="fd-muted-note">✨ 双数异变：${escapeHtml(lastReport.diceAnomaly)}</div>` : ''}`
         : '<div class="fd-muted-note">本轮没有掷骰记录。</div>';
-    const pendingHtml = hasPending
-      ? '<div class="fd-pop-line">待命：已挂起手动骰点（发送时生效，点数保密）</div>'
+    const pendingHtml = armed
+      ? `<div class="fd-pop-big"><span class="fd-num" style="color:${escapeHtml(armed.tierColor)};">${armed.stealth ? '暗骰' : `${armed.roll}/100`}</span>${armed.stealth ? '' : ` · ${escapeHtml(armed.tierShort)}`}</div>
+         ${armed.directive ? `<div class="fd-pop-quote">${escapeHtml(armed.directive)}</div>` : ''}
+         <div class="fd-muted-note">${escapeHtml(`${armed.scaleIcon} ${armed.scaleName}`)}${armed.intent ? ` · 意图「${escapeHtml(armed.intent)}」` : ''}</div>`
       : '<div class="fd-muted-note">当前没有待命骰。</div>';
 
     const body = `
       <div class="fd-pop-section-title">本轮实况</div>
       ${resultHtml}
-      <div class="fd-pop-section-title" style="margin-top:6px;">待命干预</div>
+      <div class="fd-pop-section-title" style="margin-top:6px;">下轮已挂起</div>
       ${pendingHtml}
       <div class="fd-pop-section-title" style="margin-top:6px;">下轮刻度方案（主动干预）</div>
       <select class="fd-input fd-pop-select" data-fd-pop-dice-scale>
@@ -477,7 +490,7 @@ export function createStatusBadge({
     const actions = `
       ${hasPending ? '<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-clear>✕ 取消待命骰</button>' : ''}
       <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-vis>${settings.visibilityMode === 'stealth' ? '👁 切明骰' : '🙈 切无感'}</button>
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-reroll>🔄 挂起重掷</button>
+      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-reroll>🔄 重掷</button>
       <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-diy>⚙️ DIY档位</button>
     `;
 

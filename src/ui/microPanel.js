@@ -2,6 +2,7 @@ import { DEFAULT_SAFE_RANDOM_POOL, MODULE_ORDER } from '../constants.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
 import { getEphemeralState, setEphemeralState } from '../core/store.js';
 import {
+  describeArmedRoll,
   getDiceSettings,
   listDiceScales,
   resolveDiceScaleId,
@@ -524,7 +525,7 @@ export function createMicroPanel({
     `;
   }
 
-  function buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll }) {
+  function buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo }) {
     const chip = (tab, cls, text) => `<button type="button" class="fd-preview-chip${cls ? ` ${cls}` : ''}" data-fd-goto="${tab}">${text}</button>`;
     const cancelChip = (kind, text) => `<button type="button" class="fd-preview-chip fd-staged" data-fd-cancel="${kind}" title="点击取消该待命干预">${text} ×</button>`;
     const chips = [];
@@ -536,9 +537,15 @@ export function createMicroPanel({
     if (snoozed) chips.push(chip('vibe', 'fd-staged', t('l1.preview.snooze', { turns: chatState.snoozeTurns })));
     if (chatState.skipNextTurn) chips.push(cancelChip('skip', '待命：跳过下轮'));
 
-    // 玩家主动挂起的下轮干预：只显示「待命」标签，绝不显示牌面 / 点数 / 提示词。
+    // 玩家主动挂起的下轮干预：手掷骰点属于玩家已知信息，直接展示并支持取消；
+    // 系统自动抽取的内容（下轮卡）依旧只显示存在性，绝不泄露牌面。
     if (forceNext) chips.push(cancelChip('force', '待命：下轮必触发'));
-    if (armedRoll || chatState.stagedRoll) chips.push(cancelChip('dice', '待命：手动骰点'));
+    if (armedInfo) {
+      const label = armedInfo.stealth ? '下轮已挂起 · 暗骰' : `下轮已挂起 ${armedInfo.roll} ${armedInfo.tierShort}`;
+      chips.push(inFlight
+        ? `<span class="fd-preview-chip fd-active">演算中 · 已挂起 ${armedInfo.stealth ? '暗骰' : armedInfo.roll}</span>`
+        : cancelChip('dice', label));
+    }
     if (chatState.stagedCue) chips.push(cancelChip('cue', '待命：下轮卡'));
 
     if (chatState.dailyEnabled !== false) chips.push(chip('vibe', '', t('l1.preview.daily')));
@@ -930,6 +937,7 @@ export function createMicroPanel({
     currentScaleId,
     lastReport,
     inFlight,
+    armedInfo,
   }) {
     const lastRoll = lastReport?.diceRoll;
     const lastStealth = lastReport?.diceVisibility === 'stealth';
@@ -956,11 +964,32 @@ export function createMicroPanel({
           <div class="fd-dice-hero-idle">🎲 本轮暂无骰点 · 发送时现场判定</div>
         </div>
       `;
-    const pendingHtml = `
+    // 玩家主动挂起的下轮骰点：内容对玩家已知，因此完整展示 + 原地重掷 + 一键取消；
+    // 系统自动抽取的内容依然只在落地后出现。
+    const armedCardHtml = armedInfo
+      ? `
+        <div class="fd-armed-card${inFlight ? ' fd-armed-card-busy' : ''}">
+          <div class="fd-armed-card-head">
+            <span>${inFlight ? '⏳ 命运演算中 · 使用已挂起' : '⏳ 下轮已挂起'}</span>
+            <span class="fd-armed-card-num" style="color:${escapeHtml(armedInfo.tierColor)};">${armedInfo.stealth ? '🙈' : armedInfo.roll}</span>
+          </div>
+          <div class="fd-armed-card-tier" style="color:${escapeHtml(armedInfo.tierColor)};">
+            ${escapeHtml(armedInfo.scaleIcon)} ${escapeHtml(armedInfo.scaleName)} · ${armedInfo.stealth ? '暗骰（落地后揭晓）' : escapeHtml(armedInfo.tierLabel)}
+          </div>
+          ${armedInfo.stealth || !armedInfo.directive ? '' : `<div class="fd-armed-card-cue">${escapeHtml(armedInfo.directive)}</div>`}
+          ${inFlight
+            ? '<div class="fd-muted-note">回复落地后才翻牌；本轮其余内容一律保密。</div>'
+            : `<div class="fd-armed-card-actions">
+                 <button type="button" class="fd-btn fd-mini-chip" id="fd_armed_reroll">${t('l1.dice.reroll')}</button>
+                 <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_armed_cancel">${t('l1.dice.clear')}</button>
+               </div>`}
+        </div>`
+      : '';
+    const pendingHtml = armedInfo
+      ? ''
+      : `
       <div class="fd-row" style="justify-content:flex-start;gap:4px;flex-wrap:wrap;">
-        <span class="fd-muted-note">待命干预：${activeDice ? '已挂起手动骰点（点数保密）' : '无'}</span>
-        <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_arm_dice">${activeDice ? '✕ 取消待命' : t('l1.dice.preRoll')}</button>
-        ${activeDice ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_dice_reroll">${t('l1.dice.reroll')}</button>` : ''}
+        <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_arm_dice">${t('l1.dice.preRoll')}</button>
       </div>`;
 
     return `
@@ -980,6 +1009,7 @@ export function createMicroPanel({
             options: [{ value: 'visible', label: t('l1.dice.visible') }, { value: 'stealth', label: t('l1.dice.stealth') }],
           }),
         })}
+        ${armedCardHtml}
         ${heroHtml}
         ${pendingHtml}
         <div class="fd-section-card">
@@ -1173,6 +1203,8 @@ export function createMicroPanel({
       ? lifecycle.getDiceState()
       : { visibility: getDiceSettings(globalSettings).visibilityMode, staged: chatState.stagedRoll || null, effective: armedRoll };
     const activeDice = diceState.staged || diceState.effective || null;
+    // 挂起骰只锁点数：档位 / 色标 / Cue 每次渲染都按当前激活刻度实时解析。
+    const armedInfo = describeArmedRoll(activeDice, chatState, runtimeData, globalSettings);
     const activeDiceVisibility = activeDice?.visibility || diceState.visibility || 'visible';
     const diceScales = listDiceScales(globalSettings, runtimeData);
     const currentScaleId = activeDice?.scaleId || resolveDiceScaleId(chatState, runtimeData, globalSettings);
@@ -1202,6 +1234,7 @@ export function createMicroPanel({
           currentScaleId,
           lastReport: report,
           inFlight,
+          armedInfo,
         })
         : buildVibeTab({
           globalSettings,
@@ -1223,7 +1256,7 @@ export function createMicroPanel({
     el.innerHTML = `
       <div class="fd-l1-top">
         ${buildHeaderHtml({ globalSettings, chatState })}
-        ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll })}
+        ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo })}
         ${buildNoticesHtml({ globalSettings, chatState, drift, heatActive })}
       </div>
       ${buildTabsHtml(engineActivity)}
@@ -1708,6 +1741,16 @@ export function createMicroPanel({
 
     el.querySelector('#fd_dice_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await applyDiceSpec({});
+    }));
+
+    // 挂起卡片：原地重掷（只换点数，不碰本轮结果 / 游标 / 冷却）与一键取消。
+    el.querySelector('#fd_armed_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await applyDiceSpec({});
+    }));
+    el.querySelector('#fd_armed_cancel')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      lifecycle.clearStagedRoll();
+      onStateChanged?.();
+      render();
     }));
 
     for (const btn of el.querySelectorAll('[data-fd-dice-mode]')) {

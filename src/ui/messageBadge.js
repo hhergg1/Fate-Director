@@ -209,10 +209,10 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
       saveChatState(host);
       const stealth = staged.visibility === 'stealth';
       if (statusEl) {
-        // 只提示「已挂起」，点数等重新生成落地后再揭晓，避免提前剧透。
+        // 玩家主动重抽的点数对玩家可见（主动可掌控）；暗骰仍保持无感。
         statusEl.textContent = stealth
           ? '已挂起重抽（无感态隐藏点数），点酒馆重生成即可生效。'
-          : '已挂起重抽骰点，点酒馆重生成后揭晓结果。';
+          : `已挂起重抽：${staged.roll} ${staged.tierShort || staged.tierLabel || ''}，点酒馆重生成即可生效。`;
       }
       onRefresh?.();
     } catch (err) {

@@ -177,7 +177,13 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   function getInFlightTurn() {
     const pending = turn.getPendingTurn();
     if (!pending || (pending.state !== 'PREPARED' && pending.state !== 'ATTACHED')) return null;
-    return { inFlight: true, state: pending.state, startedAt: pending.createdAt || 0 };
+    // 玩家自己挂起的点数不属于剧透：允许在演算中继续可见，其余内容一律不暴露。
+    const armed = getArmedRoll();
+    const diceRoll = pending.decision?.diceDecision?.roll ?? null;
+    const armedUsedRoll = armed && diceRoll != null && Number(armed.roll) === Number(diceRoll)
+      ? Number(armed.roll)
+      : null;
+    return { inFlight: true, state: pending.state, startedAt: pending.createdAt || 0, armedUsedRoll };
   }
 
   function recordTurnReport(chatState, report) {
@@ -322,7 +328,11 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   function toggleSkipNextTurn() {
     const chatState = getChatState(host);
     chatState.skipNextTurn = !chatState.skipNextTurn;
-    if (chatState.skipNextTurn) chatState.stagedCue = null;
+    if (chatState.skipNextTurn) {
+      // 与主动挂起严格互斥：跳过下轮时清空待命卡与待命骰，避免两个意图互相打架。
+      chatState.stagedCue = null;
+      clearStagedRoll();
+    }
     saveChatState(host);
     onStateUpdated?.();
     return chatState.skipNextTurn;

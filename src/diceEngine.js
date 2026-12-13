@@ -137,6 +137,44 @@ function normalizeTiers(scale) {
     .sort((a, b) => a.min - b.min || a.max - b.max);
 }
 
+/** 把一个已锁定的点数映射到某套刻度：区间命中优先，自定义刻度有空洞时取最近档。 */
+export function resolveRollAgainstScale(roll, scale) {
+  const n = Number(roll);
+  if (!Number.isFinite(n)) return null;
+  const tiers = normalizeTiers(scale);
+  return tiers.find((t) => n >= t.min && n <= t.max) || nearestTier(tiers, n) || null;
+}
+
+/**
+ * 「主动挂起」的骰点只锁定点数，档位名 / 色标 / Cue 一律按**当前激活刻度**实时解析，
+ * 因此挂起后切换刻度盘会立即联动，绝不会残留旧刻度的文案。
+ */
+export function describeArmedRoll(staged, chatState, runtimeData, globalSettings) {
+  if (!staged || typeof staged !== 'object') return null;
+  const stealth = staged.visibility === 'stealth';
+  const roll = Number.isFinite(Number(staged.roll)) ? Number(staged.roll) : null;
+  const { scale, scaleId } = resolveDiceScale(chatState, runtimeData, globalSettings);
+  const tier = roll != null ? resolveRollAgainstScale(roll, scale) : null;
+  return {
+    roll,
+    stealth,
+    rawRolls: Array.isArray(staged.rawRolls) ? [...staged.rawRolls] : (roll != null ? [roll] : []),
+    mode: staged.mode || 'normal',
+    modifier: Number(staged.modifier || 0),
+    intent: String(staged.intent || ''),
+    scaleId,
+    scaleName: scale?.name || '万象通用·自适应',
+    scaleIcon: scale?.icon || '🎲',
+    tierId: tier?.tier || '',
+    tierLabel: tier?.label || '',
+    tierShort: tier ? shortTierLabel(tier.label) : '',
+    tierColor: tier?.color || scale?.color || '#7aa874',
+    directive: tier?.cue || '',
+    manualStaged: staged.manualStaged === true,
+    chatId: staged.chatId || '',
+  };
+}
+
 export function rollWithScale(scale, rollSpec = {}, globalSettings = {}, rng = Math.random, runtimeData = null) {
   const mode = rollSpec?.mode || 'normal';
   const modifier = Number(rollSpec?.modifier || 0);
@@ -223,30 +261,39 @@ export function createStagedRoll(rollResult, overrides = {}) {
     anomalyText: rollResult?.anomalyText || rollResult?.anomaly || '',
     visibility,
     manualStaged: overrides.manualStaged === true,
+    ...(overrides.chatId ? { chatId: String(overrides.chatId) } : {}),
     createdAt: Date.now(),
   };
 }
 
-export function stagedRollToDecision(staged) {
+/**
+ * 把挂起骰转成注入用决策。
+ * 传入 `{ chatState, runtimeData, globalSettings }` 时按最新激活刻度重新解析档位，
+ * 否则退回挂起当时保存的字段（保证旧调用点行为不变）。
+ */
+export function stagedRollToDecision(staged, { chatState, runtimeData, globalSettings } = {}) {
   if (!staged) return null;
+  const resolved = chatState
+    ? (describeArmedRoll(staged, chatState, runtimeData, globalSettings) || staged)
+    : staged;
   return {
-    roll: staged.roll,
-    rawRolls: staged.rawRolls,
-    mode: staged.mode,
-    modifier: staged.modifier,
-    intent: staged.intent,
-    dialId: staged.scaleId,
-    dialName: staged.scaleName,
-    dialIcon: staged.scaleIcon,
-    tier: staged.tierId,
-    tierLabel: staged.tierLabel,
-    tierShort: staged.tierShort,
-    tierColor: staged.tierColor,
-    tierCue: staged.directive,
-    directive: staged.directive,
+    roll: resolved.roll,
+    rawRolls: resolved.rawRolls,
+    mode: resolved.mode,
+    modifier: resolved.modifier,
+    intent: resolved.intent,
+    dialId: resolved.scaleId,
+    dialName: resolved.scaleName,
+    dialIcon: resolved.scaleIcon,
+    tier: resolved.tierId,
+    tierLabel: resolved.tierLabel,
+    tierShort: resolved.tierShort,
+    tierColor: resolved.tierColor,
+    tierCue: resolved.directive,
+    directive: resolved.directive,
     anomaly: staged.anomalyText || null,
     anomalyText: staged.anomalyText || '',
-    visibility: staged.visibility,
+    visibility: resolved.visibility ?? staged.visibility,
   };
 }
 

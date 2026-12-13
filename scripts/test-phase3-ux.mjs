@@ -1899,7 +1899,7 @@ test('P6-3 取消生成零污染：prepare 后 stopped，UI 仍保留上一已�
   }
 });
 
-test('P6-4 主动干预分离：待命 chip 可取消，且不挤掉本轮结果、不显示待命骰点', async () => {
+test('P6-4 主动干预可见：挂起骰点即见即得、可重掷可取消，且不挤掉本轮结果', async () => {
   const ui = await bootUiHarness();
   try {
     clearDiagnostics();
@@ -1912,19 +1912,49 @@ test('P6-4 主动干预分离：待命 chip 可取消，且不挤掉本轮结果
     await ui.lifecycle.stageDiceRoll({ mode: 'normal', modifier: 0, intent: '' });
     const pendingRoll = ui.cs.stagedRoll?.roll;
     assert.ok(pendingRoll != null, '挂起骰点应写入 stagedRoll');
+    assert.equal(ui.cs.skipNextTurn, false, '手掷必须与「跳过下轮」互斥');
     assert.equal(ui.cs.stagedCue, null);
     ui.refresh();
     ui.microPanel.render();
 
     const panel = openMicroPanel(ui);
     const chips = panel.querySelectorAll('[data-fd-cancel]');
-    assert.equal(chips.length, 2, '应同时渲染「下轮必触发」与「手动骰点」两个待命标签');
+    assert.equal(chips.length, 2, '应同时渲染「下轮必触发」与「下轮已挂起」两个待命标签');
     assert.ok(panel.textContent.includes('下轮必触发'));
-    assert.ok(panel.textContent.includes('手动骰点'));
-    assert.ok(!panel.textContent.includes(String(pendingRoll)), '待命标签不得显示骰点数值');
+    assert.ok(panel.textContent.includes(String(pendingRoll)), '主动挂起的点数必须立即可见');
     assert.equal(ui.lifecycle.getLastTurnReport().timestamp, first.timestamp, '待命干预不得替换本轮结果');
 
-    dispatchClick(chips.find((c) => c.getAttribute('data-fd-cancel') === 'force'));
+    // 骰子 Tab：专属「下轮已挂起」卡片 + 点数额/cue/重掷/取消。
+    dispatchClick(panel.querySelector('[data-fd-tab="dice"]'));
+    const armedCard = panel.querySelector('.fd-armed-card');
+    assert.ok(armedCard, '必须渲染「下轮已挂起」专属卡片（虚线）');
+    assert.ok(armedCard.textContent.includes(String(pendingRoll)));
+    assert.ok(panel.querySelector('#fd_armed_reroll'), '卡片内必须有重掷按钮');
+    assert.ok(panel.querySelector('#fd_armed_cancel'), '卡片内必须有取消按钮');
+
+    // 重掷：只换点数，不污染本轮结果 / 阶段游标 / 母题冷却 / 历史。
+    const before = {
+      report: JSON.stringify(ui.lifecycle.getLastTurnReport()),
+      cursors: JSON.stringify(ui.cs.phaseCursors),
+      motifs: JSON.stringify(ui.cs.motifCooldowns),
+      history: JSON.stringify(ui.cs.history || []),
+      id: ui.cs.stagedRoll?.id,
+    };
+    dispatchClick(panel.querySelector('#fd_armed_reroll'));
+    await tick(30);
+    assert.ok(ui.cs.stagedRoll?.roll != null, '重掷后必须仍有有效点数');
+    assert.notEqual(ui.cs.stagedRoll?.id, before.id, '重掷必须生成新的挂起对象');
+    assert.equal(JSON.stringify(ui.lifecycle.getLastTurnReport()), before.report, '重掷不得污染本轮结果');
+    assert.equal(JSON.stringify(ui.cs.phaseCursors), before.cursors, '重掷不得推进阶段游标');
+    assert.equal(JSON.stringify(ui.cs.motifCooldowns), before.motifs, '重掷不得写入母题冷却');
+    assert.equal(JSON.stringify(ui.cs.history || []), before.history, '重掷不得写入历史');
+
+    dispatchClick(panel.querySelector('#fd_armed_cancel'));
+    await tick(30);
+    assert.equal(ui.cs.stagedRoll, null);
+    assert.equal(ui.lifecycle.getArmedRoll(), null);
+
+    dispatchClick(panel.querySelectorAll('[data-fd-cancel]').find((c) => c.getAttribute('data-fd-cancel') === 'force'));
     assert.equal(ui.lifecycle.getForceNextTrigger(), false, '点 × 必须取消待命');
     assert.equal(panel.querySelectorAll('[data-fd-cancel="force"]').length, 0);
     assert.equal(ui.cs.stagedCue, null, '渲染与取消都不得提前抽卡');

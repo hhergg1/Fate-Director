@@ -1180,3 +1180,29 @@
 .fd-drawer-main-title { font-size: 13px; font-weight: 700; }
 .fd-drawer-main-sub { font-size: 10.5px; font-weight: 400; opacity: 0.8; }
 .fd-drawer-state-line { margin-top: 2px; }
+
+/* ---------- 主动挂起的下轮骰点：虚线卡片，与实线「本轮生效」明确区分 ---------- */
+.fd-armed-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border: 1px dashed var(--fd-accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fd-accent) 6%, transparent);
+}
+.fd-armed-card-busy { border-style: dotted; opacity: 0.85; }
+.fd-armed-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.fd-armed-card-num { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+.fd-armed-card-tier { font-size: 11px; font-weight: 600; }
+.fd-armed-card-cue { font-size: 10.5px; line-height: 1.45; color: var(--fd-text-muted); }
+.fd-armed-card-actions { display: flex; gap: 4px; justify-content: flex-end; }
+.fd-mes-armed { font-weight: 700; }

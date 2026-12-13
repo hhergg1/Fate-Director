@@ -67,7 +67,8 @@ test('A2 仅 prepare 未 commit：可读状态里绝无待提交牌面、Cue 正
   const pending = lifecycle.getPendingTurn();
   assert.ok(pending, '必须产出在途事务');
   const inFlight = lifecycle.getInFlightTurn();
-  assert.deepEqual(Object.keys(inFlight).sort(), ['inFlight', 'startedAt', 'state'], '在途状态只允许非剧透字段');
+  assert.deepEqual(Object.keys(inFlight).sort(), ['armedUsedRoll', 'inFlight', 'startedAt', 'state'], '在途状态只允许非剧透字段');
+  assert.equal(inFlight.armedUsedRoll, null, '未挂起时不得带出任何点数');
   assert.equal(inFlight.inFlight, true);
 
   const visible = JSON.stringify({ inFlight, report: lifecycle.getLastTurnReport() });

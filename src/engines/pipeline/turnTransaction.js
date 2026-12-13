@@ -121,6 +121,15 @@ export function createTurnTransactionManager({
   let forceNextTrigger = false;
   let endedCleanupTimer = null;
 
+  /** 聊天 id 用于给持久化的挂起骰定归属；取不到时返回空串（保持旧行为）。 */
+  function readChatId(host) {
+    try {
+      return String(host?.chatId || host?.getContext?.()?.chatId || '');
+    } catch {
+      return '';
+    }
+  }
+
   function cancelEndedCleanup() {
     if (endedCleanupTimer) {
       clearTimeout(endedCleanupTimer);
@@ -152,6 +161,8 @@ export function createTurnTransactionManager({
     armedOneShotRoll = spec || null;
     if (spec) {
       const chatState = getChatState(host);
+      // 挂起手掷与「跳过下轮」严格互斥，避免两个意图互相打架。
+      if (chatState.skipNextTurn) chatState.skipNextTurn = false;
       if (chatState.stagedRoll) {
         chatState.stagedRoll = null;
         saveChatState(host);
@@ -169,6 +180,13 @@ export function createTurnTransactionManager({
   function resetTransient() {
     armedOneShotRoll = null;
     forceNextTrigger = false;
+    // 持久化的挂起骰归属某个聊天：切聊时只有确认是别的聊天留下的才清理，绝不误删本聊天的合法挂起。
+    const chatState = getChatState(host);
+    const chatId = readChatId(host);
+    if (chatState?.stagedRoll?.chatId && chatId && chatState.stagedRoll.chatId !== chatId) {
+      chatState.stagedRoll = null;
+      saveChatState(host);
+    }
   }
 
   function getForceNextTrigger() {
@@ -575,6 +593,8 @@ export function createTurnTransactionManager({
     const globalSettings = getGlobalSettings(host);
     const chatState = getChatState(host);
     const settings = getDiceSettings(globalSettings);
+    // 主动手掷优先于「跳过下轮」，两者绝不允许同时挂起。
+    if (chatState.skipNextTurn) chatState.skipNextTurn = false;
     const base = chatState.stagedRoll || armedOneShotRoll || {};
     const merged = {
       mode: spec.mode || base.mode || 'normal',
@@ -603,7 +623,11 @@ export function createTurnTransactionManager({
 
     const runtimeData = await getRuntimeData();
     const result = rollOnce(merged, chatState, runtimeData, globalSettings);
-    const staged = createStagedRoll(result, { visibility: 'visible', manualStaged: spec.manualStaged === true });
+    const staged = createStagedRoll(result, {
+      visibility: 'visible',
+      manualStaged: spec.manualStaged === true,
+      chatId: readChatId(host),
+    });
     chatState.stagedRoll = staged;
     chatState.lastTurnLock = null;
     armedOneShotRoll = null;

@@ -168,7 +168,10 @@ export async function runDecisionPipeline({
   }
 
   const stagedRoll = chatState?.stagedRoll || null;
-  const stagedDecision = stagedRoll && stagedRoll.roll != null ? stagedRollToDecision(stagedRoll) : null;
+  // 挂起骰只锁点数：注入时按最新激活刻度重新解析档位名 / 色标 / Cue。
+  const stagedDecision = stagedRoll && stagedRoll.roll != null
+    ? stagedRollToDecision(stagedRoll, { chatState, runtimeData, globalSettings })
+    : null;
   const autoDice = chatState?.diceAutoEveryTurn === true;
   const autoSpec = autoDice ? { mode: 'normal', modifier: 0, intent: '' } : null;
   const armedSpec = inlineSpec || armedOneShotRoll || null;
@@ -236,7 +239,7 @@ export async function runDecisionPipeline({
     const wantDice = autoDice || turnHistory.originalRollMeta?.hadRoll === true;
     if (wantDice) {
       if (chatState?.stagedRoll?.manualStaged === true) {
-        swipePreRolledDice = stagedRollToDecision(chatState.stagedRoll);
+        swipePreRolledDice = stagedRollToDecision(chatState.stagedRoll, { chatState, runtimeData, globalSettings });
       } else {
         const meta = turnHistory.originalRollMeta || {};
         const spec = {
@@ -339,7 +342,8 @@ export async function runDecisionPipeline({
       ? (chatState.stagedCue.id || 'staged')
       : null,
     usedStagedCue: Boolean(swipeStagedCue),
-    hadArmedRoll: Boolean(armedSpec),
+    // 内联骰优先于挂起骰：此时挂起槽绝不能被顺带核销。
+    hadArmedRoll: Boolean(armedOneShotRoll) && !inlineSpec,
     usedForce,
   });
 

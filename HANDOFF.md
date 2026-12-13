@@ -13,7 +13,7 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **118 / 118 全部通过**
+  - `node --test scripts/test-*.mjs` → **124 / 124 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **36 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
@@ -40,7 +40,8 @@ Fate Director/
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
-│   └── test-anti-spoiler.mjs      # 全链路防剧透：静态文案扫描、生成期零泄露、落地揭晓、取消/待命/删楼（6）
+│   ├── test-anti-spoiler.mjs      # 全链路防剧透：静态文案扫描、生成期零泄露、落地揭晓、取消/待命/删楼（6）
+│   └── test-armed-roll.mjs        # 主动挂起手掷：中断保活/落地核销、切刻度联动、生效豁免与互斥、切聊清零、删楼保活、内联优先（6）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
 │   ├── single_turn_pool.json     # 12 引力维度 + 17 模块 368 卡（含 phase / motifs / contextReq）+ 16 双阶段延迟伏笔
 │   ├── furnace_and_slots.json    # 14 槽位模板 + 8 组词库 + 四轨 9,300 熔炉（左右词表带 group）
@@ -127,7 +128,7 @@ Fate Director/
 # 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（118/118）
+# 2. 运行全部单元测试（124/124）
 node --test scripts/test-*.mjs
 
 # 3. 动态导入自检（index.js + src/**/*.js，共 36 个运行时模块）
@@ -188,6 +189,12 @@ node scripts/check-imports.mjs
 - **干预分离**：`forceNextTrigger` / `armedOneShotRoll` / `stagedRoll` / `stagedCue` / `skipNextTurn` 只以可取消的待命 chip 展示，绝不提前显示内容或骰点数值。
 - **不预抽下一轮**：已移除 commit 后自动预掷、开启自动骰时预掷、切换明暗时预掷；下一轮的随机 / 决策只在拦截器真正进入时发生。
 - **删楼回退**：`reconcileAfterMessageDeleted()` 用 `chatState.history` 中仍存在的 `msgIndex` 快照重建展示；无可用快照则回到「尚未开局」。
+
+- **被动防剧透，主动可掌控（Opt-In Visibility）**：系统自动判定的下一轮内容（未手掷部分 + 生成中在途新抽部分）严格保密；玩家主动点「🎲 手掷下轮」得到的点数、档位、色标与 Cue 立即展示，并可原地重掷、一键取消。
+- **挂起槽生命周期**：`prepare()` 只读取（`reservePlan.hadArmedRoll` / `stagedRollId`），只有 `commitReceivedMessage()` 成功后核销；`GENERATION_STOPPED`、被新请求顶替或异常失败一律保活。内联 `[r]` 骰优先当次发送，且不核销挂起槽。
+- **刻度联动**：挂起只锁 `roll`，档位名 / 色标 / Cue 在每次展示与注入时都按当前激活刻度重新解析。
+- **互斥**：手掷自动取消「跳过下轮」；开启「跳过下轮」自动清空挂起槽。
+- **切聊 / 删楼**：`CHAT_CHANGED` 清空挂起槽；`MESSAGE_DELETED` 只回退「本轮生效」视图，绝不清空已挂起的下轮手掷。
 
 ### 7.6 v5.1 词库升级（数据管道）
 - 三份主词库 Markdown 已合并 v5.1 补充包（补充包本身在合并验证后删除）：单轮 312 → **368 卡 / 17 模块**（新增 `combat_tactic` 20、`stranger_clash` 20、`solo_ambient` 16），每张卡统一携带 `phase`（可选）、`motifs`（0~2）、`contextReq`、`intensity`、`mood`。
