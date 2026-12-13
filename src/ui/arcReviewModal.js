@@ -8,14 +8,8 @@ import {
   removeRealHook,
   reweaveCurrentAct,
 } from '../storyArcEngine.js';
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml, bindEscapeToClose, withButtonLock } from './dom.js';
+import { reportError } from '../core/diagnostics.js';
 
 const PACING_OPTIONS = [
   { id: 'ai_judge', label: '🤖 AI自动踩点' },
@@ -39,8 +33,13 @@ export function createArcReviewModal({
   let hookInput = '';
   let revealAll = false;
   let revealedNodes = new Set();
+  let escapeUnsubscribe = null;
+  let actionInFlight = false;
 
   function close() {
+    escapeUnsubscribe?.();
+    escapeUnsubscribe = null;
+    actionInFlight = false;
     busyMessage = '';
     showDebug = false;
     hookInput = '';
@@ -48,6 +47,31 @@ export function createArcReviewModal({
     revealedNodes = new Set();
     backdrop?.remove();
     backdrop = null;
+  }
+
+  /**
+   * 动作互斥守卫：render() 会重建按钮，按钮级锁挡不住重建后的第二次点击，
+   * 因此在模态级别再加一道在飞标志，确保 reroll / 重构等重操作不会并发执行。
+   */
+  function guardAction(asyncFn) {
+    return async () => {
+      if (actionInFlight) return;
+      actionInFlight = true;
+      try {
+        return await asyncFn();
+      } finally {
+        actionInFlight = false;
+      }
+    };
+  }
+
+  /** withButtonLock + guardAction 的组合包装；异常统一上报诊断，不吞错。 */
+  function lockAction(btn, asyncFn, loadingText) {
+    const task = withButtonLock(btn, guardAction(asyncFn), loadingText);
+    Promise.resolve(task).catch((err) => {
+      actionInFlight = false;
+      reportError('arcReview.action', err);
+    });
   }
 
   function moduleLabel(runtimeData, id) {
@@ -263,27 +287,34 @@ export function createArcReviewModal({
       hookInput = e.target.value;
     });
 
-    backdrop.querySelector('#fd_add_hook_btn')?.addEventListener('click', () => {
-      if (!addRealHook(arc, hookInput)) {
-        busyMessage = '该线头为空或已存在。';
-        render();
-        return;
-      }
-      hookInput = '';
-      saveChatState(host);
-      onStateChanged?.();
-      render();
-    });
-
-    for (const btn of backdrop.querySelectorAll('[data-fd-del-hook]')) {
-      btn.addEventListener('click', () => {
-        removeRealHook(arc, btn.getAttribute('data-fd-del-hook'));
+    backdrop.querySelector('#fd_add_hook_btn')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      lockAction(btn, async () => {
+        if (!addRealHook(arc, hookInput)) {
+          busyMessage = '该线头为空或已存在。';
+          render();
+          return;
+        }
+        hookInput = '';
         saveChatState(host);
         onStateChanged?.();
         render();
       });
+    });
+
+    for (const btn of backdrop.querySelectorAll('[data-fd-del-hook]')) {
+      btn.addEventListener('click', () => {
+        lockAction(btn, async () => {
+          removeRealHook(arc, btn.getAttribute('data-fd-del-hook'));
+          saveChatState(host);
+          onStateChanged?.();
+          render();
+        });
+      });
     }
 
+    // 目标编辑是 textarea 的 input 事件（同步落盘、无异步窗口）：withButtonLock 会禁用控件
+    // 并回写 textContent，反而破坏连续输入，故这里保持逐键保存不加按钮锁。
     for (const ta of backdrop.querySelectorAll('[data-fd-edit-goal]')) {
       ta.addEventListener('input', () => {
         const idx = Number(ta.getAttribute('data-fd-edit-goal'));
@@ -295,51 +326,65 @@ export function createArcReviewModal({
       });
     }
 
-    backdrop.querySelector('#fd_review_reweave_act')?.addEventListener('click', async () => {
-      busyMessage = '🤖 正在重新规划本幕 3~4 节宏观局势脊梁...';
-      render();
-      try {
-        await reweaveCurrentAct(arc, buildCtx(globalSettings, chatState));
-        busyMessage = '本幕局势脊梁已重构。';
-      } catch (err) {
-        busyMessage = `重构本幕失败：${err.message || err}`;
-      }
-      arc.bgStatus = 'idle';
-      arc.bgStatusText = '';
-      saveChatState(host);
-      onStateChanged?.();
-      render();
+    backdrop.querySelector('#fd_review_reweave_act')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      lockAction(btn, async () => {
+        busyMessage = '🤖 正在重新规划本幕 3~4 节宏观局势脊梁...';
+        render();
+        try {
+          await reweaveCurrentAct(arc, buildCtx(globalSettings, chatState));
+          busyMessage = '本幕局势脊梁已重构。';
+        } catch (err) {
+          busyMessage = `重构本幕失败：${err.message || err}`;
+          reportError('arcReview.reweaveAct', err);
+        }
+        arc.bgStatus = 'idle';
+        arc.bgStatusText = '';
+        saveChatState(host);
+        onStateChanged?.();
+        render();
+      }, '⏳ 重构中...');
     });
 
-    backdrop.querySelector('#fd_review_force_next')?.addEventListener('click', async () => {
-      busyMessage = '⏭ 正在提前滚入下一幕并续编...';
-      render();
-      try {
-        await forceNextAct(arc, buildCtx(globalSettings, chatState));
-        busyMessage = arc.isFadingOut ? '故事链已圆满收束。' : `已滚动到第 ${arc.actIndex} 幕。`;
-      } catch (err) {
-        busyMessage = `滚幕失败：${err.message || err}`;
-      }
-      arc.bgStatus = 'idle';
-      arc.bgStatusText = '';
-      saveChatState(host);
-      onStateChanged?.();
-      render();
+    backdrop.querySelector('#fd_review_force_next')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      lockAction(btn, async () => {
+        busyMessage = '⏭ 正在提前滚入下一幕并续编...';
+        render();
+        try {
+          await forceNextAct(arc, buildCtx(globalSettings, chatState));
+          busyMessage = arc.isFadingOut ? '故事链已圆满收束。' : `已滚动到第 ${arc.actIndex} 幕。`;
+        } catch (err) {
+          busyMessage = `滚幕失败：${err.message || err}`;
+          reportError('arcReview.forceNextAct', err);
+        }
+        arc.bgStatus = 'idle';
+        arc.bgStatusText = '';
+        saveChatState(host);
+        onStateChanged?.();
+        render();
+      }, '⏳ 滚幕中...');
     });
 
-    backdrop.querySelector('#fd_review_fade')?.addEventListener('click', () => {
-      fadeOutArc(chatState);
-      saveChatState(host);
-      busyMessage = '已标记为顺势淡出：将在下一轮温和收束后结束故事链。';
-      onStateChanged?.();
-      render();
+    backdrop.querySelector('#fd_review_fade')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      lockAction(btn, async () => {
+        fadeOutArc(chatState);
+        saveChatState(host);
+        busyMessage = '已标记为顺势淡出：将在下一轮温和收束后结束故事链。';
+        onStateChanged?.();
+        render();
+      });
     });
 
-    backdrop.querySelector('#fd_review_cancel')?.addEventListener('click', () => {
-      cancelActiveArc(chatState);
-      saveChatState(host);
-      onStateChanged?.();
-      close();
+    backdrop.querySelector('#fd_review_cancel')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      lockAction(btn, async () => {
+        cancelActiveArc(chatState);
+        saveChatState(host);
+        onStateChanged?.();
+        close();
+      });
     });
   }
 
@@ -351,6 +396,8 @@ export function createArcReviewModal({
       backdrop.className = 'fd-modal-backdrop fd-portal-root';
       document.body.appendChild(backdrop);
     }
+    // 审稿室可反复打开：仅在未绑定时挂一次 Esc，close() 里解绑。
+    if (!escapeUnsubscribe) escapeUnsubscribe = bindEscapeToClose(() => Boolean(backdrop), close);
     busyMessage = '';
     showDebug = false;
     hookInput = '';

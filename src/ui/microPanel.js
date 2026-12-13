@@ -14,14 +14,7 @@ import {
   fadeOutArc,
   reweaveCurrentAct,
 } from '../storyArcEngine.js';
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml, withButtonLock } from './dom.js';
 
 export function createMicroPanel({
   host,
@@ -49,6 +42,7 @@ export function createMicroPanel({
   let launcherCustomTurns = 12;
   let cancelArcConfirm = false;
   let swipeTipText = '';
+  let xrayOpen = false;
   let lastAnchorEl = null;
   let progressTimer = null;
   let panelResizeObserver = null;
@@ -178,6 +172,34 @@ export function createMicroPanel({
     return panelEl;
   }
 
+  // ---------- 输入焦点保护：重渲染后无感恢复输入值与光标 ----------
+  const FOCUSABLE_INPUT_TYPES = new Set(['text', 'search', 'textarea', 'password', 'url', 'tel', 'number']);
+
+  function captureFocusState() {
+    if (typeof document === 'undefined' || !panelEl) return null;
+    const active = document.activeElement;
+    if (!active || !active.id || !panelEl.contains(active)) return null;
+    const state = {
+      id: active.id,
+      value: 'value' in active ? active.value : undefined,
+      start: typeof active.selectionStart === 'number' ? active.selectionStart : null,
+      end: typeof active.selectionEnd === 'number' ? active.selectionEnd : null,
+    };
+    return state;
+  }
+
+  function restoreFocusState(state) {
+    if (!state || !panelEl) return;
+    const next = panelEl.querySelector(`#${state.id}`);
+    if (!next) return;
+    if (state.value !== undefined && 'value' in next && next.value !== state.value) next.value = state.value;
+    next.focus?.({ preventScroll: true });
+    const type = next.type || (next.tagName === 'TEXTAREA' ? 'textarea' : 'text');
+    if (state.start != null && FOCUSABLE_INPUT_TYPES.has(type) && typeof next.setSelectionRange === 'function') {
+      next.setSelectionRange(state.start, state.end);
+    }
+  }
+
   function snapshotSafeHeatFallback(chatState) {
     const b = chatState.blocks || {};
     const hasHeat = b.edge_tease === 'x1' || b.edge_tease === 'x2' || b.nsfw_play === 'x1' || b.nsfw_play === 'x2';
@@ -245,6 +267,7 @@ export function createMicroPanel({
   }
 
   async function handleStartArc(turns) {
+    if (getEphemeralState('arcCreationStatus')?.active) return;
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
     const runtimeData = getRuntimeData();
@@ -319,6 +342,7 @@ export function createMicroPanel({
   function render() {
     const el = ensureEl();
     if (!el || !isOpen) return;
+    const focusState = captureFocusState();
 
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
@@ -397,6 +421,35 @@ export function createMicroPanel({
         ? `<div class="fd-delivery-ok"><span>✅ 实发包已确认附着于最终用户消息尾部</span><button type="button" class="fd-btn fd-mini-chip" id="fd_toggle_tail">${showPayloadTail ? '收起尾部' : '看发包尾部'}</button></div>`
         : `<div class="fd-delivery-warn">⚠️ 未在最终发包中检测到附着（请检查 API 模式或预设钩子顺序）</div>`
       : '';
+
+    const decisionMeta = report?.dailyDecisionMeta;
+    const xrayHtml = decisionMeta?.source === 'decision' ? (() => {
+      const candidates = Array.isArray(decisionMeta.topCandidates) ? decisionMeta.topCandidates.slice(0, 3) : [];
+      const threshold = Number(decisionMeta.threshold) || 0;
+      const noise = Number(decisionMeta.noiseScore ?? decisionMeta.sentinel) || 0;
+      const bias = Number(decisionMeta.silenceBias) || 0;
+      const maxAbs = Math.max(1e-6, ...candidates.map((c) => Math.abs(Number(c.score) || 0)), Math.abs(threshold), Math.abs(noise));
+      const row = (label, value, cls) => `
+        <div class="fd-xray-row ${cls}">
+          <span class="fd-xray-label">${escapeHtml(label)}</span>
+          <div class="fd-xray-track"><div class="fd-xray-fill" style="width:${Math.max(2, Math.min(100, (Math.abs(Number(value) || 0) / maxAbs) * 100))}%"></div></div>
+          <span class="fd-num">${(Number(value) || 0).toFixed(2)}</span>
+        </div>`;
+      return `
+        <details class="fd-xray" ${xrayOpen ? 'open' : ''}>
+          <summary>🔍 决策透视（X-Ray）</summary>
+          <div class="fd-xray-body">
+            ${candidates.map((c, i) => row(`${i + 1}. ${c.title || c.id || '候选'}${c.moduleName ? ` · ${c.moduleName}` : ''}`, c.score, 'fd-xray-cand')).join('')}
+            ${row('静默哨兵线', threshold, 'fd-xray-threshold')}
+            ${row('噪音线', noise, 'fd-xray-noise')}
+            <div class="fd-xray-bias">
+              <span>插嘴积极度</span>
+              ${[['-0.15', '积极'], ['0', '均衡'], ['0.15', '克制']].map(([val, label]) => `<button type="button" class="fd-btn fd-mini-chip${Math.abs(bias - Number(val)) < 1e-9 ? ' fd-btn-primary' : ''}" data-fd-silence-bias="${val}">${label}</button>`).join('')}
+              <span class="fd-muted-note">负值更积极 · 正值更克制</span>
+            </div>
+          </div>
+        </details>`;
+    })() : '';
 
     const armedRoll = lifecycle.getArmedRoll();
     const diceState = typeof lifecycle.getDiceState === 'function'
@@ -591,6 +644,7 @@ export function createMicroPanel({
 
       ${heatHtml}
 
+      <div class="fd-zone-label fd-zone-director">🎭 导演层 · 日常微火花 & 故事链</div>
       <div class="fd-presets-row" id="fd_presets_row">${presetsHtml}</div>
 
       <div class="fd-blocks-grid">${cellsHtml}${randomBtnCell}${r18BtnCell}</div>
@@ -646,8 +700,10 @@ export function createMicroPanel({
           ${showStagedRaw ? `<div class="fd-report-raw">${escapeHtml(staged.rawCue)}</div>` : ''}
         ` : ''}
         ${swipeTipText ? `<div class="fd-muted-note">${escapeHtml(swipeTipText)}</div>` : ''}
+        ${xrayHtml}
       </div>
 
+      <div class="fd-zone-label fd-zone-physical">🎲 物理层 · 1d100 命运骰（独立不受休眠 / 故事链影响）</div>
       ${diceConsoleHtml}
 
       <div class="fd-l1-footer">
@@ -669,6 +725,7 @@ export function createMicroPanel({
     `;
 
     bindEvents(el);
+    restoreFocusState(focusState);
     requestReposition();
   }
 
@@ -821,18 +878,18 @@ export function createMicroPanel({
       render();
     });
 
-    el.querySelector('#fd_btn_swipe_reroll')?.addEventListener('click', async () => {
+    el.querySelector('#fd_btn_swipe_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       const res = await lifecycle.rerollForSwipe();
       swipeTipText = res ? `已换好新卡「${res.title}」，点酒馆重生成即可生效` : '暂无可抽取的替换卡';
       onStateChanged?.();
       render();
-    });
+    }));
 
-    el.querySelector('#fd_btn_daily_toggle')?.addEventListener('click', async () => {
+    el.querySelector('#fd_btn_daily_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.toggleDailyEnabled();
       onStateChanged?.();
       render();
-    });
+    }));
 
     el.querySelector('#fd_daily_selector_mode')?.addEventListener('click', () => {
       lifecycle.setDailySelectorMode(getGlobalSettings().dailySelectorMode === 'decision' ? 'random' : 'decision');
@@ -857,6 +914,21 @@ export function createMicroPanel({
       });
     }
 
+    for (const btn of el.querySelectorAll('[data-fd-silence-bias]')) {
+      btn.addEventListener('click', () => {
+        const gs = getGlobalSettings();
+        gs.decision = gs.decision || {};
+        gs.decision.silenceBias = Number(btn.getAttribute('data-fd-silence-bias')) || 0;
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+
+    el.querySelector('.fd-xray')?.addEventListener('toggle', (e) => {
+      xrayOpen = Boolean(e.target.open);
+    });
+
     el.querySelector('#fd_smart_silence')?.addEventListener('change', (e) => {
       const gs = getGlobalSettings();
       gs.decision = gs.decision || {};
@@ -876,12 +948,12 @@ export function createMicroPanel({
       render();
     });
 
-    el.querySelector('#fd_btn_stage_draw')?.addEventListener('click', async () => {
+    el.querySelector('#fd_btn_stage_draw')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       const res = await lifecycle.stageNextCue();
       swipeTipText = res ? '' : '当前过滤条件下未抽到可用卡';
       onStateChanged?.();
       render();
-    });
+    }));
 
     el.querySelector('#fd_btn_skip_next')?.addEventListener('click', () => {
       lifecycle.toggleSkipNextTurn();
@@ -909,12 +981,12 @@ export function createMicroPanel({
       onStateChanged?.();
     });
 
-    el.querySelector('#fd_btn_arm_dice')?.addEventListener('click', async () => {
+    el.querySelector('#fd_btn_arm_dice')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       if (lifecycle.getArmedRoll()) lifecycle.clearStagedRoll();
       else await lifecycle.stageDiceRoll({ mode: 'normal', modifier: 0, intent: '' });
       onStateChanged?.();
       render();
-    });
+    }));
 
     const applyDiceSpec = async (patch = {}) => {
       const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
@@ -929,11 +1001,11 @@ export function createMicroPanel({
       render();
     };
 
-    el.querySelector('#fd_dice_auto_toggle')?.addEventListener('click', async () => {
+    el.querySelector('#fd_dice_auto_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.toggleDiceAutoEveryTurn();
       onStateChanged?.();
       render();
-    });
+    }));
 
     el.querySelector('#fd_dice_reroll')?.addEventListener('click', () => applyDiceSpec({}));
 
@@ -943,12 +1015,12 @@ export function createMicroPanel({
       render();
     });
 
-    el.querySelector('#fd_dice_visibility_toggle')?.addEventListener('click', async () => {
+    el.querySelector('#fd_dice_visibility_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
       await lifecycle.setDiceVisibility(state?.visibility === 'stealth' ? 'visible' : 'stealth');
       onStateChanged?.();
       render();
-    });
+    }));
 
     for (const btn of el.querySelectorAll('[data-fd-dice-mode]')) {
       btn.addEventListener('click', () => {
@@ -976,7 +1048,7 @@ export function createMicroPanel({
       onOpenWorkbench?.('dice');
     });
 
-    el.querySelector('#fd_btn_reroll_last_dice')?.addEventListener('click', async () => {
+    el.querySelector('#fd_btn_reroll_last_dice')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       const res = await lifecycle.rerollLastDiceForSwipe();
       swipeTipText = res
         ? (res.visibility === 'stealth'
@@ -985,7 +1057,7 @@ export function createMicroPanel({
         : '本轮没有可重roll的命运骰';
       onStateChanged?.();
       render();
-    });
+    }));
 
     el.querySelector('#fd_btn_open_launcher')?.addEventListener('click', () => {
       launcherOpen = true;
@@ -1014,19 +1086,19 @@ export function createMicroPanel({
     }
 
     for (const btn of el.querySelectorAll('[data-fd-launch-turns]')) {
-      btn.addEventListener('click', () => {
-        handleStartArc(Number(btn.getAttribute('data-fd-launch-turns')) || 0);
-      });
+      btn.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+        await handleStartArc(Number(btn.getAttribute('data-fd-launch-turns')) || 0);
+      }));
     }
 
     el.querySelector('#fd_arc_custom_turns')?.addEventListener('input', (e) => {
       launcherCustomTurns = e.target.value;
     });
 
-    el.querySelector('#fd_arc_launch_custom')?.addEventListener('click', () => {
+    el.querySelector('#fd_arc_launch_custom')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       const raw = String(launcherCustomTurns ?? '').trim();
-      handleStartArc(raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0)));
-    });
+      await handleStartArc(raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0)));
+    }));
 
     el.querySelector('#fd_arc_toggle_deep')?.addEventListener('click', () => {
       launcherDeepOpen = !launcherDeepOpen;
@@ -1045,11 +1117,11 @@ export function createMicroPanel({
       });
     }
 
-    el.querySelector('#fd_arc_pause')?.addEventListener('click', async () => {
+    el.querySelector('#fd_arc_pause')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.toggleArcPaused();
       onStateChanged?.();
       render();
-    });
+    }));
 
     el.querySelector('#fd_arc_review')?.addEventListener('click', () => {
       close();
@@ -1064,11 +1136,10 @@ export function createMicroPanel({
       render();
     });
 
-    el.querySelector('#fd_arc_next')?.addEventListener('click', async () => {
+    el.querySelector('#fd_arc_next')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       const cs = getChatState();
       const arc = cs.activeArc;
       if (!arc) return;
-      render();
       await advanceArcNode(arc, {
         chatState: cs,
         globalSettings: getGlobalSettings(),
@@ -1079,7 +1150,7 @@ export function createMicroPanel({
       saveChatState(host);
       onStateChanged?.();
       render();
-    });
+    }));
 
     el.querySelector('#fd_arc_fade')?.addEventListener('click', () => {
       const cs = getChatState();
@@ -1089,11 +1160,10 @@ export function createMicroPanel({
       render();
     });
 
-    el.querySelector('#fd_arc_reweave')?.addEventListener('click', async () => {
+    el.querySelector('#fd_arc_reweave')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       const cs = getChatState();
       const arc = cs.activeArc;
       if (!arc) return;
-      render();
       await reweaveCurrentAct(arc, {
         chatState: cs,
         globalSettings: getGlobalSettings(),
@@ -1104,7 +1174,7 @@ export function createMicroPanel({
       saveChatState(host);
       onStateChanged?.();
       render();
-    });
+    }));
 
     el.querySelector('#fd_arc_cancel_btn')?.addEventListener('click', () => {
       cancelArcConfirm = !cancelArcConfirm;

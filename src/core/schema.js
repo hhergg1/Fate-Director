@@ -207,6 +207,7 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     defaultScaleId: { default: '', normalize: asString },
   },
   showInputTopbar: { default: true, normalize: asBool },
+  topbarStyle: { default: 'capsule', normalize: asEnum(['capsule', 'full']) },
   dailySelectorMode: { default: 'random', normalize: asEnum(['random', 'decision']) },
   arcEngineMode: { default: 'dual_core', normalize: asEnum(['dual_core', 'decision_fast', 'llm_only', 'mechanical']) },
   decision: {
@@ -223,6 +224,7 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     highHeatPolicy: { default: 'fallback_local', normalize: asEnum(['fallback_local', 'always_api']) },
     temperature: { default: 0.85, normalize: asClampNum(0.1, 3) },
     smartSilence: { default: true, normalize: asBool },
+    silenceBias: { default: 0, normalize: asClampNum(-0.3, 0.3) },
     detectedProtocol: { default: null, normalize: (value) => (['state', 'input', 'rerank'].includes(value) ? value : null) },
     detectedProtocolBaseUrl: { default: '', normalize: asString },
   },

@@ -20,6 +20,7 @@ export const DECISION_DEFAULTS = {
   highHeatPolicy: 'fallback_local',
   temperature: 0.85,
   smartSilence: true,
+  silenceBias: 0,
   detectedProtocol: null,
   detectedProtocolBaseUrl: '',
 };
@@ -66,6 +67,7 @@ export function getDecisionConfig(globalSettings) {
   cfg.temperature = clampNum(cfg.temperature, 0.1, 3, 0.85);
   cfg.highHeatPolicy = cfg.highHeatPolicy === 'always_api' ? 'always_api' : 'fallback_local';
   cfg.smartSilence = cfg.smartSilence !== false;
+  cfg.silenceBias = clampNum(cfg.silenceBias, -0.3, 0.3, 0);
   cfg.enabled = cfg.enabled === true;
   return cfg;
 }

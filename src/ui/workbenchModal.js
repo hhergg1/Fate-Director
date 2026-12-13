@@ -26,14 +26,200 @@ import {
   validateDiceScale,
 } from '../diceEngine.js';
 import { applyTheme } from './themeManager.js';
+import { bindEscapeToClose, escapeHtml, withButtonLock } from './dom.js';
+import { clearDiagnostics, getDiagnostics, reportError } from '../core/diagnostics.js';
 
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+/** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
+const EXTENSION_VERSION = '3.0.0';
+
+// ---------- 纯函数工具（可导出复用，不在顶层触碰 DOM / 全局设置） ----------
+
+/** 通用整数钳制：非法值回退 fallback，否则夹在 [min, max]。 */
+const clampInt = (value, min, max, fallback) => {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+};
+
+/** 读取并归一化一个外部接口地址：去首尾空白，缺失时视为空串。 */
+function normalizeEndpoint(value) {
+  return typeof value === 'string' ? value.trim() : String(value ?? '').trim();
 }
+
+/**
+ * 检测导入配置会覆盖哪些外部接口地址。
+ * 仅比较 writerApi.endpoint 与 decision.baseUrl：去空白后相等（含空→空）不算变更。
+ * 传入导出文件原始 payload（含 config 包裹）或已合并的设置对象均可。
+ *
+ * @param {object} incoming 待导入的配置
+ * @param {object} current 当前生效的配置
+ * @returns {{ field: 'writerApi.endpoint' | 'decision.baseUrl', oldValue: string, newValue: string }[]}
+ */
+export function detectExternalEndpointChanges(incoming, current) {
+  const unwrap = (settings) => {
+    if (!settings || typeof settings !== 'object') return {};
+    const cfg = settings.config;
+    return cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : settings;
+  };
+  const incomingRoot = unwrap(incoming);
+  const currentRoot = unwrap(current);
+  const hasOwn = (obj, key) => Boolean(obj) && Object.prototype.hasOwnProperty.call(obj, key);
+  const readers = [
+    { field: 'writerApi.endpoint', read: (root) => normalizeEndpoint(root?.writerApi?.endpoint), present: (root) => hasOwn(root?.writerApi, 'endpoint') },
+    { field: 'decision.baseUrl', read: (root) => normalizeEndpoint(root?.decision?.baseUrl), present: (root) => hasOwn(root?.decision, 'baseUrl') },
+  ];
+  const changes = [];
+  for (const { field, read, present } of readers) {
+    // 字段缺失代表「不覆盖」，不是「清空」；显式空串才视为真实变更。
+    if (!present(incomingRoot)) continue;
+    const oldValue = read(currentRoot);
+    const newValue = read(incomingRoot);
+    if (oldValue === newValue) continue;
+    changes.push({ field, oldValue, newValue });
+  }
+  return changes;
+}
+
+/** 敏感字段名：命中时整个值掩蔽。 */
+const SENSITIVE_FIELD_RE = /(api[-_]?key|authorization|access[-_]?token|refresh[-_]?token|secret|password|cookie)/i;
+
+/** 脱敏单个字符串：剥离 URL 查询串，掩蔽 sk-… / Bearer … 与 key=value 形式的密钥。 */
+function redactSensitiveString(value) {
+  let out = String(value ?? '');
+  // URL 的查询串/锚点常携带 key=...，先整体剥掉。
+  out = out.replace(/https?:\/\/[^\s"'<>]+/gi, (url) => url.replace(/[?#][\s\S]*$/, ''));
+  out = out.replace(/\bsk-[A-Za-z0-9_-]{3,}/g, 'sk-***');
+  out = out.replace(/\bBearer\s+[^\s"',;]+/gi, 'Bearer ***');
+  out = out.replace(/\b(api[-_]?key|token|secret|password)=([^&\s"']+)/gi, '$1=***');
+  return out;
+}
+
+/** 递归脱敏 detail：敏感字段名整值掩蔽，普通字符串按内容脱敏，深度上限防爆栈。 */
+function redactSensitiveValue(value, key = '', depth = 0) {
+  if (depth > 8) return '[深度截断]';
+  if (typeof value === 'string') return SENSITIVE_FIELD_RE.test(key) ? '***' : redactSensitiveString(value);
+  if (Array.isArray(value)) return value.map((item) => redactSensitiveValue(item, key, depth + 1));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [childKey, childValue] of Object.entries(value)) {
+      out[childKey] = redactSensitiveValue(childValue, childKey, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** 安全 JSON 序列化：用 replacer 处理循环引用与 BigInt，不抛错。 */
+function safeJsonStringify(value) {
+  const seen = new WeakSet();
+  return JSON.stringify(value, (_key, val) => {
+    if (typeof val === 'bigint') return `${val}n`;
+    if (val && typeof val === 'object') {
+      if (seen.has(val)) return '[循环引用]';
+      seen.add(val);
+    }
+    return val;
+  });
+}
+
+/**
+ * 构建可分享的脱敏排障报告（纯函数：不读 DOM、不改全局状态）。
+ *
+ * @param {Array<object>} entries getDiagnostics() 的日志条目
+ * @param {{ version?: string, timestamp?: string, userAgent?: string, theme?: string }} [meta] 环境信息
+ * @returns {string} 纯文本报告，可直接复制给开发者
+ */
+export function buildDiagnosticsReport(entries, meta = {}) {
+  const list = Array.isArray(entries) ? entries : [];
+  const safeMeta = meta && typeof meta === 'object' ? meta : {};
+  const lines = [
+    '=== Fate Director 排障报告 ===',
+    `版本: ${safeMeta.version ? String(safeMeta.version) : 'unknown'}`,
+    `时间: ${safeMeta.timestamp ? String(safeMeta.timestamp) : '-'}`,
+    `主题: ${safeMeta.theme ? String(safeMeta.theme) : '-'}`,
+    `UA: ${safeMeta.userAgent ? String(safeMeta.userAgent) : '-'}`,
+    `诊断条目: ${list.length}`,
+  ];
+  list.forEach((entry, idx) => {
+    const item = entry && typeof entry === 'object' ? entry : {};
+    const atMs = Number(item.at);
+    const at = Number.isFinite(atMs) && atMs > 0 ? new Date(atMs).toISOString() : '-';
+    const scope = item.scope ? ` (${String(item.scope)})` : '';
+    lines.push('');
+    lines.push(`#${idx + 1} ${at} [${String(item.level || 'info').toUpperCase()}] ${String(item.code || '-')}${scope}`);
+    lines.push(`  ${redactSensitiveString(item.message || '')}`);
+    if (item.detail !== null && item.detail !== undefined) {
+      lines.push(`  detail: ${safeJsonStringify(redactSensitiveValue(item.detail))}`);
+    }
+  });
+  return lines.join('\n');
+}
+
+/** 复制文本到剪贴板：优先 Clipboard API，失败时退回临时 textarea。 */
+async function copyTextToClipboard(text) {
+  const nav = globalThis.navigator;
+  if (nav?.clipboard?.writeText) {
+    try {
+      await nav.clipboard.writeText(text);
+      return true;
+    } catch (err) {
+      reportError('workbench.copyDiagnostics', err);
+    }
+  }
+  if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false;
+  let area = null;
+  try {
+    area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', 'readonly');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    return Boolean(document.execCommand('copy'));
+  } catch (err) {
+    reportError('workbench.copyDiagnosticsFallback', err);
+    return false;
+  } finally {
+    area?.remove();
+  }
+}
+
+// ---------- 三档运行模式与高级调优的静态映射 ----------
+
+// 与 lifecycle.setArcEngineMode / setDailySelectorMode 使用同一套映射。
+const RUN_TIER_PRESETS = {
+  local: { arcEngineMode: 'mechanical', dailySelectorMode: 'random', decisionEnabled: false },
+  writer: { arcEngineMode: 'llm_only', dailySelectorMode: 'random', decisionEnabled: false },
+  dual: { arcEngineMode: 'dual_core', dailySelectorMode: 'decision', decisionEnabled: true },
+};
+
+const RUN_TIER_META = {
+  local: { icon: '🛜', name: '纯本地零 API', desc: '机械故事链 + 随机洗牌袋，零 API 调用' },
+  writer: { icon: '🤖', name: '编剧 LLM 单核', desc: 'LLM 故事链 + 随机洗牌袋' },
+  dual: { icon: '⚡', name: '满血双核', desc: '双核故事链 + 决策智选' },
+};
+
+/** 由当前设置反推所处档位；返回 '' 表示自定义组合。 */
+function currentRunTier(gs) {
+  const arcMode = gs?.arcEngineMode || 'dual_core';
+  const selector = gs?.dailySelectorMode || 'random';
+  const decisionOn = Boolean(gs?.decision?.enabled);
+  for (const [tierId, preset] of Object.entries(RUN_TIER_PRESETS)) {
+    if (preset.arcEngineMode === arcMode && preset.dailySelectorMode === selector && preset.decisionEnabled === decisionOn) {
+      return tierId;
+    }
+  }
+  return '';
+}
+
+// ammoWeights 实际以弹药类型为键（卡牌 / 槽位 / 熔炉），与 schema 默认值保持一致。
+const AMMO_WEIGHT_FIELDS = [
+  { key: 'card', label: '卡牌 card', icon: '🃏' },
+  { key: 'slot', label: '槽位 slot（向量模板）', icon: '🧩' },
+  { key: 'furnace', label: '熔炉 furnace（火花锻造）', icon: '🔥' },
+];
+const AMMO_WEIGHT_DEFAULTS = { card: 65, slot: 20, furnace: 15 };
 
 const NAV_TABS = [
   { id: 'overview', label: '🧭 总览与试抽' },
@@ -69,10 +255,99 @@ export function createWorkbenchModal({
   let activeDialId = 'daily';
   let diceTestPreview = '';
   let decisionTestStatus = '';
+  let escapeUnsubscribe = null;
+  let pendingImport = null;
+  let diagNotice = { type: '', msg: '' };
+  let expertFoldOpen = false;
+  let advancedFoldOpen = false;
 
   function close() {
+    escapeUnsubscribe?.();
+    escapeUnsubscribe = null;
     backdrop?.remove();
     backdrop = null;
+  }
+
+  function renderRunTierCard(gs) {
+    const activeTier = currentRunTier(gs);
+    return `
+      <div class="fd-card">
+        <div class="fd-card-title">
+          <span>🚀 三档运行模式</span>
+          <span class="fd-muted-note">${activeTier ? `当前：${escapeHtml(RUN_TIER_META[activeTier].name)}` : '当前：自定义组合'}</span>
+        </div>
+        <div class="fd-row" style="justify-content:flex-start;">
+          ${Object.keys(RUN_TIER_PRESETS).map((tierId) => {
+            const meta = RUN_TIER_META[tierId];
+            return `<button type="button" class="fd-btn${activeTier === tierId ? ' fd-btn-primary' : ''}" data-fd-run-tier="${tierId}" title="${escapeHtml(meta.desc)}">${meta.icon} ${escapeHtml(meta.name)}</button>`;
+          }).join('')}
+        </div>
+        <div class="fd-muted-note">切换即整组套用并保存：纯本地 = 机械链 + 随机袋；编剧单核 = LLM 链；满血双核 = 决策网关 + LLM 链。</div>
+      </div>
+    `;
+  }
+
+  function renderExpertNetFold(gs) {
+    const d = gs.decision || {};
+    const api = gs.writerApi || {};
+    return `
+      <details class="fd-expert-fold" id="fd_expert_fold" ${expertFoldOpen ? 'open' : ''}>
+        <summary>专家网络调优</summary>
+        <div class="fd-muted-note" style="margin-bottom:6px;">默认值开箱即用；仅在某端点限流或超时时再调。</div>
+        <div class="fd-grid-2">
+          <label>batchSize（每批候选上限）
+            <input type="number" class="fd-input" id="fd_decision_batch" min="4" max="200" value="${clampInt(d.batchSize, 4, 200, 50)}">
+          </label>
+          <label>concurrency（最大并发批数）
+            <input type="number" class="fd-input" id="fd_decision_conc" min="1" max="6" value="${clampInt(d.concurrency, 1, 6, 2)}">
+          </label>
+          <label>minIntervalMs（节流间隔）
+            <input type="number" class="fd-input" id="fd_decision_interval" min="0" max="10000" value="${clampInt(d.minIntervalMs, 0, 10000, 0)}">
+          </label>
+          <label>timeoutMs（日常硬超时）
+            <input type="number" class="fd-input" id="fd_decision_timeout" min="500" max="60000" value="${clampInt(d.timeoutMs, 500, 60000, 4500)}">
+          </label>
+          <label>arcTimeoutMs（起幕/裁判超时）
+            <input type="number" class="fd-input" id="fd_decision_arc_timeout" min="1000" max="120000" value="${clampInt(d.arcTimeoutMs, 1000, 120000, 12000)}">
+          </label>
+          <label>跨域转发（CORS 代理）
+            <select class="fd-input" id="fd_api_cors_proxy">
+              <option value="auto" ${(api.corsProxy || 'auto') === 'auto' ? 'selected' : ''}>自动转发（直连被 CORS 拦截时改走酒馆 /proxy/）</option>
+              <option value="always" ${api.corsProxy === 'always' ? 'selected' : ''}>强制走酒馆 /proxy/（OpenCode 等无 CORS 端推荐）</option>
+              <option value="never" ${api.corsProxy === 'never' ? 'selected' : ''}>仅浏览器直连（不走代理）</option>
+            </select>
+          </label>
+        </div>
+        <div class="fd-muted-note">💡 直连报 Failed to fetch 多为服务端未返还 CORS 头：可改「强制走 /proxy/」、在酒馆 config.yaml 启用 enableCorsProxy，或改用 Connection Profile。</div>
+      </details>
+    `;
+  }
+
+  function renderAdvancedFold(gs) {
+    const ammo = gs.ammoWeights || {};
+    const readAmmo = ({ key }) => clampInt(ammo[key], 0, 100, AMMO_WEIGHT_DEFAULTS[key]);
+    const total = AMMO_WEIGHT_FIELDS.reduce((sum, field) => sum + readAmmo(field), 0);
+    const fields = AMMO_WEIGHT_FIELDS.map(({ key, label, icon }) => `
+      <label>${icon} ${escapeHtml(label)}
+        <input type="number" class="fd-input" min="0" max="100" data-fd-ammo-weight="${key}" value="${readAmmo({ key })}">
+      </label>
+    `).join('');
+    return `
+      <details class="fd-expert-fold" id="fd_advanced_fold" ${advancedFoldOpen ? 'open' : ''}>
+        <summary>高级调优</summary>
+        <div class="fd-muted-note" style="margin-bottom:6px;">此前只能改 JSON 的隐藏配置，改动即时保存。</div>
+        <div class="fd-grid-2">
+          <label>故事链单轮触发率 arcSingleTurnFreq（0~100）
+            <input type="number" class="fd-input" id="fd_adv_arc_freq" min="0" max="100" value="${clampInt(gs.arcSingleTurnFreq, 0, 100, 35)}">
+          </label>
+          <label style="display:flex;align-items:center;gap:4px;">
+            <input type="checkbox" id="fd_adv_arc_fog" ${gs.arcFogOfWar !== false ? 'checked' : ''}> 审稿室战争迷雾 arcFogOfWar
+          </label>
+        </div>
+        <div class="fd-muted-note" style="margin-top:6px;">弹药权重 ammoWeights（合计 ${total}；三项相对比例决定卡牌 / 槽位 / 熔炉的抽取概率）</div>
+        <div class="fd-grid-2">${fields}</div>
+      </details>
+    `;
   }
 
   function renderOverviewPane(gs, cs) {
@@ -89,6 +364,10 @@ export function createWorkbenchModal({
     const recent10 = (cs.history || []).slice(-10).reverse();
 
     return `
+      ${renderRunTierCard(gs)}
+      ${renderExpertNetFold(gs)}
+      ${renderAdvancedFold(gs)}
+
       <div class="fd-card">
         <div class="fd-card-title">
           <span>🎲 模拟抽 3 轮（Dry-Run 预览）</span>
@@ -288,14 +567,7 @@ export function createWorkbenchModal({
           <label>API Key（支持 Bearer Key）
             <input type="password" class="fd-input" id="fd_api_key" value="${escapeHtml(api.apiKey || '')}" placeholder="sk-...">
           </label>
-          <label>跨域转发（CORS 代理）
-            <select class="fd-input" id="fd_api_cors_proxy">
-              <option value="auto" ${(api.corsProxy || 'auto') === 'auto' ? 'selected' : ''}>自动转发（直连被 CORS 拦截时改走酒馆 /proxy/）</option>
-              <option value="always" ${api.corsProxy === 'always' ? 'selected' : ''}>强制走酒馆 /proxy/（OpenCode 等无 CORS 端推荐）</option>
-              <option value="never" ${api.corsProxy === 'never' ? 'selected' : ''}>仅浏览器直连（不走代理）</option>
-            </select>
-          </label>
-          <div class="fd-muted-note">💡 提示：如 OpenCode Zen 等服务端不返还浏览器 CORS 头会报 Failed to fetch；在酒馆 config.yaml 启用 enableCorsProxy: true 即可自动转发，或配为酒馆 Connection Profile。</div>
+          <div class="fd-muted-note">💡 提示：跨域转发（CORS 代理）已收口到首屏「专家网络调优」；如 OpenCode Zen 等服务端不返还浏览器 CORS 头会报 Failed to fetch，可在酒馆 config.yaml 启用 enableCorsProxy: true，或改用 Connection Profile。</div>
         ` : ''}
 
         ${api.mode !== 'mechanical' ? `
@@ -465,6 +737,42 @@ export function createWorkbenchModal({
     `;
   }
 
+  /** 诊断时间戳 → 本地可读时间（HH:mm:ss 足够定位问题）。 */
+  function formatDiagnosticTime(at) {
+    const date = new Date(Number(at));
+    if (Number.isNaN(date.getTime())) return '-';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+
+  function renderDiagnosticsCard() {
+    const entries = getDiagnostics();
+    return `
+      <div class="fd-card">
+        <div class="fd-card-title">
+          <span>🩺 诊断与排障日志（${entries.length} 条）</span>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_diag_copy">一键复制脱敏排障报告</button>
+            <button type="button" class="fd-btn fd-mini-chip" id="fd_diag_clear">清空日志</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto;">
+          ${entries.length ? entries.map((entry, idx) => `
+            <div class="fd-code-box" style="font-size:12px;">
+              <div>
+                <strong>#${idx + 1} ${escapeHtml(String(entry.level || 'info').toUpperCase())}</strong>
+                · ${escapeHtml(entry.code || '-')}
+                · <span class="fd-muted-note">${escapeHtml(formatDiagnosticTime(entry.at))}</span>
+              </div>
+              <div>${escapeHtml(redactSensitiveString(entry.message || ''))}</div>
+            </div>
+          `).join('') : '<div class="fd-muted-note">暂无诊断日志。</div>'}
+        </div>
+        ${diagNotice.msg ? `<div class="${diagNotice.type === 'ok' ? 'fd-success-box' : 'fd-error-box'}">${escapeHtml(diagNotice.msg)}</div>` : ''}
+      </div>
+    `;
+  }
+
   function renderDataPane() {
     return `
       <div class="fd-card">
@@ -482,8 +790,27 @@ export function createWorkbenchModal({
           <button type="button" class="fd-btn fd-btn-primary" id="fd_imp_config">校验并导入配置</button>
           <button type="button" class="fd-btn fd-btn-primary" id="fd_imp_pack">校验并导入卡包</button>
         </div>
+        ${pendingImport ? `
+          <div class="fd-error-box" style="border:1px solid #d9843b;background:rgba(217,132,59,0.16);">
+            <div><strong>⚠️ 导入将覆盖外部接口地址</strong>（二次确认后才会写入）</div>
+            ${pendingImport.changes.map((change) => `
+              <div style="margin-top:3px;">
+                <code>${escapeHtml(change.field)}</code>：
+                <span style="text-decoration:line-through;opacity:0.75;">${escapeHtml(change.oldValue || '(空)')}</span>
+                →
+                <strong>${escapeHtml(change.newValue || '(空)')}</strong>
+              </div>
+            `).join('')}
+            <div class="fd-row" style="margin-top:6px;">
+              <button type="button" class="fd-btn fd-btn-warn" id="fd_imp_config_confirm">确认覆盖外部接口</button>
+              <button type="button" class="fd-btn" id="fd_imp_config_cancel">取消导入</button>
+            </div>
+          </div>
+        ` : ''}
         ${dataNotice.msg ? `<div class="${dataNotice.type === 'ok' ? 'fd-success-box' : 'fd-error-box'}">${escapeHtml(dataNotice.msg)}</div>` : ''}
       </div>
+
+      ${renderDiagnosticsCard()}
     `;
   }
 
@@ -512,21 +839,6 @@ export function createWorkbenchModal({
           <input type="password" class="fd-input" id="fd_decision_key" value="${escapeHtml(d.apiKey || '')}" placeholder="sk-...">
         </label>
         <div class="fd-grid-2">
-          <label>batchSize（每批候选上限）
-            <input type="number" class="fd-input" id="fd_decision_batch" min="4" max="200" value="${Number(d.batchSize) || 50}">
-          </label>
-          <label>concurrency（最大并发批数）
-            <input type="number" class="fd-input" id="fd_decision_conc" min="1" max="6" value="${Number(d.concurrency) || 2}">
-          </label>
-          <label>minIntervalMs（节流间隔）
-            <input type="number" class="fd-input" id="fd_decision_interval" min="0" max="10000" value="${Number(d.minIntervalMs) || 0}">
-          </label>
-          <label>timeoutMs（日常硬超时）
-            <input type="number" class="fd-input" id="fd_decision_timeout" min="500" max="60000" value="${Number(d.timeoutMs) || 4500}">
-          </label>
-          <label>arcTimeoutMs（起幕/裁判超时）
-            <input type="number" class="fd-input" id="fd_decision_arc_timeout" min="1000" max="120000" value="${Number(d.arcTimeoutMs) || 12000}">
-          </label>
           <label>高热策略
             <select class="fd-input" id="fd_decision_heat">
               <option value="fallback_local" ${(d.highHeatPolicy || 'fallback_local') === 'fallback_local' ? 'selected' : ''}>fallback_local（擦边/色色切本地防审查）</option>
@@ -534,6 +846,7 @@ export function createWorkbenchModal({
             </select>
           </label>
         </div>
+        <div class="fd-muted-note">⚙️ batchSize / concurrency / minIntervalMs / timeoutMs / arcTimeoutMs 已收口到首屏「专家网络调优」折叠区。</div>
         <label><input type="checkbox" id="fd_decision_enabled" ${d.enabled ? 'checked' : ''}> 启用决策模型网关</label>
         ${d.detectedProtocol ? `<div class="fd-muted-note">auto 协商已缓存命中协议：<strong>${escapeHtml(d.detectedProtocol)}</strong></div>` : ''}
         ${decisionTestStatus ? `<div class="fd-code-box">${escapeHtml(decisionTestStatus)}</div>` : ''}
@@ -659,6 +972,47 @@ export function createWorkbenchModal({
       });
     }
 
+    // ---------- 三档运行模式 + 专家 / 高级调优折叠区 ----------
+    for (const btn of backdrop.querySelectorAll('[data-fd-run-tier]')) {
+      btn.addEventListener('click', () => {
+        const preset = RUN_TIER_PRESETS[btn.getAttribute('data-fd-run-tier')];
+        if (!preset) return;
+        gs.arcEngineMode = preset.arcEngineMode;
+        gs.dailySelectorMode = preset.dailySelectorMode;
+        gs.decision = gs.decision || {};
+        gs.decision.enabled = preset.decisionEnabled;
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+    // 折叠开关状态跨 render 保留，避免调参时面板反复收起。
+    const expertFoldEl = backdrop.querySelector('#fd_expert_fold');
+    expertFoldEl?.addEventListener('toggle', () => { expertFoldOpen = expertFoldEl.open; });
+    const advancedFoldEl = backdrop.querySelector('#fd_advanced_fold');
+    advancedFoldEl?.addEventListener('toggle', () => { advancedFoldOpen = advancedFoldEl.open; });
+    for (const inp of backdrop.querySelectorAll('[data-fd-ammo-weight]')) {
+      inp.addEventListener('change', () => {
+        const key = inp.getAttribute('data-fd-ammo-weight');
+        if (!AMMO_WEIGHT_FIELDS.some((field) => field.key === key)) return;
+        gs.ammoWeights = gs.ammoWeights || {};
+        gs.ammoWeights[key] = clampInt(inp.value, 0, 100, AMMO_WEIGHT_DEFAULTS[key] ?? 0);
+        inp.value = String(gs.ammoWeights[key]);
+        saveGlobalSettings(host);
+      });
+    }
+    backdrop.querySelector('#fd_adv_arc_freq')?.addEventListener('change', (e) => {
+      gs.arcSingleTurnFreq = clampInt(e.target.value, 0, 100, 35);
+      e.target.value = String(gs.arcSingleTurnFreq);
+      saveGlobalSettings(host);
+      onStateChanged?.();
+    });
+    backdrop.querySelector('#fd_adv_arc_fog')?.addEventListener('change', (e) => {
+      gs.arcFogOfWar = e.target.checked;
+      saveGlobalSettings(host);
+      onStateChanged?.();
+    });
+
     backdrop.querySelector('#fd_nc_mod')?.addEventListener('change', (e) => { newCardModule = e.target.value; });
     backdrop.querySelector('#fd_nc_lvl')?.addEventListener('change', (e) => { newCardLevel = e.target.value; });
     backdrop.querySelector('#fd_nc_title')?.addEventListener('input', (e) => { newCardTitle = e.target.value; });
@@ -773,6 +1127,7 @@ export function createWorkbenchModal({
         if (res.headerCount) parts.push(`含 ${res.headerCount} 项自定义标头`);
         apiTestStatus = `✅ 连通成功（${parts.join(' · ')}）`;
       } catch (err) {
+        reportError('workbench.testWriterConnection', err);
         const msg = err?.code === 'NO_API'
           ? '请先填写 Base URL 与 Model 名称（或选择 Connection Profile）'
           : err?.name === 'AbortError' || String(err?.message).includes('timeout')
@@ -1050,18 +1405,48 @@ export function createWorkbenchModal({
       dataNotice = { type: 'ok', msg: '已生成自定义卡包 JSON 到下方文本框，请复制保存。' };
       render();
     });
+    const applyImportedConfig = (merged) => {
+      if (host?.extensionSettings) host.extensionSettings[EXT_KEY] = merged;
+      Object.assign(gs, merged);
+      saveGlobalSettings(host);
+      applyTheme(gs.theme);
+      onStateChanged?.();
+      pendingImport = null;
+      dataNotice = { type: 'ok', msg: '引擎配置导入成功并已立即生效。' };
+      render();
+    };
     backdrop.querySelector('#fd_imp_config')?.addEventListener('click', () => {
       const res = validateAndImportConfig(importText, gs);
-      if (res.ok && res.merged) {
-        if (host?.extensionSettings) host.extensionSettings[EXT_KEY] = res.merged;
-        Object.assign(gs, res.merged);
-        saveGlobalSettings(host);
-        applyTheme(gs.theme);
-        onStateChanged?.();
-        dataNotice = { type: 'ok', msg: '引擎配置导入成功并已立即生效。' };
-      } else {
+      if (!res.ok || !res.merged) {
+        pendingImport = null;
         dataNotice = { type: 'err', msg: `第 ${res.line || 1} 行错误：${res.error}` };
+        render();
+        return;
       }
+      // 外部接口地址变更必须二次确认，避免一键覆盖已调通的端点。
+      const changes = detectExternalEndpointChanges(res.merged, gs);
+      if (changes.length > 0) {
+        pendingImport = { merged: res.merged, changes, rawText: importText };
+        dataNotice = { type: 'err', msg: '检测到外部接口地址将被覆盖，请在下方二次确认。' };
+        render();
+        return;
+      }
+      applyImportedConfig(res.merged);
+    });
+    backdrop.querySelector('#fd_imp_config_confirm')?.addEventListener('click', () => {
+      if (!pendingImport) return;
+      if (pendingImport.rawText !== importText) {
+        pendingImport = null;
+        dataNotice = { type: 'err', msg: '导入文本已改动，请重新点击「校验并导入配置」。' };
+        render();
+        return;
+      }
+      const { merged } = pendingImport;
+      applyImportedConfig(merged);
+    });
+    backdrop.querySelector('#fd_imp_config_cancel')?.addEventListener('click', () => {
+      pendingImport = null;
+      dataNotice = { type: 'ok', msg: '已取消导入，未写入任何配置。' };
       render();
     });
     backdrop.querySelector('#fd_imp_pack')?.addEventListener('click', () => {
@@ -1076,6 +1461,30 @@ export function createWorkbenchModal({
       } else {
         dataNotice = { type: 'err', msg: `第 ${res.line || 1} 行错误：${res.error}` };
       }
+      render();
+    });
+
+    backdrop.querySelector('#fd_diag_copy')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      const task = withButtonLock(btn, async () => {
+        const entries = getDiagnostics();
+        const report = buildDiagnosticsReport(entries, {
+          version: EXTENSION_VERSION,
+          timestamp: new Date().toISOString(),
+          theme: gs.theme || 'native',
+          userAgent: globalThis.navigator?.userAgent || '',
+        });
+        const copied = await copyTextToClipboard(report);
+        diagNotice = copied
+          ? { type: 'ok', msg: `已复制脱敏排障报告（${entries.length} 条日志）。` }
+          : { type: 'err', msg: '复制失败：当前环境不支持剪贴板，请手动展开日志复制。' };
+        render();
+      });
+      task.catch((err) => reportError('workbench.copyDiagnostics', err));
+    });
+    backdrop.querySelector('#fd_diag_clear')?.addEventListener('click', () => {
+      clearDiagnostics();
+      diagNotice = { type: 'ok', msg: '诊断日志已清空。' };
       render();
     });
 
@@ -1120,7 +1529,7 @@ export function createWorkbenchModal({
         baseUrl: backdrop.querySelector('#fd_decision_base')?.value?.trim() || '',
         apiKey: backdrop.querySelector('#fd_decision_key')?.value || '',
         model: backdrop.querySelector('#fd_decision_model')?.value?.trim() || '',
-        timeoutMs: Number(backdrop.querySelector('#fd_decision_timeout')?.value) || 4500,
+        timeoutMs: Number(backdrop.querySelector('#fd_decision_timeout')?.value) || Number(gs.decision?.timeoutMs) || 4500,
       };
       decisionTestStatus = '⏳ 正在发起双候选实测...';
       render();
@@ -1138,6 +1547,8 @@ export function createWorkbenchModal({
       backdrop.className = 'fd-modal-backdrop fd-portal-root';
       document.body.appendChild(backdrop);
     }
+    // 可重复打开：仅在未绑定时挂一次 Esc，close() 里解绑以便下次重开重新绑定。
+    if (!escapeUnsubscribe) escapeUnsubscribe = bindEscapeToClose(() => Boolean(backdrop), close);
     render();
   }
 

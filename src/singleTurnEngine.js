@@ -545,29 +545,43 @@ async function ensureDecisionPool({ chatState, globalSettings, runtimeData, prob
   return decisionPoolCache;
 }
 
-function gateDecisionPool(pool, { smartSilence, force }) {
+function candidateTitle(entry) {
+  if (!entry) return '';
+  if (entry.kind === 'seed') return `伏笔·${entry.seed?.name || ''}`;
+  return entry.card?.title || '';
+}
+
+/**
+ * 纯函数静默闸门：双哨兵 + 标准差阈值 + 插嘴积极度偏移。
+ * silenceBias 为负更积极（阈值更低），为正更克制（阈值更高）；sigma 为 0 时仍按单位方差平滑生效。
+ */
+export function gateDecisionPool(pool, { smartSilence, force, silenceBias = 0 }) {
   const realEntries = pool.entries.filter((e) => e.selectable);
   const selectableScores = realEntries.map((e) => e.score);
   const { sigma } = meanStd(selectableScores);
   const sentinel = Math.max(pool.skipScore, pool.noiseScore);
-  const threshold = sentinel + 0.1 * (sigma || 0);
+  const threshold = sentinel + (0.1 + silenceBias) * (sigma || 1);
+  const topCandidates = [...realEntries]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((e) => ({ id: e.id, title: candidateTitle(e), moduleName: e.moduleName || '', score: e.score }));
 
   const skipLeads = realEntries.length === 0
     || pool.skipScore > Math.max(...realEntries.map((e) => e.score));
 
   if (smartSilence && pool.supportsSilenceGate && skipLeads && !force) {
-    return { silence: true, entries: [], sentinel, sigma, threshold };
+    return { silence: true, entries: [], sentinel, sigma, threshold, topCandidates };
   }
 
   const passed = realEntries.filter((e) => e.score > threshold);
   if (passed.length > 0) {
-    return { silence: false, entries: passed.slice(0, 12), sentinel, sigma, threshold };
+    return { silence: false, entries: passed.slice(0, 12), sentinel, sigma, threshold, topCandidates };
   }
   if (force) {
     const top = [...realEntries].sort((a, b) => b.score - a.score).slice(0, 6);
-    if (top.length > 0) return { silence: false, entries: top, sentinel, sigma, threshold, relaxed: true };
+    if (top.length > 0) return { silence: false, entries: top, sentinel, sigma, threshold, topCandidates, relaxed: true };
   }
-  return { silence: true, entries: [], sentinel, sigma, threshold };
+  return { silence: true, entries: [], sentinel, sigma, threshold, topCandidates };
 }
 
 function softmaxSampleEntries(entries, temperature, rng) {
@@ -653,7 +667,7 @@ export async function planSingleTurnSmart(chatState, globalSettings, runtimeData
   }
 
   try {
-    const pool = await ensureDecisionPool({
+    const pool = options.poolOverride || await ensureDecisionPool({
       chatState,
       globalSettings,
       runtimeData,
@@ -664,13 +678,16 @@ export async function planSingleTurnSmart(chatState, globalSettings, runtimeData
       force: options.force,
       l1Only: Boolean(options.arcActive && options.dailyFull !== true),
     });
-    const gated = gateDecisionPool(pool, { smartSilence: cfg.smartSilence, force: options.force });
+    const gated = gateDecisionPool(pool, { smartSilence: cfg.smartSilence, force: options.force, silenceBias: cfg.silenceBias });
     const baseMeta = {
       source: 'decision',
       durationMs: pool.durationMs,
       protocolUsed: pool.protocolUsed,
       supportsSilenceGate: pool.supportsSilenceGate,
       sentinel: gated.sentinel,
+      threshold: gated.threshold,
+      silenceBias: cfg.silenceBias,
+      topCandidates: gated.topCandidates,
       poolSize: gated.entries.length,
       skipScore: pool.skipScore,
       noiseScore: pool.noiseScore,
@@ -695,7 +712,7 @@ export async function planSingleTurnSmart(chatState, globalSettings, runtimeData
         ...baseMeta,
         score: picked.score,
         cardId: picked.id,
-        title: picked.kind === 'seed' ? `伏笔·${picked.seed?.name || ''}` : picked.card?.title || '',
+        title: candidateTitle(picked),
         temperature: cfg.temperature,
       },
     };

@@ -5,15 +5,8 @@ import {
   resolveDiceScaleId,
 } from '../diceEngine.js';
 import { closeMessageBadgePopover, openFatePopover } from './messageBadge.js';
+import { escapeHtml } from './dom.js';
 import { getEphemeralState } from '../core/store.js';
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 function clampText(value, max) {
   const chars = Array.from(String(value ?? '').replace(/\s+/g, ' ').trim());
@@ -32,8 +25,16 @@ function resolveDailyModeLabel(chatState, runtimeData) {
   return `混搭×${activeEntries.length}`;
 }
 
+let latestMesCache = null;
+
 function findLatestMes() {
   if (typeof document === 'undefined') return null;
+  // O(1) 快路径：缓存仍是末尾消息（无后续 .mes 兄弟节点）时直接复用。
+  const cached = latestMesCache;
+  if (cached?.el?.isConnected) {
+    const next = cached.el.nextElementSibling;
+    if (!next || !next.classList?.contains('mes')) return cached;
+  }
   const nodes = document.querySelectorAll('.mes[mesid]');
   let bestEl = null;
   let bestId = -1;
@@ -44,7 +45,8 @@ function findLatestMes() {
       bestEl = el;
     }
   }
-  return bestEl ? { el: bestEl, id: bestId } : null;
+  latestMesCache = bestEl ? { el: bestEl, id: bestId } : null;
+  return latestMesCache;
 }
 
 function stopEvent(e) {
@@ -69,6 +71,7 @@ export function createStatusBadge({
   onSetArcDailyMode,
 }) {
   let lastArgs = null;
+  let capsuleExpanded = false;
   let latestBar = null;
   let emptyBtn = null;
   let pulseTimer = null;
@@ -135,6 +138,46 @@ export function createStatusBadge({
     return { group, sw, dot, view: viewBtn, roll };
   }
 
+  function createCapsuleBar() {
+    const el = document.createElement('div');
+    el.className = 'fd-mes-controls fd-mes-controls-capsule';
+    el.setAttribute('role', 'toolbar');
+    el.setAttribute('aria-label', 'Fate Director 三引擎微胶囊');
+
+    const diceChip = document.createElement('button');
+    diceChip.type = 'button';
+    diceChip.className = 'fd-capsule-chip fd-capsule-dice';
+    diceChip.addEventListener('click', (e) => {
+      stopEvent(e);
+      openDicePopover(diceChip);
+    });
+
+    const dirChip = document.createElement('button');
+    dirChip.type = 'button';
+    dirChip.className = 'fd-capsule-chip fd-capsule-dir';
+    dirChip.addEventListener('click', (e) => {
+      stopEvent(e);
+      openDirectorPopover(dirChip);
+    });
+
+    const expand = document.createElement('button');
+    expand.type = 'button';
+    expand.className = 'fd-capsule-expand';
+    expand.textContent = '⌄';
+    expand.title = '展开完整控制条';
+    expand.setAttribute('aria-label', '展开完整控制条');
+    expand.addEventListener('click', (e) => {
+      stopEvent(e);
+      capsuleExpanded = true;
+      syncLatest();
+    });
+
+    el.appendChild(diceChip);
+    el.appendChild(dirChip);
+    el.appendChild(expand);
+    return { el, capsule: { diceChip, dirChip } };
+  }
+
   function createLatestBar() {
     const el = document.createElement('div');
     el.className = 'fd-mes-controls';
@@ -167,7 +210,23 @@ export function createStatusBadge({
     el.appendChild(arc.group);
     el.appendChild(palette);
 
-    return { el, dice, daily, arc, palette, warnDot };
+    let collapse = null;
+    if ((lastArgs?.globalSettings?.topbarStyle || 'capsule') === 'capsule') {
+      collapse = document.createElement('button');
+      collapse.type = 'button';
+      collapse.className = 'fd-mes-seg fd-mes-collapse';
+      collapse.textContent = '⌃';
+      collapse.title = '收成微胶囊';
+      collapse.setAttribute('aria-label', '收成微胶囊');
+      collapse.addEventListener('click', (e) => {
+        stopEvent(e);
+        capsuleExpanded = false;
+        syncLatest();
+      });
+      el.appendChild(collapse);
+    }
+
+    return { el, dice, daily, arc, palette, warnDot, collapse };
   }
 
   async function runAction(key, fn) {
@@ -202,17 +261,19 @@ export function createStatusBadge({
   }
 
   function ensureLatestBar(latest) {
+    const wantCapsule = (lastArgs?.globalSettings?.topbarStyle || 'capsule') === 'capsule' && !capsuleExpanded;
     if (
       latestBar
       && latestBar.id === latest.id
       && latestBar.el.isConnected
       && latest.el.contains(latestBar.el)
+      && latestBar.capsule === wantCapsule
     ) {
       return;
     }
     removeLatestBar();
 
-    const bar = createLatestBar();
+    const bar = wantCapsule ? createCapsuleBar() : createLatestBar();
     const chName = latest.el.querySelector('.mes_block .ch_name') || latest.el.querySelector('.ch_name');
     const buttons = chName?.querySelector('.mes_buttons');
     if (chName) {
@@ -230,7 +291,7 @@ export function createStatusBadge({
     });
 
     bar.el.setAttribute('data-fd-theme', lastArgs?.globalSettings?.theme || 'native');
-    latestBar = { ...bar, id: latest.id, mesEl: latest.el };
+    latestBar = { ...bar, id: latest.id, mesEl: latest.el, capsule: wantCapsule };
   }
 
   function removeLatestBar() {
@@ -374,6 +435,11 @@ export function createStatusBadge({
     const { globalSettings = {}, chatState = {} } = lastArgs;
     latestBar.el.setAttribute('data-fd-theme', globalSettings.theme || 'native');
 
+    if (latestBar.capsule) {
+      applyCapsuleBar();
+      return;
+    }
+
     const diceView = resolveDiceView(lastArgs);
     latestBar.dice.dot.className = `fd-mes-dot${diceView.active ? ' fd-mes-dot-on' : ''}`;
     latestBar.dice.sw.title = diceView.active ? '关闭每轮自动掷骰' : '开启每轮自动掷骰（独立于总开关）';
@@ -412,6 +478,23 @@ export function createStatusBadge({
         : '';
     latestBar.warnDot.style.display = heat ? 'block' : 'none';
     latestBar.warnDot.className = `fd-mes-warn-dot${heat === 'nsfw' ? ' fd-mes-warn-nsfw' : heat === 'edge' ? ' fd-mes-warn-edge' : ''}`;
+  }
+
+  function applyCapsuleBar() {
+    if (!latestBar?.capsule) return;
+    const diceView = resolveDiceView(lastArgs);
+    const dailyView = resolveDailyView(lastArgs);
+    const arcView = resolveArcView(lastArgs);
+    const { diceChip, dirChip } = latestBar.capsule;
+
+    diceChip.textContent = diceView.text;
+    diceChip.style.color = diceView.color || '';
+    diceChip.dataset.state = diceView.active ? 'on' : 'off';
+    diceChip.title = diceView.active ? '物理骰：每轮自动 1d100（点击查看 / 重roll）' : '物理骰：已关闭（点击查看 / 开启）';
+
+    dirChip.textContent = arcView.hasArc ? arcView.text : dailyView.text;
+    dirChip.dataset.state = arcView.hasArc ? (arcView.paused ? 'paused' : 'on') : (dailyView.active ? 'on' : 'off');
+    dirChip.title = arcView.hasArc ? '故事链状态（点击操作）' : '日常微导演状态（点击操作）';
   }
 
   // ---------- 查看弹层（与历史 L2 共用单例 Popover） ----------
@@ -571,6 +654,70 @@ export function createStatusBadge({
     });
   }
 
+  function openDirectorPopover(anchorEl) {
+    if (!lastArgs) return;
+    const { chatState = {}, lastReport } = lastArgs;
+    const arc = chatState.activeArc;
+    const dailyView = resolveDailyView(lastArgs);
+    const arcView = resolveArcView(lastArgs);
+    const staged = chatState.stagedCue;
+    const arcMeta = arc
+      ? `<div class="fd-pop-line">📖 ${escapeHtml(arcView.text)}${arc.bgStatusText ? ` · ${escapeHtml(arc.bgStatusText)}` : ''}</div>
+         <div class="fd-muted-note">第 ${arc.actIndex || 1} 幕 · 第 ${Math.min((arc.currentNodeIndex || 0) + 1, arc.nodes?.length || 1)}/${arc.nodes?.length || 1} 节${arc.paused ? ' · 已暂停' : ''}</div>`
+      : '<div class="fd-pop-line">📖 当前没有活跃故事链</div>';
+    const body = `
+      <div class="fd-pop-section-title">日常微导演</div>
+      <div class="fd-pop-line">${escapeHtml(dailyView.text)} · 待命卡：${escapeHtml(staged?.title || '无')}</div>
+      <div class="fd-pop-section-title" style="margin-top:6px;">故事链</div>
+      ${arcMeta}
+      <div class="fd-pop-section-title" style="margin-top:6px;">链中日常档位</div>
+      <div class="fd-row" style="gap:3px;flex-wrap:wrap;">
+        ${[['coexist_full', '并行开'], ['coexist_l1', '仅L1'], ['arc_only', '链中静音']].map(([val, label]) => `<button type="button" class="fd-btn fd-mini-chip${(chatState.arcDailyMode || 'coexist_full') === val ? ' fd-btn-primary' : ''}" data-fd-pop-arc-daily="${val}">${label}</button>`).join('')}
+      </div>
+      ${decisionMetaLine(lastReport?.dailyDecisionMeta)}
+    `;
+    const actions = `
+      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-daily-toggle>${chatState.dailyEnabled !== false ? '关闭日常' : '开启日常'}</button>
+      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-daily-reroll>🔄 换卡</button>
+      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-arc-toggle>${arc?.paused ? '▶️ 恢复故事链' : '⏸️ 暂停故事链'}</button>
+      ${arc ? '<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-arc-reroll>🔄 重roll本节</button>' : ''}
+      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-arc-review>📖 审稿室</button>
+    `;
+    openFatePopover({
+      anchorEl,
+      title: '🎭 导演控制',
+      bodyHtml: body,
+      actionsHtml: actions,
+      onMount: (pop, { close }) => {
+        const bindAction = (selector, fn) => {
+          pop.querySelector(selector)?.addEventListener('click', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            await fn?.();
+            close();
+          });
+        };
+        bindAction('[data-fd-pop-daily-toggle]', onToggleDaily);
+        bindAction('[data-fd-pop-daily-reroll]', onRerollDaily);
+        bindAction('[data-fd-pop-arc-toggle]', onToggleArc);
+        bindAction('[data-fd-pop-arc-reroll]', onRerollArc);
+        for (const btn of pop.querySelectorAll('[data-fd-pop-arc-daily]')) {
+          btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            await onSetArcDailyMode?.(btn.getAttribute('data-fd-pop-arc-daily'));
+            close();
+          });
+        }
+        pop.querySelector('[data-fd-pop-arc-review]')?.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+          onOpenArcReview?.();
+        });
+      },
+    });
+  }
+
   // ---------- 对外接口 ----------
 
   function update(args = {}) {
@@ -598,7 +745,7 @@ export function createStatusBadge({
   }
 
   function getAnchorElement() {
-    return latestBar?.palette || emptyBtn || null;
+    return latestBar?.palette || latestBar?.capsule?.dirChip || emptyBtn || null;
   }
 
   function destroy() {

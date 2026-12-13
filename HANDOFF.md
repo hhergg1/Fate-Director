@@ -1,6 +1,6 @@
 # Fate Director（命运导演）项目交接文档
 
-> 最后更新：2026-12-09  
+> 最后更新：2026-12-13  
 > 工作区：`d:\工作区\Fate Director`  
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -8,13 +8,13 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 2.0.0`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。
+**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 3.0.0`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-engines.mjs` **11 / 11 全部通过**
-  - 静态安全审计（21 个源码/样式文件）与全量 ES 模块导入检查（18 个运行时模块）均通过
+  - `node --test scripts/test-engines.mjs scripts/test-core-and-p0.mjs scripts/test-phase2-engines.mjs scripts/test-phase3-ux.mjs` → **43 / 43 全部通过**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **33 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
@@ -25,13 +25,18 @@
 
 ```text
 Fate Director/
-├── manifest.json                 # ST 扩展清单（generate_interceptor: "fateDirectorInterceptor"）
-├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、DOM 快捷骰子捕获
-├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题）
+├── manifest.json                 # ST 扩展清单（version 3.0.0，generate_interceptor: "fateDirectorInterceptor"）
+├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
+├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
+├── README.md                     # 产品定位、安装、三档模式、/fd 速查、开发与测试
 ├── HANDOFF.md                    # 本文档
 ├── scripts/
 │   ├── build-lexicons.mjs        # 3 份 .md 词库清洗/校验/打包脚本 -> 生成 data/*.json
-│   └── test-engines.mjs          # Node 集成/单元测试（11 个测试）
+│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js）
+│   ├── test-engines.mjs          # 引擎基线测试（11）
+│   ├── test-core-and-p0.mjs      # 核心与 P0 回归（13）
+│   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（11）
+│   └── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema（8）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
 │   ├── manifest.meta.json
 │   ├── single_turn_pool.json     # 12 引力维度 + 14 模块 312 卡 + 16 双阶段延迟伏笔
@@ -41,23 +46,24 @@ Fate Director/
 │   └── story_arc_skeletons.json  # 24 套纯方向叙事骨架
 └── src/
     ├── constants.js              # 全局常量、默认设置、MODULE_ORDER、违禁标签表
-    ├── storage.js                # 双层持久化（extensionSettings / chatMetadata）与解耦导入导出
+    ├── storage.js                # 兼容门面：双层持久化（extensionSettings / chatMetadata）与导入导出
     ├── dataLoader.js             # import.meta.url JSON 加载与自定义卡/刻度覆盖合并
     ├── contextProbe.js           # 只读 Fail-Open 环境探针与 minTurn/r18Lock 门控
     ├── inlineRollParser.js       # 行首/行尾 [r]/【r】/优劣势/修正值解析与剥离
     ├── diceEngine.js             # 1d100 + 优劣势 + %11 双数异变熔炉
-    ├── singleTurnEngine.js       # 洗牌袋、冷却、软保底、延迟伏笔、槽位与熔炉路由
-    ├── promptComposer.js         # 3 档指令力度拼装、违禁标签清洗、260/320 字硬截断
+    ├── singleTurnEngine.js       # 洗牌袋、冷却、软保底、延迟伏笔、槽位路由 + 决策闸门
+    ├── promptComposer.js         # 统一导演简报（骰 > 链 > 日常优先级）与 260/320 字硬截断
     ├── storyArcContext.js        # 0~80 层上下文清洗器（剥离 <think>/<details> 等）与人设锚点读取
-    ├── storyArcEngine.js         # 两阶段 AI 总编剧、机械降级、自定义标头、CORS /proxy/ 回退、ST Profile 透传
-    ├── lifecycle.js              # Pending→Commit 事务、user_tail 瞬时附着、预抽/跳过/Swipe 重抽
-    └── ui/
-        ├── themeManager.js       # 4 套纯 CSS 变量主题热切（native / modern / j-modern / washi）
-        ├── statusBadge.js        # L0 输入框旁驻留微标（3 级锚点降级，不挤占 #leftSendForm）
-        ├── microPanel.js         # L1 悬浮微面板（4×4 积木网格、上轮实况/实发包尾核验、预抽/跳过、起链卡）
-        ├── messageBadge.js       # L2 消息顶栏角标 + 全局单例详情 Popover（加权/屏蔽/4s 撤销）
-        ├── arcReviewModal.js     # 故事链「👁️ 导演审稿室」（揭雾、单节微调、重编、淡出、立即取消）
-        └── workbenchModal.js     # L3 深度工作台（6 分区：试抽3轮、卡池、编剧API、刻度盘、外观、导入导出）
+    ├── storyArcEngine.js         # 兼容门面：重导出 engines/arc 四模块
+    ├── lifecycle.js              # 精简编排器：回合事务委托、预抽/跳过/Swipe、时间线漂移
+    ├── decisionGateway.js        # 决策模型自适应网关（协议协商、baseUrl 绑定、静默偏移钳制）
+    ├── core/                     # schema（v3 配置/迁移）/ store / transport / diagnostics / i18n
+    ├── engines/
+    │   ├── arc/                  # arcPrompts / arcParser / arcStateMachine（并发锁）/ arcPlanner
+    │   └── pipeline/             # decisionPipeline（纯决策）/ turnTransaction（回合状态机）
+    ├── st/                       # drawerSettings（原生扩展抽屉）/ slashCommands（/fd 指令）
+    └── ui/                       # dom / themeManager / statusBadge / microPanel /
+                                  # messageBadge / arcReviewModal / workbenchModal
 ```
 
 ---
@@ -110,12 +116,15 @@ Fate Director/
 
 ---
 
-## 5. 常用验证命令（PowerShell）
+## 5. 常用验证命令
 
-```powershell
+```bash
 # 1. 重新清洗并生成 data/*.json（会校验 3360 故事链词、24 骨架、312 单轮卡、7700 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（11/11）
-node --test scripts/test-engines.mjs
+# 2. 运行全部单元测试（43/43）
+node --test scripts/test-engines.mjs scripts/test-core-and-p0.mjs scripts/test-phase2-engines.mjs scripts/test-phase3-ux.mjs
+
+# 3. 动态导入自检（index.js + src/**/*.js，共 33 个运行时模块）
+node scripts/check-imports.mjs
 ```
