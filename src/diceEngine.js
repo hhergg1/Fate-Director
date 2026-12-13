@@ -10,12 +10,19 @@ function d100(rng = Math.random) {
 
 export const DICE_TIER_COLORS = ['#d18888', '#d9843b', '#9aa0a6', '#76b5c5', '#7aa874', '#9a8fc4', '#d4a24c'];
 
+// 兜底刻度：与 data/dice_and_presets.json 的 daily（万象通用·自适应）11 档保持一致。
 const DEFAULT_TIERS = [
-  { min: 1, max: 10, tier: 'catastrophe', label: '大惨案', cue: '局势骤然恶化，出现难以挽回的坏结果。' },
-  { min: 11, max: 30, tier: 'setback', label: '微妙波折', cue: '结果不顺，出现明显的阻力或代价。' },
-  { min: 31, max: 55, tier: 'mixed', label: '平稳有微澜', cue: '结果大致顺利，唯独在细枝末节处留下一丝耐人寻味的小插曲。' },
-  { min: 56, max: 80, tier: 'smooth', label: '顺遂小确幸', cue: '行动顺利推进，并带来一点意料之外的温柔或便利。' },
-  { min: 81, max: 100, tier: 'miracle', label: '神来之笔', cue: '结果远超预期，出现戏剧性的转机或惊喜。' },
+  { min: 1, max: 3, tier: 'catastrophe', label: '崩盘反噬', color: '#991b1b', cue: '目标全盘落空，并贴合当前场景量级引爆最棘手的失控、反噬或连锁麻烦，局面瞬间转入被动善后。' },
+  { min: 4, max: 10, tier: 'backfire', label: '挫败付价', color: '#dc2626', cue: '尝试明确失败且产生实质损失（体力、时间、体面、筹码或处境恶化），局势滑向不利一侧。' },
+  { min: 11, max: 20, tier: 'blocked', label: '受阻留患', color: '#ea580c', cue: '行动被阻力打断未能成事，还顺带暴露一处短板、破绽或牵制后续发展的棘手隐患。' },
+  { min: 21, max: 32, tier: 'deflected', label: '偏轨插曲', color: '#d97706', cue: '未能按原意达成，但未酿成硬伤；结果阴差阳错偏折向意料之外的岔路、插曲或新线索。' },
+  { min: 33, max: 45, tier: 'costly', label: '险成有价', color: '#ca8a04', cue: '勉强触及目标，但过程磕绊且必须咽下明确代价（额外消耗、妥协、尴尬或埋下后患）。' },
+  { min: 46, max: 55, tier: 'stalemate', label: '胶着微澜', color: '#64748b', cue: '成败暂未落定、局面悬而未决，却在微妙停顿间浮现一处风向变化或细小线索，将转机推向下一拍。' },
+  { min: 56, max: 68, tier: 'smooth', label: '顺遂落地', color: '#0d9488', cue: '过程稳妥合拍，干脆利落地达成核心预期，没有节外生枝，局面按意图稳步向前推进。' },
+  { min: 69, max: 80, tier: 'advantage', label: '得手占优', color: '#16a34a', cue: '不仅顺利成事，还额外收获利好（抢占先机、省下消耗、拿到新线索或氛围明显转好）。' },
+  { min: 81, max: 90, tier: 'breakthrough', label: '破局出彩', color: '#2563eb', cue: '结果远超常规预期，一举打破当下僵局、瓶颈或隔阂，带来肉眼可见的转折与强烈正反馈。' },
+  { min: 91, max: 97, tier: 'masterstroke', label: '神来妙手', color: '#7c3aed', cue: '时机、分寸与运气精准咬合，以极小代价撬动远超预期的丰厚回报，顺势将主动权牢牢攥在手中。' },
+  { min: 98, max: 100, tier: 'miracle', label: '天命奇迹', color: '#eab308', cue: '罕见的完美天胡，天时、运气与局势奇妙共振，促成远超想象的完美结果或足以铭记的高光名场面。' },
 ];
 
 export function resolveActiveDialId(chatState, diceAndPresets) {
@@ -34,7 +41,8 @@ export function resolveActiveDialId(chatState, diceAndPresets) {
     return preset.dial;
   }
   if ((blocks.mystery_hook && blocks.mystery_hook !== 'off') || (blocks.dilemma_bargain && blocks.dilemma_bargain !== 'off') || (blocks.bond_depth && blocks.bond_depth !== 'off')) {
-    return 'drama';
+    // 旧版内置 drama 刻度已并入 daily；仅当用户保留自建 drama 刻度时才继续使用它。
+    return diceAndPresets?.dials?.drama ? 'drama' : 'daily';
   }
   if (blocks.romance_sweet && blocks.romance_sweet !== 'off' && blocks.romance_sweet !== 'blocked') {
     return 'romance';
@@ -44,7 +52,7 @@ export function resolveActiveDialId(chatState, diceAndPresets) {
 
 export function resolveFurnaceTrackForDial(dialId) {
   if (dialId === 'edge_tease' || dialId === 'nsfw_play') return 'intimate';
-  if (dialId === 'romance' || dialId === 'drama') return 'dramatic';
+  if (dialId === 'romance' || dialId === 'drama' || dialId === 'combat') return 'dramatic';
   return 'general';
 }
 

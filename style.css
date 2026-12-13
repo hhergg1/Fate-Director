@@ -372,13 +372,10 @@
 .fd-snooze-menu { display: flex; gap: 4px; padding: 4px 6px; background: var(--fd-surface); border: 1px solid var(--fd-border); border-radius: 6px; align-items: center; justify-content: space-between; font-size: 10.5px; }
 
 .fd-presets-row {
-  display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none;
-  padding: 2px 16px 2px 0;
-  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+  padding: 2px 0;
 }
-.fd-presets-row::-webkit-scrollbar { display: none; }
-.fd-preset-chip { flex-shrink: 0; padding: 3px 7px; border-radius: var(--fd-radius-pill); border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text); font-size: 10.5px; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, border-color 120ms ease; }
+.fd-preset-chip { flex-shrink: 0; height: 25px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: var(--fd-radius-pill); border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text); font-size: 11.5px; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, border-color 120ms ease; }
 .fd-preset-chip:hover { background: var(--fd-surface-hover); }
 .fd-preset-chip.fd-active { background: var(--fd-accent-soft); border-color: var(--fd-accent); }
 
@@ -428,7 +425,9 @@
 .fd-nav-item { width: 100%; justify-content: flex-start; padding: 7px 10px; font-size: 12px; }
 .fd-nav-item.fd-active { background: var(--fd-accent-soft); border-color: var(--fd-accent); font-weight: 600; }
 .fd-modal-pane { flex: 1; padding: 14px 16px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 12px; min-height: 0; }
-.fd-card { border: 1px solid var(--fd-border); background: var(--fd-surface); border-radius: var(--fd-radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+/* 纵向 flex 容器里的子项默认会被压缩：显式禁止收缩，避免分段控制器/卡片被压成细缝。 */
+.fd-modal-pane > * { flex-shrink: 0; }
+.fd-card { border: 1px solid var(--fd-border); background: var(--fd-surface); border-radius: var(--fd-radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 .fd-card-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fd-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .fd-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -635,6 +634,7 @@
   overflow-x: auto;
   scrollbar-width: none;
   vertical-align: middle;
+  flex-shrink: 0;
 }
 .fd-segmented::-webkit-scrollbar { display: none; }
 .fd-segmented-item {
@@ -645,7 +645,8 @@
   color: var(--fd-text-muted);
   font: inherit;
   font-size: var(--fd-font-xs);
-  line-height: 1.3;
+  line-height: 1.2;
+  min-height: 28px;
   padding: 4px 9px;
   border-radius: calc(var(--fd-radius-pill) - 2px);
   cursor: pointer;
@@ -666,7 +667,7 @@
   box-shadow: inset 0 0 0 1px var(--fd-accent), var(--fd-elev-1);
 }
 .fd-segmented-item:disabled { opacity: 0.4; cursor: not-allowed; }
-.fd-segmented-sm .fd-segmented-item { padding: 2px 7px; font-size: 10.5px; }
+.fd-segmented-sm .fd-segmented-item { padding: 2px 7px; font-size: 10.5px; min-height: 24px; }
 .fd-segmented-block { display: flex; width: 100%; }
 .fd-segmented-block .fd-segmented-item { flex: 1 1 0; }
 .fd-segmented-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fd-ok); flex: 0 0 auto; }
@@ -700,6 +701,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--fd-space-2);
+  flex-shrink: 0;
 }
 /* 旧入口跳转后的聚焦卡片：只高亮真正被聚焦的那一张，另一张保持常态。 */
 .fd-section-card.fd-card-focused {
@@ -837,6 +839,7 @@
   flex-direction: column;
   gap: 7px;
 }
+.fd-l1-body > * { flex-shrink: 0; }
 .fd-l1-bottom { flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; padding: 6px 10px 8px; border-top: var(--fd-divider); background: rgba(0, 0, 0, 0.12); }
 .fd-tab-pane { display: flex; flex-direction: column; gap: 7px; }
 .fd-tab-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }

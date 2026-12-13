@@ -16,7 +16,7 @@ import {
 import { clearDataCache, getMergedRuntimeData, loadBaseData } from '../src/dataLoader.js';
 import { probeContext } from '../src/contextProbe.js';
 import { stripInlineRoll } from '../src/inlineRollParser.js';
-import { roll1d100 } from '../src/diceEngine.js';
+import { roll1d100, rollWithScale, shortTierLabel, validateDiceScale } from '../src/diceEngine.js';
 import { composeCuePrompt } from '../src/promptComposer.js';
 import {
   createStoryArc,
@@ -467,4 +467,40 @@ test('11. CORS Failed to fetch 自动回退酒馆 /proxy/ 转发并附带 CSRF �
     capturedProfileCall.overridePayload.custom_include_headers,
     'x-opencode-session: "st-ocg-session-01"',
   );
+});
+
+// ===================== 12. 内置 5 套 11 档命运刻度 =====================
+
+test('12. 内置命运刻度：5 套 × 11 档，1–100 全覆盖且短标签严格唯一', async () => {
+  const base = await loadBaseData();
+  const dials = base.diceAndPresets?.dials || {};
+  assert.deepEqual(
+    Object.keys(dials).sort(),
+    ['combat', 'daily', 'edge_tease', 'nsfw_play', 'romance'].sort(),
+    '内置刻度必须恰好 5 套（新增 combat，旧 drama 并入 daily）',
+  );
+
+  for (const [id, scale] of Object.entries(dials)) {
+    assert.equal(scale.id, id);
+    assert.equal(scale.tiers.length, 11, `${id} 必须为 11 档`);
+    const validation = validateDiceScale(scale);
+    assert.equal(validation.ok, true, `${id} 必须 1–100 无断层无重叠：${validation.messages.join('; ')}`);
+    const shorts = scale.tiers.map((tier) => shortTierLabel(tier.label));
+    assert.equal(new Set(shorts).size, 11, `${id} 的 11 个短标签必须严格唯一：${shorts.join(',')}`);
+
+    for (const tier of scale.tiers) {
+      for (const key of ['min', 'max', 'tier', 'label', 'color', 'cue']) {
+        assert.ok(tier[key] !== undefined && tier[key] !== '', `${id} 档 ${tier.min}-${tier.max} 缺字段 ${key}`);
+      }
+      // 每个档位的上下边界都必须真实可命中（覆盖断言之外的运行时抽查）。
+      for (const roll of [tier.min, tier.max]) {
+        const res = rollWithScale(scale, {}, {}, () => (roll - 0.5) / 100, base);
+        assert.equal(res.roll, roll);
+        assert.equal(res.tier, tier.tier, `${id} 点数 ${roll} 应命中 ${tier.tier}`);
+      }
+    }
+  }
+
+  assert.equal(dials.drama, undefined, '内置 drama 刻度必须已移除（旧自定义 drama 仍可存在）');
+  assert.equal(base.diceAndPresets.presets.find((p) => p.id === 'mystery')?.dial, 'daily', '悬念预设必须改指 daily');
 });

@@ -1413,9 +1413,9 @@ test('P4-9 命运刻度可视化：档位占比渲染，断层与重叠均有警
     assert.ok(viz.querySelectorAll('.fd-scale-legend-item').length >= 2, '每一档都必须有图例');
     assert.ok(viz.querySelectorAll('.fd-scale-tick').length >= 5, '必须有 1/25/50/75/100 刻度');
 
-    // 制造断层：默认首档 1~5、次档 6~25，把首档上限压到 3 即可留出 4~5 空白。
+    // 制造断层：默认首档 1~3、次档 4~10，把首档上限压到 2 即可留出 3 的空白。
     const firstMax = backdrop.querySelector('[data-fd-tier-max="0"]');
-    firstMax.value = '3';
+    firstMax.value = '2';
     fireEvent(firstMax, 'change');
     viz = backdrop.querySelector('[data-fd-scale-viz]');
     assert.ok(viz.querySelector('.fd-scale-gap'), '断层必须用红色斜纹段标出');
