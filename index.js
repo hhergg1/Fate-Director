@@ -1,5 +1,5 @@
 import { getChatState, getGlobalSettings, saveChatState, saveGlobalSettings } from './src/storage.js';
-import { resetEphemeralState } from './src/core/store.js';
+import { resetEphemeralState, invalidateChatStateCache } from './src/core/store.js';
 import { getMergedRuntimeData, loadBaseData } from './src/dataLoader.js';
 import { probeContext } from './src/contextProbe.js';
 import { detectInlineRoll, stripInlineRoll } from './src/inlineRollParser.js';
@@ -83,6 +83,7 @@ function refreshUI() {
     liveInlineRoll,
     runtimeData,
     lastReport: lifecycle.getLastTurnReport(),
+    inFlight: lifecycle.getInFlightTurn(),
   });
   microPanel?.render();
   arcReviewModal?.render();
@@ -252,6 +253,10 @@ async function initFateDirector() {
       await lifecycle.stageDiceRoll(spec);
       refreshUI();
     },
+    onClearDice: () => {
+      lifecycle.clearStagedRoll();
+      refreshUI();
+    },
     onToggleSkip: () => {
       lifecycle.toggleSkipNextTurn();
       refreshUI();
@@ -371,6 +376,8 @@ async function initFateDirector() {
       eventSource.on(event_types.CHAT_CHANGED, () => {
         abortArcTasks('all', 'chat_changed');
         lifecycle.clearLiveCue('chat_changed');
+        // 新聊天必须重新读取自己的 chatMetadata（含已提交的 lastTurnReport），不能吃上一聊天的缓存。
+        invalidateChatStateCache();
         // 进程内瞬态不属于任何聊天存档：切换聊天必须同时清空，防止串台。
         lifecycle.resetTransient();
         lifecycle.resetTurnMemory();
@@ -435,6 +442,8 @@ async function initFateDirector() {
       eventSource.on(event_types.MESSAGE_DELETED, () => {
         lifecycle.clearLiveCue('message_deleted');
         lifecycle.checkArcTimelineDrift();
+        // 删楼后「本轮结果」必须回退到仍然存在的最新已提交楼层，而不是停留在被删楼层。
+        lifecycle.reconcileAfterMessageDeleted();
         liveInlineRoll = null;
         closeMessageBadgePopover();
         refreshUI();

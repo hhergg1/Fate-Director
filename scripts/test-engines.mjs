@@ -110,11 +110,13 @@ test('2. 两阶段 Pending -> Commit、白名单免疫与 Stop 无条件清空',
   assert.ok(payload.chat[0].content.includes('[本轮导演指令') || payload.chat[0].content.includes('命运判定'));
   // Original saved chat mes MUST remain untouched
   assert.equal(host.chat[0].mes, '早安，今天天气不错。');
-  assert.equal(lifecycle.getLastTurnReport().deliveryCheck.attached, true);
+  assert.equal(lifecycle.getLastTurnReport().status, 'never', '生成期不得提前展示本轮结果');
+  assert.ok(lifecycle.getInFlightTurn()?.inFlight, '生成期应只有非剧透在途状态');
 
   chat.push({ is_user: false, mes: '早安，刚煮好了红茶。' });
   const commitRes = await lifecycle.commitReceivedMessage(1);
   assert.equal(commitRes.committed, true);
+  assert.equal(lifecycle.getLastTurnReport().deliveryCheck.attached, true, '落地后才揭晓投递校验');
   assert.ok(chat[1].extra?.fate_director);
 });
 
@@ -211,9 +213,10 @@ test('6. 日常 pre-stage / skipNextTurn / rerollForSwipe 事务联动', async (
   lifecycle.toggleSkipNextTurn();
   chat.push({ is_user: true, mes: '好的。' });
   await lifecycle.handleGenerateInterceptor(chat, 2, () => {}, 'normal');
-  assert.equal(lifecycle.getLastTurnReport().status, 'skipped_manual');
+  assert.ok(lifecycle.getInFlightTurn()?.inFlight, '在途回合不得提前暴露结果');
   chat.push({ is_user: false, mes: '嗯。' });
   await lifecycle.commitReceivedMessage(3);
+  assert.equal(lifecycle.getLastTurnReport().status, 'skipped_manual');
   assert.equal(getChatState(host).skipNextTurn, false);
 
   // rerollForSwipe unlocks swipe cache and stages next card

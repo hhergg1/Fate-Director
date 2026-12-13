@@ -186,7 +186,7 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
       <div class="fd-muted-note" id="fd-pop-dice-reroll-status"></div>
     </div>
     <div class="fd-l2-pop-actions">
-      ${snapshot.roll != null ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-reroll-dice="1">🔄 重roll点数</button>` : ''}
+      ${snapshot.roll != null ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-reroll-dice="1">🔄 重抽本轮骰点</button>` : ''}
       ${hasCardId ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-like="${escapeHtml(cardId)}">💗 多来点</button>` : ''}
       ${hasCardId ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-block-chat="${escapeHtml(cardId)}">🚫 本档屏蔽</button>` : ''}
       ${hasCardId ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-block-perm="${escapeHtml(cardId)}">⛔ 永久屏蔽</button>` : ''}
@@ -209,9 +209,10 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
       saveChatState(host);
       const stealth = staged.visibility === 'stealth';
       if (statusEl) {
+        // 只提示「已挂起」，点数等重新生成落地后再揭晓，避免提前剧透。
         statusEl.textContent = stealth
-          ? '已重roll（无感态隐藏点数），点酒馆重生成即可生效。'
-          : `已重roll：🎲 ${staged.roll}/100 · ${staged.tierLabel}，点酒馆重生成即生效。`;
+          ? '已挂起重抽（无感态隐藏点数），点酒馆重生成即可生效。'
+          : '已挂起重抽骰点，点酒馆重生成后揭晓结果。';
       }
       onRefresh?.();
     } catch (err) {

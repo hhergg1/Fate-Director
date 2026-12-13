@@ -130,7 +130,6 @@ export function createMicroPanel({
   let isOpen = false;
   let snoozeMenuOpen = false;
   let showPayloadTail = false;
-  let showStagedRaw = false;
   let showReportDetail = false;
   let launcherDeepOpen = false;
   let launcherPitch = '';
@@ -525,34 +524,28 @@ export function createMicroPanel({
     `;
   }
 
-  function buildPreviewHtml({ globalSettings, chatState, activeDice, activeDiceVisible, diceTierText }) {
+  function buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll }) {
     const chip = (tab, cls, text) => `<button type="button" class="fd-preview-chip${cls ? ` ${cls}` : ''}" data-fd-goto="${tab}">${text}</button>`;
+    const cancelChip = (kind, text) => `<button type="button" class="fd-preview-chip fd-staged" data-fd-cancel="${kind}" title="点击取消该待命干预">${text} ×</button>`;
     const chips = [];
     const masterOn = globalSettings.enabled !== false;
     const snoozed = Number(chatState.snoozeTurns) > 0;
 
+    if (inFlight) chips.push('<span class="fd-preview-chip fd-active">⏳ 命运演算中…</span>');
     if (!masterOn) chips.push(chip('vibe', 'fd-muted', `⏸ ${t('l1.preview.disabled')}`));
     if (snoozed) chips.push(chip('vibe', 'fd-staged', t('l1.preview.snooze', { turns: chatState.snoozeTurns })));
-    if (chatState.skipNextTurn) chips.push(chip('vibe', 'fd-staged', t('l1.preview.skip')));
+    if (chatState.skipNextTurn) chips.push(cancelChip('skip', '待命：跳过下轮'));
 
-    const staged = chatState.stagedCue;
-    if (staged) {
-      const title = String(staged.title || '待命卡');
-      chips.push(chip('vibe', 'fd-staged', t('l1.preview.staged', { title: escapeHtml(title.length > 8 ? `${title.slice(0, 8)}…` : title) })));
-    }
+    // 玩家主动挂起的下轮干预：只显示「待命」标签，绝不显示牌面 / 点数 / 提示词。
+    if (forceNext) chips.push(cancelChip('force', '待命：下轮必触发'));
+    if (armedRoll || chatState.stagedRoll) chips.push(cancelChip('dice', '待命：手动骰点'));
+    if (chatState.stagedCue) chips.push(cancelChip('cue', '待命：下轮卡'));
 
     if (chatState.dailyEnabled !== false) chips.push(chip('vibe', '', t('l1.preview.daily')));
     else chips.push(chip('vibe', 'fd-muted', t('l1.preview.dailyOff')));
 
-    if (activeDiceVisible) {
-      chips.push(chip('dice', 'fd-active', t('l1.preview.dice', { roll: escapeHtml(activeDice.roll), tier: escapeHtml(diceTierText) })));
-    } else if (activeDice) {
-      chips.push(chip('dice', 'fd-staged', t('l1.preview.diceHidden')));
-    } else if (chatState.diceAutoEveryTurn) {
-      chips.push(chip('dice', '', t('l1.preview.diceAuto')));
-    } else {
-      chips.push(chip('dice', 'fd-muted', '🎲 手动'));
-    }
+    chips.push(chip('dice', chatState.diceAutoEveryTurn ? 'fd-active' : 'fd-muted',
+      chatState.diceAutoEveryTurn ? t('l1.preview.diceAuto') : t('l1.preview.diceManual')));
 
     const arc = chatState.activeArc;
     if (arc) {
@@ -619,6 +612,8 @@ export function createMicroPanel({
     activeEntries,
     randomPool,
     staged,
+    report,
+    inFlight,
     decisionAvailable,
   }) {
     const dailyOn = chatState.dailyEnabled !== false;
@@ -671,17 +666,25 @@ export function createMicroPanel({
           : `<div class="fd-muted-note">左键 关→×1→×2 · 右键/长按 屏蔽 · 点 ×1/×2 徽章切换权重</div>`}
 
         <div class="fd-section-card">
+          <div class="fd-section-title">🃏 ${t('l1.daily.committed')}</div>
+          ${inFlight ? `<div class="fd-muted-note">⏳ ${t('l1.daily.inFlight')}</div>` : ''}
+          ${!report || report.status === 'never'
+            ? `<div class="fd-muted-note">${t('l1.report.none')}</div>`
+            : report.rawCue
+              ? `<div class="fd-report-raw">${escapeHtml(report.rawCue)}</div>`
+              : `<div class="fd-muted-note">${report.dailyDecisionMeta?.silence ? t('l1.daily.committedSilence') : t('l1.daily.committedEmpty')}</div>`}
+        </div>
+
+        <div class="fd-section-card">
           <div class="fd-section-title">🃏 ${t('l1.daily.staged')}</div>
           ${staged ? `
             <div class="fd-row">
-              <span class="fd-report-summary">${escapeHtml(staged.title)}</span>
+              <span class="fd-muted-note">已挂起一张卡（内容保密，发送后揭晓）</span>
               <div style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end;">
-                <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_staged_raw">${showStagedRaw ? '收起' : t('l1.daily.preview')}</button>
                 <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_stage_draw">${t('l1.daily.swap')}</button>
                 <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_staged_discard">${t('l1.daily.discard')}</button>
               </div>
             </div>
-            ${showStagedRaw ? `<div class="fd-report-raw">${escapeHtml(staged.rawCue)}</div>` : ''}
           ` : `
             <div class="fd-row">
               <span class="fd-muted-note">${t('l1.daily.stagedEmpty')}</span>
@@ -916,46 +919,48 @@ export function createMicroPanel({
   // ---------- Tab 3：命运骰 ----------
 
   function buildDiceTab({
-    globalSettings,
     chatState,
     activeDice,
-    activeDiceVisible,
     activeDiceVisibility,
     diceMode,
     diceModifier,
     diceIntent,
-    diceTierColor,
-    diceTierText,
     diceScales,
     currentScaleId,
-    diceDirective,
+    lastReport,
+    inFlight,
   }) {
-    const anomaly = activeDice?.anomalyText || activeDice?.anomaly || '';
-    const modeLabel = diceMode === 'adv' ? '优势' : diceMode === 'dis' ? '劣势' : '普通';
-    const heroHtml = activeDiceVisible ? `
-      <div class="fd-dice-hero" data-fd-dice-hero="visible">
-        <div class="fd-dice-hero-num" style="color:${escapeHtml(diceTierColor)};">${activeDice.roll}</div>
-        <div class="fd-dice-hero-tier" style="color:${escapeHtml(diceTierColor)};">${escapeHtml(diceTierText)}</div>
-        <div class="fd-dice-hero-meta">
-          <span class="fd-intent-tag">${modeLabel}${diceModifier ? ` · 修正 ${diceModifier > 0 ? '+' : ''}${diceModifier}` : ''}</span>
-          ${diceIntent ? `<span class="fd-intent-tag">意图：${escapeHtml(diceIntent)}</span>` : ''}
-          ${anomaly ? `<span class="fd-intent-tag fd-anomaly-tag">异变：${escapeHtml(anomaly)}</span>` : ''}
+    const lastRoll = lastReport?.diceRoll;
+    const lastStealth = lastReport?.diceVisibility === 'stealth';
+    const heroHtml = inFlight
+      ? `
+        <div class="fd-dice-hero" data-fd-dice-hero="idle">
+          <div class="fd-dice-hero-idle">⏳ 命运演算中…回复落地后揭晓本轮结果</div>
         </div>
-        <div class="fd-dice-hero-actions">
-          <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_reroll">${t('l1.dice.reroll')}</button>
-          <button type="button" class="fd-btn fd-mini-chip" id="fd_dice_cancel">${t('l1.dice.clear')}</button>
+      `
+      : lastRoll != null
+        ? `
+        <div class="fd-dice-hero" data-fd-dice-hero="visible">
+          <div class="fd-muted-note">本轮结果</div>
+          <div class="fd-dice-hero-num" style="color:${escapeHtml(lastReport.diceTierColor || 'inherit')};">${lastStealth ? '🙈' : lastRoll}</div>
+          <div class="fd-dice-hero-tier" style="color:${escapeHtml(lastReport.diceTierColor || 'inherit')};">${lastStealth ? '无感盲掷' : escapeHtml(lastReport.diceTierShort || lastReport.diceTier || '')}</div>
+          <div class="fd-dice-hero-meta">
+            ${lastReport.diceAnomaly ? `<span class="fd-intent-tag fd-anomaly-tag">异变：${escapeHtml(lastReport.diceAnomaly)}</span>` : ''}
+          </div>
+          ${lastReport.diceDirective ? `<div class="fd-tab-hint">${escapeHtml(lastReport.diceDirective)}</div>` : ''}
         </div>
-        ${diceDirective ? `<div class="fd-tab-hint">${escapeHtml(diceDirective)}</div>` : ''}
-      </div>
-    ` : `
-      <div class="fd-dice-hero" data-fd-dice-hero="idle">
-        <div class="fd-dice-hero-idle">${activeDice ? '🙈 暗骰待命 · 发送后无感判定' : '🎲 暂无待命骰 · 发送时自动 1d100'}</div>
-        <div class="fd-dice-hero-actions">
-          <button type="button" class="fd-btn fd-btn-primary" id="fd_btn_arm_dice">${t('l1.dice.preRoll')}</button>
-          ${activeDice ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_dice_reroll">${t('l1.dice.reroll')}</button><button type="button" class="fd-btn fd-mini-chip" id="fd_dice_cancel">${t('l1.dice.clear')}</button>` : ''}
+      `
+        : `
+        <div class="fd-dice-hero" data-fd-dice-hero="idle">
+          <div class="fd-dice-hero-idle">🎲 本轮暂无骰点 · 发送时现场判定</div>
         </div>
-      </div>
-    `;
+      `;
+    const pendingHtml = `
+      <div class="fd-row" style="justify-content:flex-start;gap:4px;flex-wrap:wrap;">
+        <span class="fd-muted-note">待命干预：${activeDice ? '已挂起手动骰点（点数保密）' : '无'}</span>
+        <button type="button" class="fd-btn fd-mini-chip" id="fd_btn_arm_dice">${activeDice ? '✕ 取消待命' : t('l1.dice.preRoll')}</button>
+        ${activeDice ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_dice_reroll">${t('l1.dice.reroll')}</button>` : ''}
+      </div>`;
 
     return `
       <div class="fd-tab-pane" data-fd-pane="dice">
@@ -975,8 +980,9 @@ export function createMicroPanel({
           }),
         })}
         ${heroHtml}
+        ${pendingHtml}
         <div class="fd-section-card">
-          <div class="fd-section-title">🎛️ 掷骰参数</div>
+          <div class="fd-section-title">🎛️ 掷骰参数（改动即挂起下轮骰点）</div>
           ${renderSettingRow({
             title: t('l1.dice.mode'),
             controlHtml: renderSegmented({
@@ -1020,15 +1026,25 @@ export function createMicroPanel({
 
   // ---------- 底部：上轮实况 ----------
 
-  function buildFooterHtml({ report, lastDiceHtml, decisionAvailable, decisionMeta, forceNext }) {
+  function buildFooterHtml({ report, lastDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight }) {
     let reportIcon = '○';
     let reportText = t('l1.report.none');
-    if (report?.status === 'injected') {
+    if (inFlight) {
+      reportIcon = '⏳';
+      const previous = report && report.status !== 'never'
+        ? (report.status === 'injected'
+          ? `上一轮：${report.summaryTitle || '已注入'}`
+          : `上一轮：${report.dailyDecisionMeta?.silence ? t('l1.report.silence') : (report.reasonText || '未插话')}`)
+        : '尚无上一轮结果';
+      reportText = `命运演算中…（${previous}）`;
+    } else if (report?.status === 'injected') {
       reportIcon = '●';
       const score = Number(decisionMeta?.score);
       reportText = `${t('l1.report.injected')}：🃏 ${report.summaryTitle || '日常卡'}（${report.charCount || 0}字）${Number.isFinite(score) ? ` · ${score.toFixed(2)}分` : ''}`;
     } else if (report && report.status !== 'never') {
-      reportText = `${t('l1.report.notInjected')}（${report.reasonText || report.status}）`;
+      reportText = report.dailyDecisionMeta?.silence
+        ? t('l1.report.silence')
+        : `${t('l1.report.notInjected')}（${report.reasonText || report.status}）`;
     }
 
     const deliveryHtml = report?.status === 'injected'
@@ -1145,28 +1161,25 @@ export function createMicroPanel({
 
     const report = lifecycle.getLastTurnReport();
     const forceNext = lifecycle.getForceNextTrigger();
+    const inFlight = lifecycle.getInFlightTurn();
     const staged = chatState.stagedCue;
     const decisionMeta = report?.dailyDecisionMeta;
     const decisionAvailable = isDecisionAvailable(globalSettings);
 
-    // ---- 命运骰 ----
+    // ---- 命运骰（主视图只用已提交结果；待命项只给非剧透标签）----
     const armedRoll = lifecycle.getArmedRoll();
     const diceState = typeof lifecycle.getDiceState === 'function'
       ? lifecycle.getDiceState()
       : { visibility: getDiceSettings(globalSettings).visibilityMode, staged: chatState.stagedRoll || null, effective: armedRoll };
     const activeDice = diceState.staged || diceState.effective || null;
     const activeDiceVisibility = activeDice?.visibility || diceState.visibility || 'visible';
-    const activeDiceVisible = Boolean(activeDice && activeDice.roll != null && activeDiceVisibility !== 'stealth');
     const diceScales = listDiceScales(globalSettings, runtimeData);
     const currentScaleId = activeDice?.scaleId || resolveDiceScaleId(chatState, runtimeData, globalSettings);
     const diceMode = activeDice?.mode || 'normal';
     const diceModifier = Number(activeDice?.modifier || 0);
     const diceIntent = activeDice?.intent || '';
-    const diceTierColor = activeDice?.tierColor || '#7aa874';
-    const diceTierText = activeDice?.tierShort || activeDice?.tierLabel || '判定';
-    const diceDirective = activeDice?.directive || '';
     const lastDiceHtml = report?.diceRoll != null
-      ? `<span class="fd-report-summary" style="flex:0 0 auto;color:${escapeHtml(report.diceTierColor || 'var(--fd-text-muted)')};" title="${escapeHtml(report.diceDirective || '')}">🎲 ${report.diceVisibility === 'stealth' ? '盲掷' : `${report.diceRoll}`}</span>`
+      ? `<span class="fd-report-summary" style="flex:0 0 auto;color:${escapeHtml(report.diceTierColor || 'var(--fd-text-muted)')};" title="${escapeHtml(report.diceDirective || '')}">🎲 ${report.diceVisibility === 'stealth' ? '盲掷' : `${report.diceRoll}${report.diceTierShort ? ` ${report.diceTierShort}` : ''}`}</span>`
       : '';
 
     const drift = getEphemeralState('arcDrift');
@@ -1178,19 +1191,16 @@ export function createMicroPanel({
       ? buildArcTab({ globalSettings, chatState, runtimeData, drift })
       : activeTab === 'dice'
         ? buildDiceTab({
-          globalSettings,
           chatState,
           activeDice,
-          activeDiceVisible,
           activeDiceVisibility,
           diceMode,
           diceModifier,
           diceIntent,
-          diceTierColor,
-          diceTierText,
           diceScales,
           currentScaleId,
-          diceDirective,
+          lastReport: report,
+          inFlight,
         })
         : buildVibeTab({
           globalSettings,
@@ -1204,19 +1214,21 @@ export function createMicroPanel({
           activeEntries,
           randomPool,
           staged,
+          report,
+          inFlight,
           decisionAvailable,
         });
 
     el.innerHTML = `
       <div class="fd-l1-top">
         ${buildHeaderHtml({ globalSettings, chatState })}
-        ${buildPreviewHtml({ globalSettings, chatState, activeDice, activeDiceVisible, diceTierText })}
+        ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll })}
         ${buildNoticesHtml({ globalSettings, chatState, drift, heatActive })}
       </div>
       ${buildTabsHtml(engineActivity)}
       <div class="fd-l1-body">${bodyHtml}</div>
       <div class="fd-l1-bottom">
-        ${buildFooterHtml({ report, lastDiceHtml, decisionAvailable, decisionMeta, forceNext })}
+        ${buildFooterHtml({ report, lastDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight })}
       </div>
     `;
 
@@ -1286,6 +1298,21 @@ export function createMicroPanel({
         const next = normalizeTab(chip.getAttribute('data-fd-goto'));
         if (!next) return;
         rememberedTab = next;
+        render();
+      });
+    }
+
+    // 待命干预的小标签：点 × 直接取消，不触发任何新抽取。
+    for (const chip of el.querySelectorAll('[data-fd-cancel]')) {
+      chip.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const kind = chip.getAttribute('data-fd-cancel');
+        if (kind === 'force') lifecycle.setForceNextTrigger(false);
+        else if (kind === 'dice') lifecycle.clearStagedRoll();
+        else if (kind === 'cue') lifecycle.discardStagedCue();
+        else if (kind === 'skip' && getChatState().skipNextTurn) lifecycle.toggleSkipNextTurn();
+        onStateChanged?.();
         render();
       });
     }
@@ -1409,14 +1436,8 @@ export function createMicroPanel({
       render();
     }));
 
-    el.querySelector('#fd_btn_staged_raw')?.addEventListener('click', () => {
-      showStagedRaw = !showStagedRaw;
-      render();
-    });
-
     el.querySelector('#fd_btn_staged_discard')?.addEventListener('click', () => {
       lifecycle.discardStagedCue();
-      showStagedRaw = false;
       onStateChanged?.();
       render();
     });
@@ -1687,12 +1708,6 @@ export function createMicroPanel({
     el.querySelector('#fd_dice_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await applyDiceSpec({});
     }));
-
-    el.querySelector('#fd_dice_cancel')?.addEventListener('click', () => {
-      lifecycle.clearStagedRoll();
-      onStateChanged?.();
-      render();
-    });
 
     for (const btn of el.querySelectorAll('[data-fd-dice-mode]')) {
       btn.addEventListener('click', () => {

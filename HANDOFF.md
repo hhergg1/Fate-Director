@@ -13,7 +13,7 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **97 / 97 全部通过**
+  - `node --test scripts/test-*.mjs` → **104 / 104 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **35 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
@@ -36,9 +36,9 @@ Fate Director/
 │   ├── test-engines.mjs          # 引擎基线测试（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（14，含元数据兜底裁剪）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（11）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、审稿室时间轴、4 中心工作台、刻度可视化（34）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、审稿室时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透（39）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
-│   └── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档（12）
+│   └── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
 │   ├── single_turn_pool.json     # 12 引力维度 + 14 模块 312 卡 + 16 双阶段延迟伏笔
 │   ├── furnace_and_slots.json    # 12 槽位模板 + 7 组词库 + 三轨 7,700 熔炉
@@ -56,7 +56,7 @@ Fate Director/
     ├── promptComposer.js         # 统一导演简报（骰 > 链 > 日常优先级）与 260/320 字硬截断
     ├── storyArcContext.js        # 0~80 层上下文清洗器（剥离 <think>/<details> 等）与人设锚点读取
     ├── storyArcEngine.js         # 兼容门面：重导出 engines/arc 四模块
-    ├── lifecycle.js              # 精简编排器：回合事务委托、预抽/跳过/Swipe、时间线漂移
+    ├── lifecycle.js              # 精简编排器：回合事务委托、待命/跳过/Swipe、时间线漂移
     ├── decisionProviders.js      # 十渠道注册表（端点/协议/认证/默认模型/窗口/批量/节流）
     ├── decisionAdapter.js        # 三协议适配器：请求转换、分批、节流、Retry-After、state 截断
     ├── decisionGateway.js        # 决策网关：渠道路由、Key/冷却门控、总预算、旧式 /score 兼容
@@ -125,7 +125,7 @@ Fate Director/
 # 1. 重新清洗并生成 data/*.json（会校验 3360 故事链词、24 骨架、312 单轮卡、7700 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（97/97）
+# 2. 运行全部单元测试（104/104）
 node --test scripts/test-*.mjs
 
 # 3. 动态导入自检（index.js + src/**/*.js，共 35 个运行时模块）
@@ -142,9 +142,9 @@ node scripts/check-imports.mjs
 - `src/ui/dom.js` 提供纯 HTML 构建器：`renderSegmented` / `renderSettingRow` / `renderStatusPill` / `renderScopeBadge`，全部自动 `escapeHtml`，零框架依赖。
 
 ### 6.2 L1 微面板（`src/ui/microPanel.js`）
-- 三段固定骨架：`.fd-l1-top`（Header + 下轮预告 + 按需通知）→ `.fd-l1-tabs`（🎭 氛围 / 📖 故事链 / 🎲 命运骰）→ `.fd-l1-body`（独立滚动，`min-height:248px; max-height:368px`）→ `.fd-l1-bottom`（上轮实况条 + 可展开详情 / X-Ray / 积极度）。
+- 三段固定骨架：`.fd-l1-top`（Header + 当前状态条 + 按需通知）→ `.fd-l1-tabs`（🎭 氛围 / 📖 故事链 / 🎲 命运骰）→ `.fd-l1-body`（独立滚动，`min-height:248px; max-height:368px`）→ `.fd-l1-bottom`（本轮结果条 + 可展开详情 / X-Ray / 积极度）。
 - 智能默认 Tab：同会话记忆上次停留；`openLauncher(anchor)` 强制进故事链；`open(anchor, tab)` / `toggle(anchor, tab)` / `setTab(tab)` 支持直达。
-- 预告芯片全部带 `data-fd-goto`，点击即切 Tab。
+- 状态芯片全部带 `data-fd-goto`，点击即切 Tab；待命干预芯片带 `data-fd-cancel`，点击 × 直接取消。
 - 位置仍只算 `top`（绝不写 `bottom`），移动端 `top:100dvh + translateY(-100%)` 底部抽屉。
 
 ### 6.3 L3 工作台（`src/ui/workbenchModal.js`）
@@ -178,3 +178,11 @@ node scripts/check-imports.mjs
 ### 7.4 元数据兜底与调试开关
 - `src/core/schema.js` 的 `capMetadataObject()`：`lastTurnReport` / `lastTurnLock` / `stagedCue` / `arc.debug` 超过 4KB 时按「截断长字符串 → 限数组 / 键 / 深度 → 保留核心标量」逐级裁剪，正常档原样返回。
 - `src/core/diagnostics.js` 的 `debugLog()`：每轮拦截日志默认静默；临时排查时在浏览器控制台执行 `localStorage.setItem('fateDirectorDebug','1')`（或 `globalThis.FATE_DIRECTOR_DEBUG = true`）即可恢复输出。
+
+### 7.5 本轮结果展示与防剧透（v3.3.0）
+- **单一主数据源**：UI 的本轮结果只读 `lastTurnReport` / `lastTurnReportMemory`，且只允许在 `commitReceivedMessage()` 成功后更新；`prepare()`、`attachToPromptReady()` 与生成期间绝不写入。
+- **在途隔离**：`getInFlightTurn()` 只返回 `{ inFlight, state, startedAt }`，不含牌面、点数或提示词；生成期间顶栏 / 微面板显示「演算中」，旧的已落地结果保持不变。
+- **取消零污染**：`GENERATION_STOPPED` / 切聊天 / 删楼会中止在途事务，UI 停留在上一已落地楼层。
+- **干预分离**：`forceNextTrigger` / `armedOneShotRoll` / `stagedRoll` / `stagedCue` / `skipNextTurn` 只以可取消的待命 chip 展示，绝不提前显示内容或骰点数值。
+- **不预抽下一轮**：已移除 commit 后自动预掷、开启自动骰时预掷、切换明暗时预掷；下一轮的随机 / 决策只在拦截器真正进入时发生。
+- **删楼回退**：`reconcileAfterMessageDeleted()` 用 `chatState.history` 中仍存在的 `msgIndex` 快照重建展示；无可用快照则回到「尚未开局」。

@@ -166,8 +166,18 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   function getLastTurnReport() {
     return lastTurnReportMemory || getChatState(host)?.lastTurnReport || {
       status: 'never', timestamp: 0, turnIndex: 0,
-      reasonText: '尚未拦截到发送', summaryTitle: '', charCount: 0, rawCue: '', deliveryCheck: null,
+      reasonText: '尚未开局 · 发送消息后随机判定', summaryTitle: '', charCount: 0, rawCue: '', deliveryCheck: null,
     };
+  }
+
+  /**
+   * 在途回合（已 prepare、尚未 commit）。
+   * 只暴露非剧透状态：绝不带牌面、点数或提示词，UI 只能显示「演算中」。
+   */
+  function getInFlightTurn() {
+    const pending = turn.getPendingTurn();
+    if (!pending || (pending.state !== 'PREPARED' && pending.state !== 'ATTACHED')) return null;
+    return { inFlight: true, state: pending.state, startedAt: pending.createdAt || 0 };
   }
 
   function recordTurnReport(chatState, report) {
@@ -357,14 +367,13 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
 
       if (result.blocked) {
         clearLiveCue('blocked_type');
-        recordTurnReport(chatState, result.report);
-        debugLog('interceptor', `fired | type=${type} | status=${result.report.status} | chars=0`);
+        // 非正常生成类型不产生可展示的回合结果，也不覆盖上一已落地楼层。
+        debugLog('interceptor', `blocked | type=${type} | status=${result.report.status}`);
         onStateUpdated?.();
         return;
       }
 
       rememberTurn(probe.lastUserHash, result.decision);
-      recordTurnReport(chatState, result.report);
 
       if ((globalSettings.injectionMode || 'user_tail') !== 'd0_system') clearLiveCue('user_tail_mode');
       turn.prepare(result, {
@@ -387,7 +396,13 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   }
 
   async function commitReceivedMessage(msgIndex, msgObj = null) {
-    return turn.commit(msgIndex, msgObj);
+    const res = await turn.commit(msgIndex, msgObj);
+    if (res?.committed) {
+      // 只有真正落地的回合才允许更新「本轮结果」主数据源。
+      if (res.report) recordTurnReport(getChatState(host), res.report);
+      onStateUpdated?.();
+    }
+    return res;
   }
 
   function sweepPendingTurnAfterGenerationEnd() {
@@ -435,6 +450,56 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     return true;
   }
 
+  /** 从楼层历史快照重建一条可展示的「本轮结果」（用于删楼后回退）。 */
+  function reportFromHistoryEntry(entry) {
+    return {
+      status: entry.status || 'injected',
+      timestamp: entry.ts || 0,
+      turnIndex: 0,
+      floorIndex: Number(entry.msgIndex),
+      reasonText: entry.title || '',
+      summaryTitle: entry.title || '',
+      charCount: entry.charCount || 0,
+      rawCue: entry.rawCue || '',
+      deliveryCheck: entry.deliveryCheck || null,
+      diceRoll: entry.roll ?? null,
+      diceTier: entry.tier || '',
+      diceTierShort: entry.tierShort || '',
+      diceVisibility: entry.diceVisibility || '',
+      diceAnomaly: entry.anomaly || '',
+      restoredFromHistory: true,
+    };
+  }
+
+  /**
+   * 删除楼层后把「本轮结果」回退到仍然存在的最新已提交快照。
+   * 只修正内存与 chatState，不新增落盘时机（等下一次自然保存）。
+   */
+  function reconcileAfterMessageDeleted() {
+    const chatState = getChatState(host);
+    const chatLength = Array.isArray(host?.chat) ? host.chat.length : 0;
+    const history = Array.isArray(chatState.history) ? chatState.history : [];
+    const hadHistory = history.length > 0;
+    const valid = history.filter((entry) => {
+      const idx = Number(entry?.msgIndex);
+      return Number.isFinite(idx) && idx >= 0 && idx < chatLength;
+    });
+    if (valid.length !== history.length) chatState.history = valid.slice(-30);
+
+    if (valid.length > 0) {
+      const report = reportFromHistoryEntry(valid[valid.length - 1]);
+      lastTurnReportMemory = report;
+      chatState.lastTurnReport = report;
+      return report;
+    }
+
+    if (hadHistory || chatLength === 0) {
+      lastTurnReportMemory = null;
+      chatState.lastTurnReport = null;
+    }
+    return getLastTurnReport();
+  }
+
   return {
     handleGenerateInterceptor, handleChatCompletionPromptReady, commitReceivedMessage,
     clearLiveCue, sweepPendingTurnAfterGenerationEnd, dryRunPreview,
@@ -448,6 +513,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     getForceNextTrigger, setForceNextTrigger, toggleForceNextTrigger,
     getLastTurnReport, stageNextCue, discardStagedCue, toggleSkipNextTurn, rerollForSwipe,
     checkArcTimelineDrift, rollbackArcToLatestFloor, dismissArcDrift,
+    reconcileAfterMessageDeleted, getInFlightTurn,
     resetTurnMemory, resetTransient,
     getTransactionState: () => turn.getTransactionState(),
     getChatToken: () => turn.computeChatToken(),

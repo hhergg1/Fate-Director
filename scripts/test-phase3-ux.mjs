@@ -815,6 +815,7 @@ async function bootUiHarness({ withArc = false, initialMessages = 1 } = {}) {
     liveInlineRoll: null,
     runtimeData,
     lastReport: lifecycle.getLastTurnReport(),
+    inFlight: lifecycle.getInFlightTurn(),
   });
   statusBadge.ensureMounted();
   refresh();
@@ -1132,14 +1133,14 @@ function openMicroPanel(ui) {
   return ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
 }
 
-test('P4-1 L1 三段骨架：下轮预告条 + 3 标签 + 上轮实况条，默认停在氛围 Tab', async () => {
+test('P4-1 L1 三段骨架：当前状态条 + 3 标签 + 本轮结果条，默认停在氛围 Tab', async () => {
   const ui = await bootUiHarness();
   try {
     clearDiagnostics();
     const panel = openMicroPanel(ui);
     assert.ok(panel, '微面板必须真实挂载');
     assert.ok(panel.querySelector('.fd-l1-top'), '必须有顶部固定区');
-    assert.ok(panel.querySelector('.fd-next-preview'), '必须有下轮预告条');
+    assert.ok(panel.querySelector('.fd-next-preview'), '必须有当前状态条');
     const tabs = [...panel.querySelectorAll('[data-fd-tab]')];
     assert.equal(tabs.length, 3, '必须恰好 3 个标签');
     assert.deepEqual(tabs.map((x) => x.getAttribute('data-fd-tab')), ['vibe', 'arc', 'dice']);
@@ -1147,7 +1148,7 @@ test('P4-1 L1 三段骨架：下轮预告条 + 3 标签 + 上轮实况条，默�
     assert.ok(panel.querySelector('[data-fd-pane="vibe"]'), '氛围面板必须渲染');
     assert.ok(panel.querySelector('.fd-l1-body'), '必须有中部独立滚动区');
     assert.ok(panel.querySelector('.fd-l1-bottom'), '必须有底部固定区');
-    assert.ok(panel.querySelector('#fd_toggle_report_detail'), '必须有上轮实况条');
+    assert.ok(panel.querySelector('#fd_toggle_report_detail'), '必须有本轮结果条');
     assert.equal(problemDiagnostics().length, 0, `不得有错误诊断：${JSON.stringify(problemDiagnostics())}`);
   } finally {
     await tick(5);
@@ -1155,7 +1156,7 @@ test('P4-1 L1 三段骨架：下轮预告条 + 3 标签 + 上轮实况条，默�
   }
 });
 
-test('P4-2 预告芯片精准切 Tab，且三段骨架外框不随 Tab 重建', async () => {
+test('P4-2 状态芯片精准切 Tab，且三段骨架外框不随 Tab 重建', async () => {
   const ui = await bootUiHarness();
   try {
     clearDiagnostics();
@@ -1783,6 +1784,182 @@ test('P5-9 决策渠道 UI：选渠道→填 Key→测速，各渠道 Key 独立
     assert.equal(problemDiagnostics().length, 0, `渠道 UI 操作不得产生错误诊断：${JSON.stringify(problemDiagnostics())}`);
   } finally {
     globalThis.fetch = originalFetch;
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+// ===================== v3.3.0 本轮展示 / 防剧透回归 =====================
+
+async function runTurn(ui, { userText = '', aiText = '回复' } = {}) {
+  if (userText) ui.host.chat.push({ is_user: true, mes: userText });
+  await ui.lifecycle.handleGenerateInterceptor(ui.host.chat, 0, () => {}, 'normal');
+  ui.host.chat.push({ is_user: false, mes: aiText });
+  return ui.lifecycle.commitReceivedMessage(ui.host.chat.length - 1);
+}
+
+function topbarDiceText(ui) {
+  const controls = ui.dom.document.querySelector('.fd-mes-controls');
+  return controls?.querySelector('.fd-mes-dice .fd-mes-view')?.textContent || '';
+}
+
+test('P6-1 本轮展示：commit 后顶栏与微面板展示本轮已提交结果，无下一轮剧透文案', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    ui.gs.triggerRate = 100;
+    ui.cs.diceAutoEveryTurn = true;
+    await runTurn(ui, { aiText: '第一轮回复' });
+    ui.refresh();
+    ui.microPanel.render();
+
+    const report = ui.lifecycle.getLastTurnReport();
+    assert.equal(report.status, 'injected');
+    const panel = openMicroPanel(ui);
+    const text = panel.textContent;
+    assert.ok(text.includes('本轮生效'), '微面板必须明确写「本轮生效」');
+    assert.ok(!text.includes('下轮预告') && !text.includes('下一轮将注入'), '不得出现下一轮剧透文案');
+    const dailyView = ui.dom.document.querySelector('.fd-mes-daily .fd-mes-view');
+    assert.ok(dailyView.textContent.includes('本轮') || dailyView.textContent.includes('🃏'), '顶栏必须展示本轮日常结果');
+    assert.ok(topbarDiceText(ui).includes('本轮') || topbarDiceText(ui).includes('每轮自动'), '顶栏骰子只展示本轮/策略状态');
+    assert.equal(problemDiagnostics().length, 0, `不得有错误诊断：${JSON.stringify(problemDiagnostics())}`);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P6-2 生成中防剧透：仅 prepare 不渲染待提交牌面、Cue 正文或新骰点', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    ui.gs.triggerRate = 100;
+    ui.cs.diceAutoEveryTurn = true;
+    ui.cs.stagedCue = {
+      id: 'staged_secret', cardId: 'secret_card', title: '秘密待命卡', rawCue: '秘密待命提示正文',
+    };
+    const cueBefore = ui.cs.stagedCue;
+    await ui.lifecycle.handleGenerateInterceptor(ui.host.chat, 0, () => {}, 'normal');
+    const pending = ui.lifecycle.getPendingTurn();
+    assert.ok(pending, '拦截器必须留下在途事务');
+    assert.ok(ui.lifecycle.getInFlightTurn()?.inFlight, '在途状态必须存在');
+    ui.refresh();
+    ui.microPanel.render();
+
+    const panel = openMicroPanel(ui);
+    dispatchClick(panel.querySelector('[data-fd-goto="dice"]'));
+    const rendered = `${panel.textContent} ${ui.dom.document.querySelector('.fd-mes-controls')?.textContent || ''}`;
+    assert.ok(!rendered.includes('秘密待命卡'), '不得提前展示待命卡标题');
+    assert.ok(!rendered.includes('秘密待命提示正文'), '不得提前展示待命卡 Cue 正文');
+    if (pending.decision?.cueText) assert.ok(!rendered.includes(pending.decision.cueText), '不得提前展示本轮 Cue 正文');
+    if (pending.report?.summaryTitle) assert.ok(!rendered.includes(pending.report.summaryTitle), '不得提前展示本轮摘要标题');
+    const newRoll = pending.decision?.diceDecision?.roll;
+    if (newRoll != null) {
+      assert.ok(!topbarDiceText(ui).includes(String(newRoll)), '顶栏不得提前露出新骰点');
+      const heroNum = panel.querySelector('.fd-dice-hero-num');
+      assert.ok(!heroNum || !heroNum.textContent.includes(String(newRoll)), '骰子面板不得提前露出新骰点');
+    }
+    assert.ok(panel.textContent.includes('演算中'), '在途期间只显示非剧透的演算中状态');
+    assert.equal(ui.cs.stagedCue, cueBefore, '生成期间不得改写 / 预抽待命卡');
+    assert.equal(problemDiagnostics().length, 0);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P6-3 取消生成零污染：prepare 后 stopped，UI 仍保留上一已落地回合', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    ui.gs.triggerRate = 100;
+    ui.cs.diceAutoEveryTurn = true;
+    await runTurn(ui, { aiText: '第一轮回复' });
+    const first = ui.lifecycle.getLastTurnReport();
+
+    ui.host.chat.push({ is_user: true, mes: '第二轮发言' });
+    await ui.lifecycle.handleGenerateInterceptor(ui.host.chat, 0, () => {}, 'normal');
+    assert.ok(ui.lifecycle.getInFlightTurn()?.inFlight);
+    // 与 GENERATION_STOPPED 事件处理保持一致。
+    ui.lifecycle.clearLiveCue('stopped');
+    ui.refresh();
+    ui.microPanel.render();
+
+    assert.equal(ui.lifecycle.getInFlightTurn(), null, '停止后不得残留在途状态');
+    const after = ui.lifecycle.getLastTurnReport();
+    assert.equal(after.timestamp, first.timestamp, '必须保留上一已落地回合');
+    assert.equal(after.rawCue, first.rawCue);
+    const panel = openMicroPanel(ui);
+    assert.ok(panel.textContent.includes('本轮生效') || panel.textContent.includes('本轮未插话'));
+    assert.equal(problemDiagnostics().length, 0);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P6-4 主动干预分离：待命 chip 可取消，且不挤掉本轮结果、不显示待命骰点', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    ui.gs.triggerRate = 100;
+    ui.cs.diceAutoEveryTurn = true;
+    await runTurn(ui, { aiText: '第一轮回复' });
+    const first = ui.lifecycle.getLastTurnReport();
+
+    ui.lifecycle.setForceNextTrigger(true);
+    await ui.lifecycle.stageDiceRoll({ mode: 'normal', modifier: 0, intent: '' });
+    const pendingRoll = ui.cs.stagedRoll?.roll;
+    assert.ok(pendingRoll != null, '挂起骰点应写入 stagedRoll');
+    assert.equal(ui.cs.stagedCue, null);
+    ui.refresh();
+    ui.microPanel.render();
+
+    const panel = openMicroPanel(ui);
+    const chips = panel.querySelectorAll('[data-fd-cancel]');
+    assert.equal(chips.length, 2, '应同时渲染「下轮必触发」与「手动骰点」两个待命标签');
+    assert.ok(panel.textContent.includes('下轮必触发'));
+    assert.ok(panel.textContent.includes('手动骰点'));
+    assert.ok(!panel.textContent.includes(String(pendingRoll)), '待命标签不得显示骰点数值');
+    assert.equal(ui.lifecycle.getLastTurnReport().timestamp, first.timestamp, '待命干预不得替换本轮结果');
+
+    dispatchClick(chips.find((c) => c.getAttribute('data-fd-cancel') === 'force'));
+    assert.equal(ui.lifecycle.getForceNextTrigger(), false, '点 × 必须取消待命');
+    assert.equal(panel.querySelectorAll('[data-fd-cancel="force"]').length, 0);
+    assert.equal(ui.cs.stagedCue, null, '渲染与取消都不得提前抽卡');
+    assert.equal(problemDiagnostics().length, 0);
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P6-5 删楼回退：最新楼层删除后回退上一有效快照，删空回到尚未开局', async () => {
+  const ui = await bootUiHarness();
+  try {
+    clearDiagnostics();
+    ui.gs.triggerRate = 100;
+    ui.cs.diceAutoEveryTurn = true;
+    await runTurn(ui, { aiText: '第一轮回复' });
+    await runTurn(ui, { userText: '第二轮发言', aiText: '第二轮回复' });
+
+    const history = ui.cs.history;
+    assert.ok(history.length >= 2, '两轮应写入两条楼层快照');
+    const prev = history[history.length - 2];
+    const latest = history[history.length - 1];
+
+    ui.host.chat.pop(); // 删除最新 AI 楼层
+    ui.lifecycle.reconcileAfterMessageDeleted();
+    const restored = ui.lifecycle.getLastTurnReport();
+    assert.equal(restored.restoredFromHistory, true, '必须从楼层快照回退');
+    assert.equal(restored.floorIndex, prev.msgIndex, '必须回退到上一有效楼层的快照');
+    assert.notEqual(restored.floorIndex, latest.msgIndex);
+
+    ui.host.chat.length = 0;
+    ui.lifecycle.reconcileAfterMessageDeleted();
+    assert.equal(ui.lifecycle.getLastTurnReport().status, 'never', '删空必须回到尚未开局');
+    assert.equal(problemDiagnostics().length, 0);
+  } finally {
     await tick(5);
     ui.dom.restore();
   }

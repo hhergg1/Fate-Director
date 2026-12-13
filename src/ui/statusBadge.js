@@ -42,6 +42,7 @@ export function createStatusBadge({
   onOpenArcPanel,
   onSetDiceVisibility,
   onStageDice,
+  onClearDice,
   onToggleSkip,
   onOpenWorkbench,
   onSetArcDailyMode,
@@ -99,7 +100,7 @@ export function createStatusBadge({
     roll.type = 'button';
     roll.className = 'fd-mes-seg fd-mes-roll';
     roll.textContent = '🔄';
-    roll.title = key === 'dice' ? '立即重掷命运骰' : key === 'daily' ? '立即换一张待命卡' : '即时重roll当前节';
+    roll.title = key === 'dice' ? '挂起重掷下轮骰点' : key === 'daily' ? '挂起重抽下轮卡' : '即时重roll当前节';
     roll.addEventListener('click', (e) => {
       stopEvent(e);
       if (key === 'dice') runAction('dice-roll', onRerollDice);
@@ -262,64 +263,68 @@ export function createStatusBadge({
   }
 
   function resolveDiceView(args) {
-    const { globalSettings = {}, chatState = {}, armedRoll, liveInlineRoll, lastReport } = args;
+    const { chatState = {}, lastReport, inFlight } = args;
     const auto = chatState.diceAutoEveryTurn === true;
-    const visibility = getDiceSettings(globalSettings).visibilityMode;
-    const staged = liveInlineRoll || chatState.stagedRoll || armedRoll || null;
-    const hasStaged = Boolean(staged);
-    const stagedVisible = Boolean(staged && staged.roll != null && staged.visibility !== 'stealth');
     const lastRoll = lastReport?.diceRoll ?? null;
     const lastShort = lastReport?.diceTierShort || lastReport?.diceTier || '';
+    const lastStealth = lastReport?.diceVisibility === 'stealth';
 
     let text = '🎲 关';
     let color = '';
-    if (auto) {
-      color = stagedVisible ? (staged.tierColor || '') : '';
-      if (visibility === 'stealth') text = '🎲 暗骰';
-      else if (stagedVisible) text = `🎲 ${staged.roll}·${staged.tierShort || staged.tierLabel || '判定'}`;
-      else text = '🎲 开';
-      if (stagedVisible) {
-        groupTitle('dice', `下轮命运骰 ${staged.roll}/100 · ${staged.tierLabel || ''}\n${staged.directive || ''}${staged.anomalyText ? `\n双数异变：${staged.anomalyText}` : ''}`);
-      } else {
-        groupTitle('dice', '每轮自动 1d100 已开启');
-      }
-    } else if (stagedVisible) {
-      text = `🎲 ${staged.roll}(单)`;
-      color = staged.tierColor || '';
-      groupTitle('dice', `下轮单次挂骰 ${staged.roll}/100 · ${staged.tierLabel || ''}`);
+    if (inFlight) {
+      // 在途回合只显示非剧透状态：绝不提前露出新骰点。
+      text = '🎲 演算中';
     } else if (lastRoll != null) {
-      text = `🎲 关·上轮${lastReport.diceVisibility === 'stealth' ? '暗' : lastRoll}`;
-      groupTitle('dice', '每轮自动掷骰已关闭；显示上轮实际点数');
-    } else {
-      groupTitle('dice', '每轮自动 1d100 已关闭');
+      text = lastStealth ? '🎲 本轮盲掷' : `🎲 本轮${lastRoll}·${lastShort || '判定'}`;
+      color = lastStealth ? '' : (lastReport.diceTierColor || '');
+    } else if (auto) {
+      text = '🎲 每轮自动';
     }
+    groupTitle('dice', inFlight
+      ? '本轮演算中：回复落地后揭晓'
+      : lastRoll != null
+        ? `本轮结果：${lastStealth ? '无感盲掷' : `${lastRoll}/100 · ${lastReport.diceTier || ''}`}${lastReport.diceAnomaly ? `（异变：${lastReport.diceAnomaly}）` : ''}`
+        : auto ? '每轮自动 1d100：发送时现场判定' : '每轮自动 1d100 已关闭');
     return { text, color, active: auto };
   }
 
   function resolveDailyView(args) {
-    const { globalSettings = {}, chatState = {}, runtimeData } = args;
+    const { globalSettings = {}, chatState = {}, runtimeData, lastReport, inFlight } = args;
     const enabled = chatState.dailyEnabled !== false;
     const blocked = globalSettings.enabled === false || chatState.snoozeTurns > 0 || Boolean(chatState.skipNextTurn);
     const arc = chatState.activeArc;
     const arcActive = Boolean(arc && !arc.paused && globalSettings.enabled !== false && !(chatState.snoozeTurns > 0));
     const mutedByArc = arcActive && (chatState.arcDailyMode || 'coexist_full') === 'arc_only';
     const active = enabled && !blocked && !mutedByArc;
-    const staged = chatState.stagedCue;
-    const blind = Boolean(chatState.blindMode);
     let text = '🃏 关';
-    if (mutedByArc) {
+    let title = '日常微导演已关闭';
+    if (inFlight) {
+      text = '🃏 演算中';
+      title = '本轮演算中：回复落地后揭晓';
+    } else if (mutedByArc) {
       text = '🃏 链中静音';
+      title = '故事链运行中，日常被设为静音（点左段开关一键切回并行并立即启用）';
     } else if (enabled && blocked) {
       text = '🃏 待唤醒';
+      title = chatState.skipNextTurn ? '已挂起：跳过下轮' : '已休眠或总开关关闭';
     } else if (enabled) {
-      if (staged) text = `🃏 ${blind ? '已待命' : clampText(staged.title || '已待命', 6)}`;
-      else text = `🃏 ${resolveDailyModeLabel(chatState, runtimeData)}`;
+      if (lastReport && lastReport.status !== 'never') {
+        if (lastReport.status === 'injected') {
+          text = `🃏 ${clampText(lastReport.summaryTitle || '本轮生效', 6)}`;
+          title = `本轮生效：${lastReport.summaryTitle || '已注入'}`;
+        } else if (lastReport.dailyDecisionMeta?.silence) {
+          text = '🃏 本轮静默';
+          title = '本轮判断为不宜插话（自然推进）';
+        } else {
+          text = '🃏 本轮未插话';
+          title = `本轮未插话：${lastReport.reasonText || lastReport.status || '自然推进'}`;
+        }
+      } else {
+        text = `🃏 ${resolveDailyModeLabel(chatState, runtimeData)}`;
+        title = '尚未开局 · 发送消息后随机判定';
+      }
     }
-    groupTitle('daily', mutedByArc
-      ? '故事链运行中，日常被设为静音（点左段开关一键切回并行并立即启用）'
-      : enabled
-        ? (staged && !blind ? `下轮待命：${staged.title || ''}` : '日常微导演独立开关')
-        : '日常微导演已关闭');
+    groupTitle('daily', title);
     return { text, active };
   }
 
@@ -437,43 +442,42 @@ export function createStatusBadge({
 
   function openDicePopover(anchorEl) {
     if (!lastArgs) return;
-    const { globalSettings = {}, chatState = {}, runtimeData, lastReport } = lastArgs;
+    const { globalSettings = {}, chatState = {}, runtimeData, lastReport, inFlight } = lastArgs;
     const settings = getDiceSettings(globalSettings);
-    const staged = chatState.stagedRoll || lastArgs.armedRoll || null;
-    const stagedVisible = Boolean(staged && staged.roll != null && staged.visibility !== 'stealth');
+    const pending = chatState.stagedRoll || lastArgs.armedRoll || null;
+    const hasPending = Boolean(pending);
     const scales = listDiceScales(globalSettings, runtimeData);
-    const currentScaleId = staged?.scaleId || resolveDiceScaleId(chatState, runtimeData, globalSettings);
+    const currentScaleId = pending?.scaleId || resolveDiceScaleId(chatState, runtimeData, globalSettings);
     const lastRoll = lastReport?.diceRoll;
     const lastStealth = lastReport?.diceVisibility === 'stealth';
 
-    const nextHtml = stagedVisible
-      ? `<div class="fd-pop-big"><span class="fd-num">${staged.roll}/100</span> · ${escapeHtml(staged.tierLabel || staged.tierShort || '')}</div>
-         ${staged.directive ? `<div class="fd-pop-quote">${escapeHtml(staged.directive)}</div>` : ''}
-         ${staged.anomalyText ? `<div class="fd-muted-note">✨ 双数异变：${escapeHtml(staged.anomalyText)}</div>` : ''}`
-      : staged
-        ? '<div class="fd-muted-note">🙈 下轮无感暗骰待命，发送瞬间掷点。</div>'
-        : '<div class="fd-muted-note">当前没有待命骰。</div>';
-    const lastHtml = lastRoll != null
-      ? `<div class="fd-pop-line">上轮实际：<span class="fd-num">${lastStealth ? '无感盲掷' : `${lastRoll}/100`}</span>${lastStealth ? '' : ` · ${escapeHtml(lastReport.diceTierShort || lastReport.diceTier || '')}`}</div>
-         ${lastReport.diceDirective ? `<div class="fd-pop-quote">${escapeHtml(lastReport.diceDirective)}</div>` : ''}
-         ${lastReport.diceAnomaly ? `<div class="fd-muted-note">✨ 异变：${escapeHtml(lastReport.diceAnomaly)}</div>` : ''}`
-      : '<div class="fd-muted-note">上轮没有掷骰记录。</div>';
+    const resultHtml = inFlight
+      ? '<div class="fd-muted-note">⏳ 本轮演算中：回复落地后揭晓，绝不提前剧透。</div>'
+      : lastRoll != null
+        ? `<div class="fd-pop-big"><span class="fd-num">${lastStealth ? '无感盲掷' : `${lastRoll}/100`}</span>${lastStealth ? '' : ` · ${escapeHtml(lastReport.diceTierShort || lastReport.diceTier || '')}`}</div>
+           ${lastReport.diceDirective ? `<div class="fd-pop-quote">${escapeHtml(lastReport.diceDirective)}</div>` : ''}
+           ${lastReport.diceAnomaly ? `<div class="fd-muted-note">✨ 双数异变：${escapeHtml(lastReport.diceAnomaly)}</div>` : ''}`
+        : '<div class="fd-muted-note">本轮没有掷骰记录。</div>';
+    const pendingHtml = hasPending
+      ? '<div class="fd-pop-line">待命：已挂起手动骰点（发送时生效，点数保密）</div>'
+      : '<div class="fd-muted-note">当前没有待命骰。</div>';
 
     const body = `
-      <div class="fd-pop-section-title">下轮待命</div>
-      ${nextHtml}
-      <div class="fd-pop-section-title" style="margin-top:6px;">上轮实况</div>
-      ${lastHtml}
-      <div class="fd-pop-section-title" style="margin-top:6px;">刻度方案</div>
+      <div class="fd-pop-section-title">本轮实况</div>
+      ${resultHtml}
+      <div class="fd-pop-section-title" style="margin-top:6px;">待命干预</div>
+      ${pendingHtml}
+      <div class="fd-pop-section-title" style="margin-top:6px;">下轮刻度方案（主动干预）</div>
       <select class="fd-input fd-pop-select" data-fd-pop-dice-scale>
         ${scales.map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === currentScaleId ? 'selected' : ''}>${escapeHtml(`${s.icon || '🎲'} ${s.name}`)}</option>`).join('')}
       </select>
-      <div class="fd-muted-note">当前模式：${settings.visibilityMode === 'stealth' ? '🙈 无感暗骰' : '👁 明骰'}</div>
-      ${decisionMetaLine(lastReport?.dailyDecisionMeta || chatState.stagedCue?.decisionMeta)}
+      <div class="fd-muted-note">当前模式：${settings.visibilityMode === 'stealth' ? '🙈 无感暗骰' : '👁 明骰'}（明暗只影响展示，不影响判定）</div>
+      ${decisionMetaLine(lastReport?.dailyDecisionMeta)}
     `;
     const actions = `
+      ${hasPending ? '<button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-clear>✕ 取消待命骰</button>' : ''}
       <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-vis>${settings.visibilityMode === 'stealth' ? '👁 切明骰' : '🙈 切无感'}</button>
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-reroll>🔄 重roll</button>
+      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-reroll>🔄 挂起重掷</button>
       <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-dice-diy>⚙️ DIY档位</button>
     `;
 
@@ -483,6 +487,13 @@ export function createStatusBadge({
       bodyHtml: body,
       actionsHtml: actions,
       onMount: (pop, { close }) => {
+        pop.querySelector('[data-fd-pop-dice-clear]')?.addEventListener('click', async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          await onClearDice?.();
+          close();
+          openDicePopover(anchorEl);
+        });
         pop.querySelector('[data-fd-pop-dice-vis]')?.addEventListener('click', async (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -515,7 +526,7 @@ export function createStatusBadge({
 
   function openDailyPopover(anchorEl) {
     if (!lastArgs) return;
-    const { chatState = {}, lastReport } = lastArgs;
+    const { chatState = {}, lastReport, inFlight } = lastArgs;
     const staged = chatState.stagedCue;
     const report = lastReport && lastReport.status !== 'never' ? lastReport : null;
     const delivery = report?.deliveryCheck;
@@ -526,18 +537,19 @@ export function createStatusBadge({
       : '暂无实发包校验记录';
 
     const body = `
-      <div class="fd-pop-section-title">本楼实际注入</div>
-      <div class="fd-pop-raw">${report?.rawCue ? escapeHtml(report.rawCue) : '<span class="fd-muted-note">本轮没有注入原文</span>'}</div>
-      <div class="fd-pop-line">${deliveryText}</div>
-      <div class="fd-pop-section-title" style="margin-top:6px;">下轮待命卡</div>
-      <div class="fd-pop-raw">${staged?.rawCue ? escapeHtml(staged.rawCue) : '<span class="fd-muted-note">当前没有预抽待命卡</span>'}</div>
-      ${staged?.title ? `<div class="fd-pop-line">🎴 ${escapeHtml(staged.title)}</div>` : ''}
-      <div class="fd-pop-line">跳过本轮：${chatState.skipNextTurn ? '已跳过' : '未跳过'}</div>
-      ${decisionMetaLine(report?.dailyDecisionMeta || staged?.decisionMeta)}
+      <div class="fd-pop-section-title">本轮实际注入</div>
+      ${inFlight
+        ? '<div class="fd-muted-note">⏳ 本轮演算中：回复落地后揭晓，绝不提前剧透。</div>'
+        : `<div class="fd-pop-raw">${report?.rawCue ? escapeHtml(report.rawCue) : '<span class="fd-muted-note">本轮没有注入原文</span>'}</div>
+           <div class="fd-pop-line">${deliveryText}</div>`}
+      <div class="fd-pop-section-title" style="margin-top:6px;">待命干预</div>
+      <div class="fd-muted-note">${staged ? '已挂起下轮卡（内容保密，发送后揭晓）' : '当前没有待命卡'}</div>
+      <div class="fd-pop-line">跳过下轮：${chatState.skipNextTurn ? '已挂起' : '未挂起'}</div>
+      ${decisionMetaLine(report?.dailyDecisionMeta)}
     `;
     const actions = `
-      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-daily-reroll>🔄 换一张</button>
-      <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" data-fd-pop-skip>${chatState.skipNextTurn ? '✅ 恢复本轮' : '🚫 跳过本轮'}</button>
+      <button type="button" class="fd-btn fd-mini-chip" data-fd-pop-daily-reroll>🔄 挂起重抽下轮卡</button>
+      <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" data-fd-pop-skip>${chatState.skipNextTurn ? '✅ 取消跳过' : '🚫 跳过下轮'}</button>
     `;
     openFatePopover({
       anchorEl,

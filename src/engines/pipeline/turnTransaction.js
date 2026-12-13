@@ -259,8 +259,7 @@ export function createTurnTransactionManager({
       targetRole: 'user',
       tailPreview: fullText.slice(-220),
     };
-    const chatState = getChatState(host);
-    chatState.lastTurnReport = tx.report;
+    // 只更新在途事务的 report；主视图必须等 commit 落地后才允许看到本轮结果。
     onStateUpdated?.();
     return { attached: true, targetIdx };
   }
@@ -511,38 +510,10 @@ export function createTurnTransactionManager({
       });
     }
 
-    // 每轮 Commit 后的自动预掷闭环。
-    if (chatState.diceAutoEveryTurn === true) {
-      const diceSettings = getDiceSettings(globalSettings);
-      if (diceSettings.visibilityMode === 'stealth') {
-        chatState.stagedRoll = null;
-      } else if (!chatState.stagedRoll) {
-        try {
-          const runtimeData = await getRuntimeData();
-          const lastDice = decision?.diceDecision;
-          const spec = {
-            mode: lastDice?.mode || 'normal',
-            modifier: Number(lastDice?.modifier || 0),
-            intent: lastDice?.intent || '',
-            scaleId: lastDice?.dialId || null,
-          };
-          const result = rollOnce(spec, chatState, runtimeData, globalSettings);
-          chatState.stagedRoll = createStagedRoll(result, { visibility: 'visible' });
-        } catch (err) {
-          recordDiagnostic({
-            scope: 'turnTransaction.preRollNextTurn',
-            level: 'warn',
-            code: 'PRE_ROLL_FAILED',
-            message: err?.message || 'pre-roll failed',
-            detail: null,
-          });
-        }
-      }
-    }
-
+    // 不在回合结束时预抽下一轮：下一轮的随机/决策只在拦截器真正进入时发生。
     saveChatState(host);
     onStateUpdated?.();
-    return { committed: true, msgIndex: resolvedIndex };
+    return { committed: true, msgIndex: resolvedIndex, report, decision };
   }
 
   const getStagedRoll = () => getChatState(host)?.stagedRoll || null;
@@ -621,10 +592,7 @@ export function createTurnTransactionManager({
       onStateUpdated?.();
       return null;
     }
-    if (!chatState.stagedRoll && armedOneShotRoll) return stageDiceRoll(armedOneShotRoll);
-    if (globalSettings.dice.visibilityMode === 'visible' && chatState.diceAutoEveryTurn === true && !chatState.stagedRoll) {
-      return stageDiceRoll({ mode: 'normal', modifier: 0, intent: '' });
-    }
+    // 切换明暗只改展示偏好：绝不在 UI 操作时提前掷出下一轮点数。
     onStateUpdated?.();
     return chatState.stagedRoll || null;
   }
@@ -679,17 +647,11 @@ export function createTurnTransactionManager({
       onStateUpdated?.();
       return { enabled: true, staged: null, visibility };
     }
-    let staged = chatState.stagedRoll || null;
-    if (!staged) {
-      const runtimeData = await getRuntimeData();
-      const result = rollOnce({ mode: 'normal', modifier: 0, intent: '' }, chatState, runtimeData, globalSettings);
-      staged = createStagedRoll(result, { visibility: 'visible' });
-      chatState.stagedRoll = staged;
-    }
+    // 开启自动掷骰只改变「发送时掷点」的策略，不在开关当下预抽下一轮。
     chatState.lastTurnLock = null;
     saveChatState(host);
     onStateUpdated?.();
-    return { enabled: true, staged, visibility };
+    return { enabled: true, staged: chatState.stagedRoll || null, visibility };
   }
 
   async function rerollTopbarDice() {

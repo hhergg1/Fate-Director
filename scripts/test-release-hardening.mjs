@@ -17,6 +17,8 @@ import {
 } from '../src/decisionGateway.js';
 import { callDecisionModel, truncateStateForProvider } from '../src/decisionAdapter.js';
 import { normalizeActiveArc } from '../src/core/schema.js';
+import { invalidateChatStateCache } from '../src/core/store.js';
+import { EXT_KEY } from '../src/constants.js';
 import { rollWithScale } from '../src/diceEngine.js';
 import { planSingleTurnSmart } from '../src/singleTurnEngine.js';
 
@@ -345,7 +347,7 @@ test('H3-1 切聊天清空内存瞬态：armedRoll / forceNext / lastReport / tu
 
   assert.ok(lifecycle.getArmedRoll());
   assert.equal(lifecycle.getForceNextTrigger(), true);
-  assert.notEqual(lifecycle.getLastTurnReport().status, 'never');
+  assert.ok(lifecycle.getInFlightTurn()?.inFlight, '在途回合应存在');
 
   // 与 index.js 的 CHAT_CHANGED 顺序一致：新聊天 + 清理。
   host.chatMetadata = {};
@@ -355,8 +357,39 @@ test('H3-1 切聊天清空内存瞬态：armedRoll / forceNext / lastReport / tu
 
   assert.equal(lifecycle.getArmedRoll(), null, '暗骰/一次性骰不得串台');
   assert.equal(lifecycle.getForceNextTrigger(), false, '强制触发不得串台');
+  assert.equal(lifecycle.getInFlightTurn(), null, '在途回合不得串台');
   assert.equal(lifecycle.getLastTurnReport().status, 'never', '上一轮报告不得串台');
   assert.equal(lifecycle.getTurnHistory(), null, '同轮去重历史不得串台');
+});
+
+test('H3-3 切聊天后读取目标存档已提交的 lastTurnReport，而不是缓存残影', async () => {
+  const { host, lifecycle } = await makeLifecycle();
+  host.chatMetadata = {
+    [EXT_KEY]: { version: 3, lastTurnReport: { status: 'injected', summaryTitle: '聊天A结果', timestamp: 1 } },
+  };
+  invalidateChatStateCache();
+  assert.equal(lifecycle.getLastTurnReport().summaryTitle, '聊天A结果');
+
+  // 与 index.js 的 CHAT_CHANGED 顺序一致：清内存 + 失效缓存后再读新存档。
+  host.chatMetadata = {
+    [EXT_KEY]: { version: 3, lastTurnReport: { status: 'injected', summaryTitle: '聊天B结果', timestamp: 2 } },
+  };
+  lifecycle.clearLiveCue('chat_changed');
+  invalidateChatStateCache();
+  assert.equal(lifecycle.getLastTurnReport().summaryTitle, '聊天B结果', '必须加载目标聊天自己的已提交结果');
+});
+
+test('H3-4 自动骰开启时，commit 后也不得预抽下一轮骰点 / 卡片', async () => {
+  const { host, gs, lifecycle, cs } = await makeLifecycle();
+  gs.triggerRate = 100;
+  cs.diceAutoEveryTurn = true;
+  await lifecycle.handleGenerateInterceptor(host.chat, 0, () => {}, 'normal');
+  host.chat.push({ is_user: false, mes: '回复' });
+  const res = await lifecycle.commitReceivedMessage(host.chat.length - 1);
+  assert.equal(res.committed, true);
+  assert.equal(cs.stagedRoll, null, 'commit 后不得提前预掷下一轮');
+  assert.equal(cs.stagedCue, null, 'commit 后不得提前预抽下一轮卡');
+  assert.notEqual(lifecycle.getLastTurnReport().status, 'never', '本轮结果必须在 commit 后可见');
 });
 
 test('H3-2 在途拦截器被新请求 / 停止生成取消后，旧结果不得 prepare', async () => {
