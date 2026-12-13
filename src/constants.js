@@ -40,6 +40,9 @@ export const MODULE_ORDER = [
   { id: 'comedy_chaos', num: '⑫', name: '荒诞喜剧与脱线整活', short: '喜剧', icon: '🎪', color: '#d4a24c', safeRandom: true },
   { id: 'caretaking_vuln', num: '⑬', name: '照料依赖与脆弱卸防', short: '照料', icon: '🩹', color: '#d18888', safeRandom: true },
   { id: 'jealousy_arena', num: '⑭', name: '暗流修罗场与体面较劲', short: '修罗场', icon: '🦊', color: '#c46a87', safeRandom: false, context_req: ['multi_npc'] },
+  { id: 'combat_tactic', num: '⑮', name: '战术交锋与危机博弈', short: '战术', icon: '⚔️', color: '#5b7fa8', safeRandom: false },
+  { id: 'stranger_clash', num: '⑯', name: '初遇试探与立场摩擦', short: '初遇', icon: '🤝', color: '#8a8f98', safeRandom: false, context_req: ['stranger_low'] },
+  { id: 'solo_ambient', num: '⑰', name: '单人独处与独行留白', short: '独处', icon: '🌙', color: '#7d8fa8', safeRandom: true, context_req: ['solo_only'] },
 ];
 
 export const DEFAULT_SAFE_RANDOM_POOL = MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id);

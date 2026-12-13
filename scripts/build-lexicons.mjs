@@ -102,6 +102,9 @@ const MODULE_META = {
   M26: { family: 'F', familyName: '悬疑、权谋与高概念', name: '权谋博弈与立场站队' },
   M27: { family: 'F', familyName: '悬疑、权谋与高概念', name: '精密共犯与隐秘行动' },
   M28: { family: 'F', familyName: '悬疑、权谋与高概念', name: '认知错位、宿命与伦理灰区' },
+  M29: { family: 'G', familyName: '特殊关系与时间纵深', name: '立场对立与被迫同盟' },
+  M30: { family: 'G', familyName: '特殊关系与时间纵深', name: '师徒传承与上下位越界' },
+  M31: { family: 'G', familyName: '特殊关系与时间纵深', name: '别离缺席与重逢回响' },
 };
 
 const SINGLE_MODULE_ORDER = [
@@ -119,6 +122,9 @@ const SINGLE_MODULE_ORDER = [
   { id: 'comedy_chaos', num: '⑫', name: '荒诞喜剧与脱线整活', icon: '🎪', color: '#d4a24c', safeRandom: true, category: 'daily' },
   { id: 'caretaking_vuln', num: '⑬', name: '照料依赖与脆弱卸防', icon: '🩹', color: '#d18888', safeRandom: true, category: 'emotion' },
   { id: 'jealousy_arena', num: '⑭', name: '暗流修罗场与体面较劲', icon: '🦊', color: '#c46a87', safeRandom: false, category: 'group', context_req: ['multi_npc'] },
+  { id: 'combat_tactic', num: '⑮', name: '战术交锋与危机博弈', icon: '⚔️', color: '#5b7fa8', safeRandom: false, category: 'drama' },
+  { id: 'stranger_clash', num: '⑯', name: '初遇试探与立场摩擦', icon: '🤝', color: '#8a8f98', safeRandom: false, category: 'drama', contextReq: ['stranger_low'] },
+  { id: 'solo_ambient', num: '⑰', name: '单人独处与独行留白', icon: '🌙', color: '#7d8fa8', safeRandom: true, category: 'daily', contextReq: ['solo_only'] },
 ];
 
 function parseNumberedStream(text) {
@@ -134,29 +140,53 @@ function parseNumberedStream(text) {
   return results;
 }
 
+// ---------- 故事链词库解析（v5.1：多节状态机 + 清洗表 + 突变器 + 亲和/混血矩阵） ----------
+// 每份主词库 Markdown 都按 `## ` 标题切换解析模式，绝不再用「进入骨架节就永不返回」的布尔开关。
+const STORY_SECTION_MODES = [
+  [/^##\s+一、\s*M14/, 'modules'],
+  [/^##\s+二、/, 'modules'],
+  [/^##\s+三、/, 'modules'],
+  [/^##\s+四、/, 'modules'],
+  [/^##\s+五、/, 'skeletons'],
+  [/^##\s+六、/, 'rewrites'],
+  [/^##\s+七、/, 'twists'],
+  [/^##\s+八、/, 'affinity'],
+  [/^##\s+九、/, 'hybrid'],
+];
+
+function extractModuleMentions(cell) {
+  return [...String(cell || '').matchAll(/\b(M\d{2})\b/g)].map((m) => m[1]);
+}
+
 function buildStoryArcAssets(rewriteLog) {
   const raw1 = fs.readFileSync(FILE_STORY_1, 'utf8');
   const raw2 = fs.readFileSync(FILE_STORY_2, 'utf8');
   const dimensions = [];
   const modules = [];
+  const skeletons = [];
+  const twistModifiers = [];
+  const beatRoleAffinity = {};
+  const hybridCompatibility = {};
+  const mdRewrites = {};
 
-  const lines1 = raw1.split(/\r?\n/);
+  // ---- File 1：V01–V12 底层维度 + M01–M13 主题模块（M14 前 10 词）
   let current = null;
   let buffer = [];
-
   const flush1 = () => {
     if (!current) return;
     const joined = buffer.join('\n').trim();
     let items = parseNumberedStream(joined);
     if (current.id === 'M14') items = items.filter((it) => it.num <= 10);
-    current._rawItems = items;
-    if (current.kind === 'V') dimensions.push(current);
-    else modules.push(current);
+    if (items.length > 0) {
+      current._rawItems = items;
+      if (current.kind === 'V') dimensions.push(current);
+      else modules.push(current);
+    }
     current = null;
     buffer = [];
   };
 
-  for (const line of lines1) {
+  for (const line of raw1.split(/\r?\n/)) {
     const vMatch = line.match(/^###\s+(V\d{2})\s*·\s*(.+?)（/);
     const mMatch = line.match(/^####\s+(M\d{2})\s*·\s*(.+?)（/);
     if (vMatch) {
@@ -173,22 +203,20 @@ function buildStoryArcAssets(rewriteLog) {
   }
   flush1();
 
-  const lines2 = raw2.split(/\r?\n/);
+  // ---- File 2：M14 续 + M15–M31 + 骨架 + 清洗表 + 突变器 + 亲和 + 混血
+  let mode = 'modules';
   let current2 = null;
   let buffer2 = [];
-  let inSkeletons = false;
-  const skeletonRows = [];
-  let currentSkGroup = '';
+  let skeletonGroup = '';
 
   const flush2 = () => {
     if (!current2) return;
-    const joined = buffer2.join('\n').trim();
-    const items = parseNumberedStream(joined);
+    const items = parseNumberedStream(buffer2.join('\n').trim());
     if (current2.id === 'M14') {
       const m14 = modules.find((m) => m.id === 'M14');
       if (!m14) throw new Error('M14 base not found in File 1');
       m14._rawItems = m14._rawItems.concat(items);
-    } else {
+    } else if (items.length > 0) {
       current2._rawItems = items;
       modules.push(current2);
     }
@@ -196,16 +224,29 @@ function buildStoryArcAssets(rewriteLog) {
     buffer2 = [];
   };
 
-  for (const line of lines2) {
-    if (/^##\s+五、/.test(line)) {
+  for (const line of raw2.split(/\r?\n/)) {
+    if (/^##\s+/.test(line)) {
       flush2();
-      inSkeletons = true;
+      const found = STORY_SECTION_MODES.find(([re]) => re.test(line));
+      mode = found ? found[1] : null;
       continue;
     }
-    if (inSkeletons) {
-      const grpMatch = line.match(/^###\s+([A-C])\.\s*(.+)$/);
+    if (mode === 'modules') {
+      const mMatch = line.match(/^####\s+(M\d{2})\s*·\s*(.+?)（/);
+      if (mMatch) {
+        flush2();
+        current2 = { kind: 'M', id: mMatch[1], name: mMatch[2].trim() };
+      } else if (/^---/.test(line)) {
+        flush2();
+      } else if (current2 && line.trim()) {
+        buffer2.push(line.trim());
+      }
+      continue;
+    }
+    if (mode === 'skeletons') {
+      const grpMatch = line.match(/^###\s+([A-Z])\.\s*(.+)$/);
       if (grpMatch) {
-        currentSkGroup = `${grpMatch[1]}. ${grpMatch[2].trim()}`;
+        skeletonGroup = `${grpMatch[1]}. ${grpMatch[2].trim()}`;
         continue;
       }
       const rowMatch = line.match(/^\|\s*`(sk_[^`]+)`\s*\|\s*([^|]+)\|\s*([^|]+)\|$/);
@@ -215,36 +256,56 @@ function buildStoryArcAssets(rewriteLog) {
           .split(/\s*→\s*/)
           .map((b) => b.replace(/^\d+\.\s*/, '').trim())
           .filter(Boolean);
-        skeletonRows.push({
+        skeletons.push({ id: rowMatch[1].trim(), title: rowMatch[2].trim(), group: skeletonGroup, beats });
+      }
+      continue;
+    }
+    if (mode === 'rewrites') {
+      const rowMatch = line.match(/^\|\s*`([VM]\d{2})\s*#(\d+)`\s*\|([^|]+)\|([^|]+)\|$/);
+      if (rowMatch) mdRewrites[`${rowMatch[1]}#${rowMatch[2]}`] = rowMatch[4].trim();
+      continue;
+    }
+    if (mode === 'twists') {
+      const rowMatch = line.match(/^\|\s*`(tw_[^`]+)`\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|$/);
+      if (rowMatch) {
+        twistModifiers.push({
           id: rowMatch[1].trim(),
-          title: rowMatch[2].trim(),
-          group: currentSkGroup,
-          beats,
+          name: rowMatch[2].trim(),
+          beats: [...rowMatch[3].matchAll(/Beat\s*(\d)/g)].map((m) => Number(m[1])),
+          directive: rowMatch[4].trim(),
         });
       }
       continue;
     }
-    const mMatch = line.match(/^####\s+(M\d{2})\s*·\s*(.+?)（/);
-    if (mMatch) {
-      flush2();
-      current2 = { kind: 'M', id: mMatch[1], name: mMatch[2].trim() };
-    } else if (/^---/.test(line) || /^##\s+/.test(line)) {
-      flush2();
-    } else if (current2 && line.trim()) {
-      buffer2.push(line.trim());
+    if (mode === 'affinity') {
+      const rowMatch = line.match(/^\|\s*Beat\s*(\d)\s*\|([^|]+)\|$/);
+      if (rowMatch) beatRoleAffinity[rowMatch[1]] = [...rowMatch[2].matchAll(/V\d{2}/g)].map((m) => m[0]);
+      continue;
+    }
+    if (mode === 'hybrid') {
+      const rowMatch = line.match(/^\|\s*\*\*([A-G])\s*家族[^|]*\*\*\s*\|([^|]+)\|([^|]+)\|$/);
+      if (rowMatch) {
+        const spice = extractModuleMentions(rowMatch[2]);
+        hybridCompatibility[rowMatch[1]] = {
+          spice,
+          exclude: extractModuleMentions(rowMatch[3]),
+          adaptive: spice.length === 0,
+        };
+      }
     }
   }
   flush2();
 
+  const rewriteMap = { ...META_SLOGAN_REWRITES, ...mdRewrites };
   const memoryRe = /(前文|旧事|回声|兑现)/;
   const cleanVectorList = (groupList) =>
     groupList.map((grp) => {
       const vectors = grp._rawItems.map((it) => {
         const key = `${grp.id}#${it.num}`;
         let text = it.content;
-        if (META_SLOGAN_REWRITES[key]) {
-          rewriteLog.push({ key, from: text, to: META_SLOGAN_REWRITES[key] });
-          text = META_SLOGAN_REWRITES[key];
+        if (rewriteMap[key]) {
+          rewriteLog.push({ key, from: text, to: rewriteMap[key] });
+          text = rewriteMap[key];
         }
         const entry = {
           id: `${grp.id}_${String(it.num).padStart(3, '0')}`,
@@ -266,7 +327,7 @@ function buildStoryArcAssets(rewriteLog) {
       return out;
     });
 
-  const skeletons = skeletonRows.map((sk) => {
+  const skeletonsOut = skeletons.map((sk) => {
     const out = { ...sk };
     if (sk.id === 'sk_edge_tension') out.tier = 'edge_tease';
     if (sk.id === 'sk_nsfw_wave') out.tier = 'nsfw_play';
@@ -277,7 +338,11 @@ function buildStoryArcAssets(rewriteLog) {
   return {
     dimensions: cleanVectorList(dimensions),
     modules: cleanVectorList(modules),
-    skeletons,
+    skeletons: skeletonsOut,
+    twistModifiers,
+    beatRoleAffinity,
+    hybridCompatibility,
+    rewrittenCount: rewriteLog.length,
   };
 }
 
@@ -289,6 +354,86 @@ function applySingleTurnReplacements(str) {
   return out;
 }
 
+// ---------- 单轮词库解析（v5.1：17 模块 / 阶段标签 / 母题 / 14 槽位 / 4 轨分组熔炉） ----------
+const PHASE_BY_SUBSECTION = {
+  nsfw_play: { A: 'foreplay', B: 'sensory', C: 'tempo', D: 'reversal', E: 'aftercare' },
+  edge_tease: { A: 'light_tease', B: 'light_tease', C: 'brink_tension', D: 'brink_tension' },
+  combat_tactic: { A: 'opening', B: 'clash', C: 'climax', D: 'aftermath' },
+};
+
+// 16 个标准母题：卡片无内联 `[motif:x]` 时按关键词确定性归类，保证三层衰减洗牌袋始终有键可用。
+const MOTIF_RULES = [
+  [/摩擦|卡顿|打滑|阻力|绊|磕|撞|失衡/, 'friction'],
+  [/嘴硬|傲娇|别扭|口是心非|破功|脸红|逞强|找补/, 'tsundere'],
+  [/怪癖|习惯|偏门|奇葩|脑洞|执着|毛边/, 'quirk'],
+  [/视线|对视|目光|眼神|注视|移开眼/, 'eye_contact'],
+  [/距离|退开|贴近|半步|边界|站位|疏离/, 'distance'],
+  [/背德|隐秘|偷|藏着|被撞见|门外|无人处|压低声音/, 'public_risk'],
+  [/照顾|照料|护|安慰|体贴|温柔|善后|关心|卸防/, 'care'],
+  [/赌约|交换|条件|打赌|两难|取舍|筹码|交易/, 'bet'],
+  [/信息|情报|隐瞒|试探|误判|真相|线索|打听|口风|错位/, 'info'],
+  [/第三方|旁人|外人|插话|搅局|旁观|群体|在场者/, 'third_party'],
+  [/回忆|旧事|前文|曾经|记忆|兑现|旧约|陈年/, 'memory'],
+  [/感官|气息|温度|声音|光线|触感|嗅觉|味道|空气感|声响/, 'sensory'],
+  [/权力|主导|命令|掌控|上位|规矩|威压|安排|立场/, 'power'],
+  [/节奏|变速|停顿|放慢|加快|节拍|呼吸|蓄势/, 'tempo'],
+  [/地形|环境|空间|角落|场地|遮蔽|掩体|地势/, 'terrain'],
+  [/规则|机制|陷阱|条件|原理|漏洞|反噬/, 'mechanism'],
+];
+
+function deriveMotifs(text, limit = 2) {
+  const out = [];
+  for (const [re, motif] of MOTIF_RULES) {
+    if (out.includes(motif)) continue;
+    if (re.test(text)) out.push(motif);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+// 熔炉语义分组：4 条轨道共用「每轨一套 G1–G4 语义命名空间」，左右词表同空间才可能真正筛掉同义组合。
+const FURNACE_LABEL_GROUPS = { 攻势: 'G1', 空间: 'G1', 防反: 'G2', 节奏: 'G2', 智谋: 'G3', 机制: 'G3', 变局: 'G4', 外力: 'G4' };
+
+const FURNACE_GROUP_RULES = {
+  general: [
+    { group: 'G1', words: ['试探', '打断', '反驳', '炫耀', '追问', '起哄', '凑近', '赌气', '反撩', '越界', '邀约', '较劲', '抢先', '直球', '催', '挑逗', '逼问', '抢白', '压上', '争', '主动', '挑衅', '打趣', '怼', '停顿', '逼近', '抢先', '邀'] },
+    { group: 'G2', words: ['掩饰', '迁就', '偏离', '借口', '藏匿', '迟到', '顺手', '妥协', '退让', '偷懒', '冷落', '装傻', '认输', '圆场', '兜底', '默许', '放水', '解围', '缓和', '回避', '躲闪', '压声', '缓冲', '迟疑'] },
+    { group: 'G3', words: ['遗忘', '误判', '跑题', '失手', '改口', '破功', '偶遇', '打听', '旁观', '转移', '模仿', '拆台', '插话', '错位', '恍惚', '愣', '混淆', '反将', '卖关子', '误解', '破绽'] },
+    { group: 'G4', words: ['交换', '兑现', '归还', '重逢', '收尾', '阻拦', '暗示', '护短', '陪伴', '照顾', '偏袒', '托付', '撮合', '分享', '留白', '偏心', '默契', '余波', '回声', '归属', '安全感', '占有欲', '共犯感'] },
+  ],
+  intimate: [
+    { group: 'G1', words: ['体温', '温差', '掌心', '阻力', '包裹', '紧致', '贴合', '按压', '扣腕', '轻咬', '湿热', '水光', '温存', '依偎', '缠绕', '轻颤', '酸软', '发烫', '触碰', '触感'] },
+    { group: 'G2', words: ['呼吸', '喘息', '吐息', '鼻息', '低吟', '颤音', '声线', '沙哑', '低语', '压声', '听觉', '昵称', '心跳', '脉搏', '催'] },
+    { group: 'G3', words: ['羞耻', '克制', '松动', '依赖', '占有', '偏爱', '纵容', '默许', '倦怠', '安抚', '贪恋', '沉沦', '失守', '破防', '迎合', '主导', '妥协', '迷恋', '珍视', '反差'] },
+    { group: 'G4', words: ['节奏', '潮汐', '余韵', '临界', '张力', '气息', '私密', '清晨', '余温', '怀抱', '盲区', '暗光', '失焦', '停顿', '放缓', '加深', '翻转', '缓神', '复燃', '缠绵', '寸止', '轻磨', '试探', '挑逗', '诱哄', '忍耐', '索求', '越界', '遮蔽', '藏匿', '失神', '遮掩'] },
+  ],
+  dramatic: [
+    { group: 'G1', words: ['对峙', '质疑', '制衡', '承压', '立威', '揭露', '打破', '交换', '抉择', '割舍', '退让', '坚守', '守护', '护短', '破局', '直面', '确认', '剖白'] },
+    { group: 'G2', words: ['信任', '托付', '接纳', '倾听', '体谅', '和解', '成全', '释怀', '袒露', '坦诚', '依赖', '共谋', '共生', '平视'] },
+    { group: 'G3', words: ['筹码', '谎言', '真相', '面具', '铠甲', '承诺', '代价', '立场', '尊严', '时间', '遗憾', '归属', '自由', '秘密', '分歧', '因果', '宿命', '秩序', '偏见', '滤镜', '脆弱', '担当', '勇气', '危机', '转机', '暗流', '平衡'] },
+    { group: 'G4', words: ['沉默', '留白', '回望', '余韵', '微光', '余生', '牵绊', '真心', '默契', '界限', '退路', '软肋', '执念', '孤独', '底线', '旧伤'] },
+  ],
+  combat: [
+    { group: 'G1', words: ['强攻', '突袭', '佯攻', '压制', '连击', '破防', '抢先', '奇袭', '追击', '截断', '死角', '高地', '掩体', '退路', '狭道', '视野', '落差', '距离', '阴影', '障碍'] },
+    { group: 'G2', words: ['格挡', '卸力', '闪避', '反制', '借力', '诱敌', '卖绽', '拖延', '固守', '脱身', '先手', '空档', '冷却', '错拍', '倒计时', '余波', '重心', '耐力', '破绽', '临界'] },
+    { group: 'G3', words: ['试探', '诈招', '设局', '破译', '洞察', '预判', '伪装', '声东', '反杀', '掀桌', '规则', '盲区', '代价', '克制', '底牌', '弱点', '陷阱', '变量', '反噬', '伏笔'] },
+    { group: 'G4', words: ['换位', '掩护', '合围', '护短', '止损', '赌命', '借势', '破局', '撤退', '留手', '声响', '光线', '烟尘', '风向', '第三方', '人质', '筹码', '情报', '巧合', '天时'] },
+  ],
+};
+
+function resolveFurnaceGroup(trackKey, label, word, index) {
+  const tagged = label.match(/·(攻势|防反|智谋|变局|空间|节奏|机制|外力)$/);
+  if (tagged) return FURNACE_LABEL_GROUPS[tagged[1]] || 'G1';
+  for (const rule of FURNACE_GROUP_RULES[trackKey] || []) {
+    if (rule.words.includes(word)) return rule.group;
+  }
+  return `G${(index % 4) + 1}`;
+}
+
+function newFurnaceTrack() {
+  return { action: [], image: [], actionGroups: [], imageGroups: [] };
+}
+
 function buildSingleTurnAssets(singleRewriteLog) {
   const raw3 = fs.readFileSync(FILE_SINGLE, 'utf8');
   const lines = raw3.split(/\r?\n/);
@@ -298,14 +443,11 @@ function buildSingleTurnAssets(singleRewriteLog) {
   const delayedSeeds = [];
   const slotTemplates = [];
   const slotBanks = {};
-  const furnace = {
-    general: { action: [], image: [] },
-    intimate: { action: [], image: [] },
-    dramatic: { action: [], image: [] },
-  };
+  const furnace = { general: newFurnaceTrack(), intimate: newFurnaceTrack(), dramatic: newFurnaceTrack(), combat: newFurnaceTrack() };
 
   let section = '';
   let currentMod = null;
+  let currentSubsection = '';
   let furnaceTrack = '';
   const memDetectRe = /(前文|旧事|旧约|陈年|兑现|黑历史|后台伏笔|之前托人)/;
 
@@ -326,49 +468,86 @@ function buildSingleTurnAssets(singleRewriteLog) {
         gravityDimensions.push(item);
       }
     } else if (section === 'modules') {
-      const modHead = line.match(/^###\s+([①-⑭])\s+(?:【新增】)?(.+?)\s*（`([a-z_]+)`\s*·\s*\d+\s*条）/);
+      const modHead = line.match(/^###\s+([①-⑰])\s+(?:【新增】)?(.+?)\s*（`([a-z_]+)`\s*·\s*\d+\s*条）/);
       if (modHead) {
         const meta = SINGLE_MODULE_ORDER.find((m) => m.id === modHead[3]);
         if (!meta) throw new Error(`Unknown single turn module: ${modHead[3]}`);
         currentMod = {
           id: meta.id, num: meta.num, name: meta.name, icon: meta.icon, color: meta.color,
           category: meta.category, safeRandom: meta.safeRandom,
+          contextReq: [...(meta.contextReq || [])],
           ...(meta.tier ? { tier: meta.tier } : {}),
-          ...(meta.context_req ? { context_req: meta.context_req } : {}),
           cards: [],
         };
+        currentSubsection = '';
         modules.push(currentMod);
         continue;
       }
       if (currentMod) {
-        const cardMatch = line.match(/^(\d+)\.\s+\*\*`([^`]+)`\s*(.+?)\*\*(?:（`minTurn:\s*(\d+)`）)?：(.+)$/);
+        const subHead = line.match(/^####\s+([A-E])\.\s/);
+        if (subHead) { currentSubsection = subHead[1]; continue; }
+        const cardMatch = line.match(/^(\d+)\.\s+\*\*`([^`]+)`\s*(.+?)\*\*(?:（`([^`]+)`）)?：(.+)$/);
         if (cardMatch) {
           const idx = Number(cardMatch[1]);
           const bracketRaw = cardMatch[2];
           let title = cardMatch[3].trim();
-          const explicitMinTurn = cardMatch[4] ? Number(cardMatch[4]) : null;
+          // 标题后的可选注解既可能是 `minTurn: 6`，也可能是 `context_req: multi_npc`（v5.1 新增）。
+          const annotation = cardMatch[4] || '';
+          const minTurnMatch = annotation.match(/minTurn:\s*(\d+)/);
+          const explicitMinTurn = minTurnMatch ? Number(minTurnMatch[1]) : null;
           let body = cardMatch[5].trim();
           const origCombined = `${title}：${body}`;
           title = applySingleTurnReplacements(title);
           body = applySingleTurnReplacements(body);
+
+          const inlineReq = [...`${annotation} ${body}`.matchAll(/context_req:\s*([a-z_,\s]+)/g)]
+            .flatMap((m) => m[1].split(/[,，\s]+/))
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (inlineReq.length > 0) {
+            body = body.replace(/（`context_req:[^`]*`）/g, '').replace(/\s{2,}/g, ' ').trim();
+          }
+
           if (`${title}：${body}` !== origCombined) {
             singleRewriteLog.push({ key: `${currentMod.id}#${idx}`, from: origCombined, to: `${title}：${body}` });
           }
+
           const tags = [...bracketRaw.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]);
           const primaryParts = tags[0].split('·');
           const level = primaryParts[0];
           const mood = primaryParts[1] || '轻松';
-          const subtags = tags.slice(1);
+          const subtags = [];
+          const inlineMotifs = [];
+          let phase = null;
+          for (const tag of tags.slice(1)) {
+            if (tag.startsWith('phase:')) phase = tag.slice(6).trim();
+            else if (tag.startsWith('motif:')) inlineMotifs.push(tag.slice(6).trim());
+            else subtags.push(tag);
+          }
+          if (!phase) phase = PHASE_BY_SUBSECTION[currentMod.id]?.[currentSubsection] || null;
+
           const needsMemory = subtags.includes('memory') || memDetectRe.test(title) || memDetectRe.test(body);
           if (needsMemory && !subtags.includes('memory')) subtags.push('memory');
 
+          const motifs = [...new Set(inlineMotifs.map((m) => m.toLowerCase()).filter(Boolean))].slice(0, 2);
+          if (motifs.length === 0) motifs.push(...deriveMotifs(`${title}${body}`));
+
           const card = {
             id: `${currentMod.id}_${String(idx).padStart(2, '0')}`,
-            index: idx, moduleId: currentMod.id, level, mood, subtags, title, text: body,
+            index: idx,
+            moduleId: currentMod.id,
+            level,
+            intensity: Number(String(level).replace(/\D/g, '')) || 1,
+            mood,
+            subtags,
+            motifs,
+            title,
+            text: body,
+            contextReq: [...new Set([...currentMod.contextReq, ...inlineReq])],
           };
+          if (phase) card.phase = phase;
           if (explicitMinTurn !== null) card.minTurn = explicitMinTurn;
           else if (needsMemory) card.minTurn = 6;
-          if (currentMod.context_req) card.context_req = [...currentMod.context_req];
           if (currentMod.tier) card.tier = currentMod.tier;
           currentMod.cards.push(card);
         }
@@ -391,22 +570,33 @@ function buildSingleTurnAssets(singleRewriteLog) {
         if (name.includes('擦边') || name.includes('隐秘刺激')) tier = 'edge_tease';
         else if (name.includes('亲密') || name.includes('破防与余韵')) tier = 'nsfw_play';
         else if (name.includes('纯爱') || name.includes('灵魂')) tier = 'dramatic';
+        else if (name.includes('战术') || name.includes('初遇')) tier = 'combat';
         slotTemplates.push({ id: `tpl_${String(tm[1]).padStart(2, '0')}`, index: Number(tm[1]), name, tier, template: tm[3].trim() });
       }
-      const bm = line.match(/^\*\s+\*\*`([^`]+)`（\d+\s*词）\*\*：(.+)$/);
+      const bm = line.match(/^\s*\*\s+\*\*`([^`]+)`（\d+\s*词）\*\*：(.+)$/);
       if (bm) {
-        slotBanks[bm[1].trim()] = bm[2].split('｜').map((w) => applySingleTurnReplacements(w.trim())).filter(Boolean);
+        const name = bm[1].trim();
+        const words = bm[2].split('｜').map((w) => applySingleTurnReplacements(w.trim())).filter(Boolean);
+        slotBanks[name] = (slotBanks[name] || []).concat(words);
       }
     } else if (section === 'furnace') {
       if (line.includes('通用日常')) { furnaceTrack = 'general'; continue; }
       if (line.includes('擦边 / 亲密')) { furnaceTrack = 'intimate'; continue; }
       if (line.includes('深情与戏剧')) { furnaceTrack = 'dramatic'; continue; }
+      if (line.includes('战术与奇遇')) { furnaceTrack = 'combat'; continue; }
       const fm = line.match(/^\s*\*\s+\*\*([^*（]+)（\d+）\*\*：(.+)$/);
       if (fm && furnaceTrack) {
         const label = fm[1].trim();
         const words = fm[2].split('、').map((w) => w.trim()).filter(Boolean);
-        if (label.includes('动作') || label.includes('节奏') || label.includes('心境')) furnace[furnaceTrack].action = words;
-        else furnace[furnaceTrack].image = words;
+        // 分组后缀（如「·节奏」）不参与左右侧判定，只看词表本体名。
+        const bankLabel = label.split('·')[0];
+        const side = /动作|节奏|心境/.test(bankLabel) ? 'action' : 'image';
+        const track = furnace[furnaceTrack];
+        for (const word of words) {
+          const idx = track[side].length;
+          track[side].push(word);
+          track[`${side}Groups`].push(resolveFurnaceGroup(furnaceTrack, label, word, idx));
+        }
       }
     }
   }
@@ -499,13 +689,13 @@ function buildDiceAndPresets() {
   };
 
   const presets = [
-    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1 } },
-    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1 } },
-    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1 } },
-    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', weights: { nsfw_play: 2, edge_tease: 1 } },
-    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1 } },
-    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1 } },
-    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1 } },
+    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1, combat_tactic: 0, stranger_clash: 0 } },
+    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1, combat_tactic: 0, stranger_clash: 1 } },
+    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1, combat_tactic: 0, stranger_clash: 1 } },
+    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', weights: { nsfw_play: 2, edge_tease: 1, combat_tactic: 0, stranger_clash: 0 } },
+    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1, combat_tactic: 1, stranger_clash: 2 } },
+    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1, combat_tactic: 0, stranger_clash: 1 } },
+    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1, combat_tactic: 3, stranger_clash: 2 } },
     { id: 'random_all', name: '全随机', icon: '🌀', dial: 'daily', isFullRandom: true, weights: {} },
   ];
 
@@ -515,6 +705,7 @@ function buildDiceAndPresets() {
     dilemma_bargain: ['M20', 'M26', 'M28'], slice_vibe: ['M01', 'M03'], edge_tease: ['M15', 'M16'],
     nsfw_play: ['M17', 'M18'], bond_depth: ['M13', 'M28'], comedy_chaos: ['M06', 'M07'],
     caretaking_vuln: ['M14', 'M03'], jealousy_arena: ['M09'],
+    combat_tactic: ['M19', 'M20'], stranger_clash: ['M09', 'M27'], solo_ambient: ['M01', 'M23'],
   };
 
   return { dials, presets, map14to28, safeRandomDefaultIds: SINGLE_MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id) };
@@ -531,10 +722,8 @@ function main() {
   const totalDimVectors = storyArc.dimensions.reduce((acc, d) => acc + d.count, 0);
   const totalModVectors = storyArc.modules.reduce((acc, m) => acc + m.count, 0);
   const totalSingleCards = singleTurn.modules.reduce((acc, m) => acc + m.cards.length, 0);
-  const furnaceCount =
-    singleTurn.furnace.general.action.length * singleTurn.furnace.general.image.length +
-    singleTurn.furnace.intimate.action.length * singleTurn.furnace.intimate.image.length +
-    singleTurn.furnace.dramatic.action.length * singleTurn.furnace.dramatic.image.length;
+  const furnaceCount = Object.values(singleTurn.furnace).reduce((acc, track) => acc + track.action.length * track.image.length, 0);
+  const slotBankCount = Object.keys(singleTurn.slotBanks).length;
 
   for (const d of storyArc.dimensions) {
     for (const v of d.vectors) {
@@ -546,22 +735,81 @@ function main() {
       for (const kw of FORBIDDEN_META_KEYWORDS) if (v.text.includes(kw)) throw new Error(`Leak in ${v.id}`);
     }
   }
-  if (totalDimVectors !== 1200 || totalModVectors !== 2160 || storyArc.skeletons.length !== 24 || totalSingleCards !== 312 || furnaceCount !== 7700) {
-    throw new Error(`Count mismatch: ${totalDimVectors}/${totalModVectors}/${storyArc.skeletons.length}/${totalSingleCards}/${furnaceCount}`);
+
+  const allIds = [
+    ...storyArc.dimensions.flatMap((d) => d.vectors.map((v) => v.id)),
+    ...storyArc.modules.flatMap((m) => m.vectors.map((v) => v.id)),
+    ...singleTurn.modules.flatMap((m) => m.cards.map((c) => c.id)),
+    ...storyArc.skeletons.map((s) => s.id),
+    ...storyArc.twistModifiers.map((t) => t.id),
+  ];
+  const duplicateIds = [...new Set(allIds.filter((id, idx) => allIds.indexOf(id) !== idx))];
+  if (duplicateIds.length > 0) throw new Error(`Duplicate ids: ${duplicateIds.join(', ')}`);
+
+  for (const [trackKey, track] of Object.entries(singleTurn.furnace)) {
+    if (track.action.length !== track.actionGroups.length || track.image.length !== track.imageGroups.length) {
+      throw new Error(`Furnace group misalignment in ${trackKey}`);
+    }
+    for (const group of [...track.actionGroups, ...track.imageGroups]) {
+      if (!/^G\d$/.test(group)) throw new Error(`Bad furnace group ${group} in ${trackKey}`);
+    }
   }
 
-  fs.writeFileSync(path.join(DATA_DIR, 'story_arc_vectors.json'), JSON.stringify({ dimensions: storyArc.dimensions, modules: storyArc.modules }, null, 2), 'utf8');
-  fs.writeFileSync(path.join(DATA_DIR, 'story_arc_skeletons.json'), JSON.stringify({ skeletons: storyArc.skeletons }, null, 2), 'utf8');
+  const expected = {
+    storyDimensions: 12,
+    storyModules: 31,
+    storyModuleVectors: 2385,
+    storySkeletons: 28,
+    arcTwistModifiers: 10,
+    beatRoleAffinity: 5,
+    hybridFamilies: 7,
+    singleModules: 17,
+    singleCards: 368,
+    slotTemplates: 14,
+    slotBanks: 8,
+    furnaceCombinations: 9300,
+  };
+  const actual = {
+    storyDimensions: storyArc.dimensions.length,
+    storyModules: storyArc.modules.length,
+    storyModuleVectors: totalModVectors,
+    storySkeletons: storyArc.skeletons.length,
+    arcTwistModifiers: storyArc.twistModifiers.length,
+    beatRoleAffinity: Object.keys(storyArc.beatRoleAffinity).length,
+    hybridFamilies: Object.keys(storyArc.hybridCompatibility).length,
+    singleModules: singleTurn.modules.length,
+    singleCards: totalSingleCards,
+    slotTemplates: singleTurn.slotTemplates.length,
+    slotBanks: slotBankCount,
+    furnaceCombinations: furnaceCount,
+  };
+  if (totalDimVectors !== 1200) throw new Error(`Story dimension vectors mismatch: ${totalDimVectors}`);
+  for (const [key, want] of Object.entries(expected)) {
+    if (actual[key] !== want) throw new Error(`Count mismatch ${key}: ${actual[key]} !== ${want}`);
+  }
+
+  fs.writeFileSync(
+    path.join(DATA_DIR, 'story_arc_vectors.json'),
+    JSON.stringify({
+      dimensions: storyArc.dimensions,
+      modules: storyArc.modules,
+      beatRoleAffinity: storyArc.beatRoleAffinity,
+      hybridCompatibility: storyArc.hybridCompatibility,
+    }, null, 2),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(DATA_DIR, 'story_arc_skeletons.json'),
+    JSON.stringify({ skeletons: storyArc.skeletons, twistModifiers: storyArc.twistModifiers }, null, 2),
+    'utf8',
+  );
   fs.writeFileSync(path.join(DATA_DIR, 'single_turn_pool.json'), JSON.stringify({ gravityDimensions: singleTurn.gravityDimensions, modules: singleTurn.modules, delayedSeeds: singleTurn.delayedSeeds }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'furnace_and_slots.json'), JSON.stringify({ slotTemplates: singleTurn.slotTemplates, slotBanks: singleTurn.slotBanks, furnace: singleTurn.furnace }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'dice_and_presets.json'), JSON.stringify(diceAndPresets, null, 2), 'utf8');
   console.log('Lexicon build OK:', JSON.stringify({
-    storyDimensions: storyArc.dimensions.length,
-    storyModules: storyArc.modules.length,
-    storySkeletons: storyArc.skeletons.length,
-    singleModules: singleTurn.modules.length,
-    singleCards: totalSingleCards,
-    furnaceCombinations: furnaceCount,
+    ...actual,
+    storyDimensionVectors: totalDimVectors,
+    furnaceTracks: Object.keys(singleTurn.furnace).length,
     diceDials: Object.keys(diceAndPresets.dials).length,
     quickPresets: diceAndPresets.presets.length,
     rewrittenStoryItems: storyRewriteLog.length,

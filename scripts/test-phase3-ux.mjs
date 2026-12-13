@@ -1380,6 +1380,7 @@ test('P4-8 工作台 4 中心与 studio 双子页真实切换，旧入口精准�
   const ui = await bootUiHarness();
   try {
     clearDiagnostics();
+    const expectedCards = (await loadBaseData()).singleTurnPool.modules.reduce((sum, m) => sum + m.cards.length, 0);
     ui.workbench.open('rules');
     const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
     assert.ok(backdrop, '工作台必须真实挂载');
@@ -1399,10 +1400,10 @@ test('P4-8 工作台 4 中心与 studio 双子页真实切换，旧入口精准�
     dispatchClick(backdrop.querySelector('[data-fd-subtab="cards"]'));
     assert.ok(backdrop.querySelector('#fd_card_search'), '日常卡池子页必须渲染搜索框');
 
-    // 创意工坊：312 条全量渲染（无显示上限）、行式卡片、操作按钮与点击展开。
+    // 创意工坊：全量渲染（无显示上限）、行式卡片、操作按钮与点击展开。
     const allRows = backdrop.querySelectorAll('[data-fd-card-row]');
-    assert.equal(allRows.length, 312, `默认 312 条必须全部渲染，实际 ${allRows.length}`);
-    assert.ok(backdrop.querySelector('.fd-card-list-card').textContent.includes('共 312 条'), '计数必须直白显示总数');
+    assert.equal(allRows.length, expectedCards, `默认 ${expectedCards} 条必须全部渲染，实际 ${allRows.length}`);
+    assert.ok(backdrop.querySelector('.fd-card-list-card').textContent.includes(`共 ${expectedCards} 条`), '计数必须直白显示总数');
     assert.ok(allRows[0].querySelector('[data-fd-card-block]'), '每行必须有启用 / 屏蔽开关');
     assert.ok(allRows[0].querySelector('[data-fd-card-clone]'), '内置卡必须有「复制并改写」');
     dispatchClick(allRows[0].querySelector('[data-fd-card-toggle]'));
@@ -1421,7 +1422,7 @@ test('P4-8 工作台 4 中心与 studio 双子页真实切换，旧入口精准�
 
     dispatchInput(backdrop.querySelector('#fd_card_search'), '绝不可能匹配的搜索词xyz');
     assert.equal(backdrop.querySelectorAll('[data-fd-card-row]').length, 0, '搜索必须真实过滤');
-    assert.ok(backdrop.querySelector('.fd-card-list-card').textContent.includes('匹配 0 / 312 条'), '有筛选时必须显示「匹配 X / 总数」');
+    assert.ok(backdrop.querySelector('.fd-card-list-card').textContent.includes(`匹配 0 / ${expectedCards} 条`), '有筛选时必须显示「匹配 X / 总数」');
     dispatchInput(backdrop.querySelector('#fd_card_search'), '');
 
     // 旧入口 open() 路由。

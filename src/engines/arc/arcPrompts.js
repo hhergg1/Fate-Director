@@ -111,8 +111,8 @@ function buildInitPrompt({
     `【异质掺杂】: ${spiceInstruction}`,
     `【角色卡锚点】:\n${charLines}`,
     cleanedContextText ? `【最近真实剧情上下文】:\n${cleanedContextText}` : '【最近真实剧情上下文】:（新开局，暂无历史对话）',
-    `【可选 24 套叙事骨架】:\n${skLines}`,
-    `【可选 28 个叙事模块】:\n${modLines}`,
+    `【可选 ${skeletonCatalog.length} 套叙事骨架】:\n${skLines}`,
+    `【可选 ${moduleCatalog.length} 个叙事模块】:\n${modLines}`,
   ].filter(Boolean).join('\n\n');
 }
 

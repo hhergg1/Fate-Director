@@ -570,7 +570,7 @@ export function createWorkbenchModal({
           controlHtml: `<input type="number" class="fd-input" min="0" max="30" id="fd_arc_node_max_turns" value="${clampInt(gs.arcNodeMaxTurns, 0, 30, 0)}">`,
         })}
 
-        <div class="fd-setting-title">🎲 本地随机池（14 模块）</div>
+        <div class="fd-setting-title">🎲 本地随机池（${MODULE_ORDER.length} 模块）</div>
         <div class="fd-chip-wrap">
           ${MODULE_ORDER.map((m) => `
             <label class="fd-muted-note fd-check-chip">
@@ -608,9 +608,9 @@ export function createWorkbenchModal({
     }
     return `
       <details class="fd-expert-fold" id="fd_arc_catalog" data-fd-fold${foldAttr('fd_arc_catalog')}>
-        <summary>📚 24 套纯方向骨架 &amp; 28 模块图鉴</summary>
+        <summary>📚 ${skeletons.length} 套纯方向骨架 &amp; ${arcMods.length} 模块图鉴</summary>
         <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
-          <div><strong>24 骨架：</strong>${skeletons.map((s) => `${escapeHtml(s.id)} ${escapeHtml(s.title || s.name)}`).join(' ｜ ')}</div>
+          <div><strong>${skeletons.length} 骨架：</strong>${skeletons.map((s) => `${escapeHtml(s.id)} ${escapeHtml(s.title || s.name)}`).join(' ｜ ')}</div>
           ${Array.from(families.entries()).map(([fam, mods]) => `
             <div><strong>${escapeHtml(fam)}：</strong>${mods.map((m) => `${escapeHtml(m.id)} ${escapeHtml(m.name)}(${m.vectors?.length || m.count || 0})`).join(' · ')}</div>
           `).join('')}

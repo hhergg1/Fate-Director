@@ -80,8 +80,10 @@ export function checkItemEligibility(item, probe, globalSettings) {
     return false;
   }
 
-  if (Array.isArray(item.context_req)) {
-    for (const req of item.context_req) {
+  // v5.1 起数据包统一用 camelCase 的 contextReq；旧存档 / 旧自定义卡仍可能带 context_req，二者都要认。
+  const reqs = Array.isArray(item.contextReq) ? item.contextReq : Array.isArray(item.context_req) ? item.context_req : null;
+  if (reqs) {
+    for (const req of reqs) {
       if (req === 'multi_npc' && probe.npcCount !== null && probe.npcCount < 2) {
         return false;
       }

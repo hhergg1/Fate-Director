@@ -491,7 +491,9 @@
         "life_friction": 1,
         "human_quirk": 1,
         "world_alive": 1,
-        "slice_vibe": 1
+        "slice_vibe": 1,
+        "combat_tactic": 0,
+        "stranger_clash": 0
       }
     },
     {
@@ -503,7 +505,9 @@
         "romance_sweet": 2,
         "slice_vibe": 1,
         "human_quirk": 1,
-        "caretaking_vuln": 1
+        "caretaking_vuln": 1,
+        "combat_tactic": 0,
+        "stranger_clash": 1
       }
     },
     {
@@ -513,7 +517,9 @@
       "dial": "edge_tease",
       "weights": {
         "edge_tease": 2,
-        "romance_sweet": 1
+        "romance_sweet": 1,
+        "combat_tactic": 0,
+        "stranger_clash": 1
       }
     },
     {
@@ -523,7 +529,9 @@
       "dial": "nsfw_play",
       "weights": {
         "nsfw_play": 2,
-        "edge_tease": 1
+        "edge_tease": 1,
+        "combat_tactic": 0,
+        "stranger_clash": 0
       }
     },
     {
@@ -535,7 +543,9 @@
         "ensemble_banter": 2,
         "comedy_chaos": 1,
         "world_alive": 1,
-        "jealousy_arena": 1
+        "jealousy_arena": 1,
+        "combat_tactic": 1,
+        "stranger_clash": 2
       }
     },
     {
@@ -546,7 +556,9 @@
       "weights": {
         "comedy_chaos": 2,
         "human_quirk": 1,
-        "life_friction": 1
+        "life_friction": 1,
+        "combat_tactic": 0,
+        "stranger_clash": 1
       }
     },
     {
@@ -558,7 +570,9 @@
         "mystery_hook": 2,
         "dilemma_bargain": 1,
         "bond_depth": 1,
-        "world_alive": 1
+        "world_alive": 1,
+        "combat_tactic": 3,
+        "stranger_clash": 2
       }
     },
     {
@@ -628,6 +642,18 @@
     ],
     "jealousy_arena": [
       "M09"
+    ],
+    "combat_tactic": [
+      "M19",
+      "M20"
+    ],
+    "stranger_clash": [
+      "M09",
+      "M27"
+    ],
+    "solo_ambient": [
+      "M01",
+      "M23"
     ]
   },
   "safeRandomDefaultIds": [
@@ -638,6 +664,7 @@
     "world_alive",
     "slice_vibe",
     "comedy_chaos",
-    "caretaking_vuln"
+    "caretaking_vuln",
+    "solo_ambient"
   ]
 }

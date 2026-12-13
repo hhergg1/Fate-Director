@@ -238,7 +238,9 @@ export function validateAndImportPack(rawText, globalSettings) {
       title: card.title || '自定义指令',
       text: card.text,
       ...(card.minTurn ? { minTurn: Number(card.minTurn) } : {}),
-      ...(Array.isArray(card.context_req) ? { context_req: card.context_req } : {}),
+      ...(Array.isArray(card.contextReq)
+        ? { contextReq: card.contextReq }
+        : Array.isArray(card.context_req) ? { context_req: card.context_req } : {}),
       isCustom: true,
     });
   }

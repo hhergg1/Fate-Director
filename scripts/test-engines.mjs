@@ -53,25 +53,50 @@ test('1. 静态词库包数据完整性校验', async () => {
   clearDataCache();
   const base = await loadBaseData();
   assert.equal(base.singleTurnPool.gravityDimensions.length, 12);
-  assert.equal(base.singleTurnPool.modules.length, 14);
+  assert.equal(base.singleTurnPool.modules.length, 17);
   const totalSingleCards = base.singleTurnPool.modules.reduce((s, m) => s + m.cards.length, 0);
-  assert.equal(totalSingleCards, 312);
+  assert.equal(totalSingleCards, 368);
+  for (const mod of base.singleTurnPool.modules) {
+    for (const card of mod.cards) {
+      assert.ok(Array.isArray(card.motifs) && card.motifs.length <= 2, `${card.id} 母题必须是 0~2 个数组`);
+      assert.ok(Array.isArray(card.contextReq), `${card.id} 必须有标准化的 contextReq 数组`);
+      assert.ok([1, 2, 3].includes(card.intensity), `${card.id} 必须有 1~3 的 intensity`);
+      assert.ok(card.mood, `${card.id} 必须有氛围标签`);
+    }
+  }
+  const nsfwPhases = new Set(base.singleTurnPool.modules.find((m) => m.id === 'nsfw_play').cards.map((c) => c.phase));
+  assert.deepEqual([...nsfwPhases].sort(), ['aftercare', 'foreplay', 'reversal', 'sensory', 'tempo']);
   assert.equal(base.singleTurnPool.delayedSeeds.length, 16);
-  assert.equal(base.furnaceAndSlots.slotTemplates.length, 12);
-  const { general, intimate, dramatic } = base.furnaceAndSlots.furnace;
-  assert.equal(
-    general.action.length * general.image.length +
-    intimate.action.length * intimate.image.length +
-    dramatic.action.length * dramatic.image.length,
-    7700,
-  );
+  assert.equal(base.furnaceAndSlots.slotTemplates.length, 14);
+  const tracks = Object.values(base.furnaceAndSlots.furnace);
+  assert.equal(tracks.length, 4);
+  let furnaceCombos = 0;
+  for (const track of tracks) {
+    furnaceCombos += track.action.length * track.image.length;
+    assert.equal(track.actionGroups.length, track.action.length);
+    assert.equal(track.imageGroups.length, track.image.length);
+    assert.ok(track.actionGroups.every((g) => /^G\d$/.test(g)));
+    assert.ok(track.imageGroups.every((g) => /^G\d$/.test(g)));
+  }
+  assert.equal(furnaceCombos, 9300);
   assert.equal(base.storyArcVectors.dimensions.length, 12);
-  assert.equal(base.storyArcVectors.modules.length, 28);
+  assert.equal(base.storyArcVectors.modules.length, 31);
   const arcTotal =
     base.storyArcVectors.dimensions.reduce((s, d) => s + d.vectors.length, 0) +
     base.storyArcVectors.modules.reduce((s, m) => s + m.vectors.length, 0);
-  assert.equal(arcTotal, 3360);
-  assert.equal(base.storyArcSkeletons.skeletons.length, 24);
+  assert.equal(arcTotal, 3585);
+  assert.equal(base.storyArcSkeletons.skeletons.length, 28);
+  assert.equal(base.storyArcSkeletons.twistModifiers.length, 10);
+  assert.equal(Object.keys(base.storyArcVectors.beatRoleAffinity).length, 5);
+  assert.equal(Object.keys(base.storyArcVectors.hybridCompatibility).length, 7);
+  const ids = [
+    ...base.singleTurnPool.modules.flatMap((m) => m.cards.map((c) => c.id)),
+    ...base.storyArcVectors.modules.flatMap((m) => m.vectors.map((v) => v.id)),
+    ...base.storyArcVectors.dimensions.flatMap((d) => d.vectors.map((v) => v.id)),
+    ...base.storyArcSkeletons.skeletons.map((s) => s.id),
+    ...base.storyArcSkeletons.twistModifiers.map((t) => t.id),
+  ];
+  assert.equal(new Set(ids).size, ids.length, '全库 ID 必须唯一');
 });
 
 test('2. 两阶段 Pending -> Commit、白名单免疫与 Stop 无条件清空', async () => {

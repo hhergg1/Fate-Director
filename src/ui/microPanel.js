@@ -906,7 +906,7 @@ export function createMicroPanel({
                 <input type="checkbox" id="fd_arc_open_review" ${launcherOpenReview ? 'checked' : ''}> ${t('l1.arc.openReview')}
               </label>
             </div>
-            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_arc_toggle_deep">${launcherDeepOpen ? '▴ 收起' : '▾ 展开'} ${t('l1.arc.deepModules')}（默认由 AI 场记自主精选）</button>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_arc_toggle_deep">${launcherDeepOpen ? '▴ 收起' : '▾ 展开'} ${t('l1.arc.deepModules', { count: all28.length })}（默认由 AI 场记自主精选）</button>
             ${launcherDeepOpen ? `
               <div style="display:flex;flex-wrap:wrap;gap:3px;max-height:110px;overflow-y:auto;margin-top:4px;">
                 ${all28.map((m) => `<button type="button" class="fd-btn fd-mini-chip${launcherModules.includes(m.id) ? ' fd-btn-primary' : ''}" data-fd-pick-m="${m.id}">${escapeHtml(m.id)} ${escapeHtml(m.name)}</button>`).join('')}
