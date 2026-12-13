@@ -13,8 +13,8 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **104 / 104 全部通过**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **35 个运行时模块全部通过**
+  - `node --test scripts/test-*.mjs` → **118 / 118 全部通过**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **36 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
@@ -38,13 +38,15 @@ Fate Director/
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（11）
 │   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、审稿室时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透（39）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
-│   └── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
+│   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
+│   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
+│   └── test-anti-spoiler.mjs      # 全链路防剧透：静态文案扫描、生成期零泄露、落地揭晓、取消/待命/删楼（6）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
-│   ├── single_turn_pool.json     # 12 引力维度 + 14 模块 312 卡 + 16 双阶段延迟伏笔
-│   ├── furnace_and_slots.json    # 12 槽位模板 + 7 组词库 + 三轨 7,700 熔炉
+│   ├── single_turn_pool.json     # 12 引力维度 + 17 模块 368 卡（含 phase / motifs / contextReq）+ 16 双阶段延迟伏笔
+│   ├── furnace_and_slots.json    # 14 槽位模板 + 8 组词库 + 四轨 9,300 熔炉（左右词表带 group）
 │   ├── dice_and_presets.json     # 5 套 1d100 刻度盘 + 8 档快捷预设 + 14→28 映射表
-│   ├── story_arc_vectors.json    # V01–V12 (1,200) + M01–M28 (2,160) = 3,360 词
-│   └── story_arc_skeletons.json  # 24 套纯方向叙事骨架
+│   ├── story_arc_vectors.json    # V01–V12 (1,200) + M01–M31 (2,385) = 3,585 词 + 节拍亲和 / 混血矩阵
+│   └── story_arc_skeletons.json  # 28 套纯方向叙事骨架 + 10 条骨架突变器
 └── src/
     ├── constants.js              # 全局常量、默认设置、MODULE_ORDER、违禁标签表
     ├── storage.js                # 兼容门面：双层持久化（extensionSettings / chatMetadata）与导入导出
@@ -122,13 +124,13 @@ Fate Director/
 ## 5. 常用验证命令
 
 ```bash
-# 1. 重新清洗并生成 data/*.json（会校验 3360 故事链词、24 骨架、312 单轮卡、7700 熔炉等）
+# 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（104/104）
+# 2. 运行全部单元测试（118/118）
 node --test scripts/test-*.mjs
 
-# 3. 动态导入自检（index.js + src/**/*.js，共 35 个运行时模块）
+# 3. 动态导入自检（index.js + src/**/*.js，共 36 个运行时模块）
 node scripts/check-imports.mjs
 ```
 
@@ -172,8 +174,8 @@ node scripts/check-imports.mjs
 - `createRequestBudget()` 为一次选卡（含起幕 / 裁判）设置总预算与 deadline AbortController，超预算立即中止并回退本地随机。
 
 ### 7.3 创意工坊无上限渲染
-- 卡片列表不再有 `.slice(0, N)` 显示上限：312 张内置卡全量渲染；超过 500 条时首屏 200 条，底部 `IntersectionObserver` 每次滚动追加 200 条，没有不可达的硬上限。
-- 行式高密度卡片 + 整个列表容器事件委托；`.fd-card-row` 使用 `content-visibility: auto` + `contain-intrinsic-size` 跳过屏幕外行的布局 / 绘制（312 行实测约 6ms）。
+- 卡片列表不再有 `.slice(0, N)` 显示上限：368 张内置卡全量渲染；超过 500 条时首屏 200 条，底部 `IntersectionObserver` 每次滚动追加 200 条，没有不可达的硬上限。
+- 行式高密度卡片 + 整个列表容器事件委托；`.fd-card-row` 使用 `content-visibility: auto` + `contain-intrinsic-size` 跳过屏幕外行的布局 / 绘制（368 行实测约 7ms）。
 
 ### 7.4 元数据兜底与调试开关
 - `src/core/schema.js` 的 `capMetadataObject()`：`lastTurnReport` / `lastTurnLock` / `stagedCue` / `arc.debug` 超过 4KB 时按「截断长字符串 → 限数组 / 键 / 深度 → 保留核心标量」逐级裁剪，正常档原样返回。
@@ -186,3 +188,26 @@ node scripts/check-imports.mjs
 - **干预分离**：`forceNextTrigger` / `armedOneShotRoll` / `stagedRoll` / `stagedCue` / `skipNextTurn` 只以可取消的待命 chip 展示，绝不提前显示内容或骰点数值。
 - **不预抽下一轮**：已移除 commit 后自动预掷、开启自动骰时预掷、切换明暗时预掷；下一轮的随机 / 决策只在拦截器真正进入时发生。
 - **删楼回退**：`reconcileAfterMessageDeleted()` 用 `chatState.history` 中仍存在的 `msgIndex` 快照重建展示；无可用快照则回到「尚未开局」。
+
+### 7.6 v5.1 词库升级（数据管道）
+- 三份主词库 Markdown 已合并 v5.1 补充包（补充包本身在合并验证后删除）：单轮 312 → **368 卡 / 17 模块**（新增 `combat_tactic` 20、`stranger_clash` 20、`solo_ambient` 16），每张卡统一携带 `phase`（可选）、`motifs`（0~2）、`contextReq`、`intensity`、`mood`。
+- 槽位模板 12 → **14 套**（新增战术交锋 / 初遇防备），词库 8 组（新增 `战术变数` 18 词）。
+- 双词熔炉 3 → **4 轨**（新增「战术与奇遇熔炉」40×40），四轨左右词表全部带 `group` 分组标识，合计 **9,300 组合**。
+- 故事链：`M29`（立场对立与被迫同盟）/ `M30`（师徒传承与上下位越界）/ `M31`（别离缺席与重逢回响）各 75 词，主题模块 **31 个 / 2,385 词**；骨架 24 → **28 套**；新增 **10 条骨架突变器**、5 拍节拍亲和表与 7 家族混血兼容矩阵。
+- 写手口号废词：补充包定点替换表并入主词库「六、v5.1 写手口号废词清洗替换表」，构建脚本直接解析该表（优先于内建映射），本轮实际重写 **54** 条。
+- 构建脚本不再硬编码单一计数：模块数 / 卡数 / 轨数 / 骨架数 / 突变器数 / 母题合法性 / 熔炉分组对齐 / 全库 ID 唯一性全部在 `main()` 中校验；UI 与测试里的模块数、骨架数、卡数改为运行时计算。
+
+### 7.7 智能调度（v5.1 算法层）
+- 纯函数库 `src/scheduling.js`（零副作用、全部支持注入 `rng`）：
+  - **阶段状态机**：`nsfw_play`（A/B → B/C/D → 解锁 E，命中 E 归零）、`edge_tease`（轻试探 → 禁忌寸止）、`combat_tactic`（起手 → 交锋 → 高潮 → 余波）。
+  - **三层连乘衰减**：卡片近窗 0.02、模块 0.4/0.7/0.9 递退、母题冷却期全库同母题 ×0.15。
+  - **氛围惯性**：同 1.25 / 相邻 1.1 / 冲突 0.35；L3 后两轮降温、连续平淡每轮 +15%（封顶 +60%）。
+  - **正交副透镜**：主卡确定后 55% 概率叠一条兼容透镜，按模块色调白名单过滤，预算不足时第一个被裁。
+  - **异组熔炉**：左右词必须不同语义组，重试用尽后确定性扫描兜底。
+  - **决策分层投喂**：主氛围 40% / 相邻 30% / 反差 20% / 回忆伏笔 10%，缺层自动重分配。
+- 聊天状态新增 5 个有界字段：`phaseCursors` / `motifCooldowns` / `lastMood` / `consecutiveFlatTurns` / `postHighCooldown`，全部在 `commit()` 成功路径推进，`prepare()` 与取消路径只读不写。
+- 故事链：节拍亲和加权抽样、主/调味模块 70/30 配额、突变器注入受影响节拍的局势目标。
+
+### 7.8 v3.3.0 发版收口
+- `manifest.json` 保持 `3.3.0`；README / HANDOFF 的规模数据与特性说明同步到 v5.1。
+- 最终校验：`node scripts/check-imports.mjs`（36 模块）、`node --test scripts/test-*.mjs`（118/118）、`git diff --check`、`git status` 干净。

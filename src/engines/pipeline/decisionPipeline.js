@@ -398,6 +398,9 @@ export async function runDecisionPipeline({
     deliveryCheck,
     arcDailyMode,
     dailyDecisionMeta: decision.singleDecision?.decisionMeta || null,
+    // 本轮落地后的可展示细节：正交副透镜与阶段标签（只在提交后才进入 UI）。
+    singleLens: decision.singleDecision?.lens || null,
+    singlePhase: decision.singleDecision?.phase || null,
     ...diceReportFields(decision.diceDecision),
   };
 

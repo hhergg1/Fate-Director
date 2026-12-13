@@ -541,6 +541,7 @@ export function createStatusBadge({
       ${inFlight
         ? '<div class="fd-muted-note">⏳ 本轮演算中：回复落地后揭晓，绝不提前剧透。</div>'
         : `<div class="fd-pop-raw">${report?.rawCue ? escapeHtml(report.rawCue) : '<span class="fd-muted-note">本轮没有注入原文</span>'}</div>
+           ${report?.singleLens?.name ? `<div class="fd-pop-line">🎯 副透镜：${escapeHtml(report.singleLens.name)}</div>` : ''}
            <div class="fd-pop-line">${deliveryText}</div>`}
       <div class="fd-pop-section-title" style="margin-top:6px;">待命干预</div>
       <div class="fd-muted-note">${staged ? '已挂起下轮卡（内容保密，发送后揭晓）' : '当前没有待命卡'}</div>

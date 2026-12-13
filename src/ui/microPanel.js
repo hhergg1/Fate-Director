@@ -671,7 +671,8 @@ export function createMicroPanel({
           ${!report || report.status === 'never'
             ? `<div class="fd-muted-note">${t('l1.report.none')}</div>`
             : report.rawCue
-              ? `<div class="fd-report-raw">${escapeHtml(report.rawCue)}</div>`
+              ? `<div class="fd-report-raw">${escapeHtml(report.rawCue)}</div>
+                 ${report.singleLens?.name ? `<div class="fd-muted-note">🎯 ${t('l1.daily.lens', { name: escapeHtml(report.singleLens.name) })}</div>` : ''}`
               : `<div class="fd-muted-note">${report.dailyDecisionMeta?.silence ? t('l1.daily.committedSilence') : t('l1.daily.committedEmpty')}</div>`}
         </div>
 

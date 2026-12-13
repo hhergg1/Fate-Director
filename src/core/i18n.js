@@ -209,6 +209,7 @@ export const ZH_CN = {
   'l1.daily.staged': '待命干预（下轮）',
   'l1.daily.stagedEmpty': '暂无待命卡',
   'l1.daily.committed': '本轮已注入',
+  'l1.daily.lens': '副透镜：{name}',
   'l1.daily.inFlight': '命运演算中…回复落地后揭晓',
   'l1.daily.committedSilence': '本轮判断为不宜插话（自然推进）',
   'l1.daily.committedEmpty': '本轮未插话（自然推进）',
