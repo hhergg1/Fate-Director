@@ -510,3 +510,20 @@ test('CORE-14 chat_metadata 快照字段超长时兜底裁剪：保留核心结�
   const clone = JSON.parse(JSON.stringify(migrated));
   assert.deepEqual(migrateChatState(clone), migrated, '裁剪后再次迁移必须幂等');
 });
+
+test('CORE-15 allowPlayerImpersonation：默认关闭、旧档迁移、导入导出与非法值回落', () => {
+  const host = createMockHost();
+  const defaults = getGlobalSettings(host);
+  assert.equal(defaults.allowPlayerImpersonation, false, '默认必须关闭，旧行为 100% 不变');
+  assert.equal(migrateGlobalSettings({ version: 2, triggerRate: 50 }).allowPlayerImpersonation, false, '旧档必须迁移为关闭');
+  assert.equal(migrateGlobalSettings({ allowPlayerImpersonation: true }).allowPlayerImpersonation, true);
+  assert.equal(migrateGlobalSettings({ allowPlayerImpersonation: 'yes' }).allowPlayerImpersonation, false, '非布尔值必须回落默认');
+  assert.equal(migrateGlobalSettings({ allowPlayerImpersonation: 1 }).allowPlayerImpersonation, false);
+
+  defaults.allowPlayerImpersonation = true;
+  const exported = exportEngineConfig(defaults);
+  assert.equal(exported.config.allowPlayerImpersonation, true, '非敏感设置必须随配置导出');
+  const imported = validateAndImportConfig(JSON.stringify(exported), getGlobalSettings(createMockHost()));
+  assert.equal(imported.ok, true);
+  assert.equal(imported.merged.allowPlayerImpersonation, true, '导入后必须保留');
+});

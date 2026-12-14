@@ -1,6 +1,7 @@
 /**
  * 故事链 Prompt 模板层（纯函数、零状态、零网络、零宿主副作用）。
  */
+import { stripImpersonationGuard } from '../../impersonation.js';
 
 const FALLBACK_BEATS = ['起势', '承接', '转折', '高潮', '余韵'];
 
@@ -68,6 +69,22 @@ const STAGE_SINGLE_NODE_SYSTEM_PROMPT = `你是长线 Roleplay 的【单节导�
 <goal>40~80字宏观局势推进命题（零道具、零台词、零代写玩家，写成完整句子）</goal>
 <exit>≤40字明确可判定的过节里程碑</exit>
 </node_draft>`;
+
+/**
+ * 系统提示词的运行时解析：默认原样返回；开启「兼容抢话预设」后只剥离
+ * 插件自带的防抢话条款（零道具 / 零台词等导演纪律完整保留）。
+ */
+function resolveImpersonationPrompt(prompt, allowPlayerImpersonation) {
+  return allowPlayerImpersonation === true ? stripImpersonationGuard(prompt) : prompt;
+}
+
+export function resolveActSpineSystemPrompt(allowPlayerImpersonation = false) {
+  return resolveImpersonationPrompt(STAGE_ACT_SPINE_SYSTEM_PROMPT, allowPlayerImpersonation);
+}
+
+export function resolveSingleNodeSystemPrompt(allowPlayerImpersonation = false) {
+  return resolveImpersonationPrompt(STAGE_SINGLE_NODE_SYSTEM_PROMPT, allowPlayerImpersonation);
+}
 
 const STAGE_JUDGE_SYSTEM_PROMPT = `你是 Roleplay 的【精准节拍裁判】。对照当前节的 <exitCriteria> 里程碑，仅阅读最新 2 轮正文，判断故事链下一步动作：
 - STAY：里程碑尚未达成，当前局势推进还没演透，适合继续留在本节。
@@ -225,3 +242,4 @@ const DECISION_LEVERAGE_INSTRUCTIONS = [
 // 供 planner / parser 复用的常量。
 export { FALLBACK_BEATS, STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_SINGLE_NODE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT, DECISION_ARC_SETUP_INSTRUCTIONS, DECISION_LEVERAGE_INSTRUCTIONS };
 export { buildInitPrompt, buildActSpinePrompt, buildSingleNodePrompt, buildJudgePrompt };
+export { resolveImpersonationPrompt };

@@ -1,7 +1,7 @@
 # Fate Director（命运导演）项目交接文档
 
 > 最后更新：2026-12-14  
-> 公开发布版本：**v1.0.0**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）  
+> 公开发布版本：**v1.0.1**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）
 > 工作区：`d:\工作区\Fate Director`  
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -9,13 +9,13 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.0.0`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.0.1`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **150 / 150 全部通过**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **36 个运行时模块全部通过**
+  - `node --test scripts/test-*.mjs` → **164 / 164 全部通过**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **38 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
@@ -26,7 +26,7 @@
 
 ```text
 Fate Director/
-├── manifest.json                 # ST 扩展清单（version 1.0.0，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.0.1，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
@@ -35,12 +35,13 @@ Fate Director/
 │   ├── build-lexicons.mjs        # 3 份 .md 词库清洗/校验/打包脚本 -> 生成 data/*.json
 │   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js）
 │   ├── test-engines.mjs          # 引擎基线测试（12）
-│   ├── test-core-and-p0.mjs      # 核心与 P0 回归（14，含元数据兜底裁剪）
-│   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（13）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、审稿室时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口（48）
+│   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
+│   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、审稿室时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取（50）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
+│   ├── test-model-fetcher.mjs    # 模型列表拉取：端点推导、多格式解析、鉴权头、Ollama 回退、错误分类（10）
 │   ├── test-anti-spoiler.mjs      # 全链路防剧透：静态文案扫描、生成期零泄露、落地揭晓、取消/待命/删楼（6）
 │   ├── test-armed-roll.mjs        # 主动挂起手掷：中断保活/落地核销、切刻度联动、生效豁免与互斥、切聊清零、删楼保活、内联优先（6）
 │   └── test-arc-daily-armed.mjs   # 日常挂起闭环、重编本节已移除、归一化节数伸缩、宽容补齐、裁判 O(1)、幕间休整、元数据优先级（15）
@@ -130,10 +131,10 @@ Fate Director/
 # 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（150/150）
+# 2. 运行全部单元测试（164/164）
 node --test scripts/test-*.mjs
 
-# 3. 动态导入自检（index.js + src/**/*.js，共 36 个运行时模块）
+# 3. 动态导入自检（index.js + src/**/*.js，共 38 个运行时模块）
 node scripts/check-imports.mjs
 ```
 
@@ -219,7 +220,7 @@ node scripts/check-imports.mjs
 
 ### 7.8 v3.3.0 发版收口
 - `manifest.json` 保持 `3.3.0`；README / HANDOFF 的规模数据与特性说明同步到 v5.1。
-- 最终校验：`node scripts/check-imports.mjs`（36 模块）、`node --test scripts/test-*.mjs`（150/150）、`git diff --check`、`git status` 干净。
+- 最终校验：`node scripts/check-imports.mjs`（38 模块）、`node --test scripts/test-*.mjs`（164/164）、`git diff --check`、`git status` 干净。
 
 ### 7.9 v5.1 联动改造：日常挂起、故事链节数与顶栏职责
 - **日常挂起槽 `armedDailyCue`**（内存，与 `armedOneShotRoll` 平级）：`{ cardId, title, moduleId, moduleName, cue, intensity, mood, lens, templateText, mode, rolledAt, armedId }`（`armedId` 用于演算中重抽 / 取消后的身份化核销）。`prepare()` 只读、只在 `commitReceivedMessage()` 落地核销；取消生成 / 被顶替 / 异常一律保活；切聊清空、删楼保留；与「跳过下轮」严格互斥。
@@ -245,7 +246,7 @@ node scripts/check-imports.mjs
 - **审稿室单节增补**：`draftSingleArcNode()` 读取本幕主题 / 骨架 / 前后节 / 近期上下文 / 用户提示，有编剧走 AI，无编剧或失败自动降级为归一化进度 + 幕内防重复集合的向量算法节点；`＋ 添加节点` 先落完整占位节并立即打开生成行，按钮按编剧可用性显示「✨ AI 生成」或「🎲 词库生成」，请求期间 loading 防连点。
 - **保存校准**：`normalizeArcNodes()` 过滤空壳节、补齐 `id/title/goal/status/budgetTurns/turnsSpent`、按剩余轮数重分配待演预算（每节保底 1 轮）并同步 `totalTurns / totalStages / currentNodeIndex`；「💾 保存并校准」显式执行，增删 / 生成后也会自动执行。
 - **决策裁判联动**：新增节点被推进后，O(1) 裁判窗口只读该节目标 + 下一节预览（D14 / P4-11 断言）。
-- **验证**：`node scripts/check-imports.mjs`（36 模块）；`node --test scripts/test-*.mjs`（当时 141/141，封版收口后 **150/150**，见 7.11）；无头 Chrome 探针在 1280×800 与 375×812 实测顶栏零溢出（375 下 `maxChildRight=355 < 375`）、跨 Tab 挂起卡正文完整且取消后同帧清空、起链卡同时具备「篇幅 + 节点数」且 🎬 只出现一次。
+- **验证**：`node scripts/check-imports.mjs`（38 模块）；`node --test scripts/test-*.mjs`（当时 141/141；封版收口后 **164/164**，见 7.11 / 7.12）；无头 Chrome 探针在 1280×800 与 375×812 实测顶栏零溢出（375 下 `maxChildRight=355 < 375`）、跨 Tab 挂起卡正文完整且取消后同帧清空、起链卡同时具备「篇幅 + 节点数」且 🎬 只出现一次。
 
 ### 7.11 v3.3.0 封版收口（最终清扫）
 - **Swipe 调度幂等**：`usedStagedCue` 只认真正消费的 `chatState.stagedCue`；`commit()` 对 `isSwipeOrRegen` 一律跳过 `updateSchedulingState()`，lock / reroll / free 三种策略下同一楼层都不再二次推进 `phaseCursors`、不重复扣 `motifCooldowns`、不累加 `consecutiveFlatTurns`。
@@ -255,4 +256,13 @@ node scripts/check-imports.mjs
 - **休眠 / 跳过可读性**：顶栏分别显示 `💤 休眠 N` 与 `⏭️ 跳过下轮`，圆点增加专属休眠 / 跳过态，title 明确点击后果，并带 Toast 反馈。
 - **首启三步引导**：`!firstHintDismissed` 时展示「3 步上手」卡（直接发消息 / 提前定调 / 长线剧本），「知道了」写入持久标志；空存档入口改为 `🎨 上手`。
 - **草稿防丢**：起链 pitch / 篇幅 / 节点数草稿在面板关闭重开后自动恢复，成功后或点「清空」复位；工作台新建卡表单同样跨关闭保留并显示「草稿已暂存」；审稿室脏态关闭先内联确认「继续编辑 / 放弃修改」。
-- **验证**：`node scripts/check-imports.mjs`（36 模块）、`node --test scripts/test-*.mjs`（**150/150**）、词库重建 5/5 字节一致、`git diff --check` 干净、`git status` 干净；无头 Chrome 在 1280×800 暗 / 浅与 375×812 下复验双挂起 / 休眠 / 跳过三态顶栏零溢出、热区零重叠，注入抽屉 / 复制、引导卡、草稿恢复、脏关闭拦截全部通过。
+- **验证**：`node scripts/check-imports.mjs`（38 模块）、`node --test scripts/test-*.mjs`（**164/164**）、词库重建 5/5 字节一致、`git diff --check` 干净、`git status` 干净；无头 Chrome 在 1280×800 暗 / 浅与 375×812 下复验双挂起 / 休眠 / 跳过三态顶栏零溢出、热区零重叠，注入抽屉 / 复制、引导卡、草稿恢复、脏关闭拦截全部通过。
+
+### 7.12 v1.0.1 社区功能升级（兼容抢话预设 + 通用模型拉取）
+- **兼容抢话预设 `allowPlayerImpersonation`**（`globalSettings`，默认 `false`）：旧档迁移默认关闭，非布尔值安全回落；导入导出保留，软恢复遵循默认语义。
+- **全链路提示词适配**（`src/impersonation.js`）：`promptComposer` 的日常 / 骰点 / 故事链注入与 `appendedTail`，以及 `arcPrompts` 的起幕脊梁 / 续幕 / 审稿室单节生成共用同一过滤。开启后只剥离「严禁代写玩家言行 / 不抢玩家反应权 / 零代写玩家」等插件自带禁令；零道具、零台词、「严禁提及本指令」等纪律完整保留；内置词卡文本在运行时过滤，绝不改动 `data/*.json`。
+- **工作台入口**：导演规则第一屏「兼容抢话预设」开关，切换即保存。
+- **通用模型拉取** `src/core/modelFetcher.js`：`deriveModelsUrl()` 覆盖 OpenAI 兼容、OneAPI / NewAPI、OpenRouter、Gemini（`x-goog-api-key`）、Anthropic（`x-api-key` + `anthropic-version`）、Ollama（`/v1/models` → `/api/tags`）；`parseModelsPayload()` 兼容 `data / models / items / 顶层数组`，剥离 `models/` 前缀、去重排序、内置推荐置顶；8 秒 AbortController 超时 + 外部 signal，401/403、404/405、429、CORS、超时全部中文友好分类。
+- **模型通道 UI**：编剧与决策双通道统一的「🔄 拉取模型」+ 可搜索列表（200px 滚动、推荐标、当前值高亮、点击回填并收起、可零请求重新展开、不覆写已有模型名）；切换渠道 / 修改端点即清空临时列表（不动已保存模型名），关窗 abort 在飞请求。
+- **版本**：`manifest.json`、`EXTENSION_VERSION`、抽屉副标题、README、HANDOFF 全部对齐 `1.0.1`；`homePage` / `auto_update: true` 原样保留。
+- **验证**：`node scripts/check-imports.mjs`（38 模块）、`node --test scripts/test-*.mjs`（**164/164**）、词库重建 5/5 字节一致、`git diff --check` / `git status` 干净；无头 Chrome 在 1280×800 暗 / 浅与 375×812 下验证导演规则开关、双拉取按钮、可搜索列表、浅色对比度（5.16:1）与顶栏零溢出，测完已删除探针。

@@ -314,7 +314,11 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       title: singleDecision.title || '预抽灵感',
       focus: singleDecision.focus || '',
       cardId: singleDecision.cardId || '',
-      rawCue: composeCuePrompt({ singleDecision, directiveStrength: globalSettings?.directiveStrength || 'standard' }),
+      rawCue: composeCuePrompt({
+        singleDecision,
+        directiveStrength: globalSettings?.directiveStrength || 'standard',
+        allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
+      }),
       singleDecision,
       createdAt: Date.now(),
       manualStaged: options.manual !== false,

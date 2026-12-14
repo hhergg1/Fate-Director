@@ -361,6 +361,7 @@ export async function runDecisionPipeline({
       singleDecision,
       diceDecision,
       directiveStrength: globalSettings?.directiveStrength || 'standard',
+      allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
     });
     decision = { cueText, arcDecision, singleDecision, diceDecision };
   }

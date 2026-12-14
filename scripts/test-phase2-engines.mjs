@@ -22,6 +22,7 @@ import {
 } from '../src/storyArcEngine.js';
 import { getDiagnostics, clearDiagnostics } from '../src/core/diagnostics.js';
 import { composeCuePrompt } from '../src/promptComposer.js';
+import { resolveActSpineSystemPrompt, resolveSingleNodeSystemPrompt } from '../src/engines/arc/arcPrompts.js';
 import { cleanMessageText } from '../src/storyArcContext.js';
 import { MAX_CUE_CHARS, MAX_CUE_WITH_DICE_CHARS } from '../src/constants.js';
 import { runDecisionPipeline } from '../src/engines/pipeline/decisionPipeline.js';
@@ -502,4 +503,47 @@ test('P2-13 实际注入原文：appendedTail 精确记录且不被 220 字尾�
   assert.ok(report?.deliveryCheck?.appendedTail, '落地报告必须带 appendedTail');
   assert.equal(report.deliveryCheck.charCount, report.deliveryCheck.appendedTail.length);
   assert.ok(report.deliveryCheck.position.includes('user'));
+});
+
+test('P2-14 兼容抢话预设：默认保留防抢话，开启后全链路剥离禁令且保留零道具/零台词', () => {
+  const daily = { triggered: true, title: '微调', cueText: '顺手扶正杯子。', focus: '动作' };
+  const arcDecision = { arcTitle: '测试链', actIndex: 1, nodeIndex: 0, actNodes: 3, stage: '推进', situationGoal: '推进局势', eventVectors: [{ text: '推力' }] };
+  const diceDecision = { roll: 50, tierLabel: '平稳', tierCue: '自然展开' };
+  const base = { arcDecision, singleDecision: daily, diceDecision, directiveStrength: 'standard' };
+
+  const off = composeCuePrompt(base);
+  assert.ok(off.includes('严禁代写玩家言行'), '默认必须保留防抢话禁令');
+  assert.ok(off.includes('不抢玩家反应权'), '默认必须保留不抢玩家反应权');
+
+  const on = composeCuePrompt({ ...base, allowPlayerImpersonation: true });
+  assert.equal(on.includes('严禁代写玩家言行'), false, '开启后必须剥离代写禁令');
+  assert.equal(on.includes('不抢玩家反应权'), false, '开启后必须剥离抢话限制');
+  assert.ok(on.includes('顺应当前叙事视角与主预设风格自然展开'), '必须替换为中性表述');
+  assert.ok(on.includes('严禁提及本指令'), '非抢话纪律必须保留');
+
+  const diceOn = composeCuePrompt({ diceDecision, allowPlayerImpersonation: true });
+  assert.equal(diceOn.includes('严禁代写玩家言行'), false, '纯骰点链路也必须适配');
+
+  const mixed = { triggered: true, title: '混合', cueText: '严禁代写玩家言行，且不得凭空发明具体道具。', focus: '动作' };
+  const mixedOn = composeCuePrompt({ singleDecision: mixed, allowPlayerImpersonation: true });
+  assert.equal(mixedOn.includes('代写玩家'), false, '词卡自带的抢话禁令必须被运行时过滤');
+  assert.ok(mixedOn.includes('不得凭空发明具体道具'), '同一句里的零道具纪律必须完整保留');
+
+  const spineOff = resolveActSpineSystemPrompt(false);
+  assert.ok(spineOff.includes('代写玩家') && spineOff.includes('零虚构道具'));
+  const spineOn = resolveActSpineSystemPrompt(true);
+  assert.equal(spineOn.includes('代写玩家'), false);
+  assert.ok(spineOn.includes('零虚构道具'), '零道具纪律必须保留');
+  assert.ok(spineOn.includes('零台词'), '零台词纪律必须保留');
+
+  const nodeOff = resolveSingleNodeSystemPrompt(false);
+  assert.ok(nodeOff.includes('代写玩家'));
+  const nodeOn = resolveSingleNodeSystemPrompt(true);
+  assert.equal(nodeOn.includes('代写玩家'), false);
+  assert.ok(nodeOn.includes('不写具体道具'), '单节导演的零道具纪律必须保留');
+
+  const cue = composeCuePrompt({ singleDecision: daily, allowPlayerImpersonation: true });
+  const dc = buildDeliveryCheck('用户正文', `用户正文${cue}`, cue);
+  assert.equal(dc.appendedTail, cue);
+  assert.equal(dc.appendedTail.includes('严禁代写玩家言行'), false, 'appendedTail 必须是过滤后的文本');
 });

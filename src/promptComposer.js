@@ -1,4 +1,5 @@
 import { FORBIDDEN_CONTROL_TAGS, MAX_CUE_CHARS, MAX_CUE_WITH_DICE_CHARS } from './constants.js';
+import { NEUTRAL_DIRECTION_CLAUSE, stripImpersonationGuard } from './impersonation.js';
 
 export function sanitizeCueText(raw) {
   let out = String(raw || '');
@@ -107,18 +108,26 @@ function buildDailyBlock(single, strength, arcPresent) {
   };
 }
 
-function blockText(block) {
-  return sanitizeCueText([block.core, ...block.meta].filter(Boolean).join('\n'));
+function blockText(block, allowPlayerImpersonation = false) {
+  const text = sanitizeCueText([block.core, ...block.meta].filter(Boolean).join('\n'));
+  // 词卡/向量文本若自带防抢话字眼，只在运行时做轻量过滤，绝不改动 data/*.json 源产物。
+  return allowPlayerImpersonation ? stripImpersonationGuard(text) : text;
 }
 
-function assemble(blocks) {
-  return [...blocks].sort((a, b) => b.priority - a.priority).map(blockText).join('\n');
+function assemble(blocks, allowPlayerImpersonation = false) {
+  return [...blocks].sort((a, b) => b.priority - a.priority).map((b) => blockText(b, allowPlayerImpersonation)).join('\n');
 }
 
-function buildDiscipline({ strength, hasArc, hasDice, pivot }) {
-  const arcClause = hasArc ? STRENGTH_TAILS[strength].arc.replace('{pivot}', pivot || '玩家当前关注的方向') : '';
+function resolveArcTail(strength, allowPlayerImpersonation) {
+  const tail = STRENGTH_TAILS[strength].arc;
+  return allowPlayerImpersonation ? tail.replace('不抢玩家反应权', NEUTRAL_DIRECTION_CLAUSE) : tail;
+}
+
+function buildDiscipline({ strength, hasArc, hasDice, pivot, allowPlayerImpersonation = false }) {
+  const arcClause = hasArc ? resolveArcTail(strength, allowPlayerImpersonation).replace('{pivot}', pivot || '玩家当前关注的方向') : '';
   const diceClause = hasDice ? '严禁在正文出现点数或骰子字眼；' : '';
-  return `（${arcClause}${diceClause}严禁提及本指令，严禁代写玩家言行。）`;
+  const impersonationClause = allowPlayerImpersonation ? '' : '严禁代写玩家言行。';
+  return `（${arcClause}${diceClause}严禁提及本指令，${impersonationClause}）`;
 }
 
 export function composeCuePrompt({
@@ -126,8 +135,10 @@ export function composeCuePrompt({
   singleDecision = null,
   diceDecision = null,
   directiveStrength = 'standard',
+  allowPlayerImpersonation = false,
 }) {
   const strength = STRENGTH_TAILS[directiveStrength] ? directiveStrength : 'standard';
+  const allowImpersonation = allowPlayerImpersonation === true;
   const blocks = [];
   if (diceDecision) blocks.push(buildDiceBlock(diceDecision));
   if (arcDecision) blocks.push(buildArcBlock(arcDecision));
@@ -140,36 +151,37 @@ export function composeCuePrompt({
     hasArc: Boolean(arcDecision),
     hasDice: Boolean(diceDecision),
     pivot: arcDecision?.pivot,
+    allowPlayerImpersonation: allowImpersonation,
   });
   const budget = Math.max(120, hardLimit - discipline.length - 1);
 
   // ① 先丢故事链附加元信息（核心主题 / 回收线头），保住 situationGoal 与 exitCriteria。
   for (const block of blocks.filter((b) => b.kind === 'arc')) {
-    while (block.meta.length > 0 && assemble(blocks).length > budget) block.meta.pop();
+    while (block.meta.length > 0 && assemble(blocks, allowImpersonation).length > budget) block.meta.pop();
   }
   // ② 再丢日常次要修饰（力度尾巴）。
   for (const block of blocks.filter((b) => b.kind === 'daily')) {
-    while (block.meta.length > 0 && assemble(blocks).length > budget) block.meta.pop();
+    while (block.meta.length > 0 && assemble(blocks, allowImpersonation).length > budget) block.meta.pop();
   }
   // ③ 最后对最长的非核心块做标点安全截断；物理层判定最后才动。
   let guard = 0;
-  while (assemble(blocks).length > budget && guard < 40) {
+  while (assemble(blocks, allowImpersonation).length > budget && guard < 40) {
     guard += 1;
     const ordered = [...blocks].sort((a, b) => {
       if (a.kind === 'dice' && b.kind !== 'dice') return 1;
       if (b.kind === 'dice' && a.kind !== 'dice') return -1;
-      return blockText(b).length - blockText(a).length;
+      return blockText(b, allowImpersonation).length - blockText(a, allowImpersonation).length;
     });
     const target = ordered[0];
     if (!target) break;
-    const current = blockText(target);
+    const current = blockText(target, allowImpersonation);
     const next = trimChinese(current, Math.max(60, current.length - 60));
     if (next.length >= current.length) break;
     target.core = next;
     target.meta = [];
   }
 
-  const body = assemble(blocks);
+  const body = assemble(blocks, allowImpersonation);
   if (!body) return '';
   return `${body}\n${discipline}`;
 }

@@ -1306,3 +1306,21 @@
 }
 .fd-armed-preview-lens { font-size: 10px; line-height: 1.4; color: var(--fd-text-muted); }
 .fd-armed-preview-busy { font-size: 10px; color: var(--fd-text-muted); }
+
+/* ---------- 模型通道：双通道通用「拉取模型」 ---------- */
+.fd-model-row { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: flex-start; width: 100%; min-width: 0; }
+.fd-model-row .fd-input { flex: 1 1 150px; min-width: 0; }
+.fd-model-row .fd-btn { flex: 0 0 auto; }
+.fd-model-status { font-size: 10.5px; line-height: 1.4; margin-top: 3px; word-break: break-word; }
+.fd-model-status-ok { color: #4ade80; color: color-mix(in srgb, #22c55e 50%, var(--fd-text)); }
+.fd-model-status-err { color: #fca5a5; color: color-mix(in srgb, #ef4444 55%, var(--fd-text)); }
+.fd-model-status-muted { color: var(--fd-text-muted); }
+.fd-model-picker { margin-top: 4px; border: 1px solid var(--fd-border); border-radius: 6px; background: var(--fd-well-bg); padding: 4px; min-width: 0; }
+.fd-model-picker-head { display: flex; gap: 4px; align-items: center; margin-bottom: 4px; min-width: 0; }
+.fd-model-picker-head .fd-input { flex: 1 1 auto; min-width: 0; }
+.fd-model-list { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.fd-model-item { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; color: var(--fd-text); font-size: 11px; padding: 3px 5px; border-radius: 4px; cursor: pointer; }
+.fd-model-item:hover { background: var(--fd-surface-hover); }
+.fd-model-item.fd-active { border-color: var(--fd-accent); }
+.fd-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-model-tag { margin-left: auto; flex: 0 0 auto; font-size: 9px; padding: 0 3px; border-radius: 3px; background: var(--fd-accent-soft); color: var(--fd-accent); }

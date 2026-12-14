@@ -2369,3 +2369,102 @@ test('P4-17 注入原文透视：appendedTail 在微面板中可渲染且严格�
     ui.dom.restore();
   }
 });
+
+// ===================== 模型通道：拉取模型 UI =====================
+
+test('P4-18 工作台：兼容抢话开关在导演规则第一屏，模型通道双通道均有「拉取模型」', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.workbench.open('rules');
+    let backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    const toggle = backdrop.querySelector('#fd_allow_impersonation');
+    assert.ok(toggle, '导演规则第一屏必须有兼容抢话开关');
+    assert.equal(toggle.getAttribute('checked'), null, '默认关闭');
+    toggle.checked = true;
+    fireEvent(toggle, 'change');
+    assert.equal(ui.gs.allowPlayerImpersonation, true, '切换即保存生效');
+
+    ui.workbench.open('models');
+    backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop.querySelector('#fd_writer_model_fetch'), '编剧通道必须有拉取按钮');
+    assert.ok(backdrop.querySelector('#fd_decision_model_fetch'), '决策通道必须有拉取按钮');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+test('P4-19 工作台：拉取 → 关键词过滤 → 点击回填，不覆写旧值且在飞请求关窗即 abort', async () => {
+  const ui = await bootUiHarness();
+  const originalFetch = globalThis.fetch;
+  let hangingSignal = null;
+  let hangMode = false;
+  try {
+    ui.gs.writerApi = { ...ui.gs.writerApi, mode: 'openai', endpoint: 'https://api.test/v1', model: 'existing-model', apiKey: 'k' };
+    ui.gs.decision = { ...ui.gs.decision, providerId: 'subq' };
+    ui.gs.decision.customEndpointsByProvider = { ...(ui.gs.decision.customEndpointsByProvider || {}), subq: 'https://decision.test/v1' };
+
+    globalThis.fetch = (url, init) => {
+      if (hangMode) {
+        return new Promise((_resolve, reject) => {
+          hangingSignal = init?.signal || null;
+          init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+        });
+      }
+      if (String(url).startsWith('/proxy/')) throw new TypeError('Failed to fetch');
+      const payload = String(url).includes('decision.test')
+        ? { data: [{ id: 'judge-small' }, { id: 'subq-default' }] }
+        : { data: [{ id: '<img src=x onerror="window.__xss=1">' }, { id: 'model-b' }] };
+      return Promise.resolve({ ok: true, status: 200, json: async () => payload });
+    };
+
+    ui.workbench.open('models');
+    let backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    dispatchClick(backdrop.querySelector('#fd_writer_model_fetch'));
+    assert.equal(await waitFor(() => backdrop.querySelector('[data-fd-model-picker="writer"]'), 2000), true, '编剧模型列表必须展开');
+
+    assert.equal(backdrop.querySelector('#fd_api_model').getAttribute('value'), 'existing-model', '拉取不得覆写已有模型名');
+    const status = backdrop.querySelector('.fd-model-status')?.textContent || '';
+    assert.match(status, /已拉取 2 个模型/);
+    const list = backdrop.querySelector('[data-fd-model-picker="writer"] .fd-model-list');
+    assert.equal(list.querySelector('img'), null, '模型名必须是纯文本，绝不能解析成 HTML');
+    assert.ok(list.textContent.includes('<img src=x'), '模型名必须以原文展示');
+
+    const search = backdrop.querySelector('#fd_writer_model_search');
+    search.value = 'model-b';
+    fireEvent(search, 'input');
+    await tick(10);
+    const items = backdrop.querySelectorAll('[data-fd-model-pick="writer"]');
+    assert.equal(items.length, 1, '关键词过滤必须实时生效');
+    dispatchClick(items[0]);
+    assert.equal(ui.gs.writerApi.model, 'model-b', '点击必须回填并保存');
+    assert.equal(backdrop.querySelector('[data-fd-model-picker="writer"]'), null, '选择后必须自动收起');
+    dispatchClick(backdrop.querySelector('#fd_writer_model_reopen'));
+    assert.ok(backdrop.querySelector('[data-fd-model-picker="writer"]'), '本次会话内必须可零请求重新展开');
+
+    // 决策通道：内置推荐模型置顶
+    backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    dispatchClick(backdrop.querySelector('#fd_decision_model_fetch'));
+    assert.equal(await waitFor(() => backdrop.querySelector('[data-fd-model-picker="decision"]'), 2000), true, '决策模型列表必须展开');
+    const firstDecisionItem = backdrop.querySelector('[data-fd-model-pick="decision"]');
+    assert.equal(firstDecisionItem?.querySelector('.fd-model-tag')?.textContent, '推荐', '内置推荐模型必须置顶并带推荐标');
+
+    // 修改端点：清空临时列表，但绝不清空已保存模型名
+    const savedDecisionModel = ui.gs.decision.model;
+    const endpointInput = backdrop.querySelector('#fd_decision_endpoint');
+    endpointInput.value = 'https://decision2.test/v1';
+    fireEvent(endpointInput, 'input');
+    assert.equal(backdrop.querySelector('[data-fd-model-picker="decision"]'), null, '改端点必须清空旧列表');
+    assert.equal(ui.gs.decision.model, savedDecisionModel, '已保存模型名不得被清空');
+
+    // 关窗 abort 在飞请求
+    hangMode = true;
+    backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    dispatchClick(backdrop.querySelector('#fd_writer_model_fetch'));
+    assert.equal(await waitFor(() => hangingSignal !== null, 2000), true, '请求必须发出');
+    ui.workbench.close();
+    assert.equal(hangingSignal.aborted, true, '关窗必须 abort 在飞请求');
+  } finally {
+    globalThis.fetch = originalFetch;
+    ui.dom.restore();
+  }
+});

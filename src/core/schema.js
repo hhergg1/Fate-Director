@@ -309,6 +309,8 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   lockEdgeTease: { default: false, normalize: asBool },
   swipePolicy: { default: 'lock', normalize: asEnum(['lock', 'reroll', 'free']) },
   groupFirstOnly: { default: true, normalize: asBool },
+  // 兼容抢话 / 小说模式 / 自动推进预设：默认关闭，旧存档行为 100% 不变。
+  allowPlayerImpersonation: { default: false, normalize: asBool },
   triggerRate: { default: 70, normalize: asInt(0, 100) },
   cooldownOnHighLevel: { default: true, normalize: asBool },
   pityThreshold: { default: 2, normalize: asInt(1, 10) },

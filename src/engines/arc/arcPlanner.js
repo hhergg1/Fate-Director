@@ -21,6 +21,7 @@ import {
   STAGE_INIT_SYSTEM_PROMPT, STAGE_ACT_SPINE_SYSTEM_PROMPT, STAGE_SINGLE_NODE_SYSTEM_PROMPT, STAGE_JUDGE_SYSTEM_PROMPT,
   DECISION_ARC_SETUP_INSTRUCTIONS, DECISION_LEVERAGE_INSTRUCTIONS,
   buildInitPrompt, buildActSpinePrompt, buildSingleNodePrompt, buildJudgePrompt,
+  resolveActSpineSystemPrompt, resolveSingleNodeSystemPrompt,
 } from './arcPrompts.js';
 import {
   addRealHook, applyActSpine, markBoundHookUsed,
@@ -737,7 +738,7 @@ export async function draftSingleArcNode({
       bandLabel: band.label,
     });
     const res = await callArchitectModel(
-      { systemPrompt: STAGE_SINGLE_NODE_SYSTEM_PROMPT, userPrompt },
+      { systemPrompt: resolveSingleNodeSystemPrompt(settings.allowPlayerImpersonation === true), userPrompt },
       settings,
       host,
       fetchImpl,
@@ -995,7 +996,7 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
       draftNodes,
     });
     const res = await callArchitectModel(
-      { systemPrompt: STAGE_ACT_SPINE_SYSTEM_PROMPT, userPrompt },
+      { systemPrompt: resolveActSpineSystemPrompt(globalSettings?.allowPlayerImpersonation === true), userPrompt },
       globalSettings,
       ctx.host,
       ctx.fetchImpl || null,

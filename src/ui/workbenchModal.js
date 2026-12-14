@@ -15,7 +15,7 @@ import {
   validateAndImportPack,
 } from '../storage.js';
 import { listAvailableProfiles, testWriterConnection } from '../storyArcEngine.js';
-import { callDecisionModel, fetchDecisionProviderModels } from '../decisionAdapter.js';
+import { callDecisionModel } from '../decisionAdapter.js';
 import { describeDecisionProvider, getDecisionProvider, listDecisionProviders } from '../decisionProviders.js';
 import { clearDecisionFailureCooldown, getDecisionReadiness } from '../decisionGateway.js';
 import {
@@ -38,9 +38,10 @@ import {
 } from './dom.js';
 import { clearDiagnostics, getDiagnostics, reportError } from '../core/diagnostics.js';
 import { createDefaultGlobalSettings } from '../core/schema.js';
+import { fetchModelList } from '../core/modelFetcher.js';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
-const EXTENSION_VERSION = '1.0.0';
+const EXTENSION_VERSION = '1.0.1';
 
 // ---------- 纯函数工具（可导出复用，不在顶层触碰 DOM / 全局设置） ----------
 
@@ -318,8 +319,12 @@ export function createWorkbenchModal({
   let activeDialId = 'daily';
   let diceTestPreview = '';
   let decisionTestStatus = '';
-  // 支持在线拉取模型列表的渠道（如 OpenRouter）的运行时缓存，不落盘。
-  const providerModelCache = {};
+  // 双通道「拉取模型」状态：工作台会话内保留，切换端点 / 渠道或关窗时按需清理。
+  const createModelFetchState = () => ({ models: [], open: false, filter: '', status: '', tone: 'muted', loading: false });
+  const writerModelState = createModelFetchState();
+  const decisionModelState = createModelFetchState();
+  let writerModelAbort = null;
+  let decisionModelAbort = null;
   // 异步测试按钮的在飞标志：render() 会重建按钮，按钮级锁挡不住新节点，必须再加状态锁。
   let writerTestInFlight = false;
   let decisionTestInFlight = false;
@@ -337,6 +342,13 @@ export function createWorkbenchModal({
   const settingRow = (opts) => renderSettingRow(opts);
 
   function close() {
+    // 关窗立即中止在飞的模型拉取，避免结果回写到已关闭的弹窗。
+    writerModelAbort?.abort();
+    decisionModelAbort?.abort();
+    writerModelAbort = null;
+    decisionModelAbort = null;
+    writerModelState.loading = false;
+    decisionModelState.loading = false;
     escapeUnsubscribe?.();
     escapeUnsubscribe = null;
     backdrop?.remove();
@@ -512,6 +524,11 @@ export function createWorkbenchModal({
         ${settingRow({ title: '导演力度', desc: '简报措辞有多强：轻微更含蓄，强烈更明确。', controlHtml: strengthSeg })}
         ${settingRow({ title: '重新生成时', desc: '锁定本轮结果、重新抽一张，还是完全自由。', controlHtml: swipeSeg })}
         ${settingRow({ title: '故事链和日常同时开着时', desc: '故事链运行期间，日常卡怎么参与。', controlHtml: arcDailySeg })}
+        ${settingRow({
+          title: '兼容抢话预设',
+          desc: '默认会约束 AI 严禁代写玩家言行；如果你使用抢话 / 小说模式 / 自动推进预设，请开启此项解除插件限制，交由主预设自行控制。',
+          controlHtml: `<input type="checkbox" id="fd_allow_impersonation" ${gs.allowPlayerImpersonation === true ? 'checked' : ''}>`,
+        })}
       </section>
 
       <section class="fd-section-card">
@@ -655,6 +672,68 @@ export function createWorkbenchModal({
     `;
   }
 
+  // ---------- 模型通道：编剧 / 决策双通道通用「拉取模型」 ----------
+
+  const modelStateOf = (kind) => (kind === 'writer' ? writerModelState : decisionModelState);
+
+  /** 切换端点 / 渠道时清空临时拉取结果（绝不动用户已保存的模型名）。 */
+  function resetModelFetchState(kind) {
+    const state = modelStateOf(kind);
+    (kind === 'writer' ? writerModelAbort : decisionModelAbort)?.abort();
+    state.models = [];
+    state.open = false;
+    state.filter = '';
+    state.status = '';
+    state.tone = 'muted';
+    // 不整页重绘（避免打断用户正在输入的 URL），只就地移除旧列表与状态行。
+    backdrop?.querySelector(`[data-fd-model-picker="${kind}"]`)?.remove();
+    const statusEl = backdrop?.querySelector(`#fd_${kind}_model_status`);
+    if (statusEl) statusEl.textContent = '';
+  }
+
+  function modelStatusHtml(kind, state) {
+    if (!state.status) return '';
+    // 已拉取过但列表收起时，提供零请求的「展开列表」，本次会话内随时重开挑选。
+    const reopen = state.models.length && !state.open
+      ? ` <button type="button" class="fd-btn fd-mini-chip" id="fd_${kind}_model_reopen">展开列表</button>`
+      : '';
+    return `<div class="fd-model-status fd-model-status-${escapeHtml(state.tone || 'muted')}" id="fd_${kind}_model_status">${escapeHtml(state.status)}${reopen}</div>`;
+  }
+
+  function modelPickerHtml(kind, state, currentValue, preferredModels = []) {
+    if (!state.open || !state.models.length) return '';
+    const query = state.filter.trim().toLowerCase();
+    const preferred = new Set(preferredModels);
+    const list = state.models.filter((id) => !query || id.toLowerCase().includes(query));
+    return `
+      <div class="fd-model-picker" data-fd-model-picker="${kind}">
+        <div class="fd-model-picker-head">
+          <input type="text" class="fd-input" id="fd_${kind}_model_search" value="${escapeHtml(state.filter)}" placeholder="筛选模型名…">
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_${kind}_model_collapse">收起</button>
+        </div>
+        <div class="fd-model-list">
+          ${list.length ? list.map((id) => `
+            <button type="button" class="fd-model-item${id === currentValue ? ' fd-active' : ''}" data-fd-model-pick="${kind}" data-fd-model-id="${escapeHtml(id)}">
+              <span class="fd-model-name">${escapeHtml(id)}</span>
+              ${preferred.has(id) ? '<span class="fd-model-tag">推荐</span>' : ''}
+            </button>`).join('') : '<div class="fd-muted-note">没有匹配的模型</div>'}
+        </div>
+      </div>`;
+  }
+
+  function writerModelFieldHtml(api) {
+    const state = writerModelState;
+    return `
+      <label class="fd-muted-note">Model 名称
+        <span class="fd-row fd-model-row">
+          <input type="text" class="fd-input" id="fd_api_model" value="${escapeHtml(api.model || '')}" placeholder="gemini-2.5-flash / gpt-4o-mini">
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_writer_model_fetch" ${state.loading ? 'disabled' : ''}>${state.loading ? '拉取中…' : '🔄 拉取模型'}</button>
+        </span>
+      </label>
+      ${modelStatusHtml('writer', state)}
+      ${modelPickerHtml('writer', state, api.model || '')}`;
+  }
+
   function renderWriterCard(gs, runtimeData) {
     const api = gs.writerApi || {};
     const mode = api.mode || 'auto';
@@ -683,9 +762,7 @@ export function createWorkbenchModal({
               <label class="fd-muted-note">Base URL / Endpoint
                 <input type="text" class="fd-input" id="fd_api_url" value="${escapeHtml(api.endpoint || '')}" placeholder="https://api.openai.com/v1">
               </label>
-              <label class="fd-muted-note">Model 名称
-                <input type="text" class="fd-input" id="fd_api_model" value="${escapeHtml(api.model || '')}" placeholder="gemini-2.5-flash / gpt-4o-mini">
-              </label>
+              <div>${writerModelFieldHtml(api)}</div>
             </div>
             <label class="fd-muted-note">API Key
               <input type="password" class="fd-input" id="fd_api_key" value="${escapeHtml(api.apiKey || '')}" placeholder="sk-...">
@@ -750,9 +827,7 @@ export function createWorkbenchModal({
         <label class="fd-muted-note">Base URL / Endpoint（OpenAI 填到 /v1）
           <input type="text" class="fd-input" id="fd_api_url" value="${escapeHtml(api.endpoint || '')}" placeholder="https://api.openai.com/v1">
         </label>
-        <label class="fd-muted-note">Model 名称
-          <input type="text" class="fd-input" id="fd_api_model" value="${escapeHtml(api.model || '')}" placeholder="gemini-2.5-flash / gpt-4o-mini">
-        </label>
+        <div>${writerModelFieldHtml(api)}</div>
       </div>
       <label class="fd-muted-note">API Key（支持 Bearer Key）
         <input type="password" class="fd-input" id="fd_api_key" value="${escapeHtml(api.apiKey || '')}" placeholder="sk-...">
@@ -829,14 +904,8 @@ export function createWorkbenchModal({
     const keyValue = String(d.apiKeysByProvider?.[providerId] || '');
     const savedModel = String(d.modelsByProvider?.[providerId] || '');
     const modelValue = savedModel || provider.defaultModel || '';
-    const cached = providerModelCache[providerId];
-    const models = Array.isArray(cached) && cached.length ? cached : (provider.models || []);
-    const modelInList = models.includes(modelValue);
     const providerOptions = listDecisionProviders()
       .map((p) => `<option value="${escapeHtml(p.id)}"${p.id === providerId ? ' selected' : ''}>${escapeHtml(describeDecisionProvider(p))}</option>`)
-      .join('');
-    const modelOptions = models
-      .map((m) => `<option value="${escapeHtml(m)}"${m === modelValue ? ' selected' : ''}>${escapeHtml(m)}</option>`)
       .join('');
     const keyPlaceholder = provider.requiresKey ? 'sk-...（仅本地保存）' : '本地免 Key，可选留空';
     const ctxText = provider.contextWindow >= 1000 ? `${Math.round(provider.contextWindow / 1000)}K` : String(provider.contextWindow);
@@ -852,16 +921,14 @@ export function createWorkbenchModal({
           <button type="button" class="fd-btn fd-mini-chip" id="fd_decision_key_toggle" aria-label="显示或隐藏 API Key">👁️</button>
         </span>
       </label>
-      <label class="fd-muted-note">模型（下拉选择，或手填自定义模型名）
-        <span class="fd-row" style="gap:4px;flex-wrap:nowrap;justify-content:flex-start;">
-          <select class="fd-input" id="fd_decision_model" style="flex:1;">
-            ${modelOptions}
-            <option value="__custom__"${modelInList ? '' : ' selected'}>自定义…</option>
-          </select>
-          ${provider.supportsModelFetch ? '<button type="button" class="fd-btn fd-mini-chip" id="fd_decision_model_refresh" title="拉取该渠道可用模型">🔄</button>' : ''}
+      <label class="fd-muted-note">模型（可手填，或点右侧拉取该渠道列表）
+        <span class="fd-row fd-model-row">
+          <input type="text" class="fd-input" id="fd_decision_model" value="${escapeHtml(modelValue)}" placeholder="${escapeHtml(provider.defaultModel || '手填模型名')}">
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_decision_model_fetch" ${decisionModelState.loading ? 'disabled' : ''}>${decisionModelState.loading ? '拉取中…' : '🔄 拉取模型'}</button>
         </span>
-        <input type="text" class="fd-input" id="fd_decision_model_custom" value="${escapeHtml(modelInList ? '' : modelValue)}" placeholder="手填模型名（留空则用下拉选择）" style="margin-top:4px;">
       </label>
+      ${modelStatusHtml('decision', decisionModelState)}
+      ${modelPickerHtml('decision', decisionModelState, modelValue, provider.models || [])}
       ${decisionTestStatus ? `<div class="fd-code-box">${escapeHtml(decisionTestStatus)}</div>` : ''}
     `;
   }
@@ -2170,6 +2237,7 @@ export function createWorkbenchModal({
     bindSegmented('data-fd-writer-mode', (value) => {
       gs.writerApi = gs.writerApi || {};
       gs.writerApi.mode = ['auto', 'openai', 'gemini', 'st_profile', 'mechanical'].includes(value) ? value : 'auto';
+      resetModelFetchState('writer');
       saveGlobalSettings(host);
       render();
     });
@@ -2196,6 +2264,8 @@ export function createWorkbenchModal({
     });
     backdrop.querySelector('#fd_api_url')?.addEventListener('input', (e) => {
       gs.writerApi.endpoint = e.target.value;
+      // 端点变了：旧端点的临时模型列表立即作废（已保存的模型名不动）。
+      resetModelFetchState('writer');
       saveGlobalSettings(host);
     });
     backdrop.querySelector('#fd_api_model')?.addEventListener('input', (e) => {
@@ -2273,6 +2343,106 @@ export function createWorkbenchModal({
       gs.decision.detectedProtocolBaseUrl = '';
     };
 
+    // ---------- 双通道「拉取模型」：编剧 + 决策共用一套交互 ----------
+    const runModelFetch = async (kind) => {
+      const state = modelStateOf(kind);
+      if (state.loading) return;
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      if (kind === 'writer') writerModelAbort = controller;
+      else decisionModelAbort = controller;
+      state.loading = true;
+      state.status = '⏳ 正在拉取模型列表…';
+      state.tone = 'muted';
+      render();
+      try {
+        let res;
+        if (kind === 'writer') {
+          const api = gs.writerApi || {};
+          res = await fetchModelList({
+            rawUrl: api.endpoint,
+            protocolHint: api.mode === 'gemini' ? 'gemini' : 'openai',
+            apiKey: api.apiKey,
+            kind: 'writer',
+            host,
+            corsProxyMode: api.corsProxy || 'auto',
+            signal: controller?.signal,
+          });
+        } else {
+          const pid = currentProviderId();
+          const provider = getDecisionProvider(pid);
+          const endpoint = String(providerMap('customEndpointsByProvider')[pid] || provider.endpoint || '');
+          res = await fetchModelList({
+            rawUrl: provider.modelsEndpoint || endpoint,
+            protocolHint: provider.protocol === 'gemini_decisions' ? 'gemini_decisions' : pid === 'ollama' ? 'ollama' : 'openai',
+            apiKey: String(providerMap('apiKeysByProvider')[pid] || ''),
+            providerId: pid,
+            kind: 'decision',
+            preferredModels: provider.models || [],
+            host,
+            signal: controller?.signal,
+          });
+        }
+        state.models = res.models;
+        state.open = true;
+        state.status = `✅ 已拉取 ${res.models.length} 个模型，点击下方选择或输入关键词过滤`;
+        state.tone = 'ok';
+      } catch (err) {
+        if (err?.code === 'ABORTED') {
+          state.status = '';
+        } else {
+          state.status = `${err?.tone === 'muted' ? 'ℹ️' : '❌'} ${err?.message || err}`;
+          state.tone = err?.tone || 'err';
+        }
+      } finally {
+        state.loading = false;
+        if (kind === 'writer') writerModelAbort = null;
+        else decisionModelAbort = null;
+        render();
+      }
+    };
+
+    backdrop.querySelector('#fd_writer_model_fetch')?.addEventListener('click', (e) => lockClick(e.currentTarget, () => runModelFetch('writer')));
+    backdrop.querySelector('#fd_decision_model_fetch')?.addEventListener('click', (e) => lockClick(e.currentTarget, () => runModelFetch('decision')));
+
+    for (const kind of ['writer', 'decision']) {
+      backdrop.querySelector(`#fd_${kind}_model_search`)?.addEventListener('input', (e) => {
+        const state = modelStateOf(kind);
+        state.filter = e.target.value;
+        render();
+        const input = backdrop.querySelector(`#fd_${kind}_model_search`);
+        input?.focus?.();
+        input?.setSelectionRange?.(state.filter.length, state.filter.length);
+      });
+      backdrop.querySelector(`#fd_${kind}_model_collapse`)?.addEventListener('click', () => {
+        modelStateOf(kind).open = false;
+        render();
+      });
+      backdrop.querySelector(`#fd_${kind}_model_reopen`)?.addEventListener('click', () => {
+        modelStateOf(kind).open = true;
+        render();
+      });
+      for (const item of backdrop.querySelectorAll(`[data-fd-model-pick="${kind}"]`)) {
+        item.addEventListener('click', () => {
+          const id = item.getAttribute('data-fd-model-id') || '';
+          if (!id) return;
+          const state = modelStateOf(kind);
+          if (kind === 'writer') {
+            gs.writerApi.model = id;
+          } else {
+            providerMap('modelsByProvider')[currentProviderId()] = id;
+            gs.decision.model = id;
+            clearDecisionFailureCooldown();
+            onStateChanged?.();
+          }
+          state.open = false;
+          state.status = `已选择 ${id}`;
+          state.tone = 'ok';
+          saveGlobalSettings(host);
+          render();
+        });
+      }
+    }
+
     backdrop.querySelector('#fd_enable_decision')?.addEventListener('click', () => {
       gs.decision = gs.decision || {};
       gs.decision.enabled = true;
@@ -2296,6 +2466,8 @@ export function createWorkbenchModal({
       const provider = getDecisionProvider(pid);
       gs.decision.providerId = pid;
       gs.decision.minIntervalMs = provider.defaultMinIntervalMs;
+      // 换渠道：上一渠道的临时拉取结果与缓存全部作废（已保存模型名不动）。
+      resetModelFetchState('decision');
       clearDecisionFailureCooldown();
       syncLegacyDecisionFields();
       saveGlobalSettings(host);
@@ -2317,44 +2489,13 @@ export function createWorkbenchModal({
       if (!input) return;
       input.setAttribute('type', input.getAttribute('type') === 'password' ? 'text' : 'password');
     });
-    backdrop.querySelector('#fd_decision_model')?.addEventListener('change', (e) => {
-      const value = e.target.value;
-      if (value === '__custom__') {
-        backdrop.querySelector('#fd_decision_model_custom')?.focus?.();
-        return;
-      }
-      providerMap('modelsByProvider')[currentProviderId()] = value;
-      gs.decision.model = value;
-      clearDecisionFailureCooldown();
-      saveGlobalSettings(host);
-      onStateChanged?.();
-      render();
-    });
-    backdrop.querySelector('#fd_decision_model_custom')?.addEventListener('input', (e) => {
+    backdrop.querySelector('#fd_decision_model')?.addEventListener('input', (e) => {
       const value = e.target.value.trim();
-      if (!value) return;
       providerMap('modelsByProvider')[currentProviderId()] = value;
       gs.decision.model = value;
       clearDecisionFailureCooldown();
       saveGlobalSettings(host);
     });
-    backdrop.querySelector('#fd_decision_model_refresh')?.addEventListener('click', (e) => lockClick(e.currentTarget, async () => {
-      const pid = currentProviderId();
-      try {
-        const models = await fetchDecisionProviderModels({
-          providerId: pid,
-          apiKey: String(providerMap('apiKeysByProvider')[pid] || ''),
-        });
-        providerModelCache[pid] = models;
-        decisionTestStatus = models.length ? `🔄 已拉取 ${models.length} 个可用模型。` : '该渠道未返回模型列表。';
-      } catch (err) {
-        reportError('workbench.fetchDecisionModels', err);
-        decisionTestStatus = `❌ ${err?.message || err}`;
-      } finally {
-        // 无论成功、失败还是超时都重绘：按钮锁定由 withButtonLock 的 finally 解除。
-        render();
-      }
-    }));
     backdrop.querySelector('#fd_decision_endpoint')?.addEventListener('input', (e) => {
       const pid = currentProviderId();
       const value = e.target.value.trim();
@@ -2362,6 +2503,7 @@ export function createWorkbenchModal({
       gs.decision.baseUrl = (value || getDecisionProvider(pid).endpoint || '').replace(/\/+$/, '');
       gs.decision.detectedProtocol = null;
       gs.decision.detectedProtocolBaseUrl = '';
+      resetModelFetchState('decision');
       clearDecisionFailureCooldown(pid);
       saveGlobalSettings(host);
     });
@@ -2597,6 +2739,11 @@ export function createWorkbenchModal({
     });
     backdrop.querySelector('#fd_show_topbar')?.addEventListener('change', (e) => {
       gs.showInputTopbar = e.target.checked;
+      saveGlobalSettings(host);
+      onStateChanged?.();
+    });
+    backdrop.querySelector('#fd_allow_impersonation')?.addEventListener('change', (e) => {
+      gs.allowPlayerImpersonation = e.target.checked;
       saveGlobalSettings(host);
       onStateChanged?.();
     });
