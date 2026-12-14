@@ -6,7 +6,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "Fate Director Team",
-  "version": "3.3.0",
-  "auto_update": false,
+  "version": "1.0.0",
+  "auto_update": true,
+  "homePage": "https://github.com/hhergg1/Fate-Director",
   "generate_interceptor": "fateDirectorInterceptor"
 }

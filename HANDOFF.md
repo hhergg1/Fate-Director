@@ -1,6 +1,7 @@
 # Fate Director（命运导演）项目交接文档
 
-> 最后更新：2026-12-13  
+> 最后更新：2026-12-14  
+> 公开发布版本：**v1.0.0**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）  
 > 工作区：`d:\工作区\Fate Director`  
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -8,7 +9,7 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 3.3.0`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.0.0`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
@@ -25,7 +26,7 @@
 
 ```text
 Fate Director/
-├── manifest.json                 # ST 扩展清单（version 3.3.0，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.0.0，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
