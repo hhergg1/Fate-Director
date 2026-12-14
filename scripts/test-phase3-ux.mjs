@@ -25,7 +25,7 @@ import { createSettingsDrawer, deriveRunMode } from '../src/st/drawerSettings.js
 import { requestLlmBypass, TransportError } from '../src/core/transport.js';
 import { detectExternalEndpointChanges, buildDiagnosticsReport, resolveWorkbenchTarget } from '../src/ui/workbenchModal.js';
 import { createStatusBadge } from '../src/ui/statusBadge.js';
-import { createMicroPanel, renderDecisionXray } from '../src/ui/microPanel.js';
+import { computePanelGeometry, createMicroPanel, renderDecisionXray } from '../src/ui/microPanel.js';
 import { setEphemeralState } from '../src/core/store.js';
 import { createWorkbenchModal } from '../src/ui/workbenchModal.js';
 import { createArcReviewModal } from '../src/ui/arcReviewModal.js';
@@ -2465,6 +2465,63 @@ test('P4-19 工作台：拉取 → 关键词过滤 → 点击回填，不覆写�
     assert.equal(hangingSignal.aborted, true, '关窗必须 abort 在飞请求');
   } finally {
     globalThis.fetch = originalFetch;
+    ui.dom.restore();
+  }
+});
+
+// ===================== 移动端滚动回归 =====================
+
+test('P4-20 computePanelGeometry：375×667 / 375×812 下底边永不越界', () => {
+  for (const vh of [667, 812]) {
+    for (const targetTop of [0, 8, 100, 300, 500, 900]) {
+      const geo = computePanelGeometry({ viewportHeight: vh, targetTop });
+      assert.ok(geo.top >= 8, `top=${geo.top} 必须 >= 8`);
+      assert.ok(geo.top + geo.maxHeight <= vh - 8, `${vh}/${targetTop}: ${geo.top}+${geo.maxHeight} > ${vh - 8}`);
+      assert.ok(geo.maxHeight >= 220, `maxHeight=${geo.maxHeight} 不得小于 220`);
+      assert.ok(geo.top <= Math.max(8, vh - 320), `top=${geo.top} 必须钳位`);
+    }
+  }
+});
+
+test('P4-21 模块格子长按：竖向滑动不劫持手势，静置长按仍触发屏蔽', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'vibe');
+    let panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    let cell = panel.querySelector('[data-fd-mod]');
+    assert.ok(cell, '必须渲染模块格子');
+    const modId = cell.getAttribute('data-fd-mod');
+    const prevented = { touchstart: 0, touchmove: 0 };
+    const fireTouch = (target, type, x, y) => {
+      const event = {
+        touches: [{ clientX: x, clientY: y }],
+        changedTouches: [{ clientX: x, clientY: y }],
+        preventDefault() { prevented[type] = (prevented[type] || 0) + 1; },
+      };
+      for (const fn of target.listeners.get(type) || []) fn(event);
+    };
+
+    const initialState = ui.cs.blocks[modId] || 'off';
+    fireTouch(cell, 'touchstart', 100, 100);
+    fireTouch(cell, 'touchmove', 100, 120); // 竖向位移 20px
+    await tick(450);
+    assert.equal(ui.cs.blocks[modId] || 'off', initialState, '滑动后绝不能触发长按屏蔽');
+    assert.equal(prevented.touchstart, 0, 'touchstart 绝不能 preventDefault');
+    assert.equal(prevented.touchmove, 0, 'touchmove 绝不能 preventDefault');
+
+    // 滑动意图下的 contextmenu：只阻止系统菜单，不切换屏蔽。
+    let ctxPrevented = 0;
+    for (const fn of cell.listeners.get('contextmenu') || []) fn({ preventDefault() { ctxPrevented += 1; }, stopPropagation() {} });
+    assert.equal(ctxPrevented, 1, '必须阻止系统长按菜单');
+    assert.equal(ui.cs.blocks[modId] || 'off', initialState, '滑动后的 contextmenu 不得切换屏蔽');
+
+    // 原地静置超过阈值：长按必须生效。
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    cell = panel.querySelector('[data-fd-mod]');
+    fireTouch(cell, 'touchstart', 200, 200);
+    await tick(450);
+    assert.equal(ui.cs.blocks[modId], 'blocked', '静置长按必须触发屏蔽');
+  } finally {
     ui.dom.restore();
   }
 });

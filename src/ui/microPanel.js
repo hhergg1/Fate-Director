@@ -21,6 +21,23 @@ import { t } from '../core/i18n.js';
 import { recordDiagnostic, reportError } from '../core/diagnostics.js';
 import { escapeHtml, renderSegmented, renderSettingRow, withButtonLock } from './dom.js';
 
+/**
+ * 移动端 L1 面板几何：钳位 top 并收敛 maxHeight，保证
+ * `top + maxHeight <= viewportHeight - 8`，底边永远落在可视视口内。
+ * 纯函数，便于在 375×667 / 375×812 等视口下直接断言。
+ *
+ * @param {{ viewportHeight?: number, targetTop?: number, margin?: number }} opts
+ * @returns {{ top: number, maxHeight: number }}
+ */
+export function computePanelGeometry({ viewportHeight, targetTop, margin = 8 } = {}) {
+  const vh = Math.max(240, Number(viewportHeight) || 768);
+  const safeMargin = Math.max(0, Number(margin) || 8);
+  const desired = Number.isFinite(Number(targetTop)) ? Number(targetTop) : safeMargin;
+  const top = Math.min(Math.max(safeMargin, desired), Math.max(safeMargin, vh - 320));
+  const maxHeight = Math.max(220, Math.floor(vh - top - 12));
+  return { top: Math.round(top), maxHeight };
+}
+
 /** L1 三标签定义：id 同时用于 DOM 定位与状态记忆。 */
 const L1_TABS = [
   { id: 'vibe', icon: '🎭', labelKey: 'l1.tab.vibe' },
@@ -152,6 +169,7 @@ export function createMicroPanel({
   let progressTimer = null;
   let panelResizeObserver = null;
   let windowResizeHandler = null;
+  let visualViewportHandler = null;
   // 同会话记忆：关闭再打开时回到上次停留的 Tab；openLauncher 会强制切到「故事链」。
   let rememberedTab = 'vibe';
   let activeTab = 'vibe';
@@ -173,6 +191,10 @@ export function createMicroPanel({
     if (windowResizeHandler) {
       window.removeEventListener('resize', windowResizeHandler);
       windowResizeHandler = null;
+    }
+    if (visualViewportHandler) {
+      window.visualViewport?.removeEventListener?.('resize', visualViewportHandler);
+      visualViewportHandler = null;
     }
   }
 
@@ -203,6 +225,11 @@ export function createMicroPanel({
     if (typeof window !== 'undefined' && !windowResizeHandler) {
       windowResizeHandler = () => requestReposition();
       window.addEventListener('resize', windowResizeHandler);
+    }
+    // 地址栏收起 / 软键盘弹出只改变 visualViewport，不触发 window.resize。
+    if (typeof window !== 'undefined' && window.visualViewport && !visualViewportHandler) {
+      visualViewportHandler = () => requestReposition();
+      window.visualViewport.addEventListener('resize', visualViewportHandler);
     }
   }
 
@@ -262,9 +289,16 @@ export function createMicroPanel({
 
     const effH = Math.min(measuredH || maxH, maxH);
     top = Math.max(margin, Math.min(top, vh - effH - margin));
+    let appliedMaxHeight = Math.min(maxH, vh - 16);
+    if (vw <= 640) {
+      // 窄屏：top 与 max-height 同时收敛，绝不让面板底边滑出可视视口。
+      const geometry = computePanelGeometry({ viewportHeight: vh, targetTop: top, margin });
+      top = geometry.top;
+      appliedMaxHeight = geometry.maxHeight;
+    }
     panelEl.style.top = `${Math.round(top)}px`;
     panelEl.style.bottom = 'auto';
-    panelEl.style.maxHeight = `${Math.round(Math.min(maxH, vh - 16))}px`;
+    panelEl.style.maxHeight = `${Math.round(appliedMaxHeight)}px`;
 
     if (anchorUsable) {
       const left = Math.min(Math.max(margin, anchorRect.left), Math.max(margin, vw - panelWidth - margin));
@@ -1587,10 +1621,46 @@ export function createMicroPanel({
       const modId = cell.getAttribute('data-fd-mod');
       let pressTimer = null;
       let longPressed = false;
+      let moved = false;
+      let startX = 0;
+      let startY = 0;
+
+      const clearPress = () => {
+        if (pressTimer) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+      };
+      const pointOf = (e) => e?.touches?.[0] || e?.changedTouches?.[0] || e;
+      // 绝不 preventDefault：竖向滑动必须 100% 交还浏览器原生滚动。
+      const onPressStart = (e) => {
+        longPressed = false;
+        moved = false;
+        const point = pointOf(e);
+        startX = Number(point?.clientX) || 0;
+        startY = Number(point?.clientY) || 0;
+        clearPress();
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          longPressed = true;
+          toggleBlockBlacklist(modId);
+        }, 400);
+      };
+      const onPressMove = (e) => {
+        const point = pointOf(e);
+        const dx = (Number(point?.clientX) || 0) - startX;
+        const dy = (Number(point?.clientY) || 0) - startY;
+        if (Math.hypot(dx, dy) > 8) {
+          moved = true;
+          clearPress(); // 位移超过阈值 = 滑动意图，立即取消长按
+        }
+      };
+      const onPressEnd = () => clearPress();
 
       cell.addEventListener('click', (e) => {
-        if (longPressed) {
+        if (longPressed || moved) {
           longPressed = false;
+          moved = false;
           return;
         }
         if (e.target.closest?.('[data-fd-x2]')) return;
@@ -1600,18 +1670,23 @@ export function createMicroPanel({
       cell.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        // 滑动中或长按已处理：只阻止系统菜单，绝不二次切换。
+        if (moved || longPressed) return;
         toggleBlockBlacklist(modId);
       });
 
-      cell.addEventListener('touchstart', () => {
-        longPressed = false;
-        pressTimer = setTimeout(() => {
-          longPressed = true;
-          toggleBlockBlacklist(modId);
-        }, 400);
-      }, { passive: true });
-      cell.addEventListener('touchend', () => clearTimeout(pressTimer), { passive: true });
-      cell.addEventListener('touchmove', () => clearTimeout(pressTimer), { passive: true });
+      for (const type of ['touchstart', 'pointerdown']) {
+        cell.addEventListener(type, (e) => {
+          if (e?.pointerType === 'mouse') return; // 鼠标长按不是触屏兜底
+          onPressStart(e);
+        }, { passive: true });
+      }
+      for (const type of ['touchmove', 'pointermove']) {
+        cell.addEventListener(type, onPressMove, { passive: true });
+      }
+      for (const type of ['touchend', 'touchcancel', 'pointerup', 'pointercancel']) {
+        cell.addEventListener(type, onPressEnd, { passive: true });
+      }
     }
 
     for (const badge of el.querySelectorAll('[data-fd-x2]')) {

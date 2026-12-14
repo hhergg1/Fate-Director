@@ -398,6 +398,7 @@
   width: 364px;
   max-width: calc(100vw - 16px);
   max-height: min(600px, calc(100vh - 24px));
+  max-height: min(600px, calc(100dvh - 24px));
   overflow: hidden;
   overscroll-behavior: contain;
   background-color: var(--fd-bg-base, #181a20);
@@ -433,7 +434,8 @@
 .fd-preset-chip.fd-active { background: var(--fd-accent-soft); border-color: var(--fd-accent); }
 
 .fd-blocks-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-.fd-block-cell { position: relative; height: 28px; padding: 0 5px; border-radius: 6px; border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text); font-size: 10.5px; display: flex; align-items: center; justify-content: space-between; gap: 2px; cursor: pointer; user-select: none; overflow: hidden; transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease; }
+.fd-block-cell { position: relative; height: 28px; padding: 0 5px; border-radius: 6px; border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text); font-size: 10.5px; display: flex; align-items: center; justify-content: space-between; gap: 2px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y; overflow: hidden; transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease; }
+.fd-preview-chip, .fd-preset-chip, .fd-armed-preview { touch-action: pan-y; -webkit-touch-callout: none; }
 .fd-block-cell:hover { background: var(--fd-surface-hover); }
 .fd-block-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; text-align: left; }
 .fd-block-cell[data-fd-state="x1"], .fd-block-cell[data-fd-state="x2"] { background: var(--fd-accent-soft); border-color: var(--fd-block-color, var(--fd-accent)); }
@@ -478,16 +480,16 @@
    position:fixed，html 高度会塌缩为 0。因此这里绝不使用 inset/bottom，一律从 top:0 向下撑满。 */
 .fd-modal-backdrop { position: fixed; top: 0; left: 0; right: auto; bottom: auto; width: 100%; height: 100vh; height: 100dvh; box-sizing: border-box; z-index: var(--fd-z-modal); background: rgba(0, 0, 0, 0.58); display: flex; align-items: center; justify-content: center; padding: 16px; }
 /* width:100% + max-width 兜底：任何视口下都不会超出可视区，也不会被滚动条宽度挤出右边缘。 */
-.fd-modal { width: 100%; max-width: min(960px, calc(100vw - 24px)); height: min(640px, calc(100vh - 32px)); box-sizing: border-box; min-width: 0; background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-bg), var(--fd-bg)); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: var(--fd-radius); box-shadow: var(--fd-shadow); display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: hidden; font-size: 13px; }
+.fd-modal { width: 100%; max-width: min(960px, calc(100vw - 24px)); height: min(640px, calc(100vh - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box; min-width: 0; background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-bg), var(--fd-bg)); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: var(--fd-radius); box-shadow: var(--fd-shadow); display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: hidden; font-size: 13px; }
 .fd-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 10px 14px; border-bottom: var(--fd-divider); flex-shrink: 0; }
 .fd-modal-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
 .fd-modal-close { flex: 0 0 auto; }
-.fd-modal-body { display: flex; flex: 1; min-height: 0; min-width: 0; align-items: stretch; overflow-y: auto; }
+.fd-modal-body { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; align-items: stretch; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
 .fd-modal-nav { width: 176px; flex-shrink: 0; min-width: 0; border-right: var(--fd-divider); padding: 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
 .fd-nav-item { width: 100%; justify-content: flex-start; gap: 8px; padding: 7px 10px; font-size: 12px; white-space: nowrap; }
 .fd-nav-icon { flex: 0 0 auto; display: inline-block; vertical-align: middle; opacity: 0.9; }
 .fd-nav-item.fd-active { background: var(--fd-accent-soft); border-color: var(--fd-accent); font-weight: 600; }
-.fd-modal-pane { flex: 1; min-width: 0; padding: 14px 16px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 12px; min-height: 0; }
+.fd-modal-pane { flex: 1 1 auto; min-width: 0; padding: 14px 16px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 12px; min-height: 0; }
 /* 纵向 flex 容器里的子项默认会被压缩：显式禁止收缩，避免分段控制器/卡片被压成细缝。 */
 .fd-modal-pane > * { flex-shrink: 0; }
 .fd-card { border: 1px solid var(--fd-border); background: var(--fd-surface); border-radius: var(--fd-radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
@@ -500,29 +502,46 @@
 .fd-success-box { border: 1px solid rgba(52, 211, 153, 0.55); background: rgba(52, 211, 153, 0.12); color: #a7f3d0; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
 
 @media (max-width: 680px) {
-  /* L1 微面板 → 底部抽屉：JS 会写内联 top/max-height，必须 !important 覆盖。
+  /* L1 微面板 → 窄屏全宽抽屉。
      严禁 bottom: 0：html 高度为 0 时会把面板算到 y = -height（飞出视口顶部）。
-     改为 top: 100dvh + translateY(-100%)，只依赖视口高度，不依赖包含块高度。 */
+     top 与 max-height 全部由 positionPanel() 基于 visualViewport 计算。 */
+  /* top / max-height 由 positionPanel() 依据 visualViewport 动态收敛（只写 top，绝不写 bottom）。
+     这里只负责宽度与圆角，不再用 !important 覆盖 JS 的几何计算。 */
   .fd-l1-panel {
-    top: 100vh !important;
-    top: 100dvh !important;
     left: 0 !important;
     right: auto !important;
     bottom: auto !important;
     width: 100vw !important;
     max-width: 100vw !important;
-    max-height: 85vh !important;
-    max-height: 85dvh !important;
-    transform: translateY(-100%) !important;
+    max-height: calc(100dvh - 16px);
     border-radius: 14px 14px 0 0;
   }
 
-  /* 三段骨架：中部滚动区交给面板高度约束，不再强制 368px 上限。 */
+  /* 三段骨架：中部滚动区可收缩到 0，绝不把底部实况条挤出面板。 */
   .fd-l1-body {
     max-height: none !important;
-    min-height: min(248px, 42dvh);
+    min-height: 0 !important;
+    padding-bottom: 16px !important;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
   }
-  .fd-l1-top { padding-top: 6px; }
+  /* 顶部固定区与底部实况条各自限高并可滚动，避免小屏被它们占满。 */
+  .fd-l1-top {
+    padding-top: 6px;
+    max-height: 32dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+  .fd-l1-bottom {
+    max-height: 30dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
 
   /* L3 工作台 / 审稿室 → 底部抽屉 */
   .fd-modal-backdrop {
@@ -533,7 +552,7 @@
     width: 100%;
     max-width: 100%;
     height: auto;
-    max-height: 85vh;
+    max-height: calc(100dvh - 16px);
     border-radius: 14px 14px 0 0;
   }
   .fd-modal-head {
@@ -917,6 +936,8 @@
   max-height: 368px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
@@ -1144,7 +1165,7 @@
 .fd-studio-search { flex: 1 1 180px; min-width: 140px; }
 .fd-studio-filter { flex: 0 0 auto; width: auto; max-width: 160px; }
 .fd-studio-new { flex: 0 0 auto; }
-.fd-card-list { display: flex; flex-direction: column; gap: 4px; }
+.fd-card-list { display: flex; flex-direction: column; gap: 4px; touch-action: pan-y; }
 .fd-card-list-card { gap: 6px; }
 .fd-card-row {
   border: 1px solid var(--fd-border);

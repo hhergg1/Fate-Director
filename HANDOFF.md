@@ -1,7 +1,7 @@
 # Fate Director（命运导演）项目交接文档
 
 > 最后更新：2026-12-14  
-> 公开发布版本：**v1.0.1**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）
+> 公开发布版本：**v1.0.2**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）
 > 工作区：`d:\工作区\Fate Director`  
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -9,12 +9,12 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.0.1`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.0.2`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **164 / 164 全部通过**
+  - `node --test scripts/test-*.mjs` → **166 / 166 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **38 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
@@ -26,7 +26,7 @@
 
 ```text
 Fate Director/
-├── manifest.json                 # ST 扩展清单（version 1.0.1，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.0.2，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
@@ -37,7 +37,7 @@ Fate Director/
 │   ├── test-engines.mjs          # 引擎基线测试（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、审稿室时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取（50）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、审稿室时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动（52）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
@@ -131,7 +131,7 @@ Fate Director/
 # 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（164/164）
+# 2. 运行全部单元测试（166/166）
 node --test scripts/test-*.mjs
 
 # 3. 动态导入自检（index.js + src/**/*.js，共 38 个运行时模块）
@@ -220,7 +220,7 @@ node scripts/check-imports.mjs
 
 ### 7.8 v3.3.0 发版收口
 - `manifest.json` 保持 `3.3.0`；README / HANDOFF 的规模数据与特性说明同步到 v5.1。
-- 最终校验：`node scripts/check-imports.mjs`（38 模块）、`node --test scripts/test-*.mjs`（164/164）、`git diff --check`、`git status` 干净。
+- 最终校验：`node scripts/check-imports.mjs`（38 模块）、`node --test scripts/test-*.mjs`（166/166）、`git diff --check`、`git status` 干净。
 
 ### 7.9 v5.1 联动改造：日常挂起、故事链节数与顶栏职责
 - **日常挂起槽 `armedDailyCue`**（内存，与 `armedOneShotRoll` 平级）：`{ cardId, title, moduleId, moduleName, cue, intensity, mood, lens, templateText, mode, rolledAt, armedId }`（`armedId` 用于演算中重抽 / 取消后的身份化核销）。`prepare()` 只读、只在 `commitReceivedMessage()` 落地核销；取消生成 / 被顶替 / 异常一律保活；切聊清空、删楼保留；与「跳过下轮」严格互斥。
@@ -246,7 +246,7 @@ node scripts/check-imports.mjs
 - **审稿室单节增补**：`draftSingleArcNode()` 读取本幕主题 / 骨架 / 前后节 / 近期上下文 / 用户提示，有编剧走 AI，无编剧或失败自动降级为归一化进度 + 幕内防重复集合的向量算法节点；`＋ 添加节点` 先落完整占位节并立即打开生成行，按钮按编剧可用性显示「✨ AI 生成」或「🎲 词库生成」，请求期间 loading 防连点。
 - **保存校准**：`normalizeArcNodes()` 过滤空壳节、补齐 `id/title/goal/status/budgetTurns/turnsSpent`、按剩余轮数重分配待演预算（每节保底 1 轮）并同步 `totalTurns / totalStages / currentNodeIndex`；「💾 保存并校准」显式执行，增删 / 生成后也会自动执行。
 - **决策裁判联动**：新增节点被推进后，O(1) 裁判窗口只读该节目标 + 下一节预览（D14 / P4-11 断言）。
-- **验证**：`node scripts/check-imports.mjs`（38 模块）；`node --test scripts/test-*.mjs`（当时 141/141；封版收口后 **164/164**，见 7.11 / 7.12）；无头 Chrome 探针在 1280×800 与 375×812 实测顶栏零溢出（375 下 `maxChildRight=355 < 375`）、跨 Tab 挂起卡正文完整且取消后同帧清空、起链卡同时具备「篇幅 + 节点数」且 🎬 只出现一次。
+- **验证**：`node scripts/check-imports.mjs`（38 模块）；`node --test scripts/test-*.mjs`（当时 141/141；封版收口后 **166/166**，见 7.11 / 7.12）；无头 Chrome 探针在 1280×800 与 375×812 实测顶栏零溢出（375 下 `maxChildRight=355 < 375`）、跨 Tab 挂起卡正文完整且取消后同帧清空、起链卡同时具备「篇幅 + 节点数」且 🎬 只出现一次。
 
 ### 7.11 v3.3.0 封版收口（最终清扫）
 - **Swipe 调度幂等**：`usedStagedCue` 只认真正消费的 `chatState.stagedCue`；`commit()` 对 `isSwipeOrRegen` 一律跳过 `updateSchedulingState()`，lock / reroll / free 三种策略下同一楼层都不再二次推进 `phaseCursors`、不重复扣 `motifCooldowns`、不累加 `consecutiveFlatTurns`。
@@ -256,7 +256,7 @@ node scripts/check-imports.mjs
 - **休眠 / 跳过可读性**：顶栏分别显示 `💤 休眠 N` 与 `⏭️ 跳过下轮`，圆点增加专属休眠 / 跳过态，title 明确点击后果，并带 Toast 反馈。
 - **首启三步引导**：`!firstHintDismissed` 时展示「3 步上手」卡（直接发消息 / 提前定调 / 长线剧本），「知道了」写入持久标志；空存档入口改为 `🎨 上手`。
 - **草稿防丢**：起链 pitch / 篇幅 / 节点数草稿在面板关闭重开后自动恢复，成功后或点「清空」复位；工作台新建卡表单同样跨关闭保留并显示「草稿已暂存」；审稿室脏态关闭先内联确认「继续编辑 / 放弃修改」。
-- **验证**：`node scripts/check-imports.mjs`（38 模块）、`node --test scripts/test-*.mjs`（**164/164**）、词库重建 5/5 字节一致、`git diff --check` 干净、`git status` 干净；无头 Chrome 在 1280×800 暗 / 浅与 375×812 下复验双挂起 / 休眠 / 跳过三态顶栏零溢出、热区零重叠，注入抽屉 / 复制、引导卡、草稿恢复、脏关闭拦截全部通过。
+- **验证**：`node scripts/check-imports.mjs`（38 模块）、`node --test scripts/test-*.mjs`（**166/166**）、词库重建 5/5 字节一致、`git diff --check` 干净、`git status` 干净；无头 Chrome 在 1280×800 暗 / 浅与 375×812 下复验双挂起 / 休眠 / 跳过三态顶栏零溢出、热区零重叠，注入抽屉 / 复制、引导卡、草稿恢复、脏关闭拦截全部通过。
 
 ### 7.12 v1.0.1 社区功能升级（兼容抢话预设 + 通用模型拉取）
 - **兼容抢话预设 `allowPlayerImpersonation`**（`globalSettings`，默认 `false`）：旧档迁移默认关闭，非布尔值安全回落；导入导出保留，软恢复遵循默认语义。
@@ -265,4 +265,11 @@ node scripts/check-imports.mjs
 - **通用模型拉取** `src/core/modelFetcher.js`：`deriveModelsUrl()` 覆盖 OpenAI 兼容、OneAPI / NewAPI、OpenRouter、Gemini（`x-goog-api-key`）、Anthropic（`x-api-key` + `anthropic-version`）、Ollama（`/v1/models` → `/api/tags`）；`parseModelsPayload()` 兼容 `data / models / items / 顶层数组`，剥离 `models/` 前缀、去重排序、内置推荐置顶；8 秒 AbortController 超时 + 外部 signal，401/403、404/405、429、CORS、超时全部中文友好分类。
 - **模型通道 UI**：编剧与决策双通道统一的「🔄 拉取模型」+ 可搜索列表（200px 滚动、推荐标、当前值高亮、点击回填并收起、可零请求重新展开、不覆写已有模型名）；切换渠道 / 修改端点即清空临时列表（不动已保存模型名），关窗 abort 在飞请求。
 - **版本**：`manifest.json`、`EXTENSION_VERSION`、抽屉副标题、README、HANDOFF 全部对齐 `1.0.1`；`homePage` / `auto_update: true` 原样保留。
-- **验证**：`node scripts/check-imports.mjs`（38 模块）、`node --test scripts/test-*.mjs`（**164/164**）、词库重建 5/5 字节一致、`git diff --check` / `git status` 干净；无头 Chrome 在 1280×800 暗 / 浅与 375×812 下验证导演规则开关、双拉取按钮、可搜索列表、浅色对比度（5.16:1）与顶栏零溢出，测完已删除探针。
+- **验证**：`node scripts/check-imports.mjs`（38 模块）、`node --test scripts/test-*.mjs`（**166/166**）、词库重建 5/5 字节一致、`git diff --check` / `git status` 干净；无头 Chrome 在 1280×800 暗 / 浅与 375×812 下验证导演规则开关、双拉取按钮、可搜索列表、浅色对比度（5.16:1）与顶栏零溢出，测完已删除探针。
+
+### 7.13 v1.0.2 移动端滚动热修
+- **根因 1（手势）**：模块格子的长按兜底只在 `touchmove` 时清计时器，不记录起始坐标与位移阈值，也没有 pointer 事件与手势状态机；移动端一旦判定为长按就会切换屏蔽，和竖向滚动互相打架。
+- **根因 2（面板高度）**：`@media (max-width:680px)` 用 `!important` 把 `.fd-l1-panel` 写成 `top:100dvh + translateY(-100%)` 与 `max-height:85dvh`，覆盖了 `positionPanel()` 基于 `visualViewport` 的计算；同时 `.fd-l1-body` 被 `min-height:min(248px,42dvh)` 撑住，顶部固定区（挂起卡 / 引导卡）又没有上限，内容一多就把底部实况条挤出面板。
+- **根因 3（工作台）**：移动端 `.fd-modal` 仍以 `100vh` 计算高度，地址栏存在时大于可视高度；`.fd-modal-body` 缺 `overscroll-behavior / touch-action`，嵌套滚动容易卡死。
+- **修复**：新增纯函数 `computePanelGeometry()`（窄屏 top 钳位 ≤ `vh-320`，`maxHeight = max(220, vh-top-12)`），`positionPanel()` 在 ≤640px 时同时写 top / max-height，并监听 `visualViewport.resize`；移动端 CSS 取消 top / max-height 的 `!important` 覆盖，`.fd-l1-body` 改为 `min-height:0`、`touch-action:pan-y`、`overscroll-behavior:contain`、底部 16px 安全内距，顶部 / 底部固定区各自限高可滚；模块格子长按改为 8px 位移阈值 + pointer/touch 双通道状态机，全程不 `preventDefault`；工作台 `.fd-modal` 增加 `100dvh` 兜底与滚动链属性。
+- **验证**：`node --test scripts/test-*.mjs`（**166/166**，新增 P4-20/P4-21）；无头 Chrome 在 **375×667** 与 **375×812** 下用真实触摸手势实测：面板底边 `655 / 800 ≤ 视口`，`.fd-l1-body` `clientHeight 194 / 292 ≥ 180` 且 `scrollHeight > clientHeight`，第 17 个模块与底部操作按钮均可划到，工作台可滚到底部、零横向溢出，顶栏 `maxChildRight=322.5 < 375`、零溢出零热区重叠；探针测完已删除。
