@@ -20,7 +20,10 @@ import {
   mutateArc,
   normalizeArcNodes,
   removeRealHook,
+  resolveArcTurnState,
+  resolveNodeBudget,
   reweaveCurrentAct,
+  SUB_STATE_LABELS,
 } from '../storyArcEngine.js';
 import { isDecisionAvailable } from '../decisionGateway.js';
 import { escapeHtml, bindEscapeToClose, withButtonLock } from './dom.js';
@@ -32,6 +35,15 @@ const PACING_OPTIONS = [
   { id: 'fixed_turns', label: '固定轮数' },
   { id: 'manual', label: '纯手动' },
 ];
+
+const ARC_MODE_LABELS = {
+  lexicon_blend: '双模块混血',
+  custom_pure: '纯净主题',
+  custom_guided: '主题 + 指定风味',
+  ai_writer: 'AI 编剧',
+};
+
+const INTENSITY_LABELS = { light: '轻日常', tension: '情感张力', intense: '强冲突' };
 
 // 与旧版一致：局势目标以一句话为限；里程碑判据略长，但仍做上限保护。
 const GOAL_MAX_CHARS = 85;
@@ -53,6 +65,8 @@ export function createArcReviewModal({
   let hookInput = '';
   let revealAll = false;
   let revealedNodes = new Set();
+  // 拐点暗牌：默认遮罩，点「窥视」才临时展示。
+  let twistRevealed = false;
   // 待演节点的展开状态：默认收起成一行，点一下才展开编辑。
   let expandedNodes = new Set();
   let escapeUnsubscribe = null;
@@ -85,6 +99,7 @@ export function createArcReviewModal({
     hookInput = '';
     revealAll = false;
     revealedNodes = new Set();
+    twistRevealed = false;
     expandedNodes = new Set();
     draftingNodeIndex = null;
     nodeDraftMessage = '';
@@ -172,9 +187,25 @@ export function createArcReviewModal({
 
   /** 顶部紧凑元信息带：幕标题 / 骨架 / 已演轮数 / 节拍模式 / 全揭迷雾 / 排错原文。 */
   function metaStripHtml(arc, pacingMode, decisionAvailable, plannedText, hasDebugContent) {
+    const rhythm = resolveArcTurnState(arc);
+    const twist = arc.twist;
+    const twistChip = twist
+      ? (twist.triggered
+        ? `<span class="fd-btn fd-mini-chip">🃏 已触发：${escapeHtml(arc.twistModifier?.name || twist.title || twist.id)}</span>`
+        : (twistRevealed
+          ? `<span class="fd-btn fd-mini-chip fd-twist-mask">🃏 ${escapeHtml(twist.title || twist.id)} · 第 ${twist.targetStageIndex + 1} 节揭晓</span>
+             <button type="button" class="fd-btn fd-mini-chip" id="fd_twist_hide">收起</button>`
+          : `<span class="fd-btn fd-mini-chip fd-twist-mask">🃏 拐点暗牌 · 待第 ${twist.targetStageIndex + 1} 节落子揭晓</span>
+             <button type="button" class="fd-btn fd-mini-chip" id="fd_twist_peek">窥视</button>`)
+        + `<button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_twist_remove" title="移除本幕暗牌">移除</button>`)
+      : '';
     return `
       <div class="fd-meta-strip">
         <span class="fd-btn fd-mini-chip">🎬 第 ${arc.actIndex || 1} 幕 · ${escapeHtml(arc.actTitle || arc.arcTitle || '本幕')}</span>
+        <span class="fd-btn fd-mini-chip">${escapeHtml(ARC_MODE_LABELS[arc.arcMode] || '双模块混血')}${arc.serialMode ? ' · 连载' : ''}</span>
+        <span class="fd-btn fd-mini-chip">烈度：${escapeHtml(INTENSITY_LABELS[arc.intensityTier] || '情感张力')}</span>
+        <span class="fd-btn fd-mini-chip">${escapeHtml(SUB_STATE_LABELS[rhythm.subState] || '推进')} · 本节 ${Math.min(rhythm.budgetTurns, rhythm.turnsSpent + 1)}/${rhythm.budgetTurns} 轮</span>
+        ${twistChip}
         <span class="fd-muted-note">骨架：${escapeHtml(arc.skeletonName || arc.skeletonId || '自然推进')}</span>
         <span class="fd-btn fd-mini-chip fd-num">已演 ${arc.totalTurnsSpent || 0} 轮 / ${escapeHtml(plannedText)}</span>
         ${pacingSegmentedHtml(pacingMode, decisionAvailable)}
@@ -210,7 +241,7 @@ export function createArcReviewModal({
     const statusPill = isDone
       ? `<span class="fd-status-pill fd-pill-ok">✓ 已演 ${turns} 轮</span>`
       : isCurrent
-        ? `<span class="fd-status-pill fd-pill-ok">● 当前节</span><span class="fd-muted-note">已演 ${turns} 轮</span>`
+        ? `<span class="fd-status-pill fd-pill-ok">● 当前节</span><span class="fd-muted-note">已演 ${turns}/${resolveNodeBudget(node)} 轮</span>`
         : isFogged
           ? '<span class="fd-status-pill fd-pill-muted">🌫️ 迷雾</span>'
           : '<span class="fd-status-pill fd-pill-muted">🎬 待演</span>';
@@ -345,6 +376,8 @@ export function createArcReviewModal({
       ${arc.selectionReason ? `<div class="fd-muted-note">${escapeHtml(arc.selectionReason)}</div>` : ''}
       <div class="fd-grid-2">
         <div class="fd-setting-main">
+          <div class="fd-setting-title">🧲 全幕长线主轴</div>
+          <input type="text" class="fd-input" id="fd_review_gravity" maxlength="120" value="${escapeHtml(arc.arcGravity || '')}" placeholder="一句话主轴：始终作为最高锚点">
           ${arc.themePrompt ? `<div class="fd-setting-title">主题</div><div class="fd-setting-desc">「${escapeHtml(arc.themePrompt)}」</div>` : ''}
           <div class="fd-setting-title">骨架</div>
           <div class="fd-setting-desc">${escapeHtml(arc.skeletonName || arc.skeletonId || '自然推进')}</div>
@@ -448,6 +481,33 @@ export function createArcReviewModal({
 
     backdrop.querySelector('#fd_review_toggle_debug')?.addEventListener('click', () => {
       showDebug = !showDebug;
+      render();
+    });
+
+    // 长线主轴可编辑：与节点目标一样逐键落盘，并纳入脏态防护。
+    backdrop.querySelector('#fd_review_gravity')?.addEventListener('input', (e) => {
+      const value = String(e.target.value ?? '').slice(0, 120);
+      mutateArc(arc, (a) => { a.arcGravity = value; });
+      isDirty = true;
+      saveChatState(host);
+      onStateChanged?.();
+    });
+
+    // 拐点暗牌：默认遮罩，窥视只是临时展开，移除才真正写回存档。
+    backdrop.querySelector('#fd_twist_peek')?.addEventListener('click', () => {
+      twistRevealed = true;
+      render();
+    });
+    backdrop.querySelector('#fd_twist_hide')?.addEventListener('click', () => {
+      twistRevealed = false;
+      render();
+    });
+    backdrop.querySelector('#fd_twist_remove')?.addEventListener('click', () => {
+      mutateArc(arc, (a) => { a.twist = null; });
+      twistRevealed = false;
+      isDirty = true;
+      saveChatState(host);
+      onStateChanged?.();
       render();
     });
 

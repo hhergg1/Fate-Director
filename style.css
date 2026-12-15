@@ -1172,10 +1172,48 @@
 .fd-launch-custom .fd-input { min-width: 0; flex: 1 1 auto; }
 .fd-xray-line { color: var(--fd-text); line-height: 1.5; font-variant-numeric: tabular-nums; }
 .fd-xray-line::before { content: "▸ "; color: var(--fd-accent); }
+
+/* ---------- v7 故事链：子态 / 锁态 / 主轴 / 三主键 / 四轨归因 ---------- */
+.fd-arc-chip-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.fd-arc-substate,
+.fd-arc-lock {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 7px; border-radius: 999px; font-size: 10.5px; line-height: 1.5;
+  border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text);
+  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+.fd-arc-substate[data-state="plant"] { border-color: rgba(122, 168, 116, 0.65); }
+.fd-arc-substate[data-state="escalate"] { border-color: rgba(217, 132, 59, 0.65); }
+.fd-arc-substate[data-state="pivot"],
+.fd-arc-substate[data-state="single_pivot"] { border-color: var(--fd-accent); color: var(--fd-accent); }
+.fd-arc-substate[data-state="finale"] { border-color: rgba(251, 191, 36, 0.75); }
+.fd-arc-lock { color: var(--fd-text-muted); }
+.fd-arc-lock[data-state="open"] { color: var(--fd-ok); border-color: rgba(122, 168, 116, 0.6); }
+.fd-arc-gravity {
+  font-size: 10.5px; color: var(--fd-text); line-height: 1.5;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.fd-arc-mode-hint { min-height: 14px; }
+.fd-arc-actions-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fd-arc-actions-3 .fd-action-btn {
+  min-width: 0; padding: 6px 4px; font-size: 10.5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fd-track-attr {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 4px 6px; border-radius: 6px;
+  background: var(--fd-surface); border: 1px dashed var(--fd-border);
+  font-size: 10.5px; color: var(--fd-text-muted); line-height: 1.5;
+}
+.fd-track-attr-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-twist-mask { border-style: dashed; letter-spacing: 0.5px; }
 @media (max-width: 680px) {
   .fd-arc-headline-title { font-size: 11px; }
   .fd-arc-main-actions .fd-action-btn { padding: 7px 6px; }
   .fd-arc-secondary-actions { row-gap: 4px; }
+  .fd-arc-actions-3 .fd-action-btn { padding: 7px 3px; font-size: 10px; }
+  .fd-arc-headline { gap: 4px; }
+  .fd-arc-headline-meta { font-size: 10px; }
 }
 
 .fd-quick-bar { gap: 0; padding-top: 4px; padding-bottom: 4px; }

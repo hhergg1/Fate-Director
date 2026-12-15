@@ -274,9 +274,9 @@ test('D2-1 兼容抢话：6 模块齐交火 + 双骰（全难度/全风味）+ �
         allowPlayerImpersonation: true,
       });
       assert.ok(allowed.includes('[日常编排 · 融合指引]'), '6 层通告单必须存在');
-      assert.ok(allowed.includes('[玩家行动判定]'), '玩家骰必须存在');
-      assert.ok(allowed.includes('[客观局势判定]'), '事件骰必须存在');
-      assert.ok(allowed.includes('故事链宏观导演'), '故事链必须存在');
+      assert.ok(allowed.includes('[玩家行动裁决]'), '玩家骰必须存在');
+      assert.ok(allowed.includes('[事件走势判定]'), '事件骰必须存在');
+      assert.ok(allowed.includes('[宏观主线节奏'), '故事链必须存在');
       assertNoGuard(allowed, `${difficulty.id}/${flavor.id}`);
       // appendedTail 就是 cueText 的前 600 字（d0_system）或整段（user_tail），必须同样干净。
       assertNoGuard(allowed.slice(0, 600), `${difficulty.id}/${flavor.id} appendedTail`);

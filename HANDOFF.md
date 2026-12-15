@@ -140,14 +140,17 @@ Fate & Weave/
 ## 5. 常用验证命令
 
 ```bash
-# 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
+# 1. 重新清洗并生成 data/*.json（校验 12 维 1200 故事链向量、31 模块、28 骨架 + 10 突变器、24 日常模块 516 卡、30 槽位、7 轨熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（260/260）
+# 2. 运行全部单元测试（283/283）
 node --test scripts/test-*.mjs
 
-# 3. 动态导入自检（index.js + src/**/*.js，共 43 个运行时模块）
+# 3. 动态导入自检（index.js + src/**/*.js，共 45 个运行时模块）
 node scripts/check-imports.mjs
+
+# 4. 日常可读镜像漂移检查（不是构建输入）
+node scripts/build-daily-readable.mjs --check
 ```
 
 ---
@@ -366,3 +369,24 @@ node scripts/check-imports.mjs
 - **总阀单一入口**：微面板「日常微导演」顶部、6 张玩法卡正上方是全宽的 `🎯 日常插话概率（总阀）`（`step=1` 滑块 + 可键入数字框 + `%`；开启决策接管时提示「决策接管中 · 仅作离线兜底」）。工作台的 `日常插话概率` 滑块已移出，只保留 6 项独立概率的详细配置与一句指向微面板的引导。
 - **零卡顿滑块**：删除共享底部调参栏、`-5% / +5%` 按钮与「点概率胶囊循环档位」的隐式自增；所有概率控件统一 `step=1`，每行只有独立 Toggle 启停，点卡片空白处不再切换开关。`input` 阶段只做 O(1) 原地更新（同行数字框与滑块 `--fd-fill` 轨道填充），**绝不 `render()`、绝不落盘**；`change` / 数字框 `blur` / `Enter` 才写回并保存。数字框去掉原生上下箭头，越界统一钳位 `0..100`。375px 两列布局下 6 张卡的标题完整显示、无省略号截断。
 - **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**260/260**）、词库构建字节级幂等与可读镜像零漂移、`git diff --check` 干净。一次性无头 Chrome（真实 CDP 鼠标事件 + 真实 DOM）在 1280×800（深/浅）、375×812、375×667 实测 **23/23**：无高热横幅、4×6 矩阵 24 格且默认锁 2、点击被锁格子权重不变、总阀位于 6 卡正上方、6 个标题零截断（`scrollWidth <= clientWidth`）、无占比徽章与漏斗文案、工作台已无总阀、真实拖动总阀与玩法滑块各 10 帧节点引用不变且 0 次落盘、松手后提交、浅色对比度 13.62、各视口零横向溢出、375px 双挂起顶栏零溢出、375×667 微面板可滚到底。探针测完已删除。
+
+### 7.22 故事链 v7 大修：纯机械引擎 + 四轨导演统一编排 + 故事链 UI 升级
+- **烈度元数据单一真相源**：`lexicon_story_arc_pure.md` 末尾新增「五、故事链元数据」表（69 行），是 `intensity / domains / allowSolo` 的唯一来源；`scripts/build-lexicons.mjs` 的 `parseStoryMetadata()` 把它编译进 `data/story_arc_vectors.json`（31 模块）与 `data/story_arc_skeletons.json`（28 骨架 + 10 突变器）。缺项、重复、非法枚举、非法域、数量不为 31/28/10 一律抛错中断构建；连续两次构建字节级幂等。运行时 JS 里**没有任何**烈度表硬编码。
+- **自动烈度软协同**：`resolveArcIntensityPreference(manual, gs, domainContext)`（`src/engines/arc/arcOrchestration.js`）。手选烈度 100% 服从；`auto` 时只有日常模块全部落在单一烈度分组才软对齐，总开关关闭 / 无模块 / 混勾多组时保持完全独立。`dailyEnabled` 是聊天级开关，由调用方并入 `domainContext` 传入。
+- **`isPureSolo` 防穿帮起幕**：`lexicon_blend` 且 `resolveActiveDomains(...).isPureSolo === true` 时，骨架 / 模块 / 突变器全部先过 `allowSolo !== false` 过滤（`filterStoryCandidates`）。
+- **三态起幕（方案 B）**：`resolveArcLaunchMode()` 决定 `arcMode`：有主题未选模块 → `custom_pure`（`mainModule = null`、`spiceModule = null`、`primaryModuleIds = []`，**全幕零模块抽取**，事件候选只从 12 维取，骨架/突变器在自动烈度下只用 `light|tension` 安全池）；有主题且选模块 → `custom_guided`；无主题 → `lexicon_blend`（保留 70/30 混血）。`ai_writer` 仅用于旧档迁移（无模块的旧链）。
+- **`activeArc` v7 字段**（全部在 `normalizeActiveArc` 里加法式规范化，旧档缺省即默认）：`arcMode / arcGravity / intensityTier / arcDomains / serialMode / twist / recentVectorIds / usedVectorCycle / usedWordIds`。旧档 `twist` 恒为 `null`，绝不回溯注入暗牌；合计 < 300B。
+- **`arcGravity` 长线主轴**：有主题取玩家原话；留空从主模块抽 1 条并记入 `usedWordIds`。每轮作为 S2 段的最高锚点注入，UI 用 `🧲 主轴` 展示（随机主轴遵守迷雾折叠）。
+- **节内三态纯函数**：`src/engines/arc/arcRhythm.js` 的 `resolveArcTurnState()` 严格按 `finale → single_pivot → plant → pivot → escalate` 判定，加压阶段用 `(turnsSpent-1)%3` 轮换 3 套战术动词。**不落任何子态标记**，每次渲染与 `prepare()` 都实时重算。
+- **12 维周期与硬屏蔽**：`usedVectorCycle`（满 12 清零）、`recentVectorIds`（近 3 轮硬屏蔽）、`usedWordIds`（最近 24 条）只在**回合提交**时由 `applyArcTurnDirective()` 核销；`previewArcTurnDirective()` 零副作用。与日常 16 维（`F01–F16`）严格隔离（故事链是 `V01–V12`）。
+- **拐点暗牌**：`twist.targetStageIndex = min(total-2, max(1, round((total-1)*0.6)))`，只在目标节的 `pivot / single_pivot` 轮注入一次；开启暗牌后不再把突变器预先烘进节点目标（防剧透）。
+- **剥洋葱锁 / 柔性引力 / 单多人中性**：非尾声可局部松动但核心悬念不清零；尾声正面回收并留下不可逆余温。全部文案使用「当前局势 / 场景线索 / 心绪变化 / 当下互动或独处进程」，**零次**出现「双方 / 两人 / 二人」。
+- **`+1 轮` 延拍**：`extendCurrentArcBeat(chatState, delta=1)` 只加本节 `budgetTurns` 与 `totalTurns`（有限幕同步 `plannedTurns`），**绝不重置 `turnsSpent`**，因此 `pivot` 会立刻退回 `escalate`。
+- **`∞ 季播连载` 防死锁**：`serialMode` 下 `advanceArcNode()` 永不解链，清掉淡出标记、写 `arcCooldownRemaining`，休整归零后自动续第 `actIndex+1` 幕。
+- **`arcYieldDaily` + `escort`**：全局新开关（默认 true，旧档自动补全）。只在子态为 `plant / single_pivot / finale` 且没有 `armedDailyCue` 时让路；护航态跳过重型 5 轨，只保留分域减法，减法候选域由 `resolveEscortNegativeDomains()` 计算（`custom_pure` 且 `arcDomains` 为空时仅 `['*']`，否则 `故事链域 ∪ 日常域 ∪ ['*']`）。到期伏笔在护航轮顺延 1 轮（写回 `turnsLeft = 1`），身份与域完整保留。
+- **决策引擎护航协同**：`buildBrainPlan({ escort, escortDomains })` 在护航态跳过 Zone A（日常竞标）与 Zone C（伏笔分支），但**复用 v6.0 的 Zone B 动态分域病症挑选器**（8–10 题，域换成 `escortDomains`）+ Zone D 故事链裁判（2 题）；`interpretBrainAnswers` 允许无 A/C 产出时也结算 B 区减法。严格 1 次 HTTP、`noul ≤ 60`。
+- **事件骰四态动态锚定**：`resolveEventDieTarget()` → `both / arc / daily / ambient`。`both` 只在故事链 + 日常核心产出并发且处于中段 `escalate` / 非尾声 `pivot`（或有挂起卡并发）时成立。v6.0 三类特殊模块（`banter_turn` / `solo_ambient`(旧名 `solo_quiet`) / `slice_vibe`(旧名 `silent_healing`)）并发时自动收敛为温和锚定口径，绝不强塞物理事故或凭空召人。
+- **五段式四轨总令**：`promptComposer.composeCuePrompt()` 重写为 `[玩家行动裁决] → [宏观主线节奏] → [本轮事件火花] → [事件走势判定] → [导演守则]`，空轨自动省略、纪律尾句只出现一次，保留原有预算裁剪与 `dropLayer` 降级。剥洋葱锁与事件骰并存时追加层级裁决律。`storyArcContext.CUE_MARKERS` 同步收录五个新头名，注入块仍可 100% 洗净。
+- **报告增量**：`lastTurnReport` 新增极短 `dailyYieldedToArc / yieldReason / eventDieTarget / arcSubState / arcStage / arcCut / arcTwist`；满载（24 模块 + 故事链 + 双轨骰子）实测 < 4096B。
+- **UI**：起链卡主题框下方实时模式反馈（`describeLauncherMode`）；`∞ 季播连载（每幕 N 节循环）`；折叠区新增「烈度偏好」与「启用拐点暗牌突变器」；运行态主卡改为「单行顶栏（幕·模式 + X/Y 节·本节 N/M 轮）+ 分段条 + 主轴行 + 子态/锁态胶囊 + 三主键（`+1 轮` / `⏭️ 下一节` / `📜 剧本大纲`）+ 次级确认行」；审稿室新增可编辑主轴与暗牌遮罩/窥视/移除，当前节显示「已演 X/Y 轮」；工作台新增「新节切入时日常自动让路」开关；「本轮生效」新增四轨归因块（`renderTrackAttribution`）。
+- **验证**：`node scripts/check-imports.mjs`（45 模块）、`node --test scripts/test-*.mjs`（**283/283**，新增 `test-arc-mechanical.mjs` 16 条与 `test-arc-orchestration.mjs` 7 条）、词库构建两次字节级幂等、日常可读镜像零漂移、`git diff --check` 干净。一次性无头 Chrome（真实 CDP 鼠标事件）在 1280×800（深/浅）、375×812、375×667 实测 **13/13**：起链模式反馈实时切换、运行态顶栏/胶囊/三主键零折行溢出、`+1 轮` 实时刷新且 `turnsSpent` 不变、主轴编辑落盘、暗牌遮罩→窥视→收起、四轨归因三行齐全、4×6 矩阵 24 格、375px 双挂起顶栏零溢出、375×667 全 Tab `touch-action: pan-y` 且可滚到底、工作台让路开关可切换。探针测完已删除。

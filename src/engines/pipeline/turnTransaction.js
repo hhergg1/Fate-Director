@@ -19,8 +19,12 @@ import {
 } from '../../scheduling.js';
 import {
   advanceArcNode,
+  applyArcTurnDirective,
   judgePacingAsync,
   mutateArc,
+  resolveArcTurnState,
+  rollNextActWithAI,
+  shouldAutoRollNextAct,
   createArcCursor,
   ARC_BG_STATUS,
 } from '../../storyArcEngine.js';
@@ -319,6 +323,8 @@ export function createTurnTransactionManager({
       decision: pipelineResult.decision,
       report: pipelineResult.report,
       dailyActive: pipelineResult.dailyActive,
+      // 日常护航态：本轮重型日常让路给故事链，只保留分域减法。
+      escort: pipelineResult.escort === true,
       turnHistory: context.turnHistory || null,
       reserved: { ...(pipelineResult.reservePlan || {}) },
       endedCleanupTimer: null,
@@ -540,9 +546,14 @@ export function createTurnTransactionManager({
       && globalSettings.dailySubModules?.foreshadowing !== false
       && chatState.activeForeshadowing
     ) {
+      const currentTurnsLeft = Number(chatState.activeForeshadowing.turnsLeft) || 0;
+      // 护航轮若伏笔恰好到期：顺延 1 轮（id / 域 / 埋设轮次完整保留），绝不在让路时丢线。
+      const nextTurnsLeft = tx.escort && currentTurnsLeft <= 0
+        ? 1
+        : Math.max(0, currentTurnsLeft - 1);
       chatState.activeForeshadowing = {
         ...chatState.activeForeshadowing,
-        turnsLeft: Math.max(0, (Number(chatState.activeForeshadowing.turnsLeft) || 0) - 1),
+        turnsLeft: nextTurnsLeft,
       };
     }
 
@@ -588,6 +599,8 @@ export function createTurnTransactionManager({
     let arcSnapshotStep = '';
     if (arc && !arc.paused && decision?.arcDecision && !tx.isSwipeOrRegen) {
       const actNodes = arc.nodes?.length || 1;
+      // ∞ 季播连载：一幕收束后必须继续，绝不因为淡出标记把整条链摘掉。
+      if (arc.isFadingOut && arc.serialMode) arc.isFadingOut = false;
       if (arc.isFadingOut) {
         arcSnapshotStep = `第${arc.actIndex || 1}幕 ${arc.currentNodeIndex + 1}/${actNodes}·收束`;
         mutateArc(arc, (a) => { a.isFadingOut = true; });
@@ -595,7 +608,34 @@ export function createTurnTransactionManager({
       } else {
         const node = arc.nodes?.[arc.currentNodeIndex];
         arcSnapshotStep = `第${arc.actIndex || 1}幕 ${arc.currentNodeIndex + 1}/${actNodes}`;
-        if (node && node.status === 'ready' && arc.bgStatus !== ARC_BG_STATUS.ROLLING_ACT) {
+        const arcCtx = {
+          chatState,
+          globalSettings,
+          host,
+          probe: probeContext(host),
+          getRuntimeData,
+        };
+        const runArcTask = (task) => {
+          Promise.resolve(task)
+            .then(() => {
+              saveChatState(host);
+              onStateUpdated?.();
+            })
+            .catch((err) => {
+              recordDiagnostic({
+                scope: 'turnTransaction.arcTask',
+                level: 'warn',
+                code: 'ARC_TASK_FAILED',
+                message: err?.message || 'arc task failed',
+                detail: { arcId: arc.arcId },
+              });
+            });
+        };
+
+        if (shouldAutoRollNextAct({ arc, cooldownRemaining: chatState.arcCooldownRemaining })) {
+          // 一幕演完且休整归零：自动续下一幕（∞ 季播连载的核心防死锁点）。
+          runArcTask(rollNextActWithAI(arc, arcCtx));
+        } else if (node && node.status === 'ready' && arc.bgStatus !== ARC_BG_STATUS.ROLLING_ACT) {
           mutateArc(arc, (a) => {
             const n = a.nodes?.[a.currentNodeIndex];
             if (!n) return;
@@ -603,35 +643,14 @@ export function createTurnTransactionManager({
             a.totalTurnsSpent = (a.totalTurnsSpent || 0) + 1;
             const planned = Math.max(0, Number(a.plannedTurns) || 0);
             a.isFinalAct = planned > 0 && planned - a.totalTurnsSpent <= 8;
+            // 只有真正落地的回合才核销本轮机械拼装：
+            // 12 维周期 / 近 3 轮屏蔽 / 微词 / 暗牌全部在这里一次性写入。
+            applyArcTurnDirective(a, decision.arcDirective);
           });
-
-          const arcCtx = {
-            chatState,
-            globalSettings,
-            host,
-            probe: probeContext(host),
-            getRuntimeData,
-          };
-          const runArcTask = (task) => {
-            Promise.resolve(task)
-              .then(() => {
-                saveChatState(host);
-                onStateUpdated?.();
-              })
-              .catch((err) => {
-                recordDiagnostic({
-                  scope: 'turnTransaction.arcTask',
-                  level: 'warn',
-                  code: 'ARC_TASK_FAILED',
-                  message: err?.message || 'arc task failed',
-                  detail: { arcId: arc.arcId },
-                });
-              });
-          };
-          const suggestedNums = String(node.suggestedTurns || '1-2').match(/\d+/g);
-          const suggestedMax = suggestedNums && suggestedNums.length ? Number(suggestedNums[suggestedNums.length - 1]) : 2;
           const pacingMode = arc.pacingMode || 'fixed_turns';
           const brainJudge = decision?.arcJudge;
+          // 子态纯函数实时重算（不落任何子态标记）：决定本节该加压、落子还是收束。
+          const rhythm = resolveArcTurnState(arc);
           // 四合一大脑已经在同一次请求里完成场记裁判：此处只落地结果，绝不再发第二次决策请求。
           if (brainJudge && Number.isInteger(brainJudge.nodeIndex) && brainJudge.nodeIndex === arc.currentNodeIndex) {
             mutateArc(arc, (a) => {
@@ -642,11 +661,14 @@ export function createTurnTransactionManager({
                 reason: `四合一 D ${Number(brainJudge.score || 0).toFixed(2)}`,
                 turn: n.turnsSpent || 0,
               };
-              if (brainJudge.wrapped) a.isFadingOut = true;
+              if (brainJudge.wrapped && !a.serialMode) a.isFadingOut = true;
             });
-            if (brainJudge.advanced) runArcTask(advanceArcNode(arc, arcCtx));
+            if (brainJudge.advanced || rhythm.subState === 'finale') runArcTask(advanceArcNode(arc, arcCtx));
+          } else if (rhythm.subState === 'finale' && pacingMode !== 'manual') {
+            // 末节预算已尽：无论裁判模式都必须收束，绝不把整幕卡死在尾声。
+            runArcTask(advanceArcNode(arc, arcCtx));
           } else if (pacingMode === 'fixed_turns') {
-            if (node.turnsSpent >= suggestedMax) runArcTask(advanceArcNode(arc, arcCtx));
+            if (rhythm.subState === 'pivot' || rhythm.subState === 'single_pivot') runArcTask(advanceArcNode(arc, arcCtx));
           } else if (pacingMode === 'ai_judge' || pacingMode === 'decision_judge') {
             if (!arc.bgStatus || arc.bgStatus === ARC_BG_STATUS.IDLE) runArcTask(judgePacingAsync(arc, arcCtx));
           }

@@ -11,6 +11,8 @@ import {
 } from '../../storyArcContext.js';
 import { parseCustomHeaders, requestLlmBypass, resolveTimeoutMs } from '../../core/transport.js';
 import { reportError } from '../../core/diagnostics.js';
+import { resolveDomainContext } from '../../singleTurnEngine.js';
+import { resolveArcIntensityPreference } from './arcOrchestration.js';
 import {
   pickRandom, sampleUnique, stripThinking, normalizeHookText,
   safeTextCap, cleanField, splitList, makeParseError,
@@ -87,8 +89,8 @@ export function sampleUniqueWeighted(items, count, weightFn, rng = Math.random) 
 }
 
 /** 骨架突变器：45% 概率挂载 1 条，不额外消耗轮次。 */
-export function pickTwistModifier(runtimeData, rng = Math.random, probability = 0.45) {
-  const twists = runtimeData?.storyArcSkeletons?.twistModifiers || [];
+export function pickTwistModifier(runtimeData, rng = Math.random, probability = 0.45, options = {}) {
+  const twists = filterStoryCandidates(runtimeData?.storyArcSkeletons?.twistModifiers || [], options);
   if (twists.length === 0 || rng() >= probability) return null;
   const twist = twists[Math.floor(rng() * twists.length)];
   return {
@@ -96,7 +98,57 @@ export function pickTwistModifier(runtimeData, rng = Math.random, probability = 
     name: twist.name,
     beats: Array.isArray(twist.beats) ? twist.beats.slice(0, 5) : [],
     directive: String(twist.directive || '').slice(0, 200),
+    intensity: twist.intensity || '',
+    domains: Array.isArray(twist.domains) ? twist.domains : [],
+    allowSolo: twist.allowSolo !== false,
   };
+}
+
+/**
+ * 起幕模式分流（方案 B 的唯一判定）：
+ * - 有主题、未选模块 → custom_pure（全幕零模块词）；
+ * - 有主题、选了模块 → custom_guided；
+ * - 无主题 → lexicon_blend（70/30 双模块混血）。
+ */
+export function resolveArcLaunchMode({ userPitch = '', customModuleIds = null } = {}) {
+  const hasPitch = String(userPitch || '').trim().length > 0;
+  const hasModules = Array.isArray(customModuleIds) && customModuleIds.length > 0;
+  if (hasPitch) return hasModules ? 'custom_guided' : 'custom_pure';
+  return 'lexicon_blend';
+}
+
+/**
+ * 全幕唯一长线主轴 `arcGravity`：
+ * - 玩家填了主题 → 100% 取玩家原话；
+ * - 留空 → 从主模块抽 1 条核心主轴词，并把它的 id 记入已用集合。
+ */
+export function resolveArcGravity({ themePrompt = '', mainModule = '', runtimeData = null, usedIds = null, rng = Math.random } = {}) {
+  const theme = String(themePrompt || '').trim();
+  if (theme) return { gravity: theme.slice(0, 120), vectorId: null };
+  const mod = (runtimeData?.storyArcVectors?.modules || []).find((m) => m.id === mainModule);
+  const used = usedIds instanceof Set ? usedIds : new Set(Array.isArray(usedIds) ? usedIds : []);
+  const all = (mod?.vectors || []).filter((v) => v && v.id && String(v.text || '').trim());
+  const fresh = all.filter((v) => !used.has(v.id));
+  const source = fresh.length > 0 ? fresh : all;
+  if (source.length === 0) return { gravity: '', vectorId: null };
+  const vec = source[Math.floor(rng() * source.length)];
+  return { gravity: String(vec.text || '').slice(0, 120), vectorId: vec.id || null };
+}
+
+/**
+ * 骨架 / 突变器 / 模块的统一过滤器：
+ * - allowSoloOnly：`isPureSolo` 起幕时只留独处适配项；
+ * - intensityTier：手动烈度 → 精确匹配；
+ * - safePool：`custom_pure` 且自动烈度 → 只用 light|tension 通用安全池。
+ */
+export function filterStoryCandidates(items, { allowSoloOnly = false, intensityTier = null, safePool = false } = {}) {
+  return (items || []).filter((item) => {
+    if (!item) return false;
+    if (allowSoloOnly && item.allowSolo === false) return false;
+    if (safePool && item.intensity === 'intense') return false;
+    if (intensityTier && item.intensity && item.intensity !== intensityTier) return false;
+    return true;
+  });
 }
 
 function attachTwistToNodes(arc, twist) {
@@ -149,10 +201,12 @@ export function listAvailableProfiles(host) {
   return [];
 }
 
-export function resolveArcModules(chatState, runtimeData, globalSettings, probe, customModuleIds = null) {
+export function resolveArcModules(chatState, runtimeData, globalSettings, probe, customModuleIds = null, options = {}) {
   const map14to28 = runtimeData?.diceAndPresets?.map14to28 || {};
   const allMods = runtimeData?.storyArcVectors?.modules || [];
   const modById = new Map(allMods.map((m) => [m.id, m]));
+  // 烈度只约束骨架与突变器：模块是风味来源，绝不因烈度偏好被大范围砍掉。
+  const moduleOptions = { allowSoloOnly: options.allowSoloOnly === true };
 
   const candidateIds = [];
   if (Array.isArray(customModuleIds) && customModuleIds.length > 0) {
@@ -170,17 +224,23 @@ export function resolveArcModules(chatState, runtimeData, globalSettings, probe,
     }
   }
 
-  const eligible = candidateIds
-    .map((id) => modById.get(id))
-    .filter((m) => m && checkItemEligibility(m, probe, globalSettings));
+  const eligible = filterStoryCandidates(
+    candidateIds
+      .map((id) => modById.get(id))
+      .filter((m) => m && checkItemEligibility(m, probe, globalSettings)),
+    moduleOptions,
+  );
 
   if (eligible.length > 0) return eligible;
-  return ['M01', 'M02', 'M03']
-    .map((id) => modById.get(id))
-    .filter((m) => m && checkItemEligibility(m, probe, globalSettings));
+  return filterStoryCandidates(
+    ['M01', 'M02', 'M03']
+      .map((id) => modById.get(id))
+      .filter((m) => m && checkItemEligibility(m, probe, globalSettings)),
+    moduleOptions,
+  );
 }
 
-function selectSkeleton(targetModules, runtimeData, globalSettings, probe, customSkeletonId = null, rng = Math.random) {
+function selectSkeleton(targetModules, runtimeData, globalSettings, probe, customSkeletonId = null, rng = Math.random, options = {}) {
   const skeletons = runtimeData?.storyArcSkeletons?.skeletons || [];
   if (customSkeletonId) {
     const exact = skeletons.find((s) => s.id === customSkeletonId);
@@ -188,8 +248,16 @@ function selectSkeleton(targetModules, runtimeData, globalSettings, probe, custo
   }
 
   const modIds = new Set((targetModules || []).map((m) => m.id));
-  const eligible = skeletons.filter((s) => checkItemEligibility(s, probe, globalSettings));
-  if (eligible.length === 0) return skeletons[0] || null;
+  const eligible = filterStoryCandidates(
+    skeletons.filter((s) => checkItemEligibility(s, probe, globalSettings)),
+    options,
+  );
+  if (eligible.length === 0) {
+    const relaxed = filterStoryCandidates(skeletons, { allowSoloOnly: options.allowSoloOnly });
+    return relaxed[0] || skeletons[0] || null;
+  }
+  // 纯净主题模式没有任何模块偏好：在合法池里均匀抽，绝不偏袒固定的 4 套骨架。
+  if (modIds.size === 0) return pickRandom(eligible, rng);
 
   const preferred = eligible.filter((sk) => {
     if (modIds.has('M17') || modIds.has('M18')) return sk.id === 'sk_nsfw_wave';
@@ -353,6 +421,33 @@ export function planBeatLayout(beatCount, { hasSpice = false, hasTwist = false, 
     }
   }
   return { total, positions: Array.from({ length: total }, (_, i) => positionOf(i)), spiceSlots, twistIndex };
+}
+
+/**
+ * 拐点暗牌的目标节（0 基）：锚在中后段 p≈0.6 的落点，并保证既有前戏也有余波。
+ * 节数 < 2 时没有可藏的暗牌，返回 null。
+ */
+export function resolveTwistStageIndex(totalStages) {
+  const total = Math.max(0, Math.floor(Number(totalStages) || 0));
+  if (total < 2) return null;
+  return Math.min(total - 2, Math.max(1, Math.round((total - 1) * 0.6)));
+}
+
+/**
+ * 一幕演完后是否该自动续下一幕（防死锁判定，纯函数）。
+ *
+ * 必须整幕全部演完、未暂停 / 未完成 / 未淡出、不在续编中、休整倒计时归零，
+ * 且满足「∞ 季播连载」或「非终幕」。休整倒计时由每轮提交递减，归零的这一轮自动续幕。
+ */
+export function shouldAutoRollNextAct({ arc, cooldownRemaining = 0 } = {}) {
+  if (!arc) return false;
+  if (arc.paused || arc.completed || arc.isFadingOut) return false;
+  if (arc.bgStatus && arc.bgStatus !== 'idle') return false;
+  if (Math.max(0, Number(cooldownRemaining) || 0) > 0) return false;
+  const nodes = Array.isArray(arc.nodes) ? arc.nodes : [];
+  if (nodes.length === 0 || !nodes.every((n) => n?.status === 'done')) return false;
+  if (arc.serialMode) return true;
+  return !arc.isFinalAct;
 }
 
 /**
@@ -543,14 +638,15 @@ function shuffleInPlace(arr, rng = Math.random) {
  * 事件杠杆候选池：严格隔离微表情维度，强制 14 条 M 模块 + 最多 6 条宏观底层轴。
  * 返回 20 条 E1~E20 真实词条（不足时安全降级，但仍不会抽微观维度）。
  */
-function buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, extraExcludeIds = null, moduleCount = 14, macroCount = 6 }) {
+function buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, extraExcludeIds = null, moduleCount = 14, macroCount = 6, pure = false }) {
   const allModules = runtimeData?.storyArcVectors?.modules || [];
   const allDimensions = runtimeData?.storyArcVectors?.dimensions || [];
   const modMap = new Map(allModules.map((m) => [m.id, m]));
   const usedIds = collectActVectorIds(arc, extraExcludeIds);
-  const targetCount = Math.max(2, Number(moduleCount) + Number(macroCount));
-  const moduleLimit = Math.max(1, Number(moduleCount) || 14);
+  // 纯净主题模式：模块配额恒为 0，只用 12 维向量，绝不抽任何主题模块词。
+  const moduleLimit = pure ? 0 : Math.max(1, Number(moduleCount) || 14);
   const macroLimit = Math.max(1, Number(macroCount) || 6);
+  const targetCount = Math.max(2, moduleLimit + macroLimit);
 
   const modulePool = [];
   const macroPool = [];
@@ -570,7 +666,7 @@ function buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, ex
   for (const dim of allDimensions) {
     if (!dim || !Array.isArray(dim.vectors)) continue;
     if (MICRO_DIM_IDS.has(dim.id)) continue;
-    if (!MACRO_DIM_IDS.has(dim.id)) continue;
+    if (!pure && !MACRO_DIM_IDS.has(dim.id)) continue;
     for (const vec of dim.vectors) {
       if (!vec?.id || usedIds.has(vec.id)) continue;
       if (!checkItemEligibility(vec, probe, globalSettings)) continue;
@@ -709,14 +805,16 @@ export async function draftSingleArcNode({
   const p = totalNodes > 1 ? index / (totalNodes - 1) : 0.5;
   const band = beatBandOf(p);
   const rtd = runtimeData || await resolveRuntimeData({ runtimeData, getRuntimeData: () => null });
+  const pure = arc?.arcMode === 'custom_pure';
   const candidates = buildEventCandidates({
     arc,
     runtimeData: rtd,
     probe: resolveProbe({ probe }),
     globalSettings: settings,
     rng,
-    moduleCount: 14,
-    macroCount: 4,
+    moduleCount: pure ? 0 : 14,
+    macroCount: pure ? Math.max(6, totalNodes * 2) : 4,
+    pure,
   });
 
   // 算法底稿永远先算：既是降级结果，也是 AI 结果的校验参照。
@@ -908,13 +1006,14 @@ export async function initArcWithAI({
   };
 }
 
-function initArcMechanically({ chatState, globalSettings, runtimeData, probe, customModuleIds, customSkeletonId, themePrompt, contextLayers, rng, error }) {
-  const targetModules = resolveArcModules(chatState, runtimeData, globalSettings, probe, customModuleIds);
-  const skeleton = selectSkeleton(targetModules, runtimeData, globalSettings, probe, customSkeletonId, rng);
+function initArcMechanically({ chatState, globalSettings, runtimeData, probe, customModuleIds, customSkeletonId, themePrompt, contextLayers, rng, error, pureTheme = false, skeletonOptions = {} }) {
+  // 纯净主题模式：不抽任何主题模块，骨架只在烈度 / 独处安全的通用池里选。
+  const targetModules = pureTheme ? [] : resolveArcModules(chatState, runtimeData, globalSettings, probe, customModuleIds, skeletonOptions);
+  const skeleton = selectSkeleton(targetModules, runtimeData, globalSettings, probe, customSkeletonId, rng, skeletonOptions);
   const primaryIds = targetModules.slice(0, 3).map((m) => m.id);
   const mainModule = targetModules[0] || null;
   // 70/30 混血：主模块定基调，调味模块只在兼容矩阵允许的家族里挑。
-  const spiceModule = pickHybridSpice(mainModule, targetModules, runtimeData, rng);
+  const spiceModule = pureTheme ? null : pickHybridSpice(mainModule, targetModules, runtimeData, rng);
   return {
     engineType: 'mechanical',
     modelName: '本地机械组装',
@@ -926,9 +1025,9 @@ function initArcMechanically({ chatState, globalSettings, runtimeData, probe, cu
     hookTexts: [],
     alreadyHappened: '',
     skeletonId: skeleton?.id || customSkeletonId || '',
-    primaryModuleIds: primaryIds.length ? primaryIds : ['M01', 'M02'],
-    mainModule: mainModule?.id || primaryIds[0] || '',
-    spiceModuleId: spiceModule?.id || (primaryIds.length >= 3 ? primaryIds[2] : null),
+    primaryModuleIds: pureTheme ? [] : (primaryIds.length ? primaryIds : ['M01', 'M02']),
+    mainModule: pureTheme ? '' : (mainModule?.id || primaryIds[0] || ''),
+    spiceModuleId: pureTheme ? null : (spiceModule?.id || (primaryIds.length >= 3 ? primaryIds[2] : null)),
     selectionReason: '未配置旁路 AI，使用本地机械选库',
     turnsRead: contextLayers,
     rawPreview: '',
@@ -949,11 +1048,14 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
   const isFinalAct = ctx.isFinalActOverride === undefined ? Boolean(arc.isFinalAct) : Boolean(ctx.isFinalActOverride);
   const actIndex = Number(ctx.actIndexOverride) > 0 ? Number(ctx.actIndexOverride) : (arc.actIndex || 1);
   const actNodeCount = resolveActNodeCount(arc.plannedTurns, arc.totalTurnsSpent, ctx.beatCountOverride ?? arc.beatCount ?? globalSettings?.arcBeatCount);
+  const pureTheme = arc.arcMode === 'custom_pure';
   const eventCandidates = Array.isArray(ctx.eventCandidatesOverride) && ctx.eventCandidatesOverride.length > 0
     ? ctx.eventCandidatesOverride
     : buildEventCandidates({
       arc, runtimeData, probe, globalSettings, rng, extraExcludeIds: ctx.excludeIds || null,
-      moduleCount: Math.max(14, actNodeCount * 2),
+      moduleCount: pureTheme ? 0 : Math.max(14, actNodeCount * 2),
+      macroCount: pureTheme ? Math.max(6, actNodeCount * 2) : 6,
+      pure: pureTheme,
     });
 
   if (ctx.signal?.aborted) return arc;
@@ -1020,7 +1122,10 @@ export async function buildActSpineWithAI(arc, ctx = {}) {
       rng,
     });
     applyActSpine(arc, spine, isFinalAct);
-    arc.debug = { ...(arc.debug || {}), lastError: formatWriterError(err, resolveTimeoutMs(globalSettings)) };
+    const reason = formatWriterError(err, resolveTimeoutMs(globalSettings));
+    arc.debug = { ...(arc.debug || {}), lastError: reason };
+    // 降级原因必须对用户可见（审稿室 / 微面板都会读它），但绝不覆盖已有的更早原因。
+    arc.fallbackReason = arc.fallbackReason || reason;
   }
   arc.bgStatus = 'idle';
   return arc;
@@ -1224,7 +1329,17 @@ export async function rollNextActWithAI(arc, ctx = {}) {
   const alreadyHappened = nextLastActSummary || arc.lastActSummary || '';
   const hasApi = arc.engineType === 'ai' && hasWriterApi(globalSettings, ctx.host);
   const actEngineMode = resolveArcEngineMode(globalSettings, ctx.host);
-  const useDecision = isDecisionAvailable(globalSettings) && (actEngineMode === 'dual_core' || actEngineMode === 'decision_fast');
+  // 纯净主题模式：下一幕同样绝不选库、绝不掺入模块词（方案 B 跨幕连续）。
+  const isPureTheme = arc.arcMode === 'custom_pure';
+  const domainContext = resolveDomainContext(globalSettings, ctx.chatState);
+  const skeletonOptions = {
+    allowSoloOnly: arc.arcMode === 'lexicon_blend' && domainContext.isPureSolo === true,
+    intensityTier: arc.intensityTier || null,
+    safePool: isPureTheme && (arc.arcDomains || []).length === 0,
+  };
+  const useDecision = isDecisionAvailable(globalSettings)
+    && (actEngineMode === 'dual_core' || actEngineMode === 'decision_fast')
+    && !isPureTheme;
 
   let decisionSetup = null;
   if (useDecision) {
@@ -1250,7 +1365,7 @@ export async function rollNextActWithAI(arc, ctx = {}) {
 
   let init = null;
   try {
-    if (hasApi && !decisionSetup) {
+    if (hasApi && !decisionSetup && !isPureTheme) {
       init = await initArcWithAI({
         chatState: ctx.chatState,
         globalSettings,
@@ -1279,12 +1394,14 @@ export async function rollNextActWithAI(arc, ctx = {}) {
       globalSettings,
       runtimeData,
       probe,
-      customModuleIds: null,
+      customModuleIds: arc.arcMode === 'custom_guided' ? (arc.primaryModuleIds || null) : null,
       customSkeletonId: null,
       themePrompt: arc.themePrompt || '',
       contextLayers: arc.contextLayers || DEFAULT_CONTEXT_LAYERS,
       rng,
       error: null,
+      pureTheme: isPureTheme,
+      skeletonOptions,
     });
   }
   if (decisionSetup) {
@@ -1327,7 +1444,16 @@ export async function rollNextActWithAI(arc, ctx = {}) {
       const skeletonForSpine = { title: arc.skeletonName || arc.skeletonId, beats: arc.skeletonBeats || FALLBACK_BEATS };
       const spine = buildMechanicalActSpine({
         arc: promptArc,
-        eventCandidates: decisionCandidates || buildEventCandidates({ arc: promptArc, runtimeData, probe, globalSettings, rng, moduleCount: Math.max(14, nextActNodeCount * 2) }),
+        eventCandidates: decisionCandidates || buildEventCandidates({
+          arc: promptArc,
+          runtimeData,
+          probe,
+          globalSettings,
+          rng,
+          moduleCount: promptArc.arcMode === 'custom_pure' ? 0 : Math.max(14, nextActNodeCount * 2),
+          macroCount: promptArc.arcMode === 'custom_pure' ? Math.max(6, nextActNodeCount * 2) : 6,
+          pure: promptArc.arcMode === 'custom_pure',
+        }),
         skeleton: skeletonForSpine,
         actNodeCount: nextActNodeCount,
         isFinalAct: nextIsFinalAct,
@@ -1359,6 +1485,23 @@ export async function rollNextActWithAI(arc, ctx = {}) {
       a.lastActSummary = nextLastActSummary;
       a.usedEventIds = nextUsedEventIds;
       a.isFinalAct = nextIsFinalAct;
+      // 纯净主题模式永远不靠骨架/模块补域，保证 escort 只抽通用减法。
+      if (a.arcMode !== 'custom_pure') {
+        a.arcDomains = [...new Set([...(a.arcDomains || []), ...(skeleton.domains || [])])].slice(0, 4);
+      }
+      // 新一幕重挂拐点暗牌：同一突变器，目标节按新幕节数重算，触发标记归零。
+      if (globalSettings?.arcTwistEnabled !== false && a.twistModifier) {
+        const target = resolveTwistStageIndex(a.nodes?.length || 0);
+        a.twist = target === null ? null : {
+          id: a.twistModifier.id,
+          title: a.twistModifier.name,
+          cue: a.twistModifier.directive,
+          targetStageIndex: target,
+          triggered: false,
+        };
+      } else {
+        a.twist = null;
+      }
     }), task.signal);
     if (!commit.ok && Math.max(1, Number(arc.revision) || 1) === task.expectedRev) restoreArcFields(arc, arcSnapshot);
     if (task.finish()) arc.updatedAt = Date.now();
@@ -1390,7 +1533,11 @@ export async function advanceArcNode(arc, ctx = {}) {
   }
 
   const planned = Math.max(0, Number(arc.plannedTurns) || 0);
-  if (arc.isFadingOut || arc.isFinalAct || (planned > 0 && (arc.totalTurnsSpent || 0) >= planned)) {
+  // ∞ 季播连载：一幕演完永不解链，解锁收束后休整、再自动开下一幕（防死锁）。
+  if (arc.serialMode) {
+    arc.isFadingOut = false;
+    arc.completed = false;
+  } else if (arc.isFadingOut || arc.isFinalAct || (planned > 0 && (arc.totalTurnsSpent || 0) >= planned)) {
     markArcCompleted(arc);
     return arc;
   }
@@ -1641,6 +1788,7 @@ export async function createStoryArc({
   totalTurns = 5, userPitch = '', customModuleIds = null, customSkeletonId = null,
   contextTurns = null, spiceMix = null, pacingMode = null, beatCount = null,
   onProgress = null, fetchImpl = null, rng = Math.random,
+  intensityPreference = null, twistEnabled = null, serialMode = null,
 }) {
   const probe = probeInput || {
     turnCount: 0, isGroup: false, npcCount: null, affinityTier: null,
@@ -1655,7 +1803,22 @@ export async function createStoryArc({
   const actNodeCount = resolveActNodeCount(plannedTurns, 0, effectiveBeatCount);
   const hasApi = hasWriterApi(globalSettings, host);
   const arcEngineMode = resolveArcEngineMode(globalSettings, host);
-  const useDecision = arcEngineMode === 'dual_core' || arcEngineMode === 'decision_fast';
+  // ---- 三态起幕（方案 B）：纯净主题模式全幕零模块词，绝不进入任何选库分支。 ----
+  const launchMode = resolveArcLaunchMode({ userPitch: themePrompt, customModuleIds });
+  const isPureTheme = launchMode === 'custom_pure';
+  const domainContext = { ...resolveDomainContext(globalSettings, chatState), dailyEnabled: chatState?.dailyEnabled !== false };
+  const manualIntensity = intensityPreference ?? globalSettings?.arcIntensityPreference ?? 'auto';
+  const intensityDecision = resolveArcIntensityPreference(manualIntensity, globalSettings, domainContext);
+  const allowSoloOnly = launchMode === 'lexicon_blend' && domainContext.isPureSolo === true;
+  const skeletonOptions = {
+    allowSoloOnly,
+    intensityTier: intensityDecision.intensity === 'auto' ? null : intensityDecision.intensity,
+    safePool: isPureTheme && intensityDecision.intensity === 'auto',
+  };
+  const twistOn = twistEnabled === null || twistEnabled === undefined
+    ? globalSettings?.arcTwistEnabled !== false
+    : twistEnabled === true;
+  const useDecision = (arcEngineMode === 'dual_core' || arcEngineMode === 'decision_fast') && !isPureTheme;
 
   let decisionSetup = null;
   if (useDecision) {
@@ -1685,6 +1848,7 @@ export async function createStoryArc({
       chatState, globalSettings, runtimeData, probe,
       customModuleIds, customSkeletonId, themePrompt, contextLayers, rng,
       error: null,
+      skeletonOptions,
     });
     init.skeletonId = decisionSetup.skeletonId || init.skeletonId;
     init.primaryModuleIds = decisionSetup.primaryModuleIds || init.primaryModuleIds;
@@ -1692,7 +1856,7 @@ export async function createStoryArc({
     init.selectionReason = decisionSetup.selectionReason || init.selectionReason;
     init.engineType = arcEngineMode === 'dual_core' ? 'ai' : 'mechanical';
     init.modelName = arcEngineMode === 'dual_core' ? '双核旗舰（决策+LLM）' : '🧠 纯决策极速链';
-  } else if (hasApi) {
+  } else if (hasApi && !isPureTheme) {
     onProgress?.({ stage: 1, label: '1/3 场记诊断与真实伏笔雷达' });
     try {
       init = await initArcWithAI({
@@ -1716,14 +1880,26 @@ export async function createStoryArc({
       init = initArcMechanically({
         chatState, globalSettings, runtimeData, probe,
         customModuleIds, customSkeletonId, themePrompt, contextLayers, rng, error: err,
+        pureTheme: isPureTheme,
+        skeletonOptions,
       });
     }
   } else {
     init = initArcMechanically({
       chatState, globalSettings, runtimeData, probe,
       customModuleIds, customSkeletonId, themePrompt, contextLayers, rng,
-      error: globalSettings?.writerApi?.mode === 'mechanical' ? { code: 'MECHANICAL_ONLY', message: 'mechanical_only' } : { code: 'NO_API', message: 'no_api' },
+      // 纯净主题模式不选库，但编剧通道仍可能用于脊梁润色：只有真的没有通道时才记为降级原因。
+      error: hasApi
+        ? null
+        : (globalSettings?.writerApi?.mode === 'mechanical' ? { code: 'MECHANICAL_ONLY', message: 'mechanical_only' } : { code: 'NO_API', message: 'no_api' }),
+      pureTheme: isPureTheme,
+      skeletonOptions,
     });
+  }
+  // 纯净主题模式只是不选模块：有编剧通道时，本节脊梁仍由 AI 润色（无损复用新的机械底盘）。
+  if (isPureTheme && hasApi) {
+    init.engineType = 'ai';
+    init.modelName = 'AI 总编剧（纯净主题）';
   }
 
   const allSkeletons = runtimeData?.storyArcSkeletons?.skeletons || [];
@@ -1731,6 +1907,13 @@ export async function createStoryArc({
     || allSkeletons.find((s) => s.id === init.skeletonId)
     || allSkeletons[0]
     || { id: '', title: '故事链', beats: FALLBACK_BEATS };
+  // 本幕语义域 = 骨架域 ∪ 选中模块域；纯净主题 + 自动烈度时留空，只走通用护航。
+  const arcModuleDomains = [...new Set((init.primaryModuleIds || [])
+    .flatMap((id) => (runtimeData?.storyArcVectors?.modules || []).find((m) => m.id === id)?.domains || []))];
+  const skeletonDomains = Array.isArray(skeleton.domains) ? skeleton.domains : [];
+  const resolvedArcDomains = (isPureTheme && intensityDecision.intensity === 'auto')
+    ? []
+    : [...new Set([...skeletonDomains, ...arcModuleDomains])].slice(0, 4);
 
   const arc = {
     arcId: `arc_${Date.now().toString(36)}`,
@@ -1761,6 +1944,16 @@ export async function createStoryArc({
     actTitle: '',
     actPremise: '',
     usedEventIds: [],
+    // ---- v7：三态起幕 / 主轴 / 烈度 / 暗牌 / 12 维周期 / 微词轮换 ----
+    arcMode: launchMode,
+    arcGravity: '',
+    intensityTier: skeleton.intensity || (intensityDecision.intensity === 'auto' ? 'tension' : intensityDecision.intensity),
+    arcDomains: resolvedArcDomains,
+    serialMode: serialMode === true || ((serialMode === null || serialMode === undefined) && plannedTurns === 0),
+    twist: null,
+    recentVectorIds: [],
+    usedVectorCycle: [],
+    usedWordIds: [],
     isFinalAct: plannedTurns > 0 && plannedTurns <= 8,
     currentNodeIndex: 0,
     totalStages: 0,
@@ -1788,8 +1981,19 @@ export async function createStoryArc({
     updatedAt: Date.now(),
   };
 
+  // 长线主轴：主题原话优先，留空则从主模块抽 1 条并记入已用。
+  const gravity = resolveArcGravity({
+    themePrompt,
+    mainModule: arc.mainModule,
+    runtimeData,
+    usedIds: new Set(arc.usedEventIds || []),
+    rng,
+  });
+  arc.arcGravity = gravity.gravity;
+  if (gravity.vectorId) arc.usedWordIds = [gravity.vectorId];
+
   // 骨架突变器：起幕定骨后按概率挂载 1 条，只改写受影响节拍的局势目标，不增加轮次。
-  arc.twistModifier = pickTwistModifier(runtimeData, rng);
+  arc.twistModifier = pickTwistModifier(runtimeData, rng, 0.45, skeletonOptions);
 
   const ctx = { chatState, globalSettings, runtimeData, probe, host, fetchImpl, rng };
 
@@ -1808,7 +2012,16 @@ export async function createStoryArc({
     onProgress?.({ stage: 3, label: '🧠 3/3 纯决策极速编排（零 LLM 等待）' });
     const spine = buildMechanicalActSpine({
       arc,
-      eventCandidates: decisionCandidates || buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, moduleCount: Math.max(14, actNodeCount * 2) }),
+      eventCandidates: decisionCandidates || buildEventCandidates({
+        arc,
+        runtimeData,
+        probe,
+        globalSettings,
+        rng,
+        moduleCount: arc.arcMode === 'custom_pure' ? 0 : Math.max(14, actNodeCount * 2),
+        macroCount: arc.arcMode === 'custom_pure' ? Math.max(6, actNodeCount * 2) : 6,
+        pure: arc.arcMode === 'custom_pure',
+      }),
       skeleton,
       actNodeCount,
       isFinalAct: arc.isFinalAct,
@@ -1831,7 +2044,16 @@ export async function createStoryArc({
 
   if (!arc.nodes.some((node) => node.status === 'ready')) {
     onProgress?.({ stage: 3, label: '3/3 机械兜底生成局势脊梁' });
-    const candidates = decisionCandidates || buildEventCandidates({ arc, runtimeData, probe, globalSettings, rng, moduleCount: Math.max(14, actNodeCount * 2) });
+    const candidates = decisionCandidates || buildEventCandidates({
+      arc,
+      runtimeData,
+      probe,
+      globalSettings,
+      rng,
+      moduleCount: arc.arcMode === 'custom_pure' ? 0 : Math.max(14, actNodeCount * 2),
+      macroCount: arc.arcMode === 'custom_pure' ? Math.max(6, actNodeCount * 2) : 6,
+      pure: arc.arcMode === 'custom_pure',
+    });
     const spine = buildMechanicalActSpine({
       arc,
       eventCandidates: candidates,
@@ -1844,7 +2066,21 @@ export async function createStoryArc({
     applyActSpine(arc, spine, arc.isFinalAct);
   }
 
-  attachTwistToNodes(arc, arc.twistModifier);
+  // 拐点暗牌：开启时只在目标节的落子轮揭晓一次，绝不预先烘进节点目标（防剧透）；
+  // 关闭时沿用旧行为，把突变器直接挂到对应拍位的局势目标上。
+  if (twistOn && arc.twistModifier) {
+    const target = resolveTwistStageIndex(arc.nodes.length);
+    if (target !== null) {
+      arc.twist = {
+        id: arc.twistModifier.id,
+        title: arc.twistModifier.name,
+        cue: arc.twistModifier.directive,
+        targetStageIndex: target,
+        triggered: false,
+      };
+    }
+  }
+  if (!arc.twist) attachTwistToNodes(arc, arc.twistModifier);
   arc.updatedAt = Date.now();
   arc.durationMs = Date.now() - startTime;
   return arc;
@@ -1856,11 +2092,13 @@ export async function regenerateArcWithFreshVectors(arc, ctx = {}) {
     ...ctx,
     totalTurns: Number(arc.plannedTurns) || 0,
     userPitch: arc.themePrompt || '',
-    customModuleIds: null,
+    customModuleIds: arc.arcMode === 'custom_guided' && (arc.primaryModuleIds || []).length ? arc.primaryModuleIds : null,
     customSkeletonId: null,
     contextTurns: arc.contextLayers || null,
     pacingMode: arc.pacingMode || null,
     beatCount: arc.beatCount ?? null,
+    intensityPreference: arc.intensityTier || null,
+    serialMode: arc.serialMode === true,
   });
 }
 

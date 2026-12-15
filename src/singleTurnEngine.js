@@ -140,6 +140,9 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
     excludeContrastId: options.excludeContrastId || null,
     guarantee: Boolean(options.guarantee),
     domainContext,
+    // 四轨编排：故事链让路轮只保留分域减法。
+    escort: options.escort === true,
+    escortDomains: options.escortDomains || null,
   });
 }
 // ===================== 🧠 决策智选（System One） =====================

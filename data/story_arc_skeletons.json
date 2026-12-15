@@ -10,7 +10,13 @@
         "脱离喧嚣的短暂独处或走散重逢",
         "情绪蓄满的高甜名场面",
         "恋恋不舍的归途余温"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "romance",
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_misunderstanding_sweet",
@@ -22,7 +28,12 @@
         "契机撞破对方藏不住的真心",
         "卸下傲娇的笨拙坦诚与破冰",
         "关系比从前更加黏糊笃定"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_hero_journey",
@@ -34,7 +45,12 @@
         "深入核心面对强力机制或难关",
         "默契协作完成关键破局",
         "满载而归的庆功与新视野"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_tournament",
@@ -46,7 +62,13 @@
         "遭遇劲敌陷入极度被动苦战",
         "临场突破或亮出奇招逆转翻盘",
         "胜负落定与惺惺相惜的后约"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "world",
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_training",
@@ -58,7 +80,12 @@
         "反复试错陷入自我怀疑低谷",
         "日常微小灵感触发关键顿悟",
         "实战检验彻底脱胎换骨"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_ensemble_festival",
@@ -73,7 +100,13 @@
       ],
       "context_req": [
         "multi_npc"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "life",
+        "social"
+      ],
+      "allowSolo": false
     },
     {
       "id": "sk_kisho",
@@ -85,7 +118,12 @@
         "意料之外的轻巧方向拐弯",
         "趣味或温柔的当下共振",
         "毫不刻意的松弛留白"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_romance_slow",
@@ -97,7 +135,12 @@
         "边界松动、险些越界的沉默半拍",
         "卸下伪装的笨拙直球或温柔确认",
         "渗进往后日常的绵长余温"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_edge_tension",
@@ -110,7 +153,12 @@
         "推至临界一线的突然急停寸止",
         "退回安全距离却发烫难散的暗流"
       ],
-      "tier": "edge_tease"
+      "tier": "edge_tease",
+      "intensity": "intense",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_nsfw_wave",
@@ -123,7 +171,12 @@
         "情感与感官同步推至彻底失控峰值",
         "失神余颤、黏人善后与枕边温存"
       ],
-      "tier": "nsfw_play"
+      "tier": "nsfw_play",
+      "intensity": "intense",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_bottle",
@@ -135,7 +188,12 @@
         "言语潜台词试探打破表层和平",
         "核心心事或真实态度的彻底摊牌",
         "空间解封后悄然改变的相处距离"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_mirror",
@@ -147,7 +205,13 @@
         "他人故事走向令人意外的结局",
         "沉默之中借他人境遇照见彼此心事",
         "无需挑明却悄然微调的关系步调"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "romance",
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_farce",
@@ -159,7 +223,12 @@
         "多线圆谎在曝光边缘极限走钢丝",
         "所有隐瞒在同一秒荒诞撞车",
         "放弃体面笑到脱力的鸡飞狗跳收场"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": false
     },
     {
       "id": "sk_heist",
@@ -171,7 +240,12 @@
         "行动执行中突发计划外危机",
         "默契配合打出极其大胆的临场救场",
         "侥幸脱身后的共犯狂喜与隐秘默契"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_combat_mind",
@@ -183,7 +257,12 @@
         "故意卖出逼真破绽诱敌踏入陷阱",
         "绕过正面硬刚，直接利用规则漏洞或环境反杀",
         "智谋落定后的战后余波与格局改写"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_mystery_onion",
@@ -195,7 +274,12 @@
         "一个被忽略的微小矛盾彻底击碎伪解答",
         "撕开表象直击复杂真实的人性动机",
         "真相反转落定与耐人寻味的开放尾钩"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_rashomon",
@@ -207,7 +291,12 @@
         "视角 B 撕开关键矛盾引发强烈疑云",
         "关键客观细节浮现照出各自盲区",
         "拼凑出令人唏嘘或爆笑的完整真版本"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": false
     },
     {
       "id": "sk_chekhov",
@@ -219,7 +308,13 @@
         "突发难题降临导致常规手段全部失效",
         "A 与 B 以极其意想不到的方式组合破局",
         "回味无穷的“原来早有铺垫”式收尾"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "life",
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_ticking",
@@ -231,7 +326,12 @@
         "被迫启用高风险的冒险捷径全力冲刺",
         "最后一分钟的极限博弈与心跳加速",
         "惊险卡点过关或坦然承担趣味后果"
-      ]
+      ],
+      "intensity": "intense",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_boiling",
@@ -243,7 +343,12 @@
         "违和感持续扩散直至常识开始失灵",
         "日常逻辑彻底崩塌直面异常核心",
         "破局回归常态却留下一丝冰凉实证"
-      ]
+      ],
+      "intensity": "intense",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_dark_web",
@@ -255,7 +360,12 @@
         "隐秘软肋被对方轻巧点破陷入被动",
         "猎人与猎物悄然反转达成危险共谋",
         "谁也没赢却比从前绑定得更加牢固"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_roadtrip",
@@ -267,7 +377,13 @@
         "邂逅性格奇特的过客产生短暂思想碰撞",
         "在辽阔天地或陌生夜色里彻底卸下焦虑",
         "挥手告别过客，带着满心丰盈继续前行"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "world",
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_encore",
@@ -279,7 +395,12 @@
         "看似已经圆满落幕准备散场",
         "临走前一句无心之言瞬间引爆真正高潮",
         "彻底颠覆前文印象的惊艳真结局"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_surreal",
@@ -291,7 +412,12 @@
         "潜意识里的执念、渴望或记忆直接具象化",
         "在荒诞规则里凭最本能的真心做出选择",
         "回归现实后留下一抹挥之不去的余温实证"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_forced_coop",
@@ -303,7 +429,12 @@
         "危机逼近被迫零磨合联手并撞出意外默契",
         "关键一刻把后背交给对方完成惊险破局",
         "期限届满恢复立场，却留下挥之不去的惺惺相惜"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": false
     },
     {
       "id": "sk_parallel_converge",
@@ -315,7 +446,13 @@
         "线路 B 另辟蹊径撞见看似无关的反常细节",
         "双方汇合交换各自所见，两块拼图瞬间咬合破局",
         "齐心收尾并复盘“还好刚才分头走了”的绝佳默契"
-      ]
+      ],
+      "intensity": "tension",
+      "domains": [
+        "social",
+        "world"
+      ],
+      "allowSolo": false
     },
     {
       "id": "sk_domino_kindness",
@@ -327,7 +464,13 @@
         "主角方遭遇一处意料之外的棘手小麻烦陷入卡顿",
         "此前种下的善意以极其巧合温暖的方式回流解围",
         "会心一笑感叹人间温柔，收获满满的治愈余温"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "life",
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "sk_micro_loop",
@@ -339,7 +482,12 @@
         "复盘调整思路，换用略显清奇的偏门方法再试",
         "依然差临门一脚，却在失败中摸清了核心底层规律",
         "集齐全部经验打出极其漂亮的一次性完美通关"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     }
   ],
   "twistModifiers": [
@@ -349,7 +497,12 @@
       "beats": [
         3
       ],
-      "directive": "在中段最关键的节拍，强行切入一位立场独立或自带麻烦的第三方变量，打乱原有二人/单线节奏"
+      "directive": "在中段最关键的节拍，强行切入一位立场独立或自带麻烦的第三方变量，打乱原有二人/单线节奏",
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": false
     },
     {
       "id": "tw_venue_shift",
@@ -357,7 +510,12 @@
       "beats": [
         2
       ],
-      "directive": "因外部环境变化或突发插曲，被迫离开原定场所转移至陌生或更私密的新空间推进后半程"
+      "directive": "因外部环境变化或突发插曲，被迫离开原定场所转移至陌生或更私密的新空间推进后半程",
+      "intensity": "tension",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "tw_ticking_clock",
@@ -365,7 +523,12 @@
       "beats": [
         2
       ],
-      "directive": "引入一个明确的时间窗口或外部死线，迫使所有对话与决策都在轻度紧迫感下加速推进"
+      "directive": "引入一个明确的时间窗口或外部死线，迫使所有对话与决策都在轻度紧迫感下加速推进",
+      "intensity": "intense",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "tw_comedy_relief",
@@ -373,7 +536,12 @@
       "beats": [
         3
       ],
-      "directive": "在原本偏严肃或紧张的骨架中段，刻意塞入一处接地气的荒诞小乌龙，制造极佳的张弛反差"
+      "directive": "在原本偏严肃或紧张的骨架中段，刻意塞入一处接地气的荒诞小乌龙，制造极佳的张弛反差",
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "tw_hidden_romance",
@@ -381,7 +549,12 @@
       "beats": [
         3
       ],
-      "directive": "表面严格推进原定事务主线，暗地里借由协作、独处或保护契机让两人关系悄悄向前迈进半步"
+      "directive": "表面严格推进原定事务主线，暗地里借由协作、独处或保护契机让两人关系悄悄向前迈进半步",
+      "intensity": "tension",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "tw_false_clue",
@@ -389,7 +562,12 @@
       "beats": [
         2
       ],
-      "directive": "前半段故意给出一个看似极其合理的表层误判，直到第四拍才借由微小细节彻底推翻反转"
+      "directive": "前半段故意给出一个看似极其合理的表层误判，直到第四拍才借由微小细节彻底推翻反转",
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "tw_role_swap",
@@ -397,7 +575,12 @@
       "beats": [
         3
       ],
-      "directive": "强行反转两人平日的强弱或照顾关系：平时主导者短暂陷入被动，平时跟随者挺身接管节奏"
+      "directive": "强行反转两人平日的强弱或照顾关系：平时主导者短暂陷入被动，平时跟随者挺身接管节奏",
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "tw_cost_trade",
@@ -405,7 +588,12 @@
       "beats": [
         4
       ],
-      "directive": "哪怕最终顺利破局，也必须顺手咽下一处无伤大雅却令人哭笑不得的小代价或新欠下的人情"
+      "directive": "哪怕最终顺利破局，也必须顺手咽下一处无伤大雅却令人哭笑不得的小代价或新欠下的人情",
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "tw_secret_witness",
@@ -413,7 +601,12 @@
       "beats": [
         2
       ],
-      "directive": "全程存在一位知情却暂未露面的旁观者（或随时可能撞破的熟人），在尾声留下意味深长的回响"
+      "directive": "全程存在一位知情却暂未露面的旁观者（或随时可能撞破的熟人），在尾声留下意味深长的回响",
+      "intensity": "tension",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "tw_open_hook",
@@ -421,7 +614,12 @@
       "beats": [
         5
       ],
-      "directive": "本幕核心问题圆满落定，但在收尾最后半拍顺手抛出一缕指向更远方的新问号，为下一幕留门"
+      "directive": "本幕核心问题圆满落定，但在收尾最后半拍顺手抛出一缕指向更远方的新问号，为下一幕留门",
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     }
   ]
 }

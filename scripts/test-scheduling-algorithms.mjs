@@ -280,7 +280,13 @@ test('S2-7 故事链装配：节拍亲和、突变器、70/30 混血与旧存档
   });
   assert.ok(arc.nodes.length > 0);
   assert.equal(typeof arc.mainModule, 'string');
-  if (arc.twistModifier) {
+  if (arc.twist) {
+    // 拐点暗牌：只在目标节的落子轮揭晓，绝不预先烘进任何节点目标。
+    assert.ok(arc.twist.id.startsWith('tw_'));
+    assert.ok(Number.isInteger(arc.twist.targetStageIndex) && arc.twist.targetStageIndex >= 0);
+    assert.equal(arc.twist.triggered, false);
+    assert.ok(!arc.nodes.some((node) => String(node.situationGoal).includes('突变器')), '暗牌不得预先剧透');
+  } else if (arc.twistModifier) {
     assert.ok(arc.twistModifier.id.startsWith('tw_'));
     const affected = arc.nodes.filter((node) => arc.twistModifier.beats.includes(node.index));
     assert.ok(affected.length > 0, '突变器必须落在至少一个节拍上');

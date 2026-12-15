@@ -3895,3 +3895,87 @@
 ### 开放式续集尾钩
 
 本幕核心问题圆满落定，但在收尾最后半拍顺手抛出一缕指向更远方的新问号，为下一幕留门
+
+---
+
+## 五、故事链元数据（烈度 · 语义域 · 独处适配）
+
+> 本表是 `intensity` / `domains` / `allowSolo` 的**唯一真相源**：`scripts/build-lexicons.mjs`
+> 解析本表并编译进 `data/story_arc_vectors.json`（31 个模块）与 `data/story_arc_skeletons.json`
+> （28 套骨架 + 10 条突变器）。缺项、重复或非法枚举会直接中断构建。
+>
+> - **烈度** `intensity`：`light`（日常轻波）/ `tension`（情感张力）/ `intense`（强冲突博弈）。
+> - **语义域** `domains`：与日常 v6.0 同一套 `life / romance / social / world`，用于 `escort` 分域减法联合护航。
+> - **独处适配** `allowSolo`：`✅` 适配单人独处局；`❌` 含强多人关系，`isPureSolo` 起幕时优先回避。
+
+| ID | 类型 | 烈度 | 语义域 | 独处适配 |
+| :--- | :---: | :---: | :--- | :---: |
+| `M01` | module | light | life | ✅ |
+| `M02` | module | light | life | ✅ |
+| `M03` | module | light | life | ✅ |
+| `M04` | module | light | life | ✅ |
+| `M05` | module | light | life | ✅ |
+| `M06` | module | light | life, social | ✅ |
+| `M07` | module | light | life, social | ✅ |
+| `M08` | module | light | life, social | ❌ |
+| `M09` | module | light | life, social | ❌ |
+| `M10` | module | tension | romance | ✅ |
+| `M11` | module | tension | romance | ✅ |
+| `M12` | module | tension | romance | ✅ |
+| `M13` | module | tension | romance | ✅ |
+| `M14` | module | tension | romance | ✅ |
+| `M15` | module | tension | romance | ✅ |
+| `M16` | module | tension | romance | ✅ |
+| `M17` | module | intense | romance | ✅ |
+| `M18` | module | intense | romance | ✅ |
+| `M19` | module | intense | world | ✅ |
+| `M20` | module | tension | world | ✅ |
+| `M21` | module | tension | world | ✅ |
+| `M22` | module | intense | world | ✅ |
+| `M23` | module | tension | world | ✅ |
+| `M24` | module | tension | social, world | ✅ |
+| `M25` | module | tension | social, world | ✅ |
+| `M26` | module | intense | social, world | ❌ |
+| `M27` | module | tension | social, world | ✅ |
+| `M28` | module | tension | social, world | ✅ |
+| `M29` | module | tension | social | ✅ |
+| `M30` | module | tension | social | ✅ |
+| `M31` | module | tension | social | ✅ |
+| `sk_classic_date` | skeleton | light | romance, life | ✅ |
+| `sk_misunderstanding_sweet` | skeleton | light | romance | ✅ |
+| `sk_hero_journey` | skeleton | tension | world | ✅ |
+| `sk_tournament` | skeleton | tension | world, social | ✅ |
+| `sk_training` | skeleton | light | life | ✅ |
+| `sk_ensemble_festival` | skeleton | light | life, social | ❌ |
+| `sk_kisho` | skeleton | light | life | ✅ |
+| `sk_romance_slow` | skeleton | light | romance | ✅ |
+| `sk_edge_tension` | skeleton | intense | romance | ✅ |
+| `sk_nsfw_wave` | skeleton | intense | romance | ✅ |
+| `sk_bottle` | skeleton | tension | life | ✅ |
+| `sk_mirror` | skeleton | tension | romance, social | ✅ |
+| `sk_farce` | skeleton | light | social | ❌ |
+| `sk_heist` | skeleton | tension | social | ✅ |
+| `sk_combat_mind` | skeleton | tension | world | ✅ |
+| `sk_mystery_onion` | skeleton | tension | world | ✅ |
+| `sk_rashomon` | skeleton | tension | social | ❌ |
+| `sk_chekhov` | skeleton | tension | life, social | ✅ |
+| `sk_ticking` | skeleton | intense | world | ✅ |
+| `sk_boiling` | skeleton | intense | world | ✅ |
+| `sk_dark_web` | skeleton | tension | social | ✅ |
+| `sk_roadtrip` | skeleton | light | world, life | ✅ |
+| `sk_encore` | skeleton | tension | world | ✅ |
+| `sk_surreal` | skeleton | light | life | ✅ |
+| `sk_forced_coop` | skeleton | tension | social | ❌ |
+| `sk_parallel_converge` | skeleton | tension | social, world | ❌ |
+| `sk_domino_kindness` | skeleton | light | life, social | ✅ |
+| `sk_micro_loop` | skeleton | light | life | ✅ |
+| `tw_third_party` | twist | tension | social | ❌ |
+| `tw_venue_shift` | twist | tension | world | ✅ |
+| `tw_ticking_clock` | twist | intense | world | ✅ |
+| `tw_comedy_relief` | twist | light | life | ✅ |
+| `tw_hidden_romance` | twist | tension | romance | ✅ |
+| `tw_false_clue` | twist | tension | social | ✅ |
+| `tw_role_swap` | twist | tension | social | ✅ |
+| `tw_cost_trade` | twist | light | life | ✅ |
+| `tw_secret_witness` | twist | tension | world | ✅ |
+| `tw_open_hook` | twist | light | life | ✅ |

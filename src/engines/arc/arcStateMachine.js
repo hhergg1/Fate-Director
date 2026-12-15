@@ -128,15 +128,28 @@ function suggestedMaxTurns(node) {
   return nums && nums.length ? Number(nums[nums.length - 1]) : 2;
 }
 
-export function extendNodeTurns(chatState) {
+/**
+ * 双向手操延拍 `+1 轮`：本节预算 +delta，全链总轮数同步 +delta，**绝不重置 turnsSpent**。
+ * 因此原本处于 `pivot（落子）` 的节会立即退回 `escalate（加压）`，子态由纯函数实时重算。
+ *
+ * @param {object} chatState
+ * @param {number} [delta=1]
+ * @returns {boolean} 是否真的改动
+ */
+export function extendCurrentArcBeat(chatState, delta = 1) {
   const arc = chatState?.activeArc;
   if (!arc) return false;
   const node = arc.nodes?.[arc.currentNodeIndex];
   if (!node) return false;
-  const upper = suggestedMaxTurns(node);
+  const step = Math.max(1, Math.floor(Number(delta) || 1));
   mutateArc(arc, (a) => {
     const target = a.nodes?.[a.currentNodeIndex];
-    if (target) target.suggestedTurns = `1-${Math.min(9, upper + 1)}`;
+    if (!target) return;
+    const budget = Math.max(1, Number(target.budgetTurns) || suggestedMaxTurns(target));
+    target.budgetTurns = Math.min(20, budget + step);
+    target.suggestedTurns = `1-${Math.min(9, target.budgetTurns)}`;
+    a.totalTurns = Math.max(0, Number(a.totalTurns) || 0) + step;
+    if (Number(a.plannedTurns) > 0) a.plannedTurns += step;
   });
   return true;
 }

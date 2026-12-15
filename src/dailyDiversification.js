@@ -670,15 +670,21 @@ export function planDailyLocal({
   excludeContrastId = null,
   guarantee = false,
   domainContext = null,
+  escort = false,
+  escortDomains = null,
 } = {}) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   if (chatState?.snoozeTurns > 0) return { triggered: false, reason: 'snoozed' };
 
   const subs = resolveDailySubModules(globalSettings, runtimeData);
   const rates = resolveDailyModuleRates(globalSettings);
+  // 护航态：减法候选域改用故事链 ∪ 日常的联合域，其余重型轨一律让路。
+  const effectiveDomainContext = escort && Array.isArray(escortDomains)
+    ? { ...(domainContext || EMPTY_DOMAIN_CONTEXT), activeDomains: escortDomains }
+    : domainContext;
 
   // 到期伏笔优先于触发率与冷却：这是上一轮埋下的债，必须兑现。
-  if (subs.foreshadowing && !noSeeds) {
+  if (subs.foreshadowing && !noSeeds && !escort) {
     const matured = maturedForeshadow({ chatState, runtimeData });
     if (matured) return buildDailyBundle([toItem('foreshadowing', matured)]);
   }
@@ -688,7 +694,7 @@ export function planDailyLocal({
   let rate = Number(globalSettings?.triggerRate ?? 70);
   if (arcSqueeze) rate = Number(globalSettings?.arcSingleTurnFreq ?? 35);
   else if ((chatState?.emptyStreak || 0) >= Number(globalSettings?.pityThreshold ?? 2)) rate = 95;
-  if (!forceTrigger && rng() * 100 >= rate) return { triggered: false, reason: 'rolled_empty' };
+  if (!forceTrigger && !escort && rng() * 100 >= rate) return { triggered: false, reason: 'rolled_empty' };
 
   const ctx = {
     chatState,
@@ -702,7 +708,7 @@ export function planDailyLocal({
     excludeSet,
     forceL1Only: l1Only || arcSqueeze,
     excludeContrastId,
-    domainContext,
+    domainContext: effectiveDomainContext,
     sched: buildSchedulingContext(chatState),
     focus: pickGravityFocus(runtimeData, probe, rng),
     primaryModuleId: '',
@@ -714,7 +720,10 @@ export function planDailyLocal({
   };
 
   const items = [];
-  const enabledKeys = DAILY_TRACKS.map((track) => track.key).filter((key) => subs[key]);
+  // 护航态只保留「防套路禁令」一条轨：其余 5 轨全部暂停，不消耗随机数。
+  const enabledKeys = escort
+    ? (subs.negativeConstraints ? ['negativeConstraints'] : [])
+    : DAILY_TRACKS.map((track) => track.key).filter((key) => subs[key]);
 
   // 总阀命中后：6 轨各自独立掷点，互不吞并（禁令稍后按「本轮是否有产出」再判）。
   for (const key of enabledKeys) {
@@ -726,7 +735,7 @@ export function planDailyLocal({
   }
 
   // 防套路禁令：本轮确有产出（含故事链护航态）时，再按自身独立概率附带至多 1 条。
-  if (items.length > 0 && subs.negativeConstraints && isTrackAvailable('negativeConstraints', ctx) && rollTrackRate(rates.negativeConstraints, rng)) {
+  if ((items.length > 0 || escort) && subs.negativeConstraints && isTrackAvailable('negativeConstraints', ctx) && rollTrackRate(rates.negativeConstraints, rng)) {
     const item = TRACK_ATTEMPTS.negativeConstraints(ctx);
     if (item) items.push(item);
   }

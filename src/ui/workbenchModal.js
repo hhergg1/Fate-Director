@@ -632,6 +632,11 @@ const CARD_RENDER_ALL_LIMIT = 600;
         ${settingRow({ title: '重新生成时', desc: '锁定本轮结果、重新抽一张，还是完全自由。', controlHtml: swipeSeg })}
         ${settingRow({ title: '故事链和日常同时开着时', desc: '故事链运行期间，日常卡怎么参与。', controlHtml: arcDailySeg })}
         ${settingRow({
+          title: '新节切入时日常自动让路',
+          desc: '新节切入或尾声收束时暂停重型日常、留分域减法护航；手动挂起的日常卡不受限。',
+          controlHtml: `<input type="checkbox" id="fd_arc_yield_daily" ${gs.arcYieldDaily !== false ? 'checked' : ''}>`,
+        })}
+        ${settingRow({
           title: '兼容抢话预设',
           desc: '默认会约束 AI 严禁代写玩家言行；如果你使用抢话 / 小说模式 / 自动推进预设，请开启此项解除插件限制，交由主预设自行控制。',
           controlHtml: `<input type="checkbox" id="fd_allow_impersonation" ${gs.allowPlayerImpersonation === true ? 'checked' : ''}>`,
@@ -1875,6 +1880,11 @@ const CARD_RENDER_ALL_LIMIT = 600;
     });
     backdrop.querySelector('#fd_adv_arc_fog')?.addEventListener('change', (e) => {
       gs.arcFogOfWar = e.target.checked;
+      saveGlobalSettings(host);
+      onStateChanged?.();
+    });
+    backdrop.querySelector('#fd_arc_yield_daily')?.addEventListener('change', (e) => {
+      gs.arcYieldDaily = Boolean(e.target.checked);
       saveGlobalSettings(host);
       onStateChanged?.();
     });

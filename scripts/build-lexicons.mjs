@@ -11,6 +11,12 @@ const FILE_STORY_1 = path.join(ROOT, 'Fate & Weave 全量纯方向叙事向量�
 const FILE_STORY_2 = path.join(ROOT, 'Fate & Weave 全量纯方向叙事向量词库补全篇 (M14补全-M28 + 24套纯方向骨架.md');
 // v6.0：日常相关的全部详细源文档已无损整合进这一个文件，构建只读它。
 const FILE_DAILY = path.join(ROOT, 'lexicon_daily_pure.md');
+// 故事链元数据（烈度 / 语义域 / 独处适配）的唯一真相源：第「五」节的元数据表。
+const FILE_STORY_META = path.join(ROOT, 'lexicon_story_arc_pure.md');
+
+/** 故事链语义域与日常 v6.0 完全对齐；烈度三档与运行时 ARC_INTENSITIES 一致。 */
+export const STORY_DOMAIN_IDS = ['life', 'romance', 'social', 'world'];
+export const STORY_INTENSITY_IDS = ['light', 'tension', 'intense'];
 
 /**
  * 按 `<!-- FD_SOURCE:xxx -->` 标记切出各历史层。
@@ -190,6 +196,42 @@ function extractModuleMentions(cell) {
   return [...String(cell || '').matchAll(/\b(M\d{2})\b/g)].map((m) => m[1]);
 }
 
+/**
+ * 解析故事链元数据表：`| `ID` | 类型 | 烈度 | 域, 域 | ✅/❌ |`。
+ * 重复 ID、非法域、非法烈度一律抛错，绝不静默跳过。
+ *
+ * @param {string} raw 源文档全文
+ * @returns {Map<string, {kind:'module'|'skeleton'|'twist', intensity:string, domains:string[], allowSolo:boolean}>}
+ */
+export function parseStoryMetadata(raw) {
+  const meta = new Map();
+  const rowRe = /^\|\s*`([A-Za-z0-9_]+)`\s*\|\s*(module|skeleton|twist)\s*\|\s*([a-z]+)\s*\|\s*([a-z,\s]+?)\s*\|\s*(✅|❌)\s*\|$/;
+  for (const line of String(raw || '').replace(/\r\n/g, '\n').split('\n')) {
+    const match = line.trim().match(rowRe);
+    if (!match) continue;
+    const [, id, kind, intensityRaw, domainsRaw, soloRaw] = match;
+    if (meta.has(id)) throw new Error(`故事链元数据重复：${id}`);
+    const intensity = intensityRaw.trim();
+    if (!STORY_INTENSITY_IDS.includes(intensity)) {
+      throw new Error(`故事链元数据烈度非法：${id} → ${intensity}`);
+    }
+    const domains = domainsRaw.split(',').map((d) => d.trim()).filter(Boolean);
+    if (domains.length === 0) throw new Error(`故事链元数据缺少语义域：${id}`);
+    for (const domain of domains) {
+      if (!STORY_DOMAIN_IDS.includes(domain)) {
+        throw new Error(`故事链元数据语义域非法：${id} → ${domain}`);
+      }
+    }
+    meta.set(id, {
+      kind,
+      intensity,
+      domains: [...new Set(domains)],
+      allowSolo: soloRaw === '✅',
+    });
+  }
+  return meta;
+}
+
 function buildStoryArcAssets(rewriteLog) {
   const raw1 = fs.readFileSync(FILE_STORY_1, 'utf8');
   const raw2 = fs.readFileSync(FILE_STORY_2, 'utf8');
@@ -359,19 +401,42 @@ function buildStoryArcAssets(rewriteLog) {
       return out;
     });
 
+  // ---- 元数据（烈度 / 语义域 / 独处适配）：单一真相源在源文档的元数据表里。 ----
+  const storyMeta = parseStoryMetadata(fs.readFileSync(FILE_STORY_META, 'utf8'));
+  const appliedMetaIds = new Set();
+  const attachMeta = (item, kind) => {
+    const meta = storyMeta.get(item.id);
+    if (!meta) throw new Error(`故事链元数据缺失：${item.id}（${kind}）`);
+    if (meta.kind !== kind) throw new Error(`故事链元数据类型不符：${item.id} 声明 ${meta.kind}，实际 ${kind}`);
+    appliedMetaIds.add(item.id);
+    return { ...item, intensity: meta.intensity, domains: [...meta.domains], allowSolo: meta.allowSolo };
+  };
+
+  const modulesOut = cleanVectorList(modules).map((mod) => attachMeta(mod, 'module'));
   const skeletonsOut = skeletons.map((sk) => {
     const out = { ...sk };
     if (sk.id === 'sk_edge_tension') out.tier = 'edge_tease';
     if (sk.id === 'sk_nsfw_wave') out.tier = 'nsfw_play';
     if (sk.id === 'sk_ensemble_festival') out.context_req = ['multi_npc'];
-    return out;
+    return attachMeta(out, 'skeleton');
   });
+  const twistModifiersOut = twistModifiers.map((tw) => attachMeta(tw, 'twist'));
+
+  // 静态质检：数量必须精确，且元数据表不得有缺项 / 多余项。
+  if (modulesOut.length !== 31) throw new Error(`故事链模块数量异常：${modulesOut.length}（期望 31）`);
+  if (skeletonsOut.length !== 28) throw new Error(`故事链骨架数量异常：${skeletonsOut.length}（期望 28）`);
+  if (twistModifiersOut.length !== 10) throw new Error(`故事链突变器数量异常：${twistModifiersOut.length}（期望 10）`);
+  const expectedMetaCount = modulesOut.length + skeletonsOut.length + twistModifiersOut.length;
+  if (appliedMetaIds.size !== expectedMetaCount || storyMeta.size !== expectedMetaCount) {
+    const missing = [...storyMeta.keys()].filter((id) => !appliedMetaIds.has(id));
+    throw new Error(`故事链元数据未 100% 覆盖：表内 ${storyMeta.size} 条 / 生效 ${appliedMetaIds.size} 条 / 期望 ${expectedMetaCount}（多余：${missing.join(', ') || '无'}）`);
+  }
 
   return {
     dimensions: cleanVectorList(dimensions),
-    modules: cleanVectorList(modules),
+    modules: modulesOut,
     skeletons: skeletonsOut,
-    twistModifiers,
+    twistModifiers: twistModifiersOut,
     beatRoleAffinity,
     hybridCompatibility,
     rewrittenCount: rewriteLog.length,

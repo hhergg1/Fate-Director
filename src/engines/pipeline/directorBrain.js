@@ -162,10 +162,16 @@ export function buildBrainPlan({
   dailyActive = true,
   arc = null,
   rng = Math.random,
+  escort = false,
+  escortDomains = null,
 }) {
   const subs = resolveDailySubModules(globalSettings, runtimeData);
   // 域绑定：本轮可用的语义域，槽位 / 熔炉 / 错频 / 减法全部按它过滤。
-  const domainContext = resolveDomainContext(globalSettings, chatState);
+  const baseDomainContext = resolveDomainContext(globalSettings, chatState);
+  // 护航态：减法候选域换成「故事链 ∪ 日常」的联合域，其余轨不参与。
+  const domainContext = escort && Array.isArray(escortDomains)
+    ? { ...baseDomainContext, activeDomains: escortDomains }
+    : baseDomainContext;
   const cfg = getDecisionConfig(globalSettings);
   const provider = getDecisionProvider(cfg.providerId);
   const cap = Math.max(4, Math.min(BRAIN_MAX_QUESTIONS, Number(provider.maxQuestionsPerBatch) || BRAIN_MAX_QUESTIONS));
@@ -173,7 +179,7 @@ export function buildBrainPlan({
   const questions = {};
   const rates = resolveDailyModuleRates(globalSettings);
   // 6 轨各自独立：A 区按轨分组，每条轨用自己的独立概率算动态门槛。
-  const zones = { arc: null, foreshadow: null, diagnosis: null, daily: null, rates };
+  const zones = { arc: null, foreshadow: null, diagnosis: null, daily: null, rates, escort, escortDomains: escort ? escortDomains : null };
   const stateParts = [];
   const context = packBrainContext(host);
   if (context) stateParts.push(`【最近对话】\n${context}`);
@@ -209,7 +215,7 @@ export function buildBrainPlan({
     ? (runtimeData?.singleTurnPool?.delayedSeeds || []).find((s) => s.id === activeForeshadowing.id)
     : null;
   const canRecoverSeed = Boolean(
-    subs.foreshadowing && !dailyCoreLocked && seed && (Number(activeForeshadowing?.turnsLeft) || 0) <= 0,
+    !escort && subs.foreshadowing && !dailyCoreLocked && seed && (Number(activeForeshadowing?.turnsLeft) || 0) <= 0,
   );
   if (canRecoverSeed) {
     zones.foreshadow = { seedId: seed.id, seedName: seed.name, branches: {} };
@@ -227,7 +233,7 @@ export function buildBrainPlan({
   }
 
   // ---------- Zone A · 日常跨轨主竞标（剩余额度） ----------
-  const canBidDaily = Boolean(dailyActive && !dailyCoreLocked);
+  const canBidDaily = Boolean(dailyActive && !dailyCoreLocked && !escort);
   let dailyEntries = [];
   if (canBidDaily) {
     dailyEntries = buildDailyBrainCandidates({
@@ -239,7 +245,8 @@ export function buildBrainPlan({
   }
 
   // ---------- Zone B · 上一楼病症诊断（0/8–10 题） ----------
-  const coreLikely = dailyEntries.length > 0 || Boolean(zones.foreshadow);
+  // 护航态下故事链本身就是核心产出：B 区必须照常诊断。
+  const coreLikely = dailyEntries.length > 0 || Boolean(zones.foreshadow) || escort;
   const canDiagnose = Boolean(
     subs.negativeConstraints
     && rates.negativeConstraints > 0
@@ -393,7 +400,8 @@ export function interpretBrainAnswers({ answers = {}, zones = {}, force = false,
   // ---- Zone B：上一楼病症诊断 → 防套路禁令（门槛轻度响应独立概率） ----
   let diagnosis = null;
   const coreEntries = hitEntries.filter((e) => e.track !== 'negativeConstraints');
-  if (zones.diagnosis && coreEntries.length > 0) {
+  // 护航态没有 A/C 区产出，但故事链就是核心产出：B 区诊断照常结算减法。
+  if (zones.diagnosis && (coreEntries.length > 0 || zones.escort)) {
     const { top } = topTwo(zones.diagnosis.items);
     const rate = clamp01(rates.negativeConstraints ?? 0);
     const threshold = resolveDiagnosisThreshold(rate);
@@ -470,6 +478,8 @@ export async function runDirectorBrain({
   probe,
   dailyCoreLocked = false,
   dailyActive = true,
+  escort = false,
+  escortDomains = null,
   force = false,
   rng = Math.random,
   fetchImpl = null,
@@ -478,7 +488,7 @@ export async function runDirectorBrain({
   if (!isDecisionAvailable(globalSettings)) return { skipped: true, reason: 'unavailable' };
   const arc = chatState?.activeArc || null;
   const plan = buildBrainPlan({
-    host, chatState, globalSettings, runtimeData, probe, dailyCoreLocked, dailyActive, arc, rng,
+    host, chatState, globalSettings, runtimeData, probe, dailyCoreLocked, dailyActive, arc, rng, escort, escortDomains,
   });
   if (plan.questionCount === 0) return { skipped: true, reason: 'no_questions', subs: plan.subs };
 

@@ -2674,7 +2674,7 @@ test('P4-22 未开链态：单行 4 档节奏，仅「自定义」展开轮数�
   }
 });
 
-test('P4-23 运行态：分段节拍条 + 2 主键 + 次级确认行，无大状态药丸与 2×2 大按钮', async () => {
+test('P4-23 运行态：分段节拍条 + 3 主键（含 +1 轮）+ 子态/锁态胶囊 + 次级确认行，无大状态药丸与 2×2 大按钮', async () => {
   const ui = await bootUiHarness({ withArc: true });
   try {
     ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'arc');
@@ -2685,11 +2685,21 @@ test('P4-23 运行态：分段节拍条 + 2 主键 + 次级确认行，无大状
     assert.equal(card.querySelector('.fd-arc-beat[data-state="current"]')?.getAttribute('data-state'), 'current');
     assert.ok(card.querySelector('#fd_arc_next'), '主键 1：下一节');
     assert.ok(card.querySelector('#fd_arc_review'), '主键 2：剧本大纲');
-    assert.equal(card.querySelectorAll('.fd-arc-main-actions .fd-action-btn').length, 2, '主行只允许 2 个键');
+    assert.ok(card.querySelector('#fd_arc_extend'), '主键 3：+1 轮延拍');
+    assert.equal(card.querySelectorAll('.fd-arc-main-actions .fd-action-btn').length, 3, '主行只允许 3 个键');
+    assert.ok(card.querySelector('.fd-arc-substate'), '必须显示子态胶囊');
+    assert.ok(card.querySelector('.fd-arc-lock'), '必须显示锁态胶囊');
+    assert.ok(card.querySelector('.fd-arc-headline-meta')?.textContent.includes('节 · 本节'), '顶栏必须显示「X/Y 节 · 本节 N/M 轮」');
     assert.equal(card.querySelectorAll('.fd-action-grid').length, 0, '旧 2×2 大按钮必须移除');
     assert.equal(card.querySelectorAll('.fd-status-pill').length, 0, '不得再有大状态药丸');
     assert.ok(card.querySelector('.fd-arc-headline'), '标题必须单行化');
     assert.ok(card.querySelector('.fd-arc-secondary-actions'), '低频操作必须收进次级文字行');
+
+    // +1 轮：点击后立刻刷新轮数与子态（pivot 会实时退回 escalate）。
+    const metaBefore = card.querySelector('.fd-arc-headline-meta')?.textContent || '';
+    dispatchClick(panel.querySelector('#fd_arc_extend'));
+    const metaAfter = panel.querySelector('.fd-arc-card .fd-arc-headline-meta')?.textContent || '';
+    assert.notEqual(metaAfter, metaBefore, '+1 轮必须实时刷新本节轮数');
 
     dispatchClick(card.querySelector('#fd_arc_cancel_btn'));
     assert.ok(panel.querySelector('#fd_arc_cancel_yes'), '结束必须行内确认');

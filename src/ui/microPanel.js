@@ -13,11 +13,17 @@ import {
   advanceArcNode,
   cancelActiveArc,
   createStoryArc,
-  extendNodeTurns,
+  extendCurrentArcBeat,
   fadeOutArc,
+  resolveArcIntensityPreference,
+  resolveArcTurnState,
+  resolveNodeBudget,
   reweaveCurrentAct,
   resolveActNodeCount,
+  SUB_STATE_ICONS,
+  SUB_STATE_LABELS,
 } from '../storyArcEngine.js';
+import { resolveDomainContext } from '../singleTurnEngine.js';
 import { isDecisionAvailable } from '../decisionGateway.js';
 import { resolveDailyModuleRates } from '../dailyDiversification.js';
 import { t } from '../core/i18n.js';
@@ -60,6 +66,62 @@ const L1_TAB_IDS = new Set(L1_TABS.map((tab) => tab.id));
 function normalizeTab(tab) {
   const id = tab === null || tab === undefined ? '' : String(tab);
   return L1_TAB_IDS.has(id) ? id : null;
+}
+
+/** 烈度短标签（起链反馈 / 运行态元信息共用）。 */
+const INTENSITY_SHORT_LABELS = { light: '轻日常', tension: '情感张力', intense: '强冲突' };
+
+/** 事件骰四态的界面短标签。 */
+const EVENT_TARGET_SHORT = { both: '同步联动：📖 故事链 + 🃏 日常', arc: '专注：📖 故事链节拍', daily: '专注：🃏 日常火花', ambient: '外部局势' };
+
+/**
+ * 起链卡主题框正下方的 1 行实时模式反馈（纯函数）。
+ *
+ * @param {{pitch?:string, moduleCount?:number, isPureSolo?:boolean,
+ *   intensityAligned?:boolean, intensity?:string, guidedModuleName?:string}} [opts]
+ * @returns {string}
+ */
+export function describeLauncherMode({
+  pitch = '', moduleCount = 0, isPureSolo = false,
+  intensityAligned = false, intensity = 'auto', guidedModuleName = '',
+} = {}) {
+  const hasPitch = String(pitch || '').trim().length > 0;
+  const hasModules = Number(moduleCount) > 0;
+  const tail = [
+    isPureSolo ? '独行适配' : '',
+    intensityAligned ? `自动匹配${INTENSITY_SHORT_LABELS[intensity] || ''}` : '',
+  ].filter(Boolean).join(' · ');
+  const suffix = tail ? ` · ${tail}` : '';
+  if (!hasPitch) return `🎲 双模块混血：自动抽风味词 + 骨架节奏 + 逐轮切口${suffix}`;
+  if (!hasModules) return '🧲 纯净主题模式：严格围绕你的主题推演，不掺杂外来题材词';
+  return `🎯 主题 + 指定风味：${guidedModuleName || `${moduleCount} 个模块`}`;
+}
+
+/**
+ * 「本轮生效」里的四轨归因（纯函数，便于单测）。只读报告里的极短字段。
+ *
+ * @param {object|null} report
+ * @returns {string} HTML
+ */
+export function renderTrackAttribution(report) {
+  if (!report || report.status !== 'injected') return '';
+  const lines = [];
+  if (report.arcSubState) {
+    const label = SUB_STATE_LABELS[report.arcSubState] || report.arcSubState;
+    const stage = report.arcStage ? `第 ${report.arcStage} 节 · ` : '';
+    const cut = report.arcCut ? ` · 12维切口：${report.arcCut}` : '';
+    const twist = report.arcTwist ? ' · 🃏 拐点暗牌触发' : '';
+    lines.push(`📖 ${stage}${label}${cut}${twist}`);
+  }
+  if (report.dailyYieldedToArc) {
+    const why = report.yieldReason === 'finale' ? '收束' : '切入';
+    lines.push(`🛡️ 日常轻量护航（让位给故事链${why} · 保留分域减法）`);
+  }
+  if (report.eventDieTarget) {
+    lines.push(`🎲 事件骰 → ${EVENT_TARGET_SHORT[report.eventDieTarget] || report.eventDieTarget}`);
+  }
+  if (lines.length === 0) return '';
+  return `<div class="fd-track-attr">${lines.map((line) => `<div class="fd-track-attr-line">${escapeHtml(line)}</div>`).join('')}</div>`;
 }
 
 /**
@@ -539,6 +601,10 @@ export function createMicroPanel({
         customModuleIds: chosenMods.length ? chosenMods : null,
         contextTurns: ctxTurns,
         spiceMix: globalSettings.arcSpiceMix || 'light',
+        intensityPreference: globalSettings.arcIntensityPreference || 'auto',
+        twistEnabled: globalSettings.arcTwistEnabled !== false,
+        // ∞ 连载 = 季播模式：每幕有限节数，演完休整后再开下一幕。
+        serialMode: turns === 0,
         onProgress: (p) => {
           setEphemeralState('arcCreationStatus', {
             active: true,
@@ -1112,8 +1178,25 @@ export function createMicroPanel({
       const seedsLine = foreshadowActive
         ? `<div class="fd-tab-hint">⏳ 分支伏笔 ${escapeHtml(foreshadowActive.id)} · ${Number(foreshadowActive.turnsLeft) || 0} 轮后到期</div>`
         : '';
-      const arcName = arc.skeletonName || arc.actTitle || arc.arcTitle || '未命名局势';
+      const arcName = arc.arcMode === 'custom_pure'
+        ? '纯净主题'
+        : ((runtimeData?.storyArcVectors?.modules || []).find((m) => m.id === arc.mainModule)?.name
+          || arc.skeletonName || arc.actTitle || arc.arcTitle || '未命名局势');
       const arcDot = arc.isFadingOut || arc.completed ? 'fd-dot-warn' : arc.paused ? 'fd-dot-muted' : 'fd-dot-ok';
+      // 节内子态完全由纯函数实时算出：这里只读，绝不写任何标记。
+      const rhythm = resolveArcTurnState(arc);
+      const budget = rhythm.budgetTurns || resolveNodeBudget(node);
+      const turnLabel = `${Math.min(budget, (rhythm.turnsSpent || 0) + 1)}/${budget} 轮`;
+      const serialBadge = arc.serialMode ? '<span class="fd-status-pill fd-pill-muted">连载</span>' : '';
+      const subStateChip = `<span class="fd-arc-substate" data-state="${rhythm.subState}">${SUB_STATE_ICONS[rhythm.subState] || ''} ${SUB_STATE_LABELS[rhythm.subState] || '推进'}${rhythm.subState === 'escalate' ? ` · ${escapeHtml(rhythm.escalateTactic)}` : ''}</span>`;
+      const lockChip = rhythm.onionLocked
+        ? '<span class="fd-arc-lock" title="剥洋葱锁：核心悬念不提前清零，只顺势露出更深一层">🧅 悬念保活</span>'
+        : '<span class="fd-arc-lock" data-state="open" title="本节收尾：正面回收核心悬念">🔓 本节收尾</span>';
+      const gravityLine = arc.arcGravity
+        ? (globalSettings.arcFogCapsule && arc.arcMode !== 'custom_pure'
+          ? `<details class="fd-expert-fold"><summary class="fd-tab-hint">🧲 主轴已折叠（迷雾模式）</summary><div class="fd-tab-hint">${escapeHtml(arc.arcGravity)}</div></details>`
+          : `<div class="fd-arc-gravity" title="全幕长线主轴：始终最高锚点">🧲 主轴：${escapeHtml(arc.arcGravity)}</div>`)
+        : '';
       const beats = (arc.nodes || []).map((n, i) => {
         const beatState = i < (arc.currentNodeIndex || 0) || n.status === 'done'
           ? 'done'
@@ -1132,14 +1215,16 @@ export function createMicroPanel({
                 </span>
               </div>` : ''}
             <div class="fd-arc-headline">
-              <span class="fd-arc-headline-title">📖 第${arc.actIndex || 1}幕 · ${escapeHtml(arcName)}</span>
-              <span class="fd-arc-headline-meta"><span class="fd-arc-dot ${arcDot}"></span>${idx}/${actNodes}节 · ${arc.totalTurnsSpent || 0}/${plannedText}</span>
+              <span class="fd-arc-headline-title"><span class="fd-arc-dot ${arcDot}"></span>第${arc.actIndex || 1}幕 · ${escapeHtml(arcName)} ${serialBadge}</span>
+              <span class="fd-arc-headline-meta">${idx}/${actNodes} 节 · 本节 ${turnLabel}</span>
             </div>
             <div class="fd-arc-beats" style="gap:${actNodes > 10 ? 1 : 3}px;">${beats}</div>
             <div class="fd-arc-progress-meta">
               <span>${escapeHtml(node?.stage || '推进')}</span>
-              <span>${engBadge}${arc.paused ? ' · 已暂停' : ''}${arc.isFadingOut ? ' · 收束中' : ''}</span>
+              <span>${arc.totalTurnsSpent || 0}/${plannedText} · ${engBadge}${arc.paused ? ' · 已暂停' : ''}${arc.isFadingOut ? ' · 收束中' : ''}</span>
             </div>
+            <div class="fd-arc-chip-row">${subStateChip}${lockChip}</div>
+            ${gravityLine}
             ${globalSettings.arcFogCapsule
               ? `<details class="fd-expert-fold"><summary class="fd-tab-hint">🎯 目标已折叠（迷雾模式）</summary><div class="fd-tab-hint">${escapeHtml(goalText)}</div></details>`
               : `<div class="fd-tab-hint" title="${escapeHtml(`${goalText}｜${arc.selectionReason || ''}`)}">目标：${escapeHtml(goalText)}</div>`}
@@ -1148,21 +1233,18 @@ export function createMicroPanel({
             ${chatState.arcCooldownRemaining > 0 ? `<div class="fd-tab-hint">⏸️ 幕间休整中（还剩 ${chatState.arcCooldownRemaining} 轮）· 点「换新幕」可立即续幕</div>` : ''}
             ${seedsLine}
 
-            <div class="fd-arc-main-actions">
-              <button type="button" class="fd-btn fd-action-btn fd-btn-primary" id="fd_arc_next">${t('l1.arc.next')}</button>
-              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_review">${t('l1.arc.review')}</button>
+            <div class="fd-arc-main-actions fd-arc-actions-3">
+              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_extend" title="本节多演 1 轮：立刻刷新轮数与子态">+1 轮</button>
+              <button type="button" class="fd-btn fd-action-btn fd-btn-primary" id="fd_arc_next">⏭️ 下一节</button>
+              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_review">📜 剧本大纲</button>
             </div>
 
             <div class="fd-arc-secondary-actions">
-              <button type="button" class="fd-link-btn${arc.paused ? ' fd-btn-warn' : ''}" id="fd_arc_pause">${arc.paused ? t('l1.arc.resume') : t('l1.arc.pause')}</button>
+              <button type="button" class="fd-link-btn${arc.paused ? ' fd-btn-warn' : ''}" id="fd_arc_pause">${arc.paused ? '▶️ 恢复' : '⏸ 暂停'}</button>
               <span class="fd-dot-sep">·</span>
               <button type="button" class="fd-link-btn" id="fd_arc_reweave">🔄 换新幕</button>
               <span class="fd-dot-sep">·</span>
               <button type="button" class="fd-link-btn fd-link-danger" id="fd_arc_cancel_btn">✕ 结束</button>
-              <span class="fd-dot-sep">·</span>
-              <button type="button" class="fd-link-btn" id="fd_arc_extend">${t('l1.arc.extend')}</button>
-              <span class="fd-dot-sep">·</span>
-              <button type="button" class="fd-link-btn" id="fd_arc_fade">${t('l1.arc.fade')}</button>
             </div>
 
             ${cancelArcConfirm ? `
@@ -1186,6 +1268,9 @@ export function createMicroPanel({
               <summary>⚙️ 高级（链中日常 / 编剧引擎 / 模块）</summary>
               ${renderSettingRow({ title: t('l1.arc.dailyMode'), controlHtml: dailySeg })}
               ${canSwitchEngine ? renderSettingRow({ title: t('l1.arc.engine'), controlHtml: engineSeg }) : ''}
+              <div class="fd-row" style="justify-content:flex-start;gap:4px;">
+                <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_fade">${t('l1.arc.fade')}</button>
+              </div>
               ${arc.mainModule || arc.spiceModule || arc.spiceModuleId || arc.twistModifier?.name
                 ? `<div class="fd-tab-hint">${[
                   arc.mainModule ? `主 ${escapeHtml(arc.mainModule)}` : '',
@@ -1249,6 +1334,33 @@ export function createMicroPanel({
     const seedsLine = foreshadowActive
       ? `<div class="fd-tab-hint">⏳ 分支伏笔 ${escapeHtml(foreshadowActive.id)} · ${Number(foreshadowActive.turnsLeft) || 0} 轮后到期</div>`
       : '';
+    // ---- 起链实时反馈 + 烈度偏好（折叠区） ----
+    const domainContext = { ...resolveDomainContext(globalSettings, chatState), dailyEnabled: chatState?.dailyEnabled !== false };
+    const intensityPref = resolveArcIntensityPreference(globalSettings.arcIntensityPreference, globalSettings, domainContext);
+    const guidedModuleName = launcherModules
+      .map((id) => all28.find((m) => m.id === id)?.name || id)
+      .join(' + ');
+    const modeHint = describeLauncherMode({
+      pitch: launcherPitch,
+      moduleCount: launcherModules.length,
+      isPureSolo: domainContext.isPureSolo === true,
+      intensityAligned: intensityPref.aligned,
+      intensity: intensityPref.intensity,
+      guidedModuleName,
+    });
+    const intensitySeg = renderSegmented({
+      name: 'arc-intensity',
+      value: globalSettings.arcIntensityPreference || 'auto',
+      attrName: 'data-fd-intensity',
+      size: 'sm',
+      block: true,
+      options: [
+        { value: 'auto', label: '自动' },
+        { value: 'light', label: '轻日常' },
+        { value: 'tension', label: '情感张力' },
+        { value: 'intense', label: '强冲突' },
+      ],
+    });
 
     return `
       <div class="fd-tab-pane" data-fd-pane="arc">
@@ -1258,12 +1370,13 @@ export function createMicroPanel({
             <button type="button" class="fd-mode-badge" data-fd-open-writer="1" title="打开工作台 · 模型通道">${aiReady ? '✨ AI编剧' : '⚙️ 机械词库'}</button>
             <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_arc_clear_draft" title="清空未提交的起链草稿">✕</button>
           </div>
+          <div class="fd-tab-hint fd-arc-mode-hint" id="fd_arc_mode_hint">${escapeHtml(modeHint)}</div>
           <div class="fd-launch-label">节奏档位</div>
           ${pacingSeg}
           ${pacingTier === 'custom' ? `
             <div class="fd-row fd-launch-custom">
               <input type="number" min="0" class="fd-input" id="fd_arc_custom_turns" value="${escapeHtml(launcherCustomTurns)}" placeholder="12">
-              <button type="button" class="fd-btn fd-mini-chip${String(launcherCustomTurns) === '0' ? ' fd-btn-primary' : ''}" id="fd_arc_custom_inf" title="不限总轮数">∞ 连载</button>
+              <button type="button" class="fd-btn fd-mini-chip${String(launcherCustomTurns) === '0' ? ' fd-btn-primary' : ''}" id="fd_arc_custom_inf" title="不限总轮数：每幕仍是有限节数，幕间休整后自动续下一幕">∞ 季播连载</button>
               <span class="fd-muted-note">总轮数</span>
             </div>
             <div class="fd-row fd-launch-custom">
@@ -1272,7 +1385,7 @@ export function createMicroPanel({
             </div>` : ''}
           <div class="fd-tab-hint fd-num" id="fd_arc_pacing_summary">${plannedTurns > 0
             ? `共 ${nodeCount} 节 · 约 ${plannedTurns} 轮（平均 ${(plannedTurns / Math.max(1, nodeCount)).toFixed(1)} 轮/节）`
-            : `∞ 连载 · 每幕 ${nodeCount} 节`}</div>
+            : `∞ 季播连载（每幕 ${nodeCount} 节循环）· 幕间休整后自动续下一幕`}</div>
           <button type="button" class="fd-btn fd-btn-primary fd-w-full" id="fd_arc_start">${t('l1.arc.start')}</button>
           ${seedsLine}
 
@@ -1285,6 +1398,12 @@ export function createMicroPanel({
               </div>
             </div>
             ${renderSettingRow({ title: t('l1.arc.spice'), controlHtml: spiceSeg })}
+            ${renderSettingRow({ title: '烈度偏好', desc: '自动 = 跟随日常模块软协同；手动选择则 100% 服从。', controlHtml: intensitySeg })}
+            <div class="fd-row" style="justify-content:flex-start;margin-top:2px;">
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-size:10.5px;">
+                <input type="checkbox" id="fd_arc_twist_enabled" ${globalSettings.arcTwistEnabled !== false ? 'checked' : ''}> 🃏 启用拐点暗牌突变器
+              </label>
+            </div>
             <div class="fd-row" style="justify-content:flex-start;margin-top:4px;">
               <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-size:10.5px;">
                 <input type="checkbox" id="fd_arc_open_review" ${launcherOpenReview ? 'checked' : ''}> ${t('l1.arc.openReview')}
@@ -1547,6 +1666,7 @@ export function createMicroPanel({
         </div>
         ${swipeTipText ? `<div class="fd-muted-note">${escapeHtml(swipeTipText)}</div>` : ''}
         ${aggrHtml}
+        ${renderTrackAttribution(report)}
         ${renderDecisionXray(report?.decisionXray || decisionMeta, { open: xrayOpen })}
       </div>` : '';
 
@@ -2299,6 +2419,8 @@ export function createMicroPanel({
     // ---------- 故事链 Tab ----------
     el.querySelector('#fd_arc_pitch')?.addEventListener('input', (e) => {
       launcherPitch = e.target.value;
+      // 主题输入框正下方的模式反馈必须随输入实时更新。
+      render();
     });
 
     el.querySelector('#fd_arc_clear_draft')?.addEventListener('click', () => {
@@ -2364,6 +2486,24 @@ export function createMicroPanel({
       });
     }
 
+    for (const btn of el.querySelectorAll('[data-fd-intensity]')) {
+      btn.addEventListener('click', () => {
+        const gs = getGlobalSettings();
+        gs.arcIntensityPreference = btn.getAttribute('data-fd-intensity');
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+
+    el.querySelector('#fd_arc_twist_enabled')?.addEventListener('change', (e) => {
+      const gs = getGlobalSettings();
+      gs.arcTwistEnabled = e.target.checked;
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
+
     el.querySelector('#fd_arc_toggle_deep')?.addEventListener('click', () => {
       launcherDeepOpen = !launcherDeepOpen;
       render();
@@ -2394,7 +2534,7 @@ export function createMicroPanel({
 
     el.querySelector('#fd_arc_extend')?.addEventListener('click', () => {
       const cs = getChatState();
-      extendNodeTurns(cs);
+      extendCurrentArcBeat(cs);
       saveChatState(host);
       onStateChanged?.();
       render();

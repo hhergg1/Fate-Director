@@ -213,6 +213,7 @@ const CORE_PRIORITY_META_KEYS = new Set([
   'eventDiceRoll', 'eventDiceTier', 'eventDiceTierShort', 'eventDiceTierColor', 'eventDiceVisibility', 'eventDiceDirective', 'eventDiceAnomaly',
   'roll', 'tierLabel', 'tierShort', 'mode', 'arcDailyMode', 'cardId', 'title', 'moduleName',
   'singlePhase', 'singleLens', 'arcStep', 'arcCursor',
+  'arcSubState', 'arcStage', 'arcCut', 'eventDieTarget',
   'decisionXray',
 ]);
 const LOW_PRIORITY_META_KEYS = new Set([
@@ -312,6 +313,58 @@ export function capMetadataObject(value, maxBytes = MAX_METADATA_FIELD_BYTES) {
 // ---------- activeArc 规范化（自 storage.js 迁移） ----------
 const normalizedArcObjects = new WeakSet();
 
+/** 故事链起幕模式：三态起幕 + AI 全权选库（仅旧档迁移会用）。 */
+export const ARC_MODES = Object.freeze(['lexicon_blend', 'custom_pure', 'custom_guided', 'ai_writer']);
+
+/** 故事链 12 维周期 / 近 3 轮屏蔽 / 微词保留上限（与 arcRhythm.js 的常量一一对应）。 */
+const ARC_VECTOR_CYCLE_MAX = 12;
+const ARC_RECENT_VECTOR_MAX = 3;
+const ARC_USED_WORD_MAX = 24;
+const STORY_VECTOR_ID_RE = /^V\d{2}$/;
+const STORY_DOMAIN_IDS = ['life', 'romance', 'social', 'world'];
+
+/** 拐点暗牌：结构不完整时整张丢弃，绝不把半张脏牌写进存档。 */
+function normalizeArcTwist(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const id = typeof obj.id === 'string' ? obj.id.slice(0, 40) : '';
+  if (!id) return null;
+  const target = Math.floor(Number(obj.targetStageIndex));
+  return {
+    id,
+    title: String(obj.title || '').slice(0, 40),
+    cue: String(obj.cue || '').slice(0, 120),
+    targetStageIndex: Number.isFinite(target) ? Math.max(0, Math.min(19, target)) : 0,
+    triggered: obj.triggered === true,
+  };
+}
+
+/** 12 维 id 列表：只留 V01~V12、去重、保序、有界。 */
+function normalizeStoryVectorIds(value, max) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || !STORY_VECTOR_ID_RE.test(item) || out.includes(item)) continue;
+    out.push(item);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** 已用微词 id 列表：短字符串、去重、只保留最近 N 条。 */
+function normalizeStoryWordIds(value, max) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || !item) continue;
+    const id = item.slice(0, 48);
+    if (out.includes(id)) continue;
+    out.push(id);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 export function normalizeActiveArc(arc) {
   if (!arc || typeof arc !== 'object' || Array.isArray(arc)) return null;
   if (normalizedArcObjects.has(arc)) return arc;
@@ -368,6 +421,23 @@ export function normalizeActiveArc(arc) {
       directive: String(twist.directive || '').slice(0, 200),
     }
     : null;
+  // v7：三态起幕 / 主轴 / 烈度 / 暗牌 / 12 维周期 / 微词轮换（旧档缺省即默认，绝不回溯注入暗牌）。
+  const moduleIds = Array.isArray(arc.primaryModuleIds) ? arc.primaryModuleIds : [];
+  arc.arcMode = ARC_MODES.includes(arc.arcMode)
+    ? arc.arcMode
+    : (String(arc.themePrompt || '').trim() && moduleIds.length
+      ? 'custom_guided'
+      : (moduleIds.length ? 'lexicon_blend' : 'ai_writer'));
+  arc.arcGravity = String(arc.arcGravity || arc.themePrompt || '').slice(0, 120);
+  arc.intensityTier = ['light', 'tension', 'intense'].includes(arc.intensityTier) ? arc.intensityTier : 'tension';
+  arc.arcDomains = Array.isArray(arc.arcDomains)
+    ? [...new Set(arc.arcDomains.filter((d) => STORY_DOMAIN_IDS.includes(d)))].slice(0, STORY_DOMAIN_IDS.length)
+    : [];
+  arc.serialMode = arc.serialMode === true;
+  arc.twist = normalizeArcTwist(arc.twist);
+  arc.recentVectorIds = normalizeStoryVectorIds(arc.recentVectorIds, ARC_RECENT_VECTOR_MAX);
+  arc.usedVectorCycle = normalizeStoryVectorIds(arc.usedVectorCycle, ARC_VECTOR_CYCLE_MAX);
+  arc.usedWordIds = normalizeStoryWordIds(arc.usedWordIds, ARC_USED_WORD_MAX);
   arc.debug = capMetadataObject(
     arc.debug && typeof arc.debug === 'object' ? arc.debug : { lastRawPreview: '', lastError: '' },
   );
@@ -412,6 +482,11 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   arcSingleTurnFreq: { default: 35, normalize: asInt(0, 100) },
   arcContextTurns: { default: 20, normalize: asInt(0, 80) },
   arcSpiceMix: { default: 'light', normalize: asEnum(['off', 'light', 'bold']) },
+  // v7：新节切入 / 尾声收束时日常自动让路（护航态保留分域减法），旧档默认开启。
+  arcYieldDaily: { default: true, normalize: asBool },
+  // v7：起幕烈度偏好（auto = 跟随日常模块软协同）与拐点暗牌开关。
+  arcIntensityPreference: { default: 'auto', normalize: asEnum(['auto', 'light', 'tension', 'intense']) },
+  arcTwistEnabled: { default: true, normalize: asBool },
   arcFogOfWar: { default: true, normalize: asBool },
   arcNodeMaxTurns: { default: 0, normalize: asInt(0, 30) },
   // v5.1：自由可配节数（auto = 沿用轮数自适应；手动 1~20 节）与幕间休整。

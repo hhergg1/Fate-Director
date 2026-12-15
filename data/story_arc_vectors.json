@@ -6500,7 +6500,12 @@
         }
       ],
       "family": "A",
-      "familyName": "日常与生活质感"
+      "familyName": "日常与生活质感",
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M02",
@@ -6884,7 +6889,12 @@
         }
       ],
       "family": "A",
-      "familyName": "日常与生活质感"
+      "familyName": "日常与生活质感",
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M03",
@@ -7272,7 +7282,12 @@
         }
       ],
       "family": "A",
-      "familyName": "日常与生活质感"
+      "familyName": "日常与生活质感",
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M04",
@@ -7656,7 +7671,12 @@
         }
       ],
       "family": "A",
-      "familyName": "日常与生活质感"
+      "familyName": "日常与生活质感",
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M05",
@@ -8040,7 +8060,12 @@
         }
       ],
       "family": "A",
-      "familyName": "日常与生活质感"
+      "familyName": "日常与生活质感",
+      "intensity": "light",
+      "domains": [
+        "life"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M06",
@@ -8424,7 +8449,13 @@
         }
       ],
       "family": "B",
-      "familyName": "喜剧与群像化学"
+      "familyName": "喜剧与群像化学",
+      "intensity": "light",
+      "domains": [
+        "life",
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M07",
@@ -8808,7 +8839,13 @@
         }
       ],
       "family": "B",
-      "familyName": "喜剧与群像化学"
+      "familyName": "喜剧与群像化学",
+      "intensity": "light",
+      "domains": [
+        "life",
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M08",
@@ -9195,7 +9232,13 @@
       "familyName": "喜剧与群像化学",
       "context_req": [
         "multi_npc"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "life",
+        "social"
+      ],
+      "allowSolo": false
     },
     {
       "id": "M09",
@@ -9590,7 +9633,13 @@
       "familyName": "喜剧与群像化学",
       "context_req": [
         "multi_npc"
-      ]
+      ],
+      "intensity": "light",
+      "domains": [
+        "life",
+        "social"
+      ],
+      "allowSolo": false
     },
     {
       "id": "M10",
@@ -9978,7 +10027,12 @@
         }
       ],
       "family": "C",
-      "familyName": "情感、纯爱与深度羁绊"
+      "familyName": "情感、纯爱与深度羁绊",
+      "intensity": "tension",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M11",
@@ -10362,7 +10416,12 @@
         }
       ],
       "family": "C",
-      "familyName": "情感、纯爱与深度羁绊"
+      "familyName": "情感、纯爱与深度羁绊",
+      "intensity": "tension",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M12",
@@ -10746,7 +10805,12 @@
         }
       ],
       "family": "C",
-      "familyName": "情感、纯爱与深度羁绊"
+      "familyName": "情感、纯爱与深度羁绊",
+      "intensity": "tension",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M13",
@@ -11134,7 +11198,12 @@
         }
       ],
       "family": "C",
-      "familyName": "情感、纯爱与深度羁绊"
+      "familyName": "情感、纯爱与深度羁绊",
+      "intensity": "tension",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M14",
@@ -11518,7 +11587,12 @@
         }
       ],
       "family": "C",
-      "familyName": "情感、纯爱与深度羁绊"
+      "familyName": "情感、纯爱与深度羁绊",
+      "intensity": "tension",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M15",
@@ -11978,7 +12052,12 @@
       ],
       "family": "D",
       "familyName": "擦边与亲密光谱",
-      "tier": "edge_tease"
+      "tier": "edge_tease",
+      "intensity": "tension",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M16",
@@ -12438,7 +12517,12 @@
       ],
       "family": "D",
       "familyName": "擦边与亲密光谱",
-      "tier": "edge_tease"
+      "tier": "edge_tease",
+      "intensity": "tension",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M17",
@@ -12898,7 +12982,12 @@
       ],
       "family": "D",
       "familyName": "擦边与亲密光谱",
-      "tier": "nsfw_play"
+      "tier": "nsfw_play",
+      "intensity": "intense",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M18",
@@ -13358,7 +13447,12 @@
       ],
       "family": "D",
       "familyName": "擦边与亲密光谱",
-      "tier": "nsfw_play"
+      "tier": "nsfw_play",
+      "intensity": "intense",
+      "domains": [
+        "romance"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M19",
@@ -13746,7 +13840,12 @@
         }
       ],
       "family": "E",
-      "familyName": "冒险、智斗与世界冲突"
+      "familyName": "冒险、智斗与世界冲突",
+      "intensity": "intense",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M20",
@@ -14134,7 +14233,12 @@
         }
       ],
       "family": "E",
-      "familyName": "冒险、智斗与世界冲突"
+      "familyName": "冒险、智斗与世界冲突",
+      "intensity": "tension",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M21",
@@ -14518,7 +14622,12 @@
         }
       ],
       "family": "E",
-      "familyName": "冒险、智斗与世界冲突"
+      "familyName": "冒险、智斗与世界冲突",
+      "intensity": "tension",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M22",
@@ -14902,7 +15011,12 @@
         }
       ],
       "family": "E",
-      "familyName": "冒险、智斗与世界冲突"
+      "familyName": "冒险、智斗与世界冲突",
+      "intensity": "intense",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M23",
@@ -15286,7 +15400,12 @@
         }
       ],
       "family": "E",
-      "familyName": "冒险、智斗与世界冲突"
+      "familyName": "冒险、智斗与世界冲突",
+      "intensity": "tension",
+      "domains": [
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M24",
@@ -15678,7 +15797,13 @@
         }
       ],
       "family": "F",
-      "familyName": "悬疑、权谋与高概念"
+      "familyName": "悬疑、权谋与高概念",
+      "intensity": "tension",
+      "domains": [
+        "social",
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M25",
@@ -16062,7 +16187,13 @@
         }
       ],
       "family": "F",
-      "familyName": "悬疑、权谋与高概念"
+      "familyName": "悬疑、权谋与高概念",
+      "intensity": "tension",
+      "domains": [
+        "social",
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M26",
@@ -16446,7 +16577,13 @@
         }
       ],
       "family": "F",
-      "familyName": "悬疑、权谋与高概念"
+      "familyName": "悬疑、权谋与高概念",
+      "intensity": "intense",
+      "domains": [
+        "social",
+        "world"
+      ],
+      "allowSolo": false
     },
     {
       "id": "M27",
@@ -16830,7 +16967,13 @@
         }
       ],
       "family": "F",
-      "familyName": "悬疑、权谋与高概念"
+      "familyName": "悬疑、权谋与高概念",
+      "intensity": "tension",
+      "domains": [
+        "social",
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M28",
@@ -17222,7 +17365,13 @@
         }
       ],
       "family": "F",
-      "familyName": "悬疑、权谋与高概念"
+      "familyName": "悬疑、权谋与高概念",
+      "intensity": "tension",
+      "domains": [
+        "social",
+        "world"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M29",
@@ -17606,7 +17755,12 @@
         }
       ],
       "family": "G",
-      "familyName": "特殊关系与时间纵深"
+      "familyName": "特殊关系与时间纵深",
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M30",
@@ -17990,7 +18144,12 @@
         }
       ],
       "family": "G",
-      "familyName": "特殊关系与时间纵深"
+      "familyName": "特殊关系与时间纵深",
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": true
     },
     {
       "id": "M31",
@@ -18378,7 +18537,12 @@
         }
       ],
       "family": "G",
-      "familyName": "特殊关系与时间纵深"
+      "familyName": "特殊关系与时间纵深",
+      "intensity": "tension",
+      "domains": [
+        "social"
+      ],
+      "allowSolo": true
     }
   ],
   "beatRoleAffinity": {

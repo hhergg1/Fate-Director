@@ -255,9 +255,9 @@ test('P2-4 promptComposer：物理→战略→战术排序、单条纪律、强�
   const diceDecision = { roll: 88, tierLabel: '神来之笔', tierCue: '出现戏剧性转机。', anomaly: '微光×铃响', intent: '拆锁' };
 
   const cue = composeCuePrompt({ arcDecision, singleDecision, diceDecision, directiveStrength: 'standard' });
-  const iDice = cue.indexOf('[玩家行动判定');
-  const iArc = cue.indexOf('[故事链宏观导演');
-  const iDaily = cue.indexOf('[本轮日常微火花');
+  const iDice = cue.indexOf('[玩家行动裁决]');
+  const iArc = cue.indexOf('[宏观主线节奏');
+  const iDaily = cue.indexOf('[本轮事件火花');
   assert.ok(iDice >= 0 && iArc > iDice && iDaily > iArc, '必须按物理→战略→战术排列');
   assert.equal((cue.match(/严禁提及/g) || []).length, 1, '纪律句只能有一条');
   assert.equal((cue.match(/代写玩家/g) || []).length, 1);

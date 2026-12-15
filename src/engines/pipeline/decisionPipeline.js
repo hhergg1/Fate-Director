@@ -3,10 +3,17 @@
  * 不修改 chatState、不落盘、不改写 host.chat；所有“预订”动作由调用方在提交时执行。
  */
 import { ALLOWED_GENERATION_TYPES } from '../../constants.js';
-import { planSingleTurnSmart } from '../../singleTurnEngine.js';
+import { planSingleTurnSmart, resolveDomainContext } from '../../singleTurnEngine.js';
 import { describeArmedRoll, getDiceSettings, roll1d100, rollEvent1d100, stagedRollToDecision } from '../../diceEngine.js';
 import { composeCuePrompt } from '../../promptComposer.js';
 import { isDecisionAvailable } from '../../decisionGateway.js';
+import {
+  previewArcTurnDirective,
+  resolveArcTurnState,
+  resolveEscortNegativeDomains,
+  resolveEventDieTarget,
+  shouldYieldDailyToArc,
+} from '../../storyArcEngine.js';
 import { runDirectorBrain } from './directorBrain.js';
 
 export const SKIP_REASON_TEXT = {
@@ -79,7 +86,7 @@ function summarizeDailyItems(single) {
   }));
 }
 
-function buildArcDecision(chatState) {
+function buildArcDecision(chatState, { runtimeData = null, globalSettings = {}, rng = Math.random } = {}) {
   const arc = chatState?.activeArc;
   if (!arc || arc.paused) return null;
   const actNodes = arc.nodes?.length || 1;
@@ -96,6 +103,9 @@ function buildArcDecision(chatState) {
   }
   const node = arc.nodes?.[arc.currentNodeIndex];
   if (!node) return null;
+  const rhythm = resolveArcTurnState(arc);
+  // 零副作用的节内拼装预览：12 维切口 / 微词 / 暗牌只读计算，核销留给回合提交。
+  const directive = previewArcTurnDirective(arc, runtimeData, globalSettings, { rng });
   return {
     fadingOut: false,
     pending: arc.bgStatus === 'rolling_act' || node.status !== 'ready',
@@ -112,6 +122,21 @@ function buildArcDecision(chatState) {
     boundHookText: node.boundHookText || null,
     exitCriteria: node.exitCriteria || '',
     lastJudge: node.lastJudge || null,
+    // ---- 四轨编排透视：子态 / 主轴 / 切口 / 微词 / 暗牌 ----
+    arcMode: arc.arcMode || 'lexicon_blend',
+    serialMode: arc.serialMode === true,
+    subState: rhythm.subState,
+    stageIndex: rhythm.stageIndex,
+    totalStages: rhythm.totalStages,
+    budgetTurns: rhythm.budgetTurns,
+    turnsSpent: rhythm.turnsSpent,
+    onionLocked: rhythm.onionLocked,
+    gravity: directive.gravity,
+    cut: directive.cut,
+    microWord: directive.microWord,
+    twist: directive.twist,
+    arcDirective: directive,
+    isPureSolo: resolveDomainContext(globalSettings, chatState).isPureSolo === true,
   };
 }
 
@@ -132,7 +157,7 @@ function baseReserve(chatState, overrides = {}) {
   };
 }
 
-function skipResult({ status, reasonText, chatState, arcDailyMode, reservePlan, decision = emptyDecision(), turnIndex = 0, isSwipeOrRegen = false, dailyActive = false }) {
+function skipResult({ status, reasonText, chatState, arcDailyMode, reservePlan, decision = emptyDecision(), turnIndex = 0, isSwipeOrRegen = false, dailyActive = false, escort = false }) {
   return {
     status,
     blocked: false,
@@ -154,6 +179,7 @@ function skipResult({ status, reasonText, chatState, arcDailyMode, reservePlan, 
     usedForce: reservePlan.usedForce,
     isSwipeOrRegen,
     dailyActive,
+    escort,
     arcDailyMode,
   };
 }
@@ -254,6 +280,13 @@ export async function runDecisionPipeline({
     && !groupDeduped
     && !arcMutesDaily,
   );
+  // ---- 四轨编排：故事链让路判定（护航态只保留分域减法） ----
+  const domainContext = resolveDomainContext(globalSettings, chatState);
+  const yieldInfo = shouldYieldDailyToArc({ activeArc: chatState?.activeArc, globalSettings, armedDailyCue });
+  const escort = Boolean(arcActive && dailyActive && !isSwipeOrRegen && yieldInfo.yield);
+  const escortDomains = escort
+    ? resolveEscortNegativeDomains(chatState?.activeArc, domainContext.activeDomains)
+    : null;
   const dailyFull = arcDailyMode === 'coexist_full';
   const activeStaged = dailyActive ? (chatState?.stagedCue || null) : null;
 
@@ -307,7 +340,7 @@ export async function runDecisionPipeline({
         const excludes = [...(turnHistory.triedCardIds || [])];
         if (chatState?.stagedCue?.cardId) excludes.push(chatState.stagedCue.cardId);
         const fresh = await planSingleTurnSmart(chatState, globalSettings, runtimeData, probe, {
-          arcActive: Boolean(buildArcDecision(chatState)),
+          arcActive: Boolean(buildArcDecision(chatState, { runtimeData, globalSettings, rng })),
           forceTrigger: true,
           excludeCardIds: excludes,
           dailyFull,
@@ -401,7 +434,7 @@ export async function runDecisionPipeline({
   if (reuseLock) {
     decision = chatState.lastTurnLock.decision;
   } else {
-    const arcDecision = arcActive ? buildArcDecision(chatState) : null;
+    const arcDecision = arcActive ? buildArcDecision(chatState, { runtimeData, globalSettings, rng }) : null;
     let singleDecision = armedDailyDecision || swipeStagedCue?.singleDecision || null;
     const coreLocked = Boolean(singleDecision);
     let arcJudge = null;
@@ -414,6 +447,8 @@ export async function runDecisionPipeline({
     const decisionOn = globalSettings?.dailySelectorMode === 'decision' && isDecisionAvailable(globalSettings);
     if (decisionOn && (arcActive || (dailyActive && !coreLocked))) {
       let localRatePass = coreLocked || forceDaily;
+      // 护航态没有重型日常可抽，但仍必须让 B 区诊断参与：直接放行，不再掷总阀。
+      if (escort) localRatePass = true;
       if (!localRatePass && globalSettings?.decisionControlsTrigger === false) {
         let rate = Number(globalSettings?.triggerRate ?? 70);
         if ((chatState?.emptyStreak || 0) >= Number(globalSettings?.pityThreshold ?? 2)) rate = 95;
@@ -430,6 +465,8 @@ export async function runDecisionPipeline({
         probe,
         dailyCoreLocked: coreLocked,
         dailyActive: Boolean(dailyActive && localRatePass),
+        escort,
+        escortDomains,
         force: forceDaily,
         rng,
         fetchImpl,
@@ -464,6 +501,8 @@ export async function runDecisionPipeline({
         host,
         force: forceDaily,
         signal,
+        escort,
+        escortDomains,
       });
     }
 
@@ -483,15 +522,34 @@ export async function runDecisionPipeline({
       };
     }
 
+    // ---- 事件骰四态动态锚定：故事链 / 日常 / 双轨并发 / 外部局势 ----
+    const dailyItems = Array.isArray(singleDecision?.items) ? singleDecision.items : [];
+    const hasDailyCore = Boolean(singleDecision?.triggered)
+      && !escort
+      && (dailyItems.length === 0 || dailyItems.some((item) => item.track !== 'negativeConstraints'));
+    const eventDieTarget = resolveEventDieTarget({
+      hasArcOutput: Boolean(arcDecision),
+      hasDailyCore,
+      escort,
+      subState: arcDecision?.subState || null,
+      armedDailyCue,
+    });
+
     const cueText = composeCuePrompt({
       arcDecision,
       singleDecision,
       diceDecision,
       eventDiceDecision,
+      eventDieTarget,
       directiveStrength: globalSettings?.directiveStrength || 'standard',
       allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
     });
-    decision = { cueText, arcDecision, singleDecision, diceDecision, eventDiceDecision, arcJudge, decisionXray, brainMeta };
+    decision = {
+      cueText, arcDecision, singleDecision, diceDecision, eventDiceDecision,
+      arcJudge, decisionXray, brainMeta, eventDieTarget,
+      // 本轮机械拼装的待核销快照：只有回合提交时会由事务机写回故事链。
+      arcDirective: arcDecision?.arcDirective || null,
+    };
   }
 
   const reservePlan = baseReserve(chatState, {
@@ -574,6 +632,13 @@ export async function runDecisionPipeline({
     };
 
   const diceOnly = Boolean((decision.diceDecision || decision.eventDiceDecision) && !decision.arcDecision && !decision.singleDecision?.triggered);
+  // 极短归因串：维度 id + 名称（+ 微词），全部截断，绝不让报告膨胀。
+  const arcCutLabel = decision.arcDecision?.cut?.dimId
+    ? `${decision.arcDecision.cut.dimId}·${decision.arcDecision.cut.dimName || ''}${decision.arcDecision.microWord?.text ? `×${decision.arcDecision.microWord.text.slice(0, 8)}` : ''}`.slice(0, 32)
+    : undefined;
+  const arcStageLabel = decision.arcDecision
+    ? `${(decision.arcDecision.nodeIndex ?? 0) + 1}/${decision.arcDecision.actNodes || '?'}`
+    : undefined;
   // 字段顺序即裁剪优先级：核心摘要 / 骰面在前，大体积辅助详情在后。
   const report = {
     status: 'injected',
@@ -582,6 +647,14 @@ export async function runDecisionPipeline({
     summaryTitle,
     charCount: decision.cueText.length,
     arcDailyMode,
+    // ---- 四轨编排的极短归因（长文本一律不进报告） ----
+    dailyYieldedToArc: escort ? true : undefined,
+    yieldReason: escort ? yieldInfo.reason : undefined,
+    eventDieTarget: decision.eventDieTarget || undefined,
+    arcSubState: decision.arcDecision?.subState || undefined,
+    arcStage: arcStageLabel,
+    arcCut: arcCutLabel,
+    arcTwist: decision.arcDecision?.twist ? 1 : undefined,
     // 本轮落地后的可展示细节：正交副透镜与阶段标签（只在提交后才进入 UI）。
     singleLens: decision.singleDecision?.lens || null,
     singlePhase: decision.singleDecision?.phase || null,
@@ -609,6 +682,7 @@ export async function runDecisionPipeline({
     usedForce,
     isSwipeOrRegen,
     dailyActive,
+    escort,
     arcDailyMode,
     stripInlineFromUserTail,
   };

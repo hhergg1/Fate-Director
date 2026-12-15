@@ -141,7 +141,7 @@ test('2. 两阶段 Pending -> Commit、白名单免疫与 Stop 无条件清空',
     chat: [{ role: 'user', content: '早安，今天天气不错。' }],
   };
   lifecycle.handleChatCompletionPromptReady(payload);
-  assert.ok(payload.chat[0].content.includes('[本轮导演指令') || payload.chat[0].content.includes('命运判定'));
+  assert.ok(payload.chat[0].content.includes('[本轮事件火花') || payload.chat[0].content.includes('命运判定'));
   // Original saved chat mes MUST remain untouched
   assert.equal(host.chat[0].mes, '早安，今天天气不错。');
   assert.equal(lifecycle.getLastTurnReport().status, 'never', '生成期不得提前展示本轮结果');
@@ -372,6 +372,8 @@ test('8. parseCustomHeaders 与两阶段 AI 总编剧请求携带自定义标头
     host,
     totalTurns: 5,
     userPitch: '圣诞节派对',
+    // 指定风味模块 → custom_guided，仍完整走两阶段 AI 总编剧（本用例只验证自定义标头）。
+    customModuleIds: ['M01'],
     fetchImpl: mockFetch,
   });
 
@@ -406,7 +408,8 @@ test('9. 故事链 API 超时/失败无感机械降级且保留主题词', async
     userPitch: '圣诞节派对',
     fetchImpl: failingFetch,
   });
-  assert.equal(arc.engineType, 'mechanical');
+  // 纯净主题模式不选模块，但有编剧通道时脊梁仍尝试走 AI：失败后机械降级，主题词必须保留。
+  assert.equal(arc.engineType, 'ai');
   assert.ok(arc.fallbackReason.includes('502'));
   assert.ok(arc.arcTitle.includes('圣诞节派对'));
   assert.ok(arc.nodes.length > 0 && arc.nodes.every((n) => typeof n.situationGoal === 'string'));
