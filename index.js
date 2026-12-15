@@ -10,6 +10,7 @@ import { applyTheme } from './src/ui/themeManager.js';
 import { createStatusBadge } from './src/ui/statusBadge.js';
 import { createFloatingDock } from './src/ui/floatingDock.js';
 import { createWandMenuEntry } from './src/ui/wandMenuEntry.js';
+import { showToastMessage } from './src/ui/dom.js';
 import {
   clearAllUndoTimers,
   closeMessageBadgePopover,
@@ -75,6 +76,26 @@ let arcReviewModal = null;
 let settingsDrawer = null;
 
 let lastL2Position = null;
+
+/**
+ * 形态切换唯一入口：先关 L1，再原子清理 / 重挂悬浮层与楼层胶囊。
+ * 绝不允许任何调用方只改 gs.uiDisplayMode 而留下幽灵面板。
+ */
+function setDisplayMode(mode) {
+  const gs = getGlobalSettings(host);
+  const next = ['floor', 'floating', 'wand_only'].includes(mode) ? mode : 'floor';
+  gs.uiDisplayMode = next;
+  if (next === 'wand_only') gs.showWandEntry = true;
+  saveGlobalSettings(host);
+  microPanel?.close();
+  refreshUI();
+  floatingDock?.syncDisplayMode({ closeMicroPanel: false });
+  statusBadge?.syncDisplayMode();
+  wandMenuEntry?.ensureMounted();
+  showToastMessage(next === 'floor'
+    ? '📌 已切回楼层顶栏模式'
+    : next === 'wand_only' ? '🪄 已切换为仅小魔棒模式' : '🫧 已切换为悬浮窗模式');
+}
 
 function buildControlArgs() {
   const gs = getGlobalSettings(host);
@@ -216,6 +237,7 @@ async function initFateDirector() {
       });
     },
     onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
+    onSetDisplayMode: setDisplayMode,
   });
 
   arcReviewModal = createArcReviewModal({
@@ -240,6 +262,7 @@ async function initFateDirector() {
     onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'rules'),
     onOpenArcReview: () => arcReviewModal?.open(),
     onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
+    onSetDisplayMode: setDisplayMode,
   });
 
   statusBadge = createStatusBadge({
@@ -307,9 +330,8 @@ async function initFateDirector() {
     host,
     getGlobalSettings: () => getGlobalSettings(host),
     getChatState: () => getChatState(host),
-    // 悬浮窗/小魔棒都不是楼层锚点：显式传 null，让 L1 居中贴顶安全展开。
-    onOpenPanel: () => microPanel?.open(null, 'vibe'),
-    onModeChanged: refreshUI,
+    onSetDisplayMode: setDisplayMode,
+    closePanel: () => microPanel?.close(),
     isOverlayOpen: isAnyOverlayOpen,
   });
 
@@ -456,6 +478,7 @@ async function initFateDirector() {
         clearAllUndoTimers({ commitPending: true });
         closeMessageBadgePopover();
         microPanel?.close();
+        floatingDock?.syncDisplayMode({ closeMicroPanel: false });
         arcReviewModal?.close();
         statusBadge?.ensureMounted();
         settingsDrawer?.refresh();

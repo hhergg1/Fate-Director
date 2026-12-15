@@ -83,11 +83,12 @@ export const UI_DISPLAY_MODES = ['floor', 'floating', 'wand_only'];
  * 悬浮球持久化位置：边缘只允许左右，纵向比例钳位在 0.08~0.88，
  * 保证任何视口比例下球体都完整落在可视安全区。
  */
-export function normalizeFloatingPos(value, fallback = { edge: 'right', yRatio: 0.35 }) {
+export function normalizeFloatingPos(value, fallback = { edge: 'right', yRatio: 0.35, xRatio: 0.72 }) {
   const src = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   return {
     edge: src.edge === 'left' || src.edge === 'right' ? src.edge : fallback.edge,
     yRatio: Math.max(0.08, Math.min(0.88, Number.isFinite(Number(src.yRatio)) ? Number(src.yRatio) : fallback.yRatio)),
+    xRatio: Math.max(0, Math.min(1, Number.isFinite(Number(src.xRatio)) ? Number(src.xRatio) : fallback.xRatio)),
   };
 }
 
@@ -435,6 +436,7 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   floatingPos: {
     edge: { default: 'right', normalize: asEnum(['left', 'right']) },
     yRatio: { default: 0.35, normalize: asClampNum(0.08, 0.88) },
+    xRatio: { default: 0.72, normalize: asClampNum(0, 1) },
   },
   mobileFloatTipDismissed: { default: false, normalize: asBool },
   // v5.1 一次性迁移标记：老配置的安全随机池补入新模块后置 true，之后用户的手动移除不再被覆盖。

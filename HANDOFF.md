@@ -14,7 +14,7 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **226 / 226 全部通过**
+  - `node --test scripts/test-*.mjs` → **228 / 228 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **43 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
@@ -37,7 +37,7 @@ Fate & Weave/
 │   ├── test-engines.mjs          # 引擎基线测试（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/5+1 引擎、双骰 UI、AI 楼层限定/悬浮窗/小魔棒/品牌标题（72）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/5+1 引擎、双骰 UI、AI 楼层限定/悬浮窗/小魔棒/品牌标题/形态原子切换与双端拖拽（74）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
@@ -141,7 +141,7 @@ Fate & Weave/
 # 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（226/226）
+# 2. 运行全部单元测试（228/228）
 node --test scripts/test-*.mjs
 
 # 3. 动态导入自检（index.js + src/**/*.js，共 43 个运行时模块）
@@ -322,3 +322,14 @@ node scripts/check-imports.mjs
 - **词库源文件更名**：4 份根目录词库 Markdown 与 `build-lexicons.mjs` 路径同步改为 `Fate & Weave ...`；重新生成 `data/*.json` 后零字节漂移。
 - **文档**：README / HANDOFF 标题与正文更名；存储结构章节明确注明内部键名沿用旧标识以保老存档兼容；故事链在 README 中标注为实验性功能。
 - **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**226/226**）、词库重建零漂移、`git diff --check` 干净、`git status` 干净。
+
+### 7.18 v1.1.0 增量：悬浮层与 L1 面板彻底分离 + Pointer 拖拽修复
+- **根因 1（大面板死赖不走）**：形态切换只改 `uiDisplayMode`，没有单一协调器关闭已打开的 L1，也没有销毁悬浮层 DOM；切回 floor 后只是把元素 `display:none`，形成幽灵窗。
+- **根因 2（拖不动）**：旧拖拽只绑在浮球自身，电脑端迷你条完全没有拖拽入口；move/up 也未统一挂到 fixed 根容器，刷新重排还可能覆盖拖拽中的 `left/top`。
+- **根因 3（残留关不掉）**：悬浮层、楼层胶囊与 L1 面板三套可见性各自为政，没有「先关面板、再原子互斥挂载」的路径。
+- **架构分离**：`#fd-floating-root` 现在只承载悬浮层，绝不包含 Tab 或大面板；L1 `.fd-l1-panel.fd-micro-panel` 永远是点胶囊文字后临时弹出、`✕` / 空白 / Esc 即关的弹层。统一入口 `setDisplayMode(mode)` → 关闭 L1 → 刷新 → `floatingDock.syncDisplayMode()` → `statusBadge.syncDisplayMode()`。floor 与 wand_only 会 `.remove()` 整个悬浮根并解绑全局监听。
+- **桌面**：常驻 36px 单行磨砂迷你条（实测高度 36px），左侧 `⋮⋮` 拖拽柄，中间共享三组胶囊，右侧 `📌` 切回顶栏；3 秒无交互淡至 0.68。
+- **手机**：默认 40×40 贴边浮球（闲置 0.45），单点展开无 Tab 的紧凑轻控条；点胶囊文字打开 L1 时浮球/轻控条让位，关闭 L1 自动回球。
+- **Pointer 拖拽**：fixed 根容器统一 `left/top` + `right/bottom:auto` + `transform:none`；pointerdown 记录起点并 `setPointerCapture`，位移 >5px 才进入拖拽；松手桌面保存 `{ xRatio, yRatio }`，手机按最近边缘磁吸保存 `{ edge, yRatio }`；拖拽后的合成 click 被捕获阶段吞掉。
+- **UI 细节**：L1 标题栏新增常驻 `✕`；日常 5 张玩法引擎卡固定 2 列且副标自动换行零截断；日常总开关改为圆点状态药丸，删除 `[x] 开` / `[ ] 关` 的 ASCII 方括号。
+- **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**228/228**）、`git diff --check` 干净。无头 Chrome 真实输入 E2E：1280×800 鼠标在 `⋮⋮` 上拖拽实测 `(180, 120)px`、迷你条高度 36px、拖拽不误弹 L1、L1 `✕` 关闭后迷你条仍在、`📌` 切回后悬浮根为 null 且楼层胶囊恢复、日常 5 卡 2 列副标 overflow 全为 0；375×667 触摸拖拽跨中线 `edge right → left`、40×40 浮球、轻控条 336×89 完整在视口内、点文字开 L1 后关闭回球；所有 fixed 元素无 `bottom:0` / `inset:0`。探针测完已删除。

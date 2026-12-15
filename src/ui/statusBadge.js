@@ -227,6 +227,11 @@ export function createStatusBadge({
     syncLatest();
   }
 
+  /** 形态切换/初始化/切聊时由统一协调器调用：按当前模式原子清理并重挂。 */
+  function syncDisplayMode() {
+    syncLatest();
+  }
+
   function ensureMounted() {
     purgeTemplateControls();
     if (!lastArgs) {
@@ -261,6 +266,7 @@ export function createStatusBadge({
   return {
     ensureMounted,
     update,
+    syncDisplayMode,
     triggerPulse,
     getAnchorElement,
     destroy,

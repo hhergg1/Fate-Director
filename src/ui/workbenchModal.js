@@ -319,6 +319,7 @@ export function createWorkbenchModal({
   rebuildRuntimeData,
   onStateChanged,
   onOverlayVisibilityChanged,
+  onSetDisplayMode,
 }) {
   let backdrop = null;
   let activeHub = 'rules';
@@ -2813,6 +2814,11 @@ export function createWorkbenchModal({
 
     // ---------- 导演规则中心：外观 ----------
     bindSegmented('data-fd-display-mode', (value) => {
+      if (onSetDisplayMode) {
+        onSetDisplayMode(['floor', 'floating', 'wand_only'].includes(value) ? value : 'floor');
+        render();
+        return;
+      }
       gs.uiDisplayMode = ['floor', 'floating', 'wand_only'].includes(value) ? value : 'floor';
       enforceUiDisplayInvariants(gs);
       saveGlobalSettings(host);

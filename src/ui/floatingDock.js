@@ -1,17 +1,22 @@
 /**
- * 双态悬浮窗：贴边智能球 ↔ 悬浮版快捷顶栏。
+ * 悬浮层：电脑端常驻迷你条；手机端贴边浮球 ↔ 紧凑迷你条。
  *
- * 所有 fixed 元素只写 left / top，并显式把 right / bottom 置为 auto：
- * 酒馆移动端 html 高度可能塌缩为 0，任何 bottom: 0 / inset: 0 都会飞出视口。
+ * 严格分离：
+ * - 这里的 DOM（#fd-floating-root）永远只是迷你控制条 / 浮球，绝不包含 L1 Tab 面板；
+ * - L1 面板由 microPanel 独立创建，点胶囊文字时临时弹出，关闭后悬浮层自动恢复。
+ *
+ * 所有 fixed 元素只写 left / top，并显式 right/bottom:auto、transform:none：
+ * 酒馆移动端 html 高度可能塌缩为 0，任何 bottom:0 / inset:0 都会飞出视口。
  */
 import { normalizeFloatingPos } from '../core/schema.js';
 import { saveGlobalSettings } from '../storage.js';
 import { showToastMessage } from './dom.js';
 import { APP_DISPLAY_NAME } from '../constants.js';
 
-export const ORB_SIZE = 42;
+export const ORB_SIZE = 40;
 export const SAFE_MARGIN = 8;
-export const DRAG_THRESHOLD = 6;
+export const DRAG_THRESHOLD = 5;
+export const COMPACT_BREAKPOINT = 640;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -24,9 +29,13 @@ function viewportSize() {
   };
 }
 
+/** 电脑端使用常驻迷你条，手机端使用浮球 / 紧凑条。 */
+export function isDesktopViewport(viewportWidth) {
+  return (Number(viewportWidth) || 0) > COMPACT_BREAKPOINT;
+}
+
 /**
- * 计算贴边球位置：始终落在视口安全区，纵向比例映射到可移动区间。
- * 纯函数，便于在 375×667 / 375×812 / 1280×800 下直接断言。
+ * 计算手机端贴边球位置：纵向比例映射到可移动区间，始终落在安全区。
  */
 export function computeOrbPosition({
   viewportWidth,
@@ -50,7 +59,34 @@ export function computeOrbPosition({
 }
 
 /**
- * 计算展开态快捷条位置：贴合同一边缘，纵向跟随球体并防出界。
+ * 计算电脑端迷你条位置：xRatio / yRatio 都是「可移动区间」的比例。
+ */
+export function computeDesktopBarPosition({
+  viewportWidth,
+  viewportHeight,
+  barWidth = 520,
+  barHeight = 36,
+  xRatio = 0.72,
+  yRatio = 0.35,
+  margin = SAFE_MARGIN,
+} = {}) {
+  const vw = Math.max(160, Number(viewportWidth) || 1024);
+  const vh = Math.max(120, Number(viewportHeight) || 768);
+  const safe = Math.max(0, Number(margin) || 0);
+  const width = clamp(Number(barWidth) || 520, 120, Math.max(120, vw - safe * 2));
+  const height = clamp(Number(barHeight) || 36, 24, Math.max(24, vh - safe * 2));
+  const x = clamp(Number(xRatio) || 0, 0, 1);
+  const y = clamp(Number(yRatio) || 0, 0.08, 0.88);
+  return {
+    left: Math.round(clamp(x * (vw - width), safe, Math.max(safe, vw - width - safe))),
+    top: Math.round(clamp(y * (vh - height), safe, Math.max(safe, vh - height - safe))),
+    width,
+    height,
+  };
+}
+
+/**
+ * 计算手机端展开态迷你条位置：贴合同一边缘，纵向跟随球体并防出界。
  */
 export function computeDockPosition({
   viewportWidth,
@@ -71,13 +107,13 @@ export function computeDockPosition({
   return { left: Math.round(left), top: Math.round(top), width };
 }
 
-/** 指针位移 <= 6px 视为点击，> 6px 进入拖拽。 */
+/** 指针位移 <= 5px 视为点击，> 5px 进入拖拽。 */
 export function classifyPointerGesture({ dx = 0, dy = 0, threshold = DRAG_THRESHOLD } = {}) {
   const distance = Math.hypot(Number(dx) || 0, Number(dy) || 0);
   return distance > Math.max(0, Number(threshold) || 0) ? 'drag' : 'click';
 }
 
-/** 松手后按球心最近边缘磁吸，并把纵向位置换算为可持久化比例。 */
+/** 手机端松手后按球心最近边缘磁吸，并把纵向位置换算为可持久化比例。 */
 export function resolveFloatingPosFromPoint({
   left = 0,
   top = 0,
@@ -99,14 +135,37 @@ export function resolveFloatingPosFromPoint({
   });
 }
 
+/** 电脑端松手后保存自由位置比例。 */
+export function resolveDesktopFloatingPosFromPoint({
+  left = 0,
+  top = 0,
+  viewportWidth,
+  viewportHeight,
+  barWidth = 520,
+  barHeight = 36,
+  margin = SAFE_MARGIN,
+} = {}) {
+  const vw = Math.max(160, Number(viewportWidth) || 1024);
+  const vh = Math.max(120, Number(viewportHeight) || 768);
+  const safe = Math.max(0, Number(margin) || 0);
+  const width = clamp(Number(barWidth) || 520, 120, Math.max(120, vw - safe * 2));
+  const height = clamp(Number(barHeight) || 36, 24, Math.max(24, vh - safe * 2));
+  const leftClamped = clamp(Number(left) || 0, safe, Math.max(safe, vw - width - safe));
+  const topClamped = clamp(Number(top) || 0, safe, Math.max(safe, vh - height - safe));
+  return {
+    xRatio: leftClamped / Math.max(1, vw - width),
+    yRatio: clamp(topClamped / Math.max(1, vh - height), 0.08, 0.88),
+  };
+}
+
 /**
  * @param {{
  *   kernel: ReturnType<typeof import('./capsuleKernel.js').createCapsuleKernel>,
  *   host: object,
  *   getGlobalSettings: () => object,
  *   getChatState: () => object,
- *   onOpenPanel?: Function,
- *   onModeChanged?: Function,
+ *   onSetDisplayMode?: (mode: 'floor'|'floating'|'wand_only') => void,
+ *   closePanel?: () => void,
  *   isOverlayOpen?: () => boolean,
  * }} deps
  */
@@ -115,131 +174,33 @@ export function createFloatingDock({
   host,
   getGlobalSettings,
   getChatState,
-  onOpenPanel,
-  onModeChanged,
+  onSetDisplayMode,
+  closePanel,
   isOverlayOpen,
 }) {
+  let rootEl = null;
   let orbEl = null;
-  let dockEl = null;
+  let miniBarEl = null;
   let capsulesEl = null;
   let view = null;
   let lastArgs = null;
   let expanded = false;
   let idleTimer = null;
   let snapTimer = null;
-  let documentListenerBound = false;
-  let resizeBound = false;
-  let dragging = null;
-  let suppressClick = false;
+  let drag = null;
+  let suppressClickUntil = 0;
   let currentLeft = 0;
   let currentTop = 0;
+  let currentWidth = ORB_SIZE;
+  let currentHeight = ORB_SIZE;
+  let documentClickListener = null;
+  let resizeListener = null;
+  let visualViewportListener = null;
+  let lastMode = null;
+  let overlayWasOpen = false;
 
-  function ensureEls() {
-    if (typeof document === 'undefined' || !document.body) return;
-    if (!orbEl) {
-      orbEl = document.createElement('button');
-      orbEl.type = 'button';
-      orbEl.id = 'fd-floating-orb';
-      orbEl.className = 'fd-floating-orb';
-      orbEl.setAttribute('aria-label', `${APP_DISPLAY_NAME} 悬浮窗`);
-      orbEl.setAttribute('aria-expanded', 'false');
-      orbEl.innerHTML = '<span class="fd-floating-orb-icon">🎲</span><span class="fd-floating-orb-sleep">💤</span><span class="fd-floating-orb-armed">⏳</span>';
-      orbEl.style.display = 'none';
-      orbEl.addEventListener('pointerdown', onOrbPointerDown);
-      orbEl.addEventListener('pointermove', onOrbPointerMove);
-      orbEl.addEventListener('pointerup', onOrbPointerUp);
-      orbEl.addEventListener('pointercancel', onOrbPointerCancel);
-      orbEl.addEventListener('click', onOrbClick);
-      orbEl.addEventListener('pointerenter', wakeOrb);
-      orbEl.addEventListener('pointerleave', scheduleIdleFade);
-      orbEl.addEventListener('touchstart', wakeOrb, { passive: true });
-      orbEl.addEventListener('focus', wakeOrb);
-      orbEl.addEventListener('blur', scheduleIdleFade);
-      document.body.appendChild(orbEl);
-    }
-    if (!dockEl) {
-      dockEl = document.createElement('div');
-      dockEl.id = 'fd-floating-dock';
-      dockEl.className = 'fd-floating-dock';
-      dockEl.setAttribute('role', 'toolbar');
-      dockEl.setAttribute('aria-label', `${APP_DISPLAY_NAME} 悬浮快捷条`);
-      dockEl.style.display = 'none';
-
-      capsulesEl = document.createElement('div');
-      capsulesEl.className = 'fd-floating-capsules';
-      view = kernel.createEngineBar();
-      capsulesEl.appendChild(view.groups.dice.group);
-      capsulesEl.appendChild(view.groups.daily.group);
-      capsulesEl.appendChild(view.groups.arc.group);
-      dockEl.appendChild(capsulesEl);
-
-      const tail = document.createElement('div');
-      tail.className = 'fd-floating-tail';
-
-      const openBtn = document.createElement('button');
-      openBtn.type = 'button';
-      openBtn.className = 'fd-floating-tail-btn';
-      openBtn.id = 'fd-floating-open-panel';
-      openBtn.textContent = '⚙️ 面板';
-      openBtn.title = '打开 L1 微面板';
-      openBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onOpenPanel?.(openBtn);
-      });
-
-      const pinBtn = document.createElement('button');
-      pinBtn.type = 'button';
-      pinBtn.className = 'fd-floating-tail-btn';
-      pinBtn.id = 'fd-floating-pin';
-      pinBtn.textContent = '↩ 贴回楼层';
-      pinBtn.title = '切回楼层胶囊模式';
-      pinBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const gs = getGlobalSettings();
-        gs.uiDisplayMode = 'floor';
-        saveGlobalSettings(host);
-        collapse();
-        showToastMessage('📌 已切回楼层胶囊模式');
-        onModeChanged?.();
-      });
-
-      const collapseBtn = document.createElement('button');
-      collapseBtn.type = 'button';
-      collapseBtn.className = 'fd-floating-tail-btn fd-floating-collapse';
-      collapseBtn.id = 'fd-floating-collapse';
-      collapseBtn.textContent = '›';
-      collapseBtn.title = '收起为贴边球';
-      collapseBtn.setAttribute('aria-label', '收起悬浮快捷条');
-      collapseBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        collapse();
-      });
-
-      tail.appendChild(openBtn);
-      tail.appendChild(pinBtn);
-      tail.appendChild(collapseBtn);
-      dockEl.appendChild(tail);
-      document.body.appendChild(dockEl);
-    }
-
-    if (!documentListenerBound && typeof document.addEventListener === 'function') {
-      documentListenerBound = true;
-      document.addEventListener('click', (e) => {
-        if (!expanded) return;
-        const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-        if (path.includes(orbEl) || path.includes(dockEl)) return;
-        if (orbEl?.contains?.(e.target) || dockEl?.contains?.(e.target)) return;
-        collapse();
-      });
-    }
-    if (!resizeBound && typeof window !== 'undefined') {
-      resizeBound = true;
-      window.addEventListener('resize', onViewportResize);
-      window.visualViewport?.addEventListener?.('resize', onViewportResize);
-    }
+  function isDesktop() {
+    return isDesktopViewport(viewportSize().width);
   }
 
   function applyFixedPosition(el, left, top) {
@@ -249,74 +210,252 @@ export function createFloatingDock({
     el.style.top = `${Math.round(top)}px`;
     el.style.right = 'auto';
     el.style.bottom = 'auto';
+    el.style.transform = 'none';
   }
 
-  function applyTheme() {
-    const theme = getGlobalSettings()?.theme || 'native';
-    orbEl?.setAttribute('data-fd-theme', theme);
-    dockEl?.setAttribute('data-fd-theme', theme);
+  function rectSize(el, fallbackWidth, fallbackHeight) {
+    const rect = typeof el?.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+    const width = Number(rect?.width);
+    const height = Number(rect?.height);
+    return {
+      width: Number.isFinite(width) && width > 100 ? width : fallbackWidth,
+      height: Number.isFinite(height) && height > 24 ? height : fallbackHeight,
+    };
   }
 
-  function positionOrb() {
-    const gs = getGlobalSettings();
-    const { width, height } = viewportSize();
-    const pos = computeOrbPosition({
-      viewportWidth: width,
-      viewportHeight: height,
-      edge: gs.floatingPos?.edge,
-      yRatio: gs.floatingPos?.yRatio,
+  // ---------- DOM ----------
+
+  function ensureRoot() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    if (rootEl?.isConnected) return rootEl;
+
+    rootEl = document.createElement('div');
+    rootEl.id = 'fd-floating-root';
+    rootEl.className = 'fd-floating-root fd-portal-root';
+
+    orbEl = document.createElement('button');
+    orbEl.type = 'button';
+    orbEl.id = 'fd-floating-orb';
+    orbEl.className = 'fd-floating-orb';
+    orbEl.setAttribute('aria-label', `${APP_DISPLAY_NAME} 悬浮窗`);
+    orbEl.setAttribute('aria-expanded', 'false');
+    orbEl.innerHTML = '<span class="fd-floating-orb-icon">🎲</span><span class="fd-floating-orb-sleep">💤</span><span class="fd-floating-orb-armed">⏳</span>';
+    orbEl.addEventListener('pointerdown', onTriggerPointerDown);
+    orbEl.addEventListener('click', onOrbClick);
+    orbEl.addEventListener('pointerenter', wake);
+    orbEl.addEventListener('pointerleave', scheduleIdleFade);
+    orbEl.addEventListener('touchstart', wake, { passive: true });
+    orbEl.addEventListener('focus', wake);
+    orbEl.addEventListener('blur', scheduleIdleFade);
+
+    miniBarEl = document.createElement('div');
+    miniBarEl.id = 'fd-floating-minibar';
+    miniBarEl.className = 'fd-floating-minibar';
+    miniBarEl.setAttribute('role', 'toolbar');
+    miniBarEl.setAttribute('aria-label', `${APP_DISPLAY_NAME} 悬浮快捷条`);
+    miniBarEl.addEventListener('pointerdown', onBarPointerDown);
+    miniBarEl.addEventListener('pointerenter', wake);
+    miniBarEl.addEventListener('pointerleave', scheduleIdleFade);
+
+    const handle = document.createElement('span');
+    handle.className = 'fd-floating-drag-handle';
+    handle.id = 'fd-floating-drag-handle';
+    handle.textContent = '⋮⋮';
+    handle.title = '按住拖动悬浮条';
+    handle.addEventListener('pointerdown', onTriggerPointerDown);
+
+    capsulesEl = document.createElement('div');
+    capsulesEl.className = 'fd-floating-capsules';
+    view = kernel.createEngineBar();
+    capsulesEl.appendChild(view.groups.dice.group);
+    capsulesEl.appendChild(view.groups.daily.group);
+    capsulesEl.appendChild(view.groups.arc.group);
+
+    const tail = document.createElement('div');
+    tail.className = 'fd-floating-tail';
+
+    const pinDesktop = document.createElement('button');
+    pinDesktop.type = 'button';
+    pinDesktop.className = 'fd-floating-tail-btn fd-floating-pin-desktop';
+    pinDesktop.id = 'fd-floating-pin-desktop';
+    pinDesktop.textContent = '📌';
+    pinDesktop.title = '切回楼层顶栏模式';
+    pinDesktop.setAttribute('aria-label', '切回楼层顶栏模式');
+    pinDesktop.addEventListener('click', requestFloorMode);
+
+    const pinMobile = document.createElement('button');
+    pinMobile.type = 'button';
+    pinMobile.className = 'fd-floating-tail-btn fd-floating-pin-mobile';
+    pinMobile.id = 'fd-floating-pin';
+    pinMobile.textContent = '📌 贴回顶栏';
+    pinMobile.title = '切回楼层顶栏模式';
+    pinMobile.addEventListener('click', requestFloorMode);
+
+    const collapseBtn = document.createElement('button');
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'fd-floating-tail-btn fd-floating-collapse';
+    collapseBtn.id = 'fd-floating-collapse';
+    collapseBtn.textContent = '›';
+    collapseBtn.title = '收起为贴边球';
+    collapseBtn.setAttribute('aria-label', '收起悬浮快捷条');
+    collapseBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      collapse();
     });
-    currentLeft = pos.left;
-    currentTop = pos.top;
-    applyFixedPosition(orbEl, pos.left, pos.top);
+
+    tail.appendChild(pinDesktop);
+    tail.appendChild(pinMobile);
+    tail.appendChild(collapseBtn);
+
+    miniBarEl.appendChild(handle);
+    miniBarEl.appendChild(capsulesEl);
+    miniBarEl.appendChild(tail);
+    rootEl.appendChild(orbEl);
+    rootEl.appendChild(miniBarEl);
+    document.body.appendChild(rootEl);
+
+    // 拖拽结束后浏览器仍会派发一次 click：捕获阶段一次性吞掉。
+    rootEl.addEventListener('click', (e) => {
+      if (Date.now() >= suppressClickUntil) return;
+      e.preventDefault?.();
+      e.stopPropagation?.();
+    }, true);
+    rootEl.addEventListener('pointermove', onPointerMove);
+    rootEl.addEventListener('pointerup', onPointerUp);
+    rootEl.addEventListener('pointercancel', onPointerCancel);
+
+    bindGlobalListeners();
+    return rootEl;
   }
 
-  function positionDock() {
-    if (!dockEl) return;
-    const gs = getGlobalSettings();
-    const { width, height } = viewportSize();
-    // 手机端收成 336px 小浮卡；桌面端允许横向铺开，仍绝不越出视口。
-    dockEl.style.maxWidth = width <= 640
-      ? `min(336px, calc(100vw - ${SAFE_MARGIN * 2}px))`
-      : `min(620px, calc(100vw - ${SAFE_MARGIN * 2}px))`;
-    const rect = typeof dockEl.getBoundingClientRect === 'function' ? dockEl.getBoundingClientRect() : null;
-    const pos = computeDockPosition({
-      viewportWidth: width,
-      viewportHeight: height,
-      edge: gs.floatingPos?.edge,
-      orbTop: currentTop,
-      dockWidth: rect?.width || 336,
-      dockHeight: rect?.height || 76,
-    });
-    applyFixedPosition(dockEl, pos.left, pos.top);
-  }
-
-  function onViewportResize() {
-    if (!orbEl) return;
-    positionOrb();
-    if (expanded) positionDock();
-  }
-
-  // ---------- 收起态：贴边球 ----------
-
-  function wakeOrb() {
+  function teardownRoot() {
     clearTimeout(idleTimer);
+    clearTimeout(snapTimer);
     idleTimer = null;
-    orbEl?.classList.remove('fd-orb-idle');
+    snapTimer = null;
+    drag = null;
+    expanded = false;
+    if (view) kernel.destroyView(view);
+    view = null;
+    rootEl?.remove?.();
+    rootEl = null;
+    orbEl = null;
+    miniBarEl = null;
+    capsulesEl = null;
+    unbindGlobalListeners();
   }
 
-  function scheduleIdleFade() {
-    if (expanded || idleTimer || orbEl?.classList.contains('fd-orb-idle')) return;
-    idleTimer = setTimeout(() => {
-      idleTimer = null;
-      if (!expanded) orbEl?.classList.add('fd-orb-idle');
-    }, 3000);
+  // ---------- 全局监听 ----------
+
+  function bindGlobalListeners() {
+    if (typeof document === 'undefined') return;
+    if (!documentClickListener && typeof document.addEventListener === 'function') {
+      documentClickListener = (e) => {
+        if (!rootEl || !expanded || isDesktop()) return;
+        const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+        if (path.includes(rootEl) || rootEl.contains?.(e.target)) return;
+        collapse();
+      };
+      document.addEventListener('click', documentClickListener);
+    }
+    if (typeof window !== 'undefined' && !resizeListener) {
+      resizeListener = () => onViewportChange();
+      window.addEventListener('resize', resizeListener);
+      visualViewportListener = () => onViewportChange();
+      window.visualViewport?.addEventListener?.('resize', visualViewportListener);
+    }
   }
 
-  function onOrbPointerDown(e) {
-    if (e.button != null && e.button !== 0) return;
-    wakeOrb();
-    dragging = {
+  function unbindGlobalListeners() {
+    if (documentClickListener && typeof document !== 'undefined') {
+      document.removeEventListener?.('click', documentClickListener);
+    }
+    documentClickListener = null;
+    if (resizeListener && typeof window !== 'undefined') {
+      window.removeEventListener?.('resize', resizeListener);
+      window.visualViewport?.removeEventListener?.('resize', visualViewportListener);
+    }
+    resizeListener = null;
+    visualViewportListener = null;
+  }
+
+  function onViewportChange() {
+    if (!rootEl) return;
+    if (isDesktop()) expanded = false;
+    syncLayout();
+  }
+
+  // ---------- 定位 ----------
+
+  function positionRoot({ snap = false } = {}) {
+    if (!rootEl) return;
+    const gs = getGlobalSettings();
+    const { width: vw, height: vh } = viewportSize();
+    const pos = gs.floatingPos || {};
+    const desktop = isDesktopViewport(vw);
+
+    if (desktop) {
+      const size = rectSize(miniBarEl, 520, 36);
+      currentWidth = size.width;
+      currentHeight = size.height;
+      const next = computeDesktopBarPosition({
+        viewportWidth: vw,
+        viewportHeight: vh,
+        barWidth: size.width,
+        barHeight: size.height,
+        xRatio: pos.xRatio,
+        yRatio: pos.yRatio,
+      });
+      currentLeft = next.left;
+      currentTop = next.top;
+    } else if (expanded) {
+      const size = rectSize(miniBarEl, 336, 76);
+      currentWidth = size.width;
+      currentHeight = size.height;
+      const orb = computeOrbPosition({
+        viewportWidth: vw,
+        viewportHeight: vh,
+        edge: pos.edge,
+        yRatio: pos.yRatio,
+      });
+      const next = computeDockPosition({
+        viewportWidth: vw,
+        viewportHeight: vh,
+        edge: pos.edge,
+        orbTop: orb.top,
+        dockWidth: size.width,
+        dockHeight: size.height,
+      });
+      currentLeft = next.left;
+      currentTop = next.top;
+    } else {
+      currentWidth = ORB_SIZE;
+      currentHeight = ORB_SIZE;
+      const next = computeOrbPosition({
+        viewportWidth: vw,
+        viewportHeight: vh,
+        edge: pos.edge,
+        yRatio: pos.yRatio,
+      });
+      currentLeft = next.left;
+      currentTop = next.top;
+    }
+
+    rootEl.classList.toggle('fd-floating-snap', snap);
+    applyFixedPosition(rootEl, currentLeft, currentTop);
+    if (snap) {
+      clearTimeout(snapTimer);
+      snapTimer = setTimeout(() => rootEl?.classList.remove('fd-floating-snap'), 220);
+    }
+  }
+
+  // ---------- 拖拽 ----------
+
+  function beginDrag(e) {
+    if (!rootEl || (e.button != null && e.button !== 0)) return;
+    wake();
+    drag = {
       id: e.pointerId,
       startX: Number(e.clientX) || 0,
       startY: Number(e.clientY) || 0,
@@ -324,189 +463,250 @@ export function createFloatingDock({
       startTop: currentTop,
       moved: false,
     };
-    orbEl.classList.remove('fd-orb-snap');
-    orbEl.classList.add('fd-orb-dragging');
-    orbEl.setPointerCapture?.(e.pointerId);
+    rootEl.classList.add('fd-floating-dragging');
+    try {
+      rootEl.setPointerCapture?.(e.pointerId);
+    } catch {
+      // 某些宿主不允许在此刻 capture：move/up 仍通过 root 上的监听兜底。
+    }
   }
 
-  function onOrbPointerMove(e) {
-    if (!dragging || e.pointerId !== dragging.id) return;
-    const dx = (Number(e.clientX) || 0) - dragging.startX;
-    const dy = (Number(e.clientY) || 0) - dragging.startY;
-    if (classifyPointerGesture({ dx, dy }) !== 'drag') return;
-    dragging.moved = true;
-    const { width, height } = viewportSize();
-    currentLeft = clamp(dragging.startLeft + dx, SAFE_MARGIN, Math.max(SAFE_MARGIN, width - ORB_SIZE - SAFE_MARGIN));
-    currentTop = clamp(dragging.startTop + dy, SAFE_MARGIN, Math.max(SAFE_MARGIN, height - ORB_SIZE - SAFE_MARGIN));
-    applyFixedPosition(orbEl, currentLeft, currentTop);
+  function onTriggerPointerDown(e) {
+    beginDrag(e);
+  }
+
+  function onBarPointerDown(e) {
+    if (!isDesktop()) return;
+    if (e.target?.closest?.('button, input, a, [data-no-drag]')) return;
+    beginDrag(e);
+  }
+
+  function onPointerMove(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = (Number(e.clientX) || 0) - drag.startX;
+    const dy = (Number(e.clientY) || 0) - drag.startY;
+    if (!drag.moved && classifyPointerGesture({ dx, dy }) !== 'drag') return;
+    drag.moved = true;
+    const { width: vw, height: vh } = viewportSize();
+    currentLeft = clamp(drag.startLeft + dx, SAFE_MARGIN, Math.max(SAFE_MARGIN, vw - currentWidth - SAFE_MARGIN));
+    currentTop = clamp(drag.startTop + dy, SAFE_MARGIN, Math.max(SAFE_MARGIN, vh - currentHeight - SAFE_MARGIN));
+    rootEl.style.transition = 'none';
+    applyFixedPosition(rootEl, currentLeft, currentTop);
     e.preventDefault?.();
   }
 
-  function finishPointerGesture() {
-    if (!dragging) return;
-    const wasDrag = dragging.moved;
+  function finishDrag() {
+    if (!drag) return;
+    const wasDrag = drag.moved;
     try {
-      orbEl?.releasePointerCapture?.(dragging.id);
+      rootEl?.releasePointerCapture?.(drag.id);
     } catch {
-      // 指针已失效时 release 会抛错：忽略即可。
+      // 指针已失效：忽略。
     }
-    dragging = null;
-    orbEl?.classList.remove('fd-orb-dragging');
-    suppressClick = true;
-    setTimeout(() => { suppressClick = false; }, 0);
-    if (!wasDrag) {
-      toggleExpanded();
-      return;
-    }
+    drag = null;
+    rootEl?.classList.remove('fd-floating-dragging');
+    if (rootEl) rootEl.style.transition = '';
+    if (!wasDrag) return;
+    suppressClickUntil = Date.now() + 350;
+
     const gs = getGlobalSettings();
-    const { width, height } = viewportSize();
-    gs.floatingPos = resolveFloatingPosFromPoint({
-      left: currentLeft,
-      top: currentTop,
-      viewportWidth: width,
-      viewportHeight: height,
-    });
-    saveGlobalSettings(host);
-    orbEl?.classList.add('fd-orb-snap');
-    clearTimeout(snapTimer);
-    snapTimer = setTimeout(() => orbEl?.classList.remove('fd-orb-snap'), 220);
-    positionOrb();
-  }
-
-  function onOrbPointerUp() {
-    finishPointerGesture();
-  }
-
-  function onOrbPointerCancel() {
-    dragging = null;
-    orbEl?.classList.remove('fd-orb-dragging');
-  }
-
-  function onOrbClick(e) {
-    if (suppressClick) {
-      suppressClick = false;
-      e.preventDefault?.();
-      e.stopPropagation?.();
-      return;
+    const { width: vw, height: vh } = viewportSize();
+    if (isDesktopViewport(vw)) {
+      const pos = resolveDesktopFloatingPosFromPoint({
+        left: currentLeft,
+        top: currentTop,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        barWidth: currentWidth,
+        barHeight: currentHeight,
+      });
+      gs.floatingPos = normalizeFloatingPos({ ...(gs.floatingPos || {}), ...pos });
+      saveGlobalSettings(host);
+      positionRoot();
+    } else {
+      const pos = resolveFloatingPosFromPoint({
+        left: currentLeft,
+        top: currentTop,
+        viewportWidth: vw,
+        viewportHeight: vh,
+      });
+      gs.floatingPos = normalizeFloatingPos({ ...(gs.floatingPos || {}), ...pos });
+      saveGlobalSettings(host);
+      positionRoot({ snap: true });
     }
-    // 键盘 Enter / Space 没有 pointerup，这里兜底。
-    if (dragging) return;
-    toggleExpanded();
   }
 
-  // ---------- 展开态：悬浮快捷顶栏 ----------
+  function onPointerUp() {
+    finishDrag();
+  }
+
+  function onPointerCancel() {
+    drag = null;
+    rootEl?.classList.remove('fd-floating-dragging');
+    if (rootEl) rootEl.style.transition = '';
+  }
+
+  // ---------- 展开 / 收起（手机） ----------
 
   function expand() {
-    if (!dockEl || !orbEl) return;
+    if (isDesktop()) return;
     expanded = true;
-    clearTimeout(idleTimer);
-    orbEl.classList.remove('fd-orb-idle');
-    orbEl.style.display = 'none';
-    orbEl.setAttribute('aria-expanded', 'true');
-    dockEl.style.display = '';
-    positionDock();
+    orbEl?.setAttribute('aria-expanded', 'true');
+    wake();
+    syncLayout();
   }
 
   function collapse() {
     expanded = false;
-    if (dockEl) dockEl.style.display = 'none';
-    if (orbEl) {
-      orbEl.style.display = '';
-      orbEl.setAttribute('aria-expanded', 'false');
-      positionOrb();
-    }
+    orbEl?.setAttribute('aria-expanded', 'false');
+    syncLayout();
     scheduleIdleFade();
   }
 
-  function toggleExpanded() {
+  function onOrbClick(e) {
+    if (Date.now() < suppressClickUntil) {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
+    if (isDesktop()) return;
     if (expanded) collapse();
     else expand();
   }
 
-  // ---------- 状态与可见性 ----------
+  // ---------- 状态 ----------
 
   function updateOrbStatus() {
-    if (!orbEl || !lastArgs) return;
+    if (!lastArgs) return;
     const { globalSettings = {}, chatState = {} } = lastArgs;
     const snapshot = kernel.getSnapshot(lastArgs);
     const off = globalSettings.enabled === false;
     const sleeping = Number(chatState.snoozeTurns) > 0 || Boolean(chatState.skipNextTurn);
     const armed = Boolean(snapshot?.dice?.armedPlayer || snapshot?.dice?.armedEvent || snapshot?.daily?.armed);
-    orbEl.classList.toggle('fd-orb-off', off);
-    orbEl.classList.toggle('fd-orb-sleep', !off && sleeping);
-    orbEl.classList.toggle('fd-orb-running', !off && !sleeping);
-    orbEl.classList.toggle('fd-orb-armed', armed);
-    orbEl.title = off
-      ? `${APP_DISPLAY_NAME} 已停用 · 点开悬浮条查看`
-      : sleeping
-        ? `${APP_DISPLAY_NAME} 休眠 / 跳过中 · 点开悬浮条唤醒`
-        : armed
-          ? '有下轮挂起项 · 点开悬浮条继续操作'
-          : `${APP_DISPLAY_NAME} 运行中 · 点开悬浮快捷条`;
+    orbEl?.classList.toggle('fd-orb-off', off);
+    orbEl?.classList.toggle('fd-orb-sleep', !off && sleeping);
+    orbEl?.classList.toggle('fd-orb-running', !off && !sleeping);
+    orbEl?.classList.toggle('fd-orb-armed', armed);
+    if (orbEl) {
+      orbEl.title = off
+        ? `${APP_DISPLAY_NAME} 已停用 · 点开悬浮条查看`
+        : sleeping
+          ? `${APP_DISPLAY_NAME} 休眠 / 跳过中 · 点开悬浮条唤醒`
+          : armed
+            ? '有下轮挂起项 · 点开悬浮条继续操作'
+            : `${APP_DISPLAY_NAME} 运行中 · 点开悬浮快捷条`;
+    }
   }
 
-  function sync() {
-    if (typeof document === 'undefined' || !document.body) return;
-    ensureEls();
-    applyTheme();
-    const gs = getGlobalSettings();
-    const mode = gs.uiDisplayMode || 'floor';
-    const overlay = Boolean(isOverlayOpen?.());
+  function applyTheme() {
+    const theme = getGlobalSettings()?.theme || 'native';
+    rootEl?.setAttribute('data-fd-theme', theme);
+  }
 
-    if (mode !== 'floating') {
-      expanded = false;
-      clearTimeout(idleTimer);
+  function wake() {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+    rootEl?.classList.remove('fd-floating-idle');
+    orbEl?.classList.remove('fd-orb-idle');
+  }
+
+  function scheduleIdleFade() {
+    if (!rootEl || idleTimer || drag) return;
+    if (!isDesktop() && expanded) return;
+    if (rootEl.classList.contains('fd-floating-idle') || orbEl?.classList.contains('fd-orb-idle')) return;
+    idleTimer = setTimeout(() => {
       idleTimer = null;
-      orbEl?.classList.remove('fd-orb-idle');
-      if (orbEl) orbEl.style.display = 'none';
-      if (dockEl) dockEl.style.display = 'none';
-      return;
-    }
+      if (!rootEl || drag) return;
+      if (isDesktop()) rootEl.classList.add('fd-floating-idle');
+      else if (!expanded) orbEl?.classList.add('fd-orb-idle');
+    }, 3000);
+  }
 
+  function syncLayout() {
+    if (!rootEl) return;
+    const desktop = isDesktop();
+    const overlay = Boolean(isOverlayOpen?.());
+    applyTheme();
     updateOrbStatus();
+
     if (overlay) {
-      if (orbEl) orbEl.style.display = 'none';
-      if (dockEl) dockEl.style.display = 'none';
+      overlayWasOpen = true;
+      wake();
+      rootEl.style.display = 'none';
       return;
     }
-
-    if (expanded) {
-      if (orbEl) orbEl.style.display = 'none';
-      if (dockEl) dockEl.style.display = '';
-      positionDock();
-    } else {
-      if (dockEl) dockEl.style.display = 'none';
-      if (orbEl) orbEl.style.display = '';
-      positionOrb();
-      scheduleIdleFade();
+    if (overlayWasOpen) {
+      overlayWasOpen = false;
+      // 手机端从 L1 面板回来时回到贴边小球；桌面端常驻迷你条不受影响。
+      if (!desktop) expanded = false;
     }
+    rootEl.style.display = '';
+    if (desktop) {
+      expanded = false;
+      if (orbEl) orbEl.style.display = 'none';
+      if (miniBarEl) miniBarEl.style.display = '';
+    } else if (expanded) {
+      if (orbEl) orbEl.style.display = 'none';
+      if (miniBarEl) miniBarEl.style.display = '';
+    } else {
+      if (miniBarEl) miniBarEl.style.display = 'none';
+      if (orbEl) orbEl.style.display = '';
+    }
+    if (!drag) positionRoot();
+    scheduleIdleFade();
+  }
+
+  // ---------- 对外 ----------
+
+  function syncDisplayMode({ closeMicroPanel = true } = {}) {
+    if (closeMicroPanel) closePanel?.();
+    const mode = getGlobalSettings()?.uiDisplayMode || 'floor';
+    lastMode = mode;
+    if (mode !== 'floating') {
+      teardownRoot();
+      return;
+    }
+    ensureRoot();
+    syncLayout();
   }
 
   function update(args = {}) {
     lastArgs = args;
-    sync();
+    const mode = getGlobalSettings()?.uiDisplayMode || 'floor';
+    if (mode !== lastMode) {
+      lastMode = mode;
+      if (mode !== 'floating') teardownRoot();
+      else ensureRoot();
+    }
+    if (mode === 'floating' && rootEl) syncLayout();
+  }
+
+  function requestFloorMode(e) {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    if (onSetDisplayMode) {
+      onSetDisplayMode('floor');
+      return;
+    }
+    showToastMessage('📌 已切回楼层顶栏模式');
+    const gs = getGlobalSettings();
+    gs.uiDisplayMode = 'floor';
+    saveGlobalSettings(host);
+    syncDisplayMode();
   }
 
   function destroy() {
-    clearTimeout(idleTimer);
-    clearTimeout(snapTimer);
-    if (view) kernel.destroyView(view);
-    view = null;
-    orbEl?.remove();
-    dockEl?.remove();
-    orbEl = null;
-    dockEl = null;
-    capsulesEl = null;
-    expanded = false;
-    dragging = null;
+    teardownRoot();
   }
 
   return {
     update,
-    syncVisibility: sync,
+    syncDisplayMode,
+    syncVisibility: syncLayout,
     isExpanded: () => expanded,
     expand,
     collapse,
     destroy,
+    getRootElement: () => rootEl,
   };
 }

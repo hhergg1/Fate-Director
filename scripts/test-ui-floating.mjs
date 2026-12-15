@@ -37,7 +37,7 @@ test('F1-1 Schema：新字段默认值向后兼容，wand_only 强制入口，fl
   const defaults = createDefaultGlobalSettings();
   assert.equal(defaults.uiDisplayMode, 'floor');
   assert.equal(defaults.showWandEntry, true);
-  assert.deepEqual(defaults.floatingPos, { edge: 'right', yRatio: 0.35 });
+  assert.deepEqual(defaults.floatingPos, { edge: 'right', yRatio: 0.35, xRatio: 0.72 });
   assert.equal(defaults.mobileFloatTipDismissed, false);
 
   const migrated = migrateGlobalSettings({
@@ -48,7 +48,7 @@ test('F1-1 Schema：新字段默认值向后兼容，wand_only 强制入口，fl
   });
   assert.equal(migrated.uiDisplayMode, 'wand_only');
   assert.equal(migrated.showWandEntry, true, 'wand_only 必须防自锁');
-  assert.deepEqual(migrated.floatingPos, { edge: 'right', yRatio: 0.88 });
+  assert.deepEqual(migrated.floatingPos, { edge: 'right', yRatio: 0.88, xRatio: 0.72 });
 
   const again = migrateGlobalSettings(JSON.parse(JSON.stringify(migrated)));
   assert.equal(again.uiDisplayMode, 'wand_only');
@@ -57,9 +57,9 @@ test('F1-1 Schema：新字段默认值向后兼容，wand_only 强制入口，fl
 });
 
 test('F1-2 normalizeFloatingPos：非法输入安全回落，比例严格 0.08~0.88', () => {
-  assert.deepEqual(normalizeFloatingPos(null), { edge: 'right', yRatio: 0.35 });
-  assert.deepEqual(normalizeFloatingPos({ edge: 'left', yRatio: -3 }), { edge: 'left', yRatio: 0.08 });
-  assert.deepEqual(normalizeFloatingPos({ edge: 'oops', yRatio: 2 }), { edge: 'right', yRatio: 0.88 });
+  assert.deepEqual(normalizeFloatingPos(null), { edge: 'right', yRatio: 0.35, xRatio: 0.72 });
+  assert.deepEqual(normalizeFloatingPos({ edge: 'left', yRatio: -3 }), { edge: 'left', yRatio: 0.08, xRatio: 0.72 });
+  assert.deepEqual(normalizeFloatingPos({ edge: 'oops', yRatio: 2 }), { edge: 'right', yRatio: 0.88, xRatio: 0.72 });
   const settings = { uiDisplayMode: 'wand_only', showWandEntry: false };
   enforceUiDisplayInvariants(settings);
   assert.equal(settings.showWandEntry, true);
@@ -75,13 +75,13 @@ test('F1-2b 导入导出与软复位：新字段往返保真，导入脏值统�
   const exported = exportEngineConfig(gs);
   assert.equal(exported.config.uiDisplayMode, 'floating');
   assert.equal(exported.config.showWandEntry, false);
-  assert.deepEqual(exported.config.floatingPos, { edge: 'left', yRatio: 0.6 });
+  assert.deepEqual(exported.config.floatingPos, { edge: 'left', yRatio: 0.6, xRatio: 0.72 });
   assert.equal(exported.config.mobileFloatTipDismissed, true);
 
   const imported = validateAndImportConfig(JSON.stringify(exported), gs);
   assert.equal(imported.ok, true);
   assert.equal(imported.merged.uiDisplayMode, 'floating');
-  assert.deepEqual(imported.merged.floatingPos, { edge: 'left', yRatio: 0.6 });
+  assert.deepEqual(imported.merged.floatingPos, { edge: 'left', yRatio: 0.6, xRatio: 0.72 });
 
   const dirty = validateAndImportConfig(JSON.stringify({
     schema: 'fate-director-config-v1',
@@ -95,13 +95,13 @@ test('F1-2b 导入导出与软复位：新字段往返保真，导入脏值统�
   assert.equal(dirty.ok, true);
   assert.equal(dirty.merged.uiDisplayMode, 'wand_only');
   assert.equal(dirty.merged.showWandEntry, true, '导入 wand_only 必须强制入口');
-  assert.deepEqual(dirty.merged.floatingPos, { edge: 'right', yRatio: 0.88 }, '导入脏值必须钳位');
+  assert.deepEqual(dirty.merged.floatingPos, { edge: 'right', yRatio: 0.88, xRatio: 0.72 }, '导入脏值必须钳位');
 
   // 软复位回到默认：形态与提示标记全部回落到安全默认值。
   const reset = createDefaultGlobalSettings();
   assert.equal(reset.uiDisplayMode, 'floor');
   assert.equal(reset.showWandEntry, true);
-  assert.deepEqual(reset.floatingPos, { edge: 'right', yRatio: 0.35 });
+  assert.deepEqual(reset.floatingPos, { edge: 'right', yRatio: 0.35, xRatio: 0.72 });
   assert.equal(reset.mobileFloatTipDismissed, false);
 });
 
@@ -132,10 +132,10 @@ test('F1-3 几何：三视口下球与悬浮条完整落在安全区，放大比
   }
 });
 
-test('F1-4 手势与持久化：6px 内为点击，超过即拖拽；松手按最近边缘换算比例', () => {
-  assert.equal(classifyPointerGesture({ dx: 6, dy: 0 }), 'click');
+test('F1-4 手势与持久化：5px 内为点击，超过即拖拽；松手按最近边缘换算比例', () => {
+  assert.equal(classifyPointerGesture({ dx: 5, dy: 0 }), 'click');
   assert.equal(classifyPointerGesture({ dx: 3, dy: 3 }), 'click');
-  assert.equal(classifyPointerGesture({ dx: 6.1, dy: 0 }), 'drag');
+  assert.equal(classifyPointerGesture({ dx: 5.1, dy: 0 }), 'drag');
   assert.equal(classifyPointerGesture({ dx: 0, dy: -20 }), 'drag');
 
   const left = resolveFloatingPosFromPoint({ left: -200, top: 9999, viewportWidth: 375, viewportHeight: 667 });
@@ -171,8 +171,8 @@ test('F1-5b 新导出文件名统一 fate-weave-* 前缀，旧 schema 导入保�
   assert.equal(imported.ok, true, '旧版 fate-director-config-v1 必须继续可导入');
 });
 
-test('F1-6 fixed 红线：悬浮球 / 悬浮条只用 left+top，绝不出现 bottom:0 或 inset:0', () => {
-  for (const selector of ['.fd-floating-orb {', '.fd-floating-dock {']) {
+test('F1-6 fixed 红线：悬浮根容器只用 left+top，绝不出现 bottom:0 或 inset:0', () => {
+  for (const selector of ['.fd-floating-root {']) {
     const rule = cssRule(selector);
     assert.match(rule, /position:\s*fixed/, `${selector} 必须 fixed`);
     assert.match(rule, /right:\s*auto/, `${selector} 必须 right:auto`);

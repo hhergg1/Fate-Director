@@ -171,6 +171,7 @@ export function createMicroPanel({
   onOpenWorkbench,
   onOpenArcReview,
   onOverlayVisibilityChanged,
+  onSetDisplayMode,
 }) {
   let panelEl = null;
   let isOpen = false;
@@ -347,7 +348,7 @@ export function createMicroPanel({
     if (panelEl) detachPositionObservers();
 
     panelEl = document.createElement('div');
-    panelEl.className = 'fd-root fd-l1-panel fd-portal-root';
+    panelEl.className = 'fd-root fd-l1-panel fd-micro-panel fd-portal-root';
     panelEl.style.display = 'none';
     document.body.appendChild(panelEl);
 
@@ -604,6 +605,7 @@ export function createMicroPanel({
           <button type="button" class="fd-btn fd-icon-btn${chatState.blindMode ? ' fd-active' : ''}" id="fd_btn_blind" title="${chatState.blindMode ? '盲抽模式已开启（防剧透）' : '盲抽模式已关闭'}">${chatState.blindMode ? '🙈' : '👁️'}</button>
           <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_display_mode" title="${displayTitle}" aria-label="${displayTitle}">${displayIcon}</button>
           <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_workbench" title="打开工作台（设置 / API / 试抽）">⚙️</button>
+          <button type="button" class="fd-btn fd-icon-btn fd-panel-close" id="fd_panel_close" title="关闭微面板" aria-label="关闭微面板">✕</button>
         </div>
       </div>
       ${snoozeMenuOpen ? `
@@ -883,7 +885,7 @@ export function createMicroPanel({
           <div class="fd-daily-head-actions">
             <button type="button" class="fd-r18-pill${r18Locked ? ' fd-on' : ''}" data-fd-r18-lock="1" data-fd-state="${r18Locked ? 'x1' : 'off'}" title="R18 全局安全锁：开启时亲密成人题材与敏感预设灰显">${r18Locked ? '🔒 R18' : '🔓 R18'}</button>
             <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" id="fd_btn_skip_next">⏭️ ${chatState.skipNextTurn ? '已跳过' : '跳过下轮'}</button>
-            <button type="button" class="fd-btn fd-mini-chip${dailyOn ? ' fd-btn-primary' : ''}" id="fd_btn_daily_toggle" title="日常微导演独立开关（与骰点、故事链互不误伤）">${dailyOn ? '[x] 开' : '[ ] 关'}</button>
+            <button type="button" class="fd-btn fd-mini-chip fd-daily-toggle-pill${dailyOn ? ' fd-btn-primary fd-on' : ''}" id="fd_btn_daily_toggle" aria-pressed="${dailyOn ? 'true' : 'false'}" title="日常微导演独立开关（与骰点、故事链互不误伤）"><span class="fd-daily-toggle-dot"></span>${dailyOn ? '开' : '关'}</button>
           </div>
         </div>
         ${r18Locked ? '<div class="fd-muted-note">🔒 R18 安全锁已开启：亲密成人题材与敏感预设暂时灰显，点顶行 R18 解锁。</div>' : ''}
@@ -1739,11 +1741,21 @@ export function createMicroPanel({
       const gs = getGlobalSettings();
       const current = gs.uiDisplayMode || 'floor';
       const next = current === 'floating' ? 'floor' : 'floating';
+      if (onSetDisplayMode) {
+        onSetDisplayMode(next);
+        return;
+      }
       gs.uiDisplayMode = next;
       saveGlobalSettings(host);
       showToastMessage(next === 'floating' ? '🫧 已切换为悬浮窗模式，可自由拖动贴边' : '📌 已切回楼层胶囊模式');
       onStateChanged?.();
-      render();
+      close();
+    });
+
+    el.querySelector('#fd_panel_close')?.addEventListener('click', (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      close();
     });
 
     el.querySelector('#fd_mobile_float_tip_switch')?.addEventListener('click', () => {
