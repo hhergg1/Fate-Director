@@ -20,6 +20,42 @@ import {
   resolveLens,
 } from './dailyDiversification.js';
 
+/** 模块权重既可能是 'off/x1/x2/x3/blocked' 状态串，也可能是数字权重。 */
+function weightOf(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? Math.max(0, value) : 0;
+  if (value === 'x3') return 3;
+  if (value === 'x2') return 2;
+  if (value === 'x1') return 1;
+  return 0;
+}
+
+/**
+ * 全域域绑定（Domain Binding）：由「当前启用的题材模块」推导本轮可用的语义域。
+ *
+ * - activeModules：权重 > 0 且未被屏蔽的模块 id；
+ * - activeDomains：这些模块覆盖的域（life / romance / social / world）；
+ * - isPureSolo：只启用 `solo_ambient` 的纯单人独处态，此时多人模板 / 意象必须被挡掉。
+ *
+ * @param {Record<string, string|number>} moduleWeights chatState.blocks 或自定义权重表
+ * @param {string[]|Set<string>} [blockedModules] 额外屏蔽列表（'blocked' 状态会自动计入）
+ * @returns {{ activeModules: string[], activeDomains: string[], isPureSolo: boolean }}
+ */
+export function resolveActiveDomains(moduleWeights = {}, blockedModules = []) {
+  const blocked = new Set(blockedModules || []);
+  const activeModules = [];
+  const activeDomains = new Set();
+  for (const mod of MODULE_ORDER) {
+    if (blocked.has(mod.id)) continue;
+    const state = moduleWeights?.[mod.id];
+    if (state === 'blocked') continue;
+    if (weightOf(state) <= 0) continue;
+    activeModules.push(mod.id);
+    activeDomains.add(mod.domain);
+  }
+  const isPureSolo = activeModules.length === 1 && activeModules[0] === 'solo_ambient';
+  return { activeModules, activeDomains: [...activeDomains], isPureSolo };
+}
+
 
 /**
  * 纯无状态预抽：复用完整调度权重（阶段游标 / 三层母题衰减 / 氛围惯性 / 独处路由 / 副透镜）
@@ -78,6 +114,7 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
   const arcActive = Boolean(options.arcActive);
   // coexist_full：故事链激活时日常不降频、不锁 L1；其余模式沿用 arcSingleTurnFreq 与 L1 限制。
   const arcSqueeze = arcActive && options.dailyFull !== true;
+  const domainContext = options.domainContext || resolveActiveDomains(chatState?.blocks || {});
   return planDailyLocal({
     chatState, globalSettings, runtimeData, probe,
     rng: options.rng || Math.random,
@@ -88,6 +125,7 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
     l1Only: arcSqueeze,
     excludeContrastId: options.excludeContrastId || null,
     guarantee: Boolean(options.guarantee),
+    domainContext,
   });
 }
 // ===================== 🧠 决策智选（System One） =====================

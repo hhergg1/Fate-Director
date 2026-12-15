@@ -3,6 +3,7 @@ import {
   DAILY_TRACKS,
   EXT_KEY,
   L2_POSITIONS,
+  MODULE_DOMAIN_GROUPS,
   MODULE_ORDER,
   THEMES,
 } from '../constants.js';
@@ -42,6 +43,9 @@ import {
 import { clearDiagnostics, getDiagnostics, reportError } from '../core/diagnostics.js';
 import { createDefaultGlobalSettings, enforceUiDisplayInvariants } from '../core/schema.js';
 import { fetchModelList } from '../core/modelFetcher.js';
+
+/** 卡片所属域：创意工坊的 4 大分组筛选按它归类。 */
+const domainOfModule = (moduleId) => MODULE_ORDER.find((m) => m.id === moduleId)?.domain || '';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
 const EXTENSION_VERSION = '1.1.0';
@@ -322,7 +326,8 @@ export function createWorkbenchModal({
   let lastRenderedHubKey = null;
   let dryRunResults = [];
   let cardSearchQuery = '';
-  let cardModuleFilter = 'ALL';
+let cardModuleFilter = 'ALL';
+let cardDomainFilter = 'ALL';
   let cardStatusFilter = 'all';
   let newCardModule = 'life_friction';
   let newCardTitle = '';
@@ -333,8 +338,8 @@ export function createWorkbenchModal({
   let pendingDeleteCardId = null;
   // 展开全文的卡片 id（跨 render 保留）。
   const expandedCardIds = new Set();
-  // 首屏全量渲染阈值：≤500 条一次画完；更多则用 IntersectionObserver 滚动追加，绝不设不可达上限。
-  const CARD_RENDER_ALL_LIMIT = 500;
+// 首屏全量渲染阈值：≤600 条一次画完（v6.0 共 516 卡）；更多则用 IntersectionObserver 滚动追加，绝不设不可达上限。
+const CARD_RENDER_ALL_LIMIT = 600;
   const CARD_RENDER_CHUNK = 200;
   let cardRenderLimit = CARD_RENDER_ALL_LIMIT;
   let cardSentinelObserver = null;
@@ -1230,13 +1235,14 @@ export function createWorkbenchModal({
     const isBlocked = (c) => blockedChat.has(c.id) || blockedGlobal.has(c.id);
 
     const matched = allCards.filter((c) => {
+      if (cardDomainFilter !== 'ALL' && domainOfModule(c.moduleId) !== cardDomainFilter) return false;
       if (cardModuleFilter !== 'ALL' && c.moduleId !== cardModuleFilter) return false;
       if (cardStatusFilter === 'custom' && c.isCustom !== true) return false;
       if (cardStatusFilter === 'blocked' && !isBlocked(c)) return false;
       if (!q) return true;
       return `${c.title} ${c.text} ${c.id}`.toLowerCase().includes(q);
     });
-    const hasFilter = Boolean(q) || cardModuleFilter !== 'ALL' || cardStatusFilter !== 'all';
+    const hasFilter = Boolean(q) || cardModuleFilter !== 'ALL' || cardDomainFilter !== 'ALL' || cardStatusFilter !== 'all';
     const countText = hasFilter ? `匹配 ${matched.length} / ${allCards.length} 条` : `共 ${allCards.length} 条`;
     // ≤500 条一次渲染完；更多时由 IntersectionObserver 滚动追加，绝不设不可达上限。
     const visible = matched.length > CARD_RENDER_ALL_LIMIT ? matched.slice(0, cardRenderLimit) : matched;
@@ -1294,6 +1300,10 @@ export function createWorkbenchModal({
         <select class="fd-input fd-studio-filter" id="fd_card_filter">
           <option value="ALL">全部模块</option>
           ${moduleOptions}
+        </select>
+        <select class="fd-input fd-studio-filter" id="fd_card_domain_filter">
+          <option value="ALL">全部分组</option>
+          ${MODULE_DOMAIN_GROUPS.map((g) => `<option value="${g.domain}" ${cardDomainFilter === g.domain ? 'selected' : ''}>${escapeHtml(g.title)}</option>`).join('')}
         </select>
         <select class="fd-input fd-studio-filter" id="fd_card_status">
           <option value="all" ${cardStatusFilter === 'all' ? 'selected' : ''}>全部状态</option>
@@ -1925,6 +1935,12 @@ export function createWorkbenchModal({
     });
     backdrop.querySelector('#fd_card_filter')?.addEventListener('change', (e) => {
       cardModuleFilter = e.target.value;
+      cardRenderLimit = CARD_RENDER_ALL_LIMIT;
+      render();
+    });
+    backdrop.querySelector('#fd_card_domain_filter')?.addEventListener('change', (e) => {
+      cardDomainFilter = e.target.value;
+      cardModuleFilter = 'ALL';
       cardRenderLimit = CARD_RENDER_ALL_LIMIT;
       render();
     });

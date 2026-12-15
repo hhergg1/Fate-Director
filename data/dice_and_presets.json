@@ -495,7 +495,13 @@
         "slice_vibe": 1,
         "banter_turn": 2,
         "combat_tactic": 0,
-        "stranger_clash": 0
+        "stranger_clash": 0,
+        "coop_craft": 2,
+        "friction_repair": 1,
+        "journey_wander": 1,
+        "power_shadow": 0,
+        "social_mask": 0,
+        "crisis_eerie": 0
       }
     },
     {
@@ -511,7 +517,13 @@
         "caretaking_vuln": 1,
         "banter_turn": 2,
         "combat_tactic": 0,
-        "stranger_clash": 1
+        "stranger_clash": 1,
+        "coop_craft": 1,
+        "friction_repair": 2,
+        "journey_wander": 0,
+        "power_shadow": 1,
+        "social_mask": 0,
+        "crisis_eerie": 0
       }
     },
     {
@@ -525,7 +537,13 @@
         "romance_sweet": 1,
         "banter_turn": 1,
         "combat_tactic": 0,
-        "stranger_clash": 1
+        "stranger_clash": 1,
+        "coop_craft": 0,
+        "friction_repair": 1,
+        "journey_wander": 0,
+        "power_shadow": 1,
+        "social_mask": 0,
+        "crisis_eerie": 0
       }
     },
     {
@@ -539,7 +557,13 @@
         "edge_tease": 1,
         "banter_turn": 0,
         "combat_tactic": 0,
-        "stranger_clash": 0
+        "stranger_clash": 0,
+        "coop_craft": 0,
+        "friction_repair": 1,
+        "journey_wander": 0,
+        "power_shadow": 1,
+        "social_mask": 0,
+        "crisis_eerie": 0
       }
     },
     {
@@ -555,7 +579,13 @@
         "jealousy_arena": 1,
         "banter_turn": 1,
         "combat_tactic": 1,
-        "stranger_clash": 2
+        "stranger_clash": 2,
+        "coop_craft": 1,
+        "friction_repair": 1,
+        "journey_wander": 1,
+        "power_shadow": 2,
+        "social_mask": 2,
+        "crisis_eerie": 0
       }
     },
     {
@@ -570,7 +600,13 @@
         "life_friction": 1,
         "banter_turn": 2,
         "combat_tactic": 0,
-        "stranger_clash": 1
+        "stranger_clash": 1,
+        "coop_craft": 2,
+        "friction_repair": 1,
+        "journey_wander": 1,
+        "power_shadow": 0,
+        "social_mask": 1,
+        "crisis_eerie": 0
       }
     },
     {
@@ -586,7 +622,14 @@
         "world_alive": 1,
         "banter_turn": 1,
         "combat_tactic": 3,
-        "stranger_clash": 2
+        "stranger_clash": 2,
+        "coop_craft": 1,
+        "friction_repair": 1,
+        "journey_wander": 2,
+        "power_shadow": 2,
+        "social_mask": 2,
+        "crisis_eerie": 3,
+        "solo_ambient": 1
       }
     },
     {
@@ -1060,6 +1103,8 @@
     "comedy_chaos",
     "caretaking_vuln",
     "solo_ambient",
-    "banter_turn"
+    "banter_turn",
+    "coop_craft",
+    "journey_wander"
   ]
 }

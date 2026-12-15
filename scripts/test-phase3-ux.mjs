@@ -2794,12 +2794,25 @@ test('P4-26 剧本大纲：标题更名、时间轴待演节点击展开、添�
   }
 });
 
-test('P4-27 创意工坊：392 卡全量可浏览，可按第 18 模块筛选', async () => {
+test('P4-27 创意工坊：516 卡全量可浏览，可按第 18 模块筛选', async () => {
   const ui = await bootUiHarness();
   try {
     ui.workbench.open('cards');
     const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
-    assert.equal(backdrop.querySelectorAll('[data-fd-card-row]').length, 392, '18 模块 392 卡必须全量渲染');
+    assert.equal(backdrop.querySelectorAll('[data-fd-card-row]').length, 516, '24 模块 516 卡必须全量渲染');
+    // 4 大分组筛选：只按域过滤，切回「全部分组」后不影响后续模块筛选。
+    const domainFilter = backdrop.querySelector('#fd_card_domain_filter');
+    assert.ok(domainFilter, '必须有 4 大分组筛选');
+    const worldCards = (await loadBaseData()).singleTurnPool.modules
+      .filter((m) => (m.domains || []).includes('world'))
+      .reduce((sum, m) => sum + m.cards.length, 0);
+    domainFilter.value = 'world';
+    fireEvent(domainFilter, 'change');
+    assert.equal(backdrop.querySelectorAll('[data-fd-card-row]').length, worldCards, '世界与危机分组必须只剩本域卡片');
+    const resetFilter = backdrop.querySelector('#fd_card_domain_filter');
+    resetFilter.value = 'ALL';
+    fireEvent(resetFilter, 'change');
+    assert.equal(backdrop.querySelectorAll('[data-fd-card-row]').length, 516, '切回全部分组必须恢复 516 卡');
     const filter = backdrop.querySelector('#fd_card_filter');
     const options = [...filter.querySelectorAll('option')].map((o) => o.getAttribute('value'));
     assert.ok(options.includes('banter_turn'), '模块筛选必须包含纯对话拐点');
@@ -2859,14 +2872,17 @@ test('P4-28 日常 Tab：6 模块统一卡片、概率胶囊只调不关、底�
   }
 });
 
-test('P4-29 题材权重池：4 分组 18 标签、三态可读、×2/×3 徽章、无神秘小圆点', async () => {
+test('P4-29 题材权重池：4×6 分组矩阵 24 标签、三态可读、×2/×3 徽章、无神秘小圆点', async () => {
   const ui = await bootUiHarness();
   try {
     const panel = openMicroPanel(ui);
     const pool = panel.querySelector('#fd_theme_pool');
     assert.ok(pool, '必须有题材权重池');
     assert.equal(pool.querySelectorAll('[data-fd-group]').length, 4, '必须 4 个语义分组');
-    assert.equal(pool.querySelectorAll('[data-fd-mod]').length, 18, '必须 18 个题材标签');
+    for (const group of [...pool.querySelectorAll('[data-fd-group]')]) {
+      assert.equal(group.querySelectorAll('[data-fd-mod]').length, 6, `${group.getAttribute('data-fd-group')} 必须固定 6 格`);
+    }
+    assert.equal(pool.querySelectorAll('[data-fd-mod]').length, 24, '必须 24 个题材标签');
     assert.equal(pool.querySelectorAll('.fd-random-dot').length, 0, '必须移除神秘小圆点');
 
     const chip = () => panel.querySelector('[data-fd-mod="life_friction"]');
@@ -2877,6 +2893,37 @@ test('P4-29 题材权重池：4 分组 18 标签、三态可读、×2/×3 徽章
     dispatchClick(chip().querySelector('[data-fd-x2]'));
     assert.equal(chip().getAttribute('data-fd-state'), 'x3');
     assert.equal(chip().querySelector('[data-fd-x2]').textContent, '×3');
+  } finally {
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-29d 分组一键微操：全开 / 全关只动本组 6 个模块，其余 18 格纹丝不动', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const panel = openMicroPanel(ui);
+    const groupEl = (domain) => panel.querySelector(`[data-fd-group="${domain}"]`);
+    const groupIds = new Set([...groupEl('world').querySelectorAll('[data-fd-mod]')].map((c) => c.getAttribute('data-fd-mod')));
+    const groupState = () => [...groupEl('world').querySelectorAll('[data-fd-mod]')]
+      .map((c) => [c.getAttribute('data-fd-mod'), c.getAttribute('data-fd-state')]);
+    const others = () => [...panel.querySelectorAll('[data-fd-mod]')]
+      .filter((c) => !groupIds.has(c.getAttribute('data-fd-mod')))
+      .map((c) => `${c.getAttribute('data-fd-mod')}:${c.getAttribute('data-fd-state')}`);
+
+    dispatchClick(panel.querySelector('[data-fd-group-clear="world"]'));
+    assert.ok(groupState().every(([, state]) => state === 'off'), '全关必须清空本组');
+
+    const beforeOthers = others();
+    dispatchClick(panel.querySelector('[data-fd-group-fill="world"]'));
+    const filled = groupState();
+    assert.equal(filled.length, 6);
+    for (const [id, state] of filled) {
+      const adult = ['edge_tease', 'nsfw_play'].includes(id);
+      assert.equal(state, adult ? 'off' : 'x1', `${id} 应 ${adult ? '保持关闭' : '×1'}`);
+    }
+    assert.deepEqual(others(), beforeOthers, '其余 18 格绝不能被波及');
   } finally {
     ui.microPanel.close();
     await tick(5);
@@ -2930,7 +2977,7 @@ test('P4-29c 全随机 = 透明批量赋值：R18 锁开 16 项 ×1、锁关 18 
     for (const [id, state] of Object.entries(locked)) {
       assert.equal(state, adult.includes(id) ? 'off' : 'x1', `R18 锁开时 ${id} 必须是 ${adult.includes(id) ? 'off' : 'x1'}`);
     }
-    assert.match(panel.querySelector('.fd-theme-pool-title').textContent, /已启 16\/18/, '摘要必须反映真实开启数');
+    assert.match(panel.querySelector('.fd-theme-pool-title').textContent, /已启 22\/24/, '摘要必须反映真实开启数');
 
     dispatchClick(panel.querySelector('[data-fd-r18-lock]'));
     assert.equal(ui.gs.r18Lock, false);
@@ -2938,7 +2985,7 @@ test('P4-29c 全随机 = 透明批量赋值：R18 锁开 16 项 ×1、锁关 18 
     for (const [id, state] of Object.entries(Object.fromEntries(states()))) {
       assert.equal(state, 'x1', `R18 锁关时 ${id} 必须 ×1`);
     }
-    assert.match(panel.querySelector('.fd-theme-pool-title').textContent, /已启 18\/18/);
+    assert.match(panel.querySelector('.fd-theme-pool-title').textContent, /已启 24\/24/);
   } finally {
     ui.microPanel.close();
     await tick(5);

@@ -182,11 +182,11 @@ test('S2-4 正交副透镜：柔性模块绝不配冲突透镜，预算截断优
   assert.ok(tightPrompt.length <= MAX_CUE_CHARS, `prompt 超长：${tightPrompt.length}`);
 });
 
-test('S2-5 四轨熔炉异组配对：每轨 200 次连续抽样恒满足 left.group !== right.group', async () => {
+test('S2-5 七轨熔炉异组配对：每轨 200 次连续抽样恒满足 left.group !== right.group', async () => {
   clearDataCache();
   const base = await loadBaseData();
   const tracks = base.furnaceAndSlots.furnace;
-  assert.deepEqual(Object.keys(tracks).sort(), ['combat', 'dramatic', 'general', 'intimate']);
+  assert.deepEqual(Object.keys(tracks).sort(), ['combat', 'craft', 'dramatic', 'general', 'intimate', 'journey', 'social']);
   for (const [trackKey, track] of Object.entries(tracks)) {
     const rng = mulberry32(7);
     for (let i = 0; i < 200; i += 1) {

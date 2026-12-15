@@ -52,10 +52,10 @@ function createMockHost({ chat = [], r18Lock = true, triggerRate = 100 } = {}) {
 test('1. 静态词库包数据完整性校验', async () => {
   clearDataCache();
   const base = await loadBaseData();
-  assert.equal(base.singleTurnPool.gravityDimensions.length, 12);
-  assert.equal(base.singleTurnPool.modules.length, 18);
+  assert.equal(base.singleTurnPool.gravityDimensions.length, 16);
+  assert.equal(base.singleTurnPool.modules.length, 24);
   const totalSingleCards = base.singleTurnPool.modules.reduce((s, m) => s + m.cards.length, 0);
-  assert.equal(totalSingleCards, 392);
+  assert.equal(totalSingleCards, 516);
   for (const mod of base.singleTurnPool.modules) {
     for (const card of mod.cards) {
       assert.ok(Array.isArray(card.motifs) && card.motifs.length <= 2, `${card.id} 母题必须是 0~2 个数组`);
@@ -66,15 +66,15 @@ test('1. 静态词库包数据完整性校验', async () => {
   }
   const nsfwPhases = new Set(base.singleTurnPool.modules.find((m) => m.id === 'nsfw_play').cards.map((c) => c.phase));
   assert.deepEqual([...nsfwPhases].sort(), ['aftercare', 'foreplay', 'reversal', 'sensory', 'tempo']);
-  assert.equal(base.singleTurnPool.delayedSeeds.length, 16);
+  assert.equal(base.singleTurnPool.delayedSeeds.length, 28);
   for (const seed of base.singleTurnPool.delayedSeeds) {
     assert.ok(seed.branches && seed.branches.warm && seed.branches.comedic && seed.branches.suspense, `${seed.id} 必须有三分支`);
   }
-  assert.equal(base.singleTurnPool.contrastFormulas.length, 8);
-  assert.equal(base.singleTurnPool.negativeConstraints.length, 24);
-  assert.equal(base.furnaceAndSlots.slotTemplates.length, 14);
+  assert.equal(base.singleTurnPool.contrastFormulas.length, 16);
+  assert.equal(base.singleTurnPool.negativeConstraints.length, 40);
+  assert.equal(base.furnaceAndSlots.slotTemplates.length, 30);
   const tracks = Object.values(base.furnaceAndSlots.furnace);
-  assert.equal(tracks.length, 4);
+  assert.equal(tracks.length, 7);
   let furnaceCombos = 0;
   for (const track of tracks) {
     furnaceCombos += track.action.length * track.image.length;
@@ -83,7 +83,7 @@ test('1. 静态词库包数据完整性校验', async () => {
     assert.ok(track.actionGroups.every((g) => /^G\d$/.test(g)));
     assert.ok(track.imageGroups.every((g) => /^G\d$/.test(g)));
   }
-  assert.equal(furnaceCombos, 9300);
+  assert.equal(furnaceCombos, 9472);
   assert.equal(base.storyArcVectors.dimensions.length, 12);
   assert.equal(base.storyArcVectors.modules.length, 31);
   const arcTotal =

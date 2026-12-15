@@ -9,9 +9,23 @@ const DATA_DIR = path.join(ROOT, 'data');
 
 const FILE_STORY_1 = path.join(ROOT, 'Fate & Weave 全量纯方向叙事向量词库 (v5.0 3360+完整版).md');
 const FILE_STORY_2 = path.join(ROOT, 'Fate & Weave 全量纯方向叙事向量词库补全篇 (M14补全-M28 + 24套纯方向骨架.md');
-const FILE_SINGLE = path.join(ROOT, 'Fate & Weave 单轮全模块纯方向叙事向量词库 (v5.0 重构版).md');
-// v5.2 日常多元化补充包：第 18 模块 / 减法禁令 / 错频对撞 / 伏笔三分支。
-const FILE_DAILY_V52 = path.join(ROOT, 'Fate & Weave 日常多元化词库 v5.2 升级补充包.md');
+// v6.0：日常相关的全部详细源文档已无损整合进这一个文件，构建只读它。
+const FILE_DAILY = path.join(ROOT, 'lexicon_daily_pure.md');
+
+/**
+ * 按 `<!-- FD_SOURCE:xxx -->` 标记切出各历史层。
+ * 后面的层优先级更高（v6.0 的「全量替换」区块覆盖 v5.0 的同名区块）。
+ */
+function readDailyLayers() {
+  const raw = fs.readFileSync(FILE_DAILY, 'utf8').replace(/\r\n/g, '\n');
+  const layers = {};
+  const re = /<!-- FD_SOURCE:([a-z0-9_]+) -->\n([\s\S]*?)\n<!-- \/FD_SOURCE:\1 -->/g;
+  for (const match of raw.matchAll(re)) layers[match[1]] = match[2];
+  if (!layers.single_v50) throw new Error('lexicon_daily_pure.md 缺少 FD_SOURCE:single_v50 段');
+  return layers;
+}
+
+const DAILY_LAYERS = readDailyLayers();
 
 const META_SLOGAN_REWRITES = {
   'V05#100': '防御微松的瞬间，角色展露出超越表面设定的鲜活本真',
@@ -128,6 +142,21 @@ const SINGLE_MODULE_ORDER = [
   { id: 'stranger_clash', num: '⑯', name: '初遇试探与立场摩擦', icon: '🤝', color: '#8a8f98', safeRandom: false, category: 'drama', contextReq: ['stranger_low'] },
   { id: 'solo_ambient', num: '⑰', name: '单人独处与独行留白', icon: '🌙', color: '#7d8fa8', safeRandom: true, category: 'daily', contextReq: ['solo_only'] },
   { id: 'banter_turn', num: '⑱', name: '纯对话与闲扯拐点', icon: '💬', color: '#c9a227', safeRandom: true, category: 'daily' },
+  // v6.0 新增 6 模块：编号 ⑲–㉔，域绑定见下方 DOMAIN_GROUPS。
+  { id: 'coop_craft', num: '⑲', name: '共事协作与师徒切磋', icon: '🛠️', color: '#8f9e6a', safeRandom: true, category: 'daily', domain: 'life' },
+  { id: 'journey_wander', num: '⑳', name: '旅途迁徙与异境漫游', icon: '🧳', color: '#6a9ea8', safeRandom: true, category: 'daily', domain: 'world' },
+  { id: 'power_shadow', num: '㉑', name: '权力位差与暗面牵引', icon: '👑', color: '#a2738f', safeRandom: false, category: 'drama', domain: 'social' },
+  { id: 'friction_repair', num: '㉒', name: '真实摩擦与裂痕修复', icon: '💔', color: '#c47a86', safeRandom: false, category: 'emotion', domain: 'romance' },
+  { id: 'social_mask', num: '㉓', name: '社交交涉与公开假面', icon: '🎩', color: '#7f8fb0', safeRandom: false, category: 'group', domain: 'social' },
+  { id: 'crisis_eerie', num: '㉔', name: '危机求生与诡异惊悚', icon: '👁️', color: '#8a6f5e', safeRandom: false, category: 'drama', domain: 'world' },
+];
+
+/** 4 大 UI 分组 → 模块编号（唯一真源，与词库文档的「分组与域绑定」表一一对应）。 */
+export const DOMAIN_GROUPS = [
+  { domain: 'life', title: '🌿 日常与共处', nums: ['①', '②', '⑧', '⑫', '⑱', '⑲'] },
+  { domain: 'romance', title: '💗 情感与亲密', nums: ['③', '⑨', '⑩', '⑪', '⑬', '㉒'] },
+  { domain: 'social', title: '🎭 关系与博弈', nums: ['④', '⑦', '⑭', '⑯', '㉑', '㉓'] },
+  { domain: 'world', title: '🧭 世界与危机', nums: ['⑤', '⑥', '⑮', '⑰', '⑳', '㉔'] },
 ];
 
 function parseNumberedStream(text) {
@@ -509,7 +538,7 @@ function newFurnaceTrack() {
 }
 
 function buildSingleTurnAssets(singleRewriteLog) {
-  const raw3 = fs.readFileSync(FILE_SINGLE, 'utf8');
+  const raw3 = DAILY_LAYERS.single_v50;
   const lines = raw3.split(/\r?\n/);
 
   const gravityDimensions = [];
@@ -641,11 +670,34 @@ const SUBTRACTION_REWRITES = {
   sub_17: '禁止空洞华丽排比堆砌氛围，保持克制。',
   sub_18: '删掉“一切美好”感叹只留真实细节。',
   sub_19: '不强行拔高小插曲的深意，点到即止。',
-  sub_20: '台词留出呼吸感，允许几秒舒服的安静。',
+  sub_20: '允许几秒没人接话的安静，不必填满。',
   sub_21: '只聚焦眼下微互动，不额外节外生枝。',
   sub_22: '放慢推进速度，不急着切下一阶段。',
   sub_23: '话留三分，把解读空间留给下一轮。',
   sub_24: '压低夸张度，用平淡接地气的口吻演。',
+};
+
+/**
+ * v6.0 新增 16 条的精简定稿：补充包原文 ≤20 字，运行时上限是 18 字（MAX_SUBTRACTION_CHARS）。
+ * 只压字数、不改语义，绝不引入任何玩家视角 / 篇幅限制。
+ */
+const V60_SUBTRACTION_REWRITES = {
+  sub_25: '只凭可见言行回应，不读心猜未说心理。',
+  sub_26: '不得知晓自己不在场时的细节。',
+  sub_27: '允许误解意图，不必每次都秒懂。',
+  sub_28: '旁白不剧透角色未表露的真相。',
+  sub_29: '别用旁白像说明书一样拆解招式。',
+  sub_30: '不许一回合碾压终结，留出反制空隙。',
+  sub_31: '对手不许自爆底牌或长篇宣言。',
+  sub_32: '写出真实的体力消耗与环境阻力。',
+  sub_33: '不点破异常真相，只留感官违和。',
+  sub_34: '别堆砌吓人形容词，用具体错位立寒意。',
+  sub_35: '不许角色立刻用科学解释强行安抚。',
+  sub_36: '配角不许当背景板，给出独立态度。',
+  sub_37: '不许机械轮流发言，允许自然插话。',
+  sub_38: '不许跳过铺垫直接快进，放慢焦距。',
+  sub_39: '不许抹平性格变成套路顺从台词。',
+  sub_40: '峰值后不许立刻跳切，留出缓神余韵。',
 };
 
 /** 减法禁令的分类短标签（X-Ray / 挂件展示用）。 */
@@ -697,7 +749,7 @@ function parseModuleIdList(cell) {
  * 纯本地 Markdown 解析，产物直接并入 data/*.json。
  */
 function buildDailyV52Assets(singleRewriteLog) {
-  const raw = fs.readFileSync(FILE_DAILY_V52, 'utf8');
+  const raw = DAILY_LAYERS.daily_v52;
   const meta = SINGLE_MODULE_ORDER.find((m) => m.id === 'banter_turn');
   if (!meta) throw new Error('banter_turn module meta missing');
   const banterModule = {
@@ -772,6 +824,238 @@ function buildDailyV52Assets(singleRewriteLog) {
   if (negativeConstraints.length !== 24) throw new Error(`negative constraints mismatch: ${negativeConstraints.length}`);
   if (Object.keys(seedBranches).length !== 16) throw new Error(`seed branch sets mismatch: ${Object.keys(seedBranches).length}`);
   return { banterModule, contrastFormulas, negativeConstraints, seedBranches };
+}
+
+// ---------- v6.0 全域升级层（16 维 / 6 新模块 / 30 槽位 / 7 熔炉 / 12 伏笔 / 16 减法 / 8 错频） ----------
+
+const V60_FURNACE_KEYS = ['general', 'intimate', 'dramatic', 'combat', 'journey', 'social', 'craft'];
+
+/** 词库文档与运行时常量的命名对齐（仅此一处历史拼写差异）。 */
+const V60_MODULE_ID_ALIAS = { social_facade: 'social_mask', survival_eerie: 'crisis_eerie' };
+
+function splitTableRow(line) {
+  return line.split('|').map((c) => c.trim()).filter((cell, i, arr) => !(i === 0 || i === arr.length - 1));
+}
+
+function buildDailyV60Assets(singleRewriteLog, legacy = {}) {
+  const raw = DAILY_LAYERS.daily_v60;
+  if (!raw) throw new Error('lexicon_daily_pure.md 缺少 FD_SOURCE:daily_v60 段');
+
+  const gravityExtra = [];
+  const modules = [];
+  const soloExtra = [];
+  const seeds = [];
+  const constraints = [];
+  const contrastFormulas = [];
+  let slotTemplates = [];
+  const slotBanks = {};
+  const furnace = {};
+
+  let mode = '';
+  let current = null;
+  let soloMode = false;
+  let furnaceTrack = null;
+  let furnaceAxis = null;
+  let furnaceGroup = null;
+  const furnaceAxisIndex = { action: 0, image: 0 };
+
+  for (const line of raw.split(/\r?\n/)) {
+    if (/^##\s+一、/.test(line)) { mode = 'gravity'; soloMode = false; continue; }
+    if (/^##\s+二、/.test(line)) { mode = 'modules'; continue; }
+    if (/^##\s+三、/.test(line)) { mode = 'slots'; continue; }
+    if (/^##\s+四、/.test(line)) { mode = 'furnace'; continue; }
+    if (/^##\s+五、/.test(line)) { mode = 'seeds'; continue; }
+    if (/^##\s+六、/.test(line)) { mode = 'subtractions'; continue; }
+    if (/^##\s+七、/.test(line)) { mode = 'contrast'; continue; }
+    if (/^##\s+/.test(line)) { mode = 'done'; continue; }
+
+    if (mode === 'gravity') {
+      const m = line.match(/^(1[3-6])\.\s+\*\*(.+?)\*\*：(.+)$/);
+      if (m) gravityExtra.push({ id: `F${String(m[1]).padStart(2, '0')}`, name: m[2].trim(), weight: 8, guide: m[3].trim() });
+      continue;
+    }
+
+    if (mode === 'modules') {
+      if (/^###\s+补齐 ⑰/.test(line)) { soloMode = true; current = null; continue; }
+      const head = line.match(/^###\s+([①-㉔])\s+(.+?)（`([a-z_]+)`\s*·\s*(\d+)\s*条(?:\s*·\s*归属\s*`([a-z_]+)`)?）\s*$/);
+      if (head) {
+        soloMode = false;
+        const moduleId = V60_MODULE_ID_ALIAS[head[3]] || head[3];
+        const meta = SINGLE_MODULE_ORDER.find((x) => x.id === moduleId);
+        if (!meta) throw new Error(`Unknown v6 module: ${head[3]}`);
+        current = {
+          id: meta.id, num: meta.num, name: meta.name, icon: meta.icon, color: meta.color,
+          category: meta.category, safeRandom: meta.safeRandom, contextReq: [...(meta.contextReq || [])],
+          domain: meta.domain || head[5] || '',
+          cards: [],
+        };
+        modules.push(current);
+        continue;
+      }
+      const item = line.match(/^(\d+)\.\s+\*\*(.+?)\*\*：(.+)$/);
+      if (item && soloMode) { soloExtra.push({ index: Number(item[1]), title: item[2].trim(), body: item[3].trim() }); continue; }
+      if (item && current) {
+        const title = item[2].trim();
+        const body = applySingleTurnReplacements(item[3].trim());
+        const idx = Number(item[1]);
+        current.cards.push({
+          id: `${current.id}_${String(idx).padStart(2, '0')}`,
+          index: idx,
+          moduleId: current.id,
+          level: 'L1',
+          intensity: 1,
+          mood: '轻松',
+          subtags: [],
+          motifs: deriveMotifs(`${title}${body}`),
+          title,
+          text: body,
+          contextReq: [...current.contextReq],
+        });
+        if (`${title}：${body}` !== `${item[2]}：${item[3]}`) {
+          singleRewriteLog.push({ key: `${current.id}#${idx}`, from: `${item[2]}：${item[3]}`, to: `${title}：${body}` });
+        }
+      }
+      continue;
+    }
+
+    if (mode === 'slots') {
+      const tpl = line.match(/^(\d+)\.\s+`\[([a-z]+)\]`\s+\*\*(.+?)（(.+?)）\*\*：(.+)$/);
+      if (tpl) {
+        const name = tpl[3].trim();
+        slotTemplates.push({
+          id: `tpl_${String(tpl[1]).padStart(2, '0')}`,
+          index: Number(tpl[1]),
+          name,
+          sentence: tpl[4].trim(),
+          domains: [tpl[2]],
+          // 纯独处态只允许不依赖第二人在场的模板（多人 / 亲密 / 博弈类一律排除）。
+          allowSolo: !/群像|修罗场|博弈|对撞|亲密|擦边|社交|权力|暗面|裂痕|共事|师徒|暧昧/.test(name),
+          template: tpl[5].trim(),
+        });
+        continue;
+      }
+      const bankHead = line.match(/^####\s+(\d+)\.\s+(.+)$/);
+      if (bankHead) {
+        const packIndex = Number(bankHead[1]);
+        const name = bankHead[2].trim();
+        const legacyName = { 15: '擦边力场', 16: '亲密节奏向量', 17: '感官与破防信号', 18: '战术变数' }[packIndex];
+        if (legacyName) {
+          const words = legacy.slotBanks?.[legacyName];
+          if (!words?.length) throw new Error(`缺少旧词表 ${legacyName}`);
+          slotBanks[name] = [...words];
+        } else {
+          slotBanks[name] = [];
+        }
+        continue;
+      }
+      if (/^[^ *#\-|].*｜/.test(line)) {
+        const name = Object.keys(slotBanks).pop();
+        if (name && slotBanks[name].length === 0) {
+          slotBanks[name] = line.split('｜').map((w) => applySingleTurnReplacements(w.trim())).filter(Boolean);
+        }
+      }
+      continue;
+    }
+
+    if (mode === 'furnace') {
+      const head = line.match(/^###\s+轨\s+(\d+)\s*·\s*(.+?)（(?:重构|新增|保留原样)[^）]*`([a-z/ ]+)`[^）]*）\s*$/);
+      if (head) {
+        const slot = Number(head[1]) - 1;
+        const key = V60_FURNACE_KEYS[slot];
+        furnaceTrack = { key, domains: head[3].trim().split('/').map((d) => d.trim()) };
+        furnaceAxis = null;
+        furnaceGroup = null;
+        furnaceAxisIndex.action = 0;
+        furnaceAxisIndex.image = 0;
+        if (key === 'combat' && legacy.furnace?.combat) {
+          furnace[key] = legacy.furnace.combat;
+        } else {
+          furnace[key] = { ...newFurnaceTrack(), domains: furnaceTrack.domains };
+        }
+        continue;
+      }
+      if (!furnaceTrack || !furnace[furnaceTrack.key]) continue;
+      const axis = line.match(/^\* \*\*(左轴|右轴) · (.+?)（\d+×\d+）\*\*/);
+      if (axis) { furnaceAxis = /左轴/.test(axis[1]) ? 'action' : 'image'; furnaceGroup = null; continue; }
+      const group = line.match(/^\s+\* `([^`]+)`：(.*)$/);
+      if (group && furnaceAxis) {
+        furnaceGroup = group[1].trim();
+        // 子分组按轴内位置映射到共享的 G1–G4：左右同号即同一语义槽，抽词时被避开。
+        const gid = `G${(furnaceAxisIndex[furnaceAxis] % 4) + 1}`;
+        furnaceAxisIndex[furnaceAxis] += 1;
+        const track = furnace[furnaceTrack.key];
+        for (const word of group[2].split('｜').map((w) => w.trim()).filter(Boolean)) {
+          track[furnaceAxis].push(word);
+          track[`${furnaceAxis}Groups`].push(gid);
+        }
+        continue;
+      }
+      if (/^\*\s*完整保留现有/.test(line)) {
+        furnace[furnaceTrack.key] = legacy.furnace.combat;
+      }
+      continue;
+    }
+
+    if (mode === 'seeds') {
+      const row = line.match(/^\|\s*`(seed_\d+)`\s*\|/);
+      if (!row) continue;
+      const cells = splitTableRow(line);
+      const [, domainCell, name, delay, stage1, branchA, branchB, branchC] = cells;
+      const [minD, maxD] = String(delay).replace(/轮/, '').split(/[–-]/).map((n) => Number(n.trim()));
+      seeds.push({
+        id: cells[0].replace(/`/g, ''),
+        name,
+        minDelay: minD,
+        maxDelay: Number.isFinite(maxD) ? maxD : minD,
+        stage1: applySingleTurnReplacements(stage1),
+        stage2: applySingleTurnReplacements(branchA),
+        domains: [domainCell.replace(/`/g, '')],
+        branches: {
+          warm: applySingleTurnReplacements(branchA),
+          comedic: applySingleTurnReplacements(branchB),
+          suspense: applySingleTurnReplacements(branchC),
+        },
+      });
+      continue;
+    }
+
+    if (mode === 'subtractions') {
+      const row = line.match(/^\|\s*`(sub_\d+)`\s*\|/);
+      if (!row) continue;
+      const [idCell, domainCell, category, text, symptom] = splitTableRow(line);
+      const id = idCell.replace(/`/g, '');
+      const domain = domainCell.replace(/`/g, '');
+      const constraintText = V60_SUBTRACTION_REWRITES[id] || text.trim();
+      if (constraintText.length > 18) throw new Error(`v6 减法 ${id} 超 18 字：${constraintText.length}`);
+      if (FORBIDDEN_SUBTRACTION_RE.test(constraintText)) throw new Error(`v6 减法 ${id} 含字数/越权限制`);
+      constraints.push({
+        id,
+        label: category.trim(),
+        symptomPrompt: symptom.trim(),
+        constraintText,
+        excludeModules: [],
+        domains: [domain === 'all' ? '*' : domain],
+      });
+      continue;
+    }
+
+    if (mode === 'contrast') {
+      const row = line.match(/^\|\s*`(dis_\d+)`\s*\|/);
+      if (!row) continue;
+      const [idCell, domainCell, nameCell, container, payload, cue] = splitTableRow(line);
+      contrastFormulas.push({
+        id: idCell.replace(/`/g, ''),
+        title: nameCell.replace(/\*\*/g, '').trim(),
+        container: container.trim(),
+        payload: payload.trim(),
+        cue: cue.trim(),
+        domains: domainCell.replace(/`/g, '').split('/').map((d) => d.trim()).filter(Boolean),
+        tags: [],
+      });
+    }
+  }
+
+  return { gravityExtra, modules, soloExtra, seeds, constraints, contrastFormulas, slotTemplates, slotBanks, furnace };
 }
 
 function buildDiceAndPresets() {
@@ -859,13 +1143,13 @@ function buildDiceAndPresets() {
   };
 
   const presets = [
-    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', flavor: 'none', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 0 } },
-    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', flavor: 'romance_sweet', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1 } },
-    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', flavor: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1, banter_turn: 1, combat_tactic: 0, stranger_clash: 1 } },
-    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', flavor: 'nsfw_tide', weights: { nsfw_play: 2, edge_tease: 1, banter_turn: 0, combat_tactic: 0, stranger_clash: 0 } },
-    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', flavor: 'none', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1, banter_turn: 1, combat_tactic: 1, stranger_clash: 2 } },
-    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', flavor: 'none', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1 } },
-    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', flavor: 'none', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1, banter_turn: 1, combat_tactic: 3, stranger_clash: 2 } },
+    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', flavor: 'none', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 0, coop_craft: 2, friction_repair: 1, journey_wander: 1, power_shadow: 0, social_mask: 0, crisis_eerie: 0 } },
+    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', flavor: 'romance_sweet', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1, coop_craft: 1, friction_repair: 2, journey_wander: 0, power_shadow: 1, social_mask: 0, crisis_eerie: 0 } },
+    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', flavor: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1, banter_turn: 1, combat_tactic: 0, stranger_clash: 1, coop_craft: 0, friction_repair: 1, journey_wander: 0, power_shadow: 1, social_mask: 0, crisis_eerie: 0 } },
+    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', flavor: 'nsfw_tide', weights: { nsfw_play: 2, edge_tease: 1, banter_turn: 0, combat_tactic: 0, stranger_clash: 0, coop_craft: 0, friction_repair: 1, journey_wander: 0, power_shadow: 1, social_mask: 0, crisis_eerie: 0 } },
+    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', flavor: 'none', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1, banter_turn: 1, combat_tactic: 1, stranger_clash: 2, coop_craft: 1, friction_repair: 1, journey_wander: 1, power_shadow: 2, social_mask: 2, crisis_eerie: 0 } },
+    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', flavor: 'none', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1, coop_craft: 2, friction_repair: 1, journey_wander: 1, power_shadow: 0, social_mask: 1, crisis_eerie: 0 } },
+    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', flavor: 'none', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1, banter_turn: 1, combat_tactic: 3, stranger_clash: 2, coop_craft: 1, friction_repair: 1, journey_wander: 2, power_shadow: 2, social_mask: 2, crisis_eerie: 3, solo_ambient: 1 } },
     { id: 'random_all', name: '全随机', icon: '🌀', dial: 'daily', flavor: 'none', isFullRandom: true, weights: {} },
   ];
 
@@ -953,13 +1237,55 @@ function main() {
   const singleTurn = buildSingleTurnAssets(singleRewriteLog);
   const dailyV52 = buildDailyV52Assets(singleRewriteLog);
   singleTurn.modules.push(dailyV52.banterModule);
+  // v6.0 解析必须在槽位 / 熔炉被替换前完成：它要复用旧词表与战术熔炉。
+  const dailyV60 = buildDailyV60Assets(singleRewriteLog, singleTurn);
   let seedBranchSets = 0;
   for (const seed of singleTurn.delayedSeeds) {
     const branches = dailyV52.seedBranches[seed.id];
     if (!branches) throw new Error(`Seed ${seed.id} has no v5.2 branch set`);
     seed.branches = branches;
+    seed.domains = ['life', 'romance'];
     seedBranchSets += 1;
   }
+
+  // ---------- v6.0 平滑升级：16 维 / 24 模块 516 卡 / 28 伏笔 / 30 槽位 / 7 熔炉 / 40 减法 / 16 错频 ----------
+  singleTurn.gravityDimensions.push(...dailyV60.gravityExtra);
+  singleTurn.modules.push(...dailyV60.modules);
+  const soloModule = singleTurn.modules.find((m) => m.id === 'solo_ambient');
+  for (const extra of dailyV60.soloExtra) {
+    soloModule.cards.push({
+      id: `solo_ambient_${String(extra.index).padStart(2, '0')}`,
+      index: extra.index,
+      moduleId: 'solo_ambient',
+      level: 'L1',
+      intensity: 1,
+      mood: '轻松',
+      subtags: [],
+      motifs: deriveMotifs(`${extra.title}${extra.body}`),
+      title: extra.title,
+      text: extra.body,
+      contextReq: [...(soloModule.contextReq || [])],
+    });
+  }
+  for (const seed of dailyV60.seeds) {
+    singleTurn.delayedSeeds.push(seed);
+    seedBranchSets += 1;
+  }
+  singleTurn.slotTemplates = dailyV60.slotTemplates;
+  singleTurn.slotBanks = dailyV60.slotBanks;
+  singleTurn.furnace = dailyV60.furnace;
+  const contrastFormulas = [...dailyV52.contrastFormulas, ...dailyV60.contrastFormulas];
+  const negativeConstraints = [...dailyV52.negativeConstraints, ...dailyV60.constraints];
+
+  // 4 大分组 / 域标签：模块、伏笔、减法、错频全部挂 domains，供 Domain Binding 过滤。
+  const numToDomain = {};
+  for (const group of DOMAIN_GROUPS) for (const num of group.nums) numToDomain[num] = group.domain;
+  for (const mod of singleTurn.modules) {
+    mod.domain = numToDomain[mod.num] || mod.domain || 'life';
+    mod.domains = [mod.domain];
+  }
+  for (const formula of contrastFormulas) formula.domains = formula.domains?.length ? formula.domains : ['*'];
+  for (const constraint of negativeConstraints) constraint.domains = constraint.domains?.length ? constraint.domains : ['*'];
   const diceAndPresets = buildDiceAndPresets();
 
   const totalDimVectors = storyArc.dimensions.reduce((acc, d) => acc + d.count, 0);
@@ -985,8 +1311,8 @@ function main() {
     ...singleTurn.modules.flatMap((m) => m.cards.map((c) => c.id)),
     ...storyArc.skeletons.map((s) => s.id),
     ...storyArc.twistModifiers.map((t) => t.id),
-    ...dailyV52.contrastFormulas.map((c) => c.id),
-    ...dailyV52.negativeConstraints.map((c) => c.id),
+    ...contrastFormulas.map((c) => c.id),
+    ...negativeConstraints.map((c) => c.id),
   ];
   const duplicateIds = [...new Set(allIds.filter((id, idx) => allIds.indexOf(id) !== idx))];
   if (duplicateIds.length > 0) throw new Error(`Duplicate ids: ${duplicateIds.join(', ')}`);
@@ -1008,14 +1334,13 @@ function main() {
     arcTwistModifiers: 10,
     beatRoleAffinity: 5,
     hybridFamilies: 7,
-    singleModules: 18,
-    singleCards: 392,
-    contrastFormulas: 8,
-    negativeConstraints: 24,
-    seedBranchSets: 16,
-    slotTemplates: 14,
-    slotBanks: 8,
-    furnaceCombinations: 9300,
+    singleModules: 24,
+    singleCards: 516,
+    contrastFormulas: 16,
+    negativeConstraints: 40,
+    seedBranchSets: 28,
+    slotTemplates: 30,
+    slotBanks: 20,
   };
   const actual = {
     storyDimensions: storyArc.dimensions.length,
@@ -1027,16 +1352,52 @@ function main() {
     hybridFamilies: Object.keys(storyArc.hybridCompatibility).length,
     singleModules: singleTurn.modules.length,
     singleCards: totalSingleCards,
-    contrastFormulas: dailyV52.contrastFormulas.length,
-    negativeConstraints: dailyV52.negativeConstraints.length,
+    contrastFormulas: contrastFormulas.length,
+    negativeConstraints: negativeConstraints.length,
     seedBranchSets,
     slotTemplates: singleTurn.slotTemplates.length,
     slotBanks: slotBankCount,
-    furnaceCombinations: furnaceCount,
   };
   if (totalDimVectors !== 1200) throw new Error(`Story dimension vectors mismatch: ${totalDimVectors}`);
   for (const [key, want] of Object.entries(expected)) {
     if (actual[key] !== want) throw new Error(`Count mismatch ${key}: ${actual[key]} !== ${want}`);
+  }
+
+  // ---------- v6.0 静态质检（构建即报错，绝不让坏词库落盘） ----------
+  // ① 槽位模板引用的每一个词表都必须存在且非空。
+  const slotRefs = new Set();
+  for (const tpl of singleTurn.slotTemplates) {
+    for (const m of tpl.template.matchAll(/\{\{slot:([^}]+)\}\}/g)) slotRefs.add(m[1]);
+  }
+  for (const ref of slotRefs) {
+    if (!Array.isArray(singleTurn.slotBanks[ref]) || singleTurn.slotBanks[ref].length === 0) {
+      throw new Error(`槽位模板引用了不存在的词表：${ref}`);
+    }
+  }
+  for (const [name, words] of Object.entries(singleTurn.slotBanks)) {
+    if (!Array.isArray(words) || words.length === 0) throw new Error(`槽位词表为空：${name}`);
+  }
+
+  // ② 熔炉：每轨左右各自不得有重复词，左右之间也不得撞词；结构上每轴必须 4 个语义子组。
+  for (const [trackKey, track] of Object.entries(singleTurn.furnace)) {
+    for (const side of ['action', 'image']) {
+      const words = track[side];
+      const dup = words.filter((w, i) => words.indexOf(w) !== i);
+      if (dup.length > 0) throw new Error(`熔炉 ${trackKey}.${side} 存在重复词：${[...new Set(dup)].join(',')}`);
+      const groups = new Set(track[`${side}Groups`]);
+      if (groups.size !== 4) throw new Error(`熔炉 ${trackKey}.${side} 应为 4 个语义子组，实际 ${groups.size}`);
+    }
+    const cross = track.action.filter((w) => track.image.includes(w));
+    if (cross.length > 0) throw new Error(`熔炉 ${trackKey} 左右撞词：${cross.join(',')}`);
+  }
+
+  // ③ 8 套快捷预设必须覆盖全部 24 模块（全随机是运行时批量赋值，不参与）。
+  const presetCovered = new Set();
+  for (const preset of diceAndPresets.presets) {
+    for (const [id, weight] of Object.entries(preset.weights || {})) if (Number(weight) > 0) presetCovered.add(id);
+  }
+  for (const mod of singleTurn.modules) {
+    if (!presetCovered.has(mod.id)) throw new Error(`快捷预设未覆盖模块：${mod.id}`);
   }
 
   fs.writeFileSync(
@@ -1058,8 +1419,8 @@ function main() {
     gravityDimensions: singleTurn.gravityDimensions,
     modules: singleTurn.modules,
     delayedSeeds: singleTurn.delayedSeeds,
-    contrastFormulas: dailyV52.contrastFormulas,
-    negativeConstraints: dailyV52.negativeConstraints,
+    contrastFormulas,
+    negativeConstraints,
   }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'furnace_and_slots.json'), JSON.stringify({ slotTemplates: singleTurn.slotTemplates, slotBanks: singleTurn.slotBanks, furnace: singleTurn.furnace }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'dice_and_presets.json'), JSON.stringify(diceAndPresets, null, 2), 'utf8');

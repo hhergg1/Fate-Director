@@ -72,6 +72,30 @@
       "name": "交换与微两难",
       "weight": 6,
       "guide": "提出无害小赌约、附带小条件的恶魔交易、或面临轻度取舍"
+    },
+    {
+      "id": "F13",
+      "name": "时限与消耗压迫",
+      "weight": 8,
+      "guide": "时间窗口收窄、体力或资源衰减、外部催促带来的紧迫感与取舍压力。"
+    },
+    {
+      "id": "F14",
+      "name": "目标推进与实操反馈",
+      "weight": 8,
+      "guide": "共事分工、动手试错、技艺切磋或阶段性成果带来的真实互动波澜。"
+    },
+    {
+      "id": "F15",
+      "name": "场合规矩与他者目光",
+      "weight": 8,
+      "guide": "公开礼仪约束、身份阶层顾忌或旁人注视导致的行为变形与假面张力。"
+    },
+    {
+      "id": "F16",
+      "name": "立场碰撞与真心显影",
+      "weight": 8,
+      "guide": "价值观正面分歧、旧伤微触、底线亮明或卸下伪装的直球冲击。"
     }
   ],
   "modules": [
@@ -373,6 +397,10 @@
           "text": "刻意留下一处不完美的小痕迹或未收拾干净的边角，让场景显得像真正有人住的活空间。",
           "contextReq": []
         }
+      ],
+      "domain": "life",
+      "domains": [
+        "life"
       ]
     },
     {
@@ -660,6 +688,10 @@
           "text": "聊到一半话到嘴边突然卡壳忘词，绞尽脑汁想起来后发现根本是件无关紧要的废话。",
           "contextReq": []
         }
+      ],
+      "domain": "life",
+      "domains": [
+        "life"
       ]
     },
     {
@@ -962,6 +994,10 @@
           "text": "平时对人严格守规矩，唯独对玩家再次破例，且这一次连敷衍的借口都懒得编了。",
           "contextReq": []
         }
+      ],
+      "domain": "romance",
+      "domains": [
+        "romance"
       ]
     },
     {
@@ -1267,6 +1303,10 @@
           "text": "非焦点角色自然沉浸于自己的事务、或有事先行告辞，让群体显得真实流动。",
           "contextReq": []
         }
+      ],
+      "domain": "social",
+      "domains": [
+        "social"
       ]
     },
     {
@@ -1561,6 +1601,10 @@
           "contextReq": [],
           "minTurn": 6
         }
+      ],
+      "domain": "world",
+      "domains": [
+        "world"
       ]
     },
     {
@@ -1868,6 +1912,10 @@
           "text": "解开一个小谜团后没有彻底结束，反而引出了一个更让人心痒的新问号。",
           "contextReq": []
         }
+      ],
+      "domain": "world",
+      "domains": [
+        "world"
       ]
     },
     {
@@ -2174,6 +2222,10 @@
           "text": "明知对方在演戏或套话，玩家握着“当场揭穿”或“将计就计配合”的双重选择权。",
           "contextReq": []
         }
+      ],
+      "domain": "social",
+      "domains": [
+        "social"
       ]
     },
     {
@@ -2471,6 +2523,10 @@
           "text": "不强行收束意义，把镜头稳稳停在最具生活温度的一帧画面上。",
           "contextReq": []
         }
+      ],
+      "domain": "life",
+      "domains": [
+        "life"
       ]
     },
     {
@@ -3165,6 +3221,10 @@
           "phase": "brink_tension",
           "tier": "edge_tease"
         }
+      ],
+      "domain": "romance",
+      "domains": [
+        "romance"
       ]
     },
     {
@@ -3844,6 +3904,10 @@
           "phase": "aftercare",
           "tier": "nsfw_play"
         }
+      ],
+      "domain": "romance",
+      "domains": [
+        "romance"
       ]
     },
     {
@@ -4140,6 +4204,10 @@
           "text": "在极克制的表达里，让彼此都清晰感受到对方已成了生命里无法轻易剥离的存在。",
           "contextReq": []
         }
+      ],
+      "domain": "romance",
+      "domains": [
+        "romance"
       ]
     },
     {
@@ -4420,6 +4488,10 @@
           "text": "闹剧收场后全员一脸正经地立下极其严肃的保密誓言。",
           "contextReq": []
         }
+      ],
+      "domain": "life",
+      "domains": [
+        "life"
       ]
     },
     {
@@ -4723,6 +4795,10 @@
           "text": "经历过彼此最狼狈虚弱的模样后，关系彻底越过了客套门槛。",
           "contextReq": []
         }
+      ],
+      "domain": "romance",
+      "domains": [
+        "romance"
       ]
     },
     {
@@ -5018,6 +5094,10 @@
           "text": "散场时两人都怕自己先走被对方抢占独处时间，极其客气地互相谦让着一起离开。",
           "contextReq": []
         }
+      ],
+      "domain": "social",
+      "domains": [
+        "social"
       ]
     },
     {
@@ -5352,6 +5432,10 @@
           "contextReq": [],
           "phase": "aftermath"
         }
+      ],
+      "domain": "world",
+      "domains": [
+        "world"
       ]
     },
     {
@@ -5706,6 +5790,10 @@
             "stranger_low"
           ]
         }
+      ],
+      "domain": "social",
+      "domains": [
+        "social"
       ]
     },
     {
@@ -5997,7 +6085,82 @@
           "contextReq": [
             "solo_only"
           ]
+        },
+        {
+          "id": "solo_ambient_17",
+          "index": 17,
+          "moduleId": "solo_ambient",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "terrain"
+          ],
+          "title": "独行中的身体节律与休整",
+          "text": "长久奔波或专注后察觉到一丝真实的疲惫、口渴或倦意，顺势找处安稳角落短暂停脚调整状态。",
+          "contextReq": [
+            "solo_only"
+          ]
+        },
+        {
+          "id": "solo_ambient_18",
+          "index": 18,
+          "moduleId": "solo_ambient",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "bet",
+            "power"
+          ],
+          "title": "无人见证的微小规划取舍",
+          "text": "趁着独处盘点手头余量与接下来几步的路线安排，在稳妥与捷径之间做出只属于自己的安静决定。",
+          "contextReq": [
+            "solo_only"
+          ]
+        },
+        {
+          "id": "solo_ambient_19",
+          "index": 19,
+          "moduleId": "solo_ambient",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "third_party",
+            "terrain"
+          ],
+          "title": "隔岸观火式的抽离旁观",
+          "text": "站在僻静高处或边缘角落，远远看着远处人群的忙碌与喧嚣，生出一种既置身其中又游离其外的独特清醒感。",
+          "contextReq": [
+            "solo_only"
+          ]
+        },
+        {
+          "id": "solo_ambient_20",
+          "index": 20,
+          "moduleId": "solo_ambient",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "distance",
+            "sensory"
+          ],
+          "title": "突如其来的环境微小阻滞",
+          "text": "独行途中遇到一阵反常气流、光线暗转或路径小阻隔，不构成致命危险，却迫使你临时改变步调或绕行半步。",
+          "contextReq": [
+            "solo_only"
+          ]
         }
+      ],
+      "domain": "world",
+      "domains": [
+        "world"
       ]
     },
     {
@@ -6374,6 +6537,1834 @@
           "text": "一阵轻快互损之后谁也没急着找新话题，任由笑意在松弛的空气里自然沉淀。",
           "contextReq": []
         }
+      ],
+      "domain": "life",
+      "domains": [
+        "life"
+      ]
+    },
+    {
+      "id": "coop_craft",
+      "num": "⑲",
+      "name": "共事协作与师徒切磋",
+      "icon": "🛠️",
+      "color": "#8f9e6a",
+      "category": "daily",
+      "safeRandom": true,
+      "contextReq": [],
+      "domain": "life",
+      "cards": [
+        {
+          "id": "coop_craft_01",
+          "index": 1,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "distance"
+          ],
+          "title": "分工边界的临时补位",
+          "text": "原本各自负责一半的事务出现微小衔接空档，一方毫不见外地顺手替另一方补齐，默契自然升温。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_02",
+          "index": 2,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "实操卡壳时的土办法破局",
+          "text": "按部就班的常规步骤突然卡死，其中一人冒出一个看似不正经却意外管用的巧思，两人试着一试竟当场走通。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_03",
+          "index": 3,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tempo"
+          ],
+          "title": "示范指点时的手把手纠偏",
+          "text": "精通此道的一方看不过眼，直接凑近纠正对方的发力、节奏或手法，专注的神情透出极强专业魅力。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_04",
+          "index": 4,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "对细节标准的小小争执",
+          "text": "一个追求极致完美、一个主张先求高效实用，围绕眼前工序的验收标准展开一场认真又有趣的拉锯。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_05",
+          "index": 5,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "eye_contact",
+            "tempo"
+          ],
+          "title": "协同发力的零失误节拍",
+          "text": "两人需要踩准同一个时间点配合完成关键一步，无需多余口令，仅凭眼神或呼吸便严丝合缝卡进同一拍。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_06",
+          "index": 6,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "意外试错后的相视苦笑",
+          "text": "满怀期待地验证一个新思路，结果当场闹出无害的小翻车，两人盯着眼前的狼狈成果沉默两秒齐声笑场。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_07",
+          "index": 7,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "藏私绝活的破例相授",
+          "text": "平时从不轻易外传的压箱底小窍门，角色思忖半拍后轻描淡写地教给了你，语气平淡却分量十足。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_08",
+          "index": 8,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "care"
+          ],
+          "title": "关键环节的信任托底",
+          "text": "面临最容易出错的一步，角色把最吃重的位置交给你来操作，自己稳稳站在身侧负责兜底护航。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_09",
+          "index": 9,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "eye_contact"
+          ],
+          "title": "切磋过招中的留手与认真",
+          "text": "原本只是点到为止的轻松练习，被你一个出其不意的巧招逼出兴致，角色眼神一亮认真接了两手。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_10",
+          "index": 10,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "进度受阻时的中场泄压",
+          "text": "连续埋头钻研却毫无头绪，角色干脆叫停手头工作，提议先放空胡扯两分钟换换脑子。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_11",
+          "index": 11,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "distance"
+          ],
+          "title": "各自擅长领域的优雅互补",
+          "text": "遇到自己完全一窍不通的环节，平时骄傲的角色坦然退后半步，把主场干脆利落地让给你来发挥。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_12",
+          "index": 12,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "顺手替对方记下遗漏细节",
+          "text": "忙乱之中你差点漏掉一处不起眼的收尾，角色早已不动声色提前备好，轻巧递到你手边。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_13",
+          "index": 13,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "阶段性完工后的朴素雀跃",
+          "text": "费尽心思折腾的小目标终于稳稳落地，没有宏大庆功，只有两人盯着成果相视一笑的踏实满足感。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_14",
+          "index": 14,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "被徒弟/后辈反将一军的惊喜",
+          "text": "原本打算考校或指点对方，反倒被对方提出的一个清奇视角问住半秒，眼中闪过毫不掩饰的赞赏。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_15",
+          "index": 15,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "枯燥重复工序里的苦中作乐",
+          "text": "面对不得不做完的繁琐杂务，两人一边机械动手一边互相抛梗聊天，硬是把苦差事聊出了乐趣。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_16",
+          "index": 16,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "eye_contact",
+            "care"
+          ],
+          "title": "临时接手烂摊子的危机共担",
+          "text": "前人留下的麻烦或突发失误砸在头上，两人没互相埋怨，迅速对视一眼便默契分工着手善后。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_17",
+          "index": 17,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "对成品署名的互相推让",
+          "text": "事情办得极其漂亮，角色却轻描淡写把大半功劳推到你身上，自己只留一句云淡风轻的评价。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_18",
+          "index": 18,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "care",
+            "sensory"
+          ],
+          "title": "疲惫中互相递出的无声照应",
+          "text": "连续专注太久忘了时间，一方顺手替另一方调整光线、减负或提醒歇口气，体贴藏在公事里。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_19",
+          "index": 19,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "care"
+          ],
+          "title": "复盘失误时的坦诚不护短",
+          "text": "事后回顾刚才差点翻车的瞬间，彼此既不推诿也不敷衍，干脆利落地指出问题并约定下次怎么改。",
+          "contextReq": []
+        },
+        {
+          "id": "coop_craft_20",
+          "index": 20,
+          "moduleId": "coop_craft",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "因共同完成一件事而生的战友感",
+          "text": "收尾收拾残局时，空气里悄然多出一份“以后有麻烦还找你搭档”的稳固默契。",
+          "contextReq": []
+        }
+      ],
+      "domains": [
+        "life"
+      ]
+    },
+    {
+      "id": "journey_wander",
+      "num": "⑳",
+      "name": "旅途迁徙与异境漫游",
+      "icon": "🧳",
+      "color": "#6a9ea8",
+      "category": "daily",
+      "safeRandom": true,
+      "contextReq": [],
+      "domain": "world",
+      "cards": [
+        {
+          "id": "journey_wander_01",
+          "index": 1,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "distance",
+            "sensory"
+          ],
+          "title": "视野骤然开阔的风土切换",
+          "text": "转过一处拐角或边界，眼前的地貌、建筑气味或光线陡然换了一副画风，瞬间拉满远行实感。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_02",
+          "index": 2,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "quirk",
+            "power"
+          ],
+          "title": "因异地规矩闹出的轻巧乌龙",
+          "text": "不熟悉当地约定俗成的小讲究或暗语，差点按老习惯行事，幸好及时察觉或得路人善意提点。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_03",
+          "index": 3,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "friction"
+          ],
+          "title": "偏离计划线的意外好去处",
+          "text": "原本赶着去既定目的地，却因一处不起眼的岔路或风声临时拐弯，意外撞见一片极合心意的风景。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_04",
+          "index": 4,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "bet",
+            "terrain"
+          ],
+          "title": "旅途休整时的简陋确幸",
+          "text": "长途跋涉后终于寻到一处可以落脚歇息的角落，哪怕条件朴素，此刻的安稳与缓神却格外珍贵。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_05",
+          "index": 5,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tempo"
+          ],
+          "title": "同路者的步调磨合",
+          "text": "赶路途中有人走得急、有人爱东张西望，双方自然调整节奏，在互相迁就里走出舒服的同行节拍。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_06",
+          "index": 6,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "路边偶遇的本地奇闻轶事",
+          "text": "从当地过客或闲谈里听来一则带着浓厚地域色彩的古怪传说或趣闻，成了接下来一路的现成谈资。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_07",
+          "index": 7,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tempo"
+          ],
+          "title": "天色与路程的微妙赛跑",
+          "text": "估算着剩余路程与逐渐西沉的天色，决定是加快脚程一口气赶到，还是干脆放慢脚步就地寻处落脚。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_08",
+          "index": 8,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "随行补给的盘点与分享",
+          "text": "停脚时清点手头所剩无几的给养，角色自然把更顺口或更省力的那一份推到你面前。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_09",
+          "index": 9,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "memory"
+          ],
+          "title": "旧地重游或他乡遇故物的微怔",
+          "text": "在陌生异境里突然瞥见一处与记忆中某地极其相似的细节，勾起一声轻巧的感慨。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_10",
+          "index": 10,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "无害的迷途与将错就错",
+          "text": "走岔了一小段路，与其懊恼折返，角色干脆提议顺着这条陌生路线看看能通向哪里。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_11",
+          "index": 11,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "异地气候与体感的直观冲击",
+          "text": "陌生的风向、湿度或温差扑面而来，角色下意识调整衣着或姿态，把远方的真实感落到皮肤上。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_12",
+          "index": 12,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "旅途驿站里的众生相切片",
+          "text": "在人来人往的落脚处歇息片刻，邻桌或过客各自不同的口音与行色匆匆，勾勒出活生生的外部世界。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_13",
+          "index": 13,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "帮路人顺手解围换来的情报",
+          "text": "旅途中顺手帮陌生过客解决一个小麻烦，对方热情回赠了一条地图上没有的近路或避坑提醒。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_14",
+          "index": 14,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "路标模糊引发的方向小辩论",
+          "text": "面对语焉不详的指引，两人各自凭直觉与经验分析该往哪边走，带着一点探索欲做出选择。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_15",
+          "index": 15,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "借着赶路空隙展开的漫无边际闲聊",
+          "text": "枯燥的长路最容易让人卸下防备，平时在室内绝不会提起的奇思妙想在脚步声里自然流淌。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_16",
+          "index": 16,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "friction"
+          ],
+          "title": "路遇罕见自然或人文奇观的驻足",
+          "text": "撞见一幕转瞬即逝的独特景致或异地节庆，两人默契停下脚步，什么也没做只安静看了半分钟。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_17",
+          "index": 17,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "bet"
+          ],
+          "title": "行囊减负时的趣味取舍",
+          "text": "发现一路顺手收集的小玩意快装不下了，角色对着一堆舍不得丢又没用的纪念品陷入可爱纠结。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_18",
+          "index": 18,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "远方地标终于映入眼帘的振奋",
+          "text": "跋涉许久后终于在视野尽头看见目标轮廓，空气里的疲惫瞬间被期待冲散。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_19",
+          "index": 19,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "对陌生风物的谨慎试探与真香",
+          "text": "面对从未见过的异地吃食或习俗，角色一开始满脸怀疑拒之千里，试了一口后表情微妙松动。",
+          "contextReq": []
+        },
+        {
+          "id": "journey_wander_20",
+          "index": 20,
+          "moduleId": "journey_wander",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "memory"
+          ],
+          "title": "离境回头时的不舍余韵",
+          "text": "即将离开停留了片刻的陌生之地，回头最后看一眼眼前的风物，把这一程的记忆轻巧收进心底。",
+          "contextReq": []
+        }
+      ],
+      "domains": [
+        "world"
+      ]
+    },
+    {
+      "id": "power_shadow",
+      "num": "㉑",
+      "name": "权力位差与暗面牵引",
+      "icon": "👑",
+      "color": "#a2738f",
+      "category": "drama",
+      "safeRandom": false,
+      "contextReq": [],
+      "domain": "social",
+      "cards": [
+        {
+          "id": "power_shadow_01",
+          "index": 1,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "power"
+          ],
+          "title": "上位者不怒自威的一秒静场",
+          "text": "角色没有提高音量也没有发火，只是轻轻放下手头事物、平静抬眼看过来，空气瞬间降温三分。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_02",
+          "index": 2,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "care",
+            "power"
+          ],
+          "title": "以恩赐口吻包装的隐性束缚",
+          "text": "给出极其优渥的庇护、资源或特权，但字里行间清晰透出“你只需待在我的规则里”的掌控底色。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_03",
+          "index": 3,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info",
+            "power"
+          ],
+          "title": "明知越界却偏要试探的危险一寸",
+          "text": "下位或受制一方没有彻底顺从，而是极其克制地试探着踩在规矩红线上，观察上位者的真实容忍度。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_04",
+          "index": 4,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "third_party",
+            "mechanism"
+          ],
+          "title": "只对你一人松动的铁律破例",
+          "text": "平时对旁人冷酷严苛、寸步不让的规则，轮到你时却被角色轻描淡写地按下不表，带着危险的偏心。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_05",
+          "index": 5,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "power"
+          ],
+          "title": "用极温和的语气说出不容拒绝的安排",
+          "text": "眉眼带笑、措辞客气得无可挑剔，却早已把你的退路封死，让你清楚知道这并非商量而是通知。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_06",
+          "index": 6,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "高处之人的半秒孤冷与倦意",
+          "text": "在无人敢近身的威严外壳下，角色偶尔泄出一丝高处不胜寒的寂寥，偏偏只允许你一个人看见。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_07",
+          "index": 7,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "distance",
+            "power"
+          ],
+          "title": "借考核或管教之名的近距离施压",
+          "text": "以“检查进度”或“纠正规矩”为由步步逼近，将物理与心理上的压迫感同时拉满。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_08",
+          "index": 8,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "distance"
+          ],
+          "title": "不动声色的占有欲边界宣示",
+          "text": "察觉你的注意力或归属感有向外偏移的苗头，角色没有失态质问，只用一句轻飘飘的话把线重新划死。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_09",
+          "index": 9,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "public_risk",
+            "power"
+          ],
+          "title": "甘愿低头却暗藏锋芒的顺从",
+          "text": "表面极其得体地垂眸服从安排，眼底或尾音里却藏着一丝绝不真正屈服的清醒与骄傲。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_10",
+          "index": 10,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "bet"
+          ],
+          "title": "危险交易里的筹码互换",
+          "text": "两人都清楚彼此并不单纯，干脆撕掉温情滤镜，把各自能给的利益与代价摊开在阴影里做一场清醒交易。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_11",
+          "index": 11,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "暗面本性短暂露出的寒意",
+          "text": "角色在处理外部麻烦时展露出极其冷酷果断的一面，转过头面对你时却又瞬间切回温和从容。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_12",
+          "index": 12,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "被戳中逆鳞后的克制警告",
+          "text": "你的试探不慎擦到了角色真正的禁忌，对方没有当场翻脸，却用极低沉的一句话让你瞬间明白到此为止。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_13",
+          "index": 13,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "power"
+          ],
+          "title": "反客为主的瞬间位差翻转",
+          "text": "原本占据绝对主导的上位者，在某个意想不到的情绪或软肋处突然失守半拍，主动权悄然易手。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_14",
+          "index": 14,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "care"
+          ],
+          "title": "以保护为名的温柔囚笼",
+          "text": "把外界的一切风险替你挡得严严实实，同时也在不知不觉中将你与外界的联系收拢进自己的掌心。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_15",
+          "index": 15,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "care",
+            "third_party"
+          ],
+          "title": "在旁人面前护短、私下里算账",
+          "text": "对外寸步不让地替你撑腰兜底，等外人一退场，关上门便慢条斯理地开始跟你秋后算账。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_16",
+          "index": 16,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "明知是毒药却依然靠近的默契",
+          "text": "两人都明白这份关系带着危险与不对等，却谁也没有后退，反而在清醒的拉扯里越陷越深。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_17",
+          "index": 17,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "power"
+          ],
+          "title": "借称呼与礼节敲打彼此身份",
+          "text": "平时可以随意，但当角色突然改用正式头衔或全名称呼你时，意味着一场严肃的立场校准开始了。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_18",
+          "index": 18,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "赏罚分明后的微妙安抚",
+          "text": "刚给完一次不留情面的敲打或惩戒，紧接着又不动声色递上一颗极精准的甜枣，让人又气又无法真正疏远。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_19",
+          "index": 19,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "public_risk"
+          ],
+          "title": "共同背负隐秘污点的共犯绑定",
+          "text": "知晓了角色绝不能公之于众的暗面秘密，彼此的关系瞬间从普通上下/主从锁死为命运共同体。",
+          "contextReq": []
+        },
+        {
+          "id": "power_shadow_20",
+          "index": 20,
+          "moduleId": "power_shadow",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "quirk",
+            "power"
+          ],
+          "title": "在绝对掌控欲中裂开的一丝真情",
+          "text": "习惯把一切都当成棋子算计的角色，唯独在涉及你的安危或去留时，第一次出现了不理智的迟疑。",
+          "contextReq": []
+        }
+      ],
+      "domains": [
+        "social"
+      ]
+    },
+    {
+      "id": "friction_repair",
+      "num": "㉒",
+      "name": "真实摩擦与裂痕修复",
+      "icon": "💔",
+      "color": "#c47a86",
+      "category": "emotion",
+      "safeRandom": false,
+      "contextReq": [],
+      "domain": "romance",
+      "cards": [
+        {
+          "id": "friction_repair_01",
+          "index": 1,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "friction"
+          ],
+          "title": "无心之言踩中真实痛点",
+          "text": "并非刻意伤人，一句随口说出的看法或吐槽恰好撞在对方的在意之处，空气瞬间真实地冷了半拍。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_02",
+          "index": 2,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "话赶话把小分歧说重了",
+          "text": "原本只是芝麻大的意见不合，双方一时上头各自顶了一句重话，话一出口彼此心里都有点后悔却拉不下脸。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_03",
+          "index": 3,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "礼貌得令人发慌的冷处理",
+          "text": "没有大吵大闹，只是突然撤回了平时的亲昵与玩笑，变得客气周全、公事公办，无声划出一道冰层。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_04",
+          "index": 4,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "各自沉默消化时的憋闷空气",
+          "text": "同处一室却谁都没先开口，手头动作都比平时重了半分，沉默里涌动着没说完的委屈与较劲。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_05",
+          "index": 5,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tsundere"
+          ],
+          "title": "想递台阶却笨拙得像在挑刺",
+          "text": "一方其实已经软化想求和，出口的话却因为别扭依然带点硬邦邦的刺，全看对方能不能听出潜台词。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_06",
+          "index": 6,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "用行动代替道歉的无声示好",
+          "text": "嘴上依然死硬不肯说那三个字，却默默替对方把最麻烦的事办妥、或把对方偏爱的东西放在触手可及处。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_07",
+          "index": 7,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "把憋在心里的真实顾虑摊开",
+          "text": "终于放弃阴阳怪气与冷战，深吸一口气把“我刚才真正介意的是什么”平静而直接地说出口。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_08",
+          "index": 8,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "察觉对方其实也在委屈的心软",
+          "text": "原本满肚子火气，却在看见对方强装镇定或泛红的眼尾/僵硬背影时，心头的硬壳瞬间塌了一半。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_09",
+          "index": 9,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "承认“刚才我语气太冲了”的体面退让",
+          "text": "不卑微讨好也不强行认全错，大方承认自己刚才情绪失控的部分，先把剑拔弩张的火灭掉。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_10",
+          "index": 10,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "power"
+          ],
+          "title": "允许保留分歧的成年人和解",
+          "text": "意识到两人在这件事上本来就立场不同，不再强求说服彼此，约定求同存异先把关系拉回正轨。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_11",
+          "index": 11,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "借一件突发日常小事顺坡下驴",
+          "text": "冷战僵持不下时，恰好冒出一件需要搭把手的小插曲，两人极其默契地借着这个台阶自然恢复对话。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_12",
+          "index": 12,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "旧账翻出半截又及时刹住",
+          "text": "争执时差点把以前忍着没说的小怨气一并抖出来，话到嘴边意识到伤人，硬生生咽回去换回就事论事。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_13",
+          "index": 13,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tsundere"
+          ],
+          "title": "被对方认真听完后的彻底卸力",
+          "text": "发现对方并没有急着辩解或敷衍，而是安安静静听完了自己全部的别扭与不安，紧绷的神经瞬间松开。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_14",
+          "index": 14,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "和解后带着一丝余涩的试探玩笑",
+          "text": "冰层刚化开，一方试探着抛出一句极轻的旧玩笑，见对方唇角微动便知道这场风波真正过去了。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_15",
+          "index": 15,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "friction",
+            "distance"
+          ],
+          "title": "重新校准彼此相处的边界线",
+          "text": "借着这次真实碰撞，双方把以前含糊带过的底线与期望说透，关系反倒比吵架前更踏实清晰。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_16",
+          "index": 16,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "怕对方真的生气的小心翼翼确认",
+          "text": "风波平息后，平时大大咧咧的一方突然慢半拍地小声确认“你刚才没真往心里去吧”。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_17",
+          "index": 17,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "拒绝敷衍翻篇的认真追问",
+          "text": "不接受对方用一句“没事了”草率糊弄过去，温和但坚定地拉住对方把疙瘩当场揉开。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_18",
+          "index": 18,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "为彼此的固执相视失笑",
+          "text": "冷静下来回看刚才吵得不可开交的起因，突然觉得两人都幼稚得可笑，紧绷气氛一秒破冰。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_19",
+          "index": 19,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "care"
+          ],
+          "title": "雨过天晴后的加倍珍视",
+          "text": "经历过一次差点疏远的真实冷场，和好后两人下意识比平时多留了几分耐心与温柔。",
+          "contextReq": []
+        },
+        {
+          "id": "friction_repair_20",
+          "index": 20,
+          "moduleId": "friction_repair",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tsundere"
+          ],
+          "title": "留下真实疤痕也留下更深信任",
+          "text": "不再假装彼此永远完美无瑕，而是确信“哪怕真的闹别扭，我们也不会轻易放手”。",
+          "contextReq": []
+        }
+      ],
+      "domains": [
+        "romance"
+      ]
+    },
+    {
+      "id": "social_mask",
+      "num": "㉓",
+      "name": "社交交涉与公开假面",
+      "icon": "🎩",
+      "color": "#7f8fb0",
+      "category": "group",
+      "safeRandom": false,
+      "contextReq": [],
+      "domain": "social",
+      "cards": [
+        {
+          "id": "social_mask_01",
+          "index": 1,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "third_party"
+          ],
+          "title": "公众场合的滴水不漏演戏",
+          "text": "四周耳目众多，两人极有默契地挂上无可挑剔的社交假面，用外人听不出端倪的套话暗中传递真意。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_02",
+          "index": 2,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "eye_contact"
+          ],
+          "title": "桌下暗语与台上客套的双线并行",
+          "text": "明面上正襟危坐地应酬寒暄，私底下却靠极细微的眼神、手势或暗号互相通气打配合。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_03",
+          "index": 3,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info",
+            "third_party"
+          ],
+          "title": "面对外界刁难的优雅挡箭牌",
+          "text": "有不识趣的外人抛出带刺问题或试探，角色不温不火地接过话头，用极其体面的辞令把刀软绵绵顶回去。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_04",
+          "index": 4,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "利益谈判中的漫天要价与试探底牌",
+          "text": "双方挂着和气生财的微笑互相试探心理价位，在看似随口的拉扯里寸土必争。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_05",
+          "index": 5,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "帮对方在众人面前圆场保体面",
+          "text": "你差点在公开场合露怯或说漏嘴，角色反应极快地顺手接过话茬，轻描淡写把破绽圆成高明之举。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_06",
+          "index": 6,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "精准拿捏分寸的捧杀与敲打",
+          "text": "在多方在场的交际局里，角色用一番听起来全是赞美的话，不露痕迹地把某个对手架在了火上烤。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_07",
+          "index": 7,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "bet",
+            "mechanism"
+          ],
+          "title": "借敬酒或寒暄之名的暗中结盟",
+          "text": "趁着众人注意力分散的几秒空隙，与关键人物飞快交换一句核心条件，转眼又恢复泛泛之交模样。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_08",
+          "index": 8,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "流言蜚语当面发酵时的危机公关",
+          "text": "听到旁边有人正传着对你们不利的半真半假流言，角色决定是冷处理无视，还是顺水推舟借力打力。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_09",
+          "index": 9,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "读懂空气后的默契抽身",
+          "text": "敏锐察觉眼前的社交局气氛正在滑向失控或无聊，一方递出信号，另一方立刻找了个极其体面的借口带人离场。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_10",
+          "index": 10,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "刻意装成外行套取真实情报",
+          "text": "在谈判或打探消息时故意示弱装傻，引得得意忘形的对手在炫耀中自己漏出了最关键的底细。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_11",
+          "index": 11,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "eye_contact",
+            "power"
+          ],
+          "title": "公开立场的违心表态与私下眼神安抚",
+          "text": "因场合限制不得不顺着大流说一句违心的公事话，却在话音落下的瞬间悄悄投来一个“别信”的眼神。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_12",
+          "index": 12,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "public_risk"
+          ],
+          "title": "人情往来里的隐蔽算计",
+          "text": "看似热情无私的引荐或馈赠，细品之下却藏着日后要你站队或还债的伏笔，需要当下拿捏收不收。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_13",
+          "index": 13,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "用沉默和微笑逼对方先露怯",
+          "text": "谈判陷入僵持时角色干脆闭口不言，只端着礼貌的微笑静静看着对方，靠心理压迫逼对方自己先松口让步。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_14",
+          "index": 14,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "third_party"
+          ],
+          "title": "临时扮演陌生人或对头的刺激配合",
+          "text": "为了避嫌或演给第三方看，两人在人前装作素不相识甚至针锋相对，暗地里却憋着共犯般的笑意。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_15",
+          "index": 15,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "public_risk",
+            "terrain"
+          ],
+          "title": "在繁琐礼法缝隙里偷来的三秒喘息",
+          "text": "被冗长虚伪的应酬耗尽耐性，两人趁隙溜到露台或僻静角落，同时长舒一口气露出真实嫌弃表情。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_16",
+          "index": 16,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "一语双关的公开敲山震虎",
+          "text": "表面上在点评某件毫不相干的传闻，实际上每一句都在精准点醒在场的某个特定人物。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_17",
+          "index": 17,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "third_party"
+          ],
+          "title": "优雅拒绝烫手山芋的太极推手",
+          "text": "面对旁人硬塞过来的麻烦差事或道德绑架，角色笑眯眯地把责任轻巧推回，滴水不漏让人挑不出理。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_18",
+          "index": 18,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "名声与实利的公开权衡",
+          "text": "摆在面前的是一个能赚足面子但吃亏的选项，和一个落人口实却拿实惠的选项，考验当下的手腕。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_19",
+          "index": 19,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "third_party"
+          ],
+          "title": "散场瞬间假面卸下的反差松弛",
+          "text": "送走最后一位外人、门扉合上的那一秒，角色脸上的完美营业微笑瞬间归零，透出真实的疲惫与坦率。",
+          "contextReq": []
+        },
+        {
+          "id": "social_mask_20",
+          "index": 20,
+          "moduleId": "social_mask",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "power"
+          ],
+          "title": "用一句精准总结奠定全场话语权",
+          "text": "在众人七嘴八舌争执不下时，角色一直按兵不动，直到最后用三言两语一锤定音收走全场主导权。",
+          "contextReq": []
+        }
+      ],
+      "domains": [
+        "social"
+      ]
+    },
+    {
+      "id": "crisis_eerie",
+      "num": "㉔",
+      "name": "危机求生与诡异惊悚",
+      "icon": "👁️",
+      "color": "#8a6f5e",
+      "category": "drama",
+      "safeRandom": false,
+      "contextReq": [],
+      "domain": "world",
+      "cards": [
+        {
+          "id": "crisis_eerie_01",
+          "index": 1,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "死寂中骤然响起的规律异声",
+          "text": "周围本该空无一人，却在某个固定间隔传来一声极其轻微、绝不该存在的规律响动。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_02",
+          "index": 2,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "退路或安全区悄然收窄",
+          "text": "原本以为稳妥的藏身处或通道出现不可逆的封堵、渗漏或异变，迫使当下立刻做出转移抉择。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_03",
+          "index": 3,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "关键补给或照明的濒危预警",
+          "text": "赖以维持安全感的资源、体力或光源出现肉眼可见的衰减迹象，每一秒犹豫都在消耗活路。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_04",
+          "index": 4,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tempo"
+          ],
+          "title": "潜行躲避时的咫尺屏息",
+          "text": "危险源或搜寻者就在一墙/一障之隔缓缓经过，两人被迫彻底静止、连呼吸频率都要极力压低。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_05",
+          "index": 5,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info",
+            "terrain"
+          ],
+          "title": "熟悉环境里的违和错位",
+          "text": "回到了刚才确认过安全的地方，却发现某样细节的朝向、数量或状态在无人经过的情况下悄然变了。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_06",
+          "index": 6,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "sensory"
+          ],
+          "title": "不可名状的感官错觉与寒意",
+          "text": "没有明确怪物现身，却在余光边缘、温度骤降或空气滞重感里生出令人汗毛倒竖的直觉警报。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_07",
+          "index": 7,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "被迫放弃次要物品的轻装求生",
+          "text": "局势紧迫到容不得拖泥带水，必须立刻舍弃一样带着负担的东西，换取更快脱身的窗口。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_08",
+          "index": 8,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "eye_contact",
+            "sensory"
+          ],
+          "title": "黑暗或浓雾里的盲区摸索",
+          "text": "视线被彻底剥夺，只能依靠听觉、触觉与彼此紧握的温度确认方位，每一步都踩在未知边缘。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_09",
+          "index": 9,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "care",
+            "bet"
+          ],
+          "title": "看似安全的“好心陷阱”",
+          "text": "绝境之中突然出现一处条件好得反常的庇护所、指引或退路，直觉却隐隐警告天下没有免费午餐。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_10",
+          "index": 10,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "高压之下的理智稳控与互相拉扯",
+          "text": "恐惧或紧绷几乎让人做出冲动误判，另一人及时按住肩膀、用冷静克制的低语把理智强行拉回。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_11",
+          "index": 11,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "terrain"
+          ],
+          "title": "时间感诡异失真的不安",
+          "text": "明明觉得只过了几分钟，外界天色、计时或环境变化却显示已流逝了完全不合常理的时间。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_12",
+          "index": 12,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "追踪痕迹反指向自身",
+          "text": "循着异常线索小心翼翼追查，却猛然发觉那些痕迹的走向或特征，隐隐正围着你们自己打转。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_13",
+          "index": 13,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "terrain",
+            "mechanism"
+          ],
+          "title": "规则怪谈式的无声禁忌",
+          "text": "观察环境残留的前人痕迹，隐约拼凑出一条“绝不能在这里做某件事”的诡异生存潜规则。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_14",
+          "index": 14,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "bet",
+            "terrain"
+          ],
+          "title": "外部逼近前的十秒应急伪装",
+          "text": "眼看无法及时撤离，只能利用眼下极其有限的环境条件仓促布下障眼法，赌一把能否瞒天过海。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_15",
+          "index": 15,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "quirk"
+          ],
+          "title": "同伴短暂失联或神态微异",
+          "text": "转瞬之间同伴的回应慢了半拍、或说出了一句与平时习惯微妙违和的话，心头骤然掠过一丝怀疑。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_16",
+          "index": 16,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "friction",
+            "terrain"
+          ],
+          "title": "自然险阻引发的突发失衡",
+          "text": "脚下松动、结构塌陷或突发恶劣环境异动打断了原本的撤离路线，必须在电光火石间相互拉住。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_17",
+          "index": 17,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "两害相权取其轻的残酷岔路",
+          "text": "两条生路都伴随清晰可见的代价或风险，没有完美解，必须在倒计时归零前硬着头皮选定一条。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_18",
+          "index": 18,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [],
+          "title": "虚惊一场后的双倍后怕",
+          "text": "绷紧神经应对了一场以为必死无疑的异动，揭晓后发现只是虚惊，却在松气瞬间才发觉冷汗已浸透后背。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_19",
+          "index": 19,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "terrain"
+          ],
+          "title": "逃离险境后依然甩不掉的残留微兆",
+          "text": "明明已经撤到了看似安全明亮的地带，却在某个不经意的角落再次瞥见了那个熟悉的异常记号。",
+          "contextReq": []
+        },
+        {
+          "id": "crisis_eerie_20",
+          "index": 20,
+          "moduleId": "crisis_eerie",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "mechanism"
+          ],
+          "title": "绝境缝隙里的一丝反常生机",
+          "text": "看似彻底走投无路的死局里，凭借冷静观察终于捕捉到一处极其隐蔽的法则漏洞或脱身微光。",
+          "contextReq": []
+        }
+      ],
+      "domains": [
+        "world"
       ]
     }
   ],
@@ -6389,7 +8380,11 @@
         "warm": "气候变化柔和落地，恰到好处烘托出安稳舒适的独处氛围",
         "comedic": "变天比预想来得措手不及，引发一小段手忙脚乱的可爱狼狈",
         "suspense": "气候骤变夹杂着一丝违背常理的异样感，隐约透出外界动向"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_02",
@@ -6402,7 +8397,11 @@
         "warm": "成品恰好在最合拍的时刻完成，角色自然取来分享带来确幸",
         "comedic": "聊得太投入差点错过火候或节点，端出来时带着一点好笑的小瑕疵",
         "suspense": "取来时意外发现旁边多了一处先前没注意到的细微异常痕迹"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_03",
@@ -6415,7 +8414,11 @@
         "warm": "迟到的回音顺利送达，带来令人安心的进展或温暖的熟人问候",
         "comedic": "捎来的消息经过转述变得驴唇不对马嘴，槽点拉满让人哭笑不得",
         "suspense": "送达的讯息表面寻常，其中半句措辞却暗藏令人在意的违和感"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_04",
@@ -6428,7 +8431,11 @@
         "warm": "气氛正好时角色自然亮出巧思与心意，精准戳中偏好",
         "comedic": "原本想耍帅保密，却因一个小破绽提前穿帮，引发可爱破功",
         "suspense": "拿出之物虽满怀心意，却意外牵出一段关于其来历的神秘小问号"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_05",
@@ -6441,7 +8448,11 @@
         "warm": "熟人顺道露面寒暄两句，留下轻松暖意后极其识趣地离开",
         "comedic": "熟人恰好在最微妙或最滑稽的瞬间探头撞见，留下一句精准调侃",
         "suspense": "熟人顺口带过的一句外界见闻，隐约透出某处正在酝酿的新变数"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_06",
@@ -6454,7 +8465,11 @@
         "warm": "赌约结果自然揭晓，赢家笑着讨要一个满载偏心的小奖励",
         "comedic": "双方谁也没算准，结果以极其荒诞的方式双双翻车打成平手",
         "suspense": "兑现赌约的瞬间，角色顺势提出了一个意味深长的隐蔽试探条件"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_07",
@@ -6467,7 +8482,11 @@
         "warm": "后劲温柔上来，角色平日端着的防线松动三分，变得柔软直率",
         "comedic": "后劲上来得猝不及防，角色突然冒出极其迷糊反差的蠢萌言行",
         "suspense": "防线松动间，角色无意中漏出了半句平时绝不示人的隐秘心事"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_08",
@@ -6480,7 +8499,11 @@
         "warm": "角色忽然翻出并自然归还那件小物，勾起一段带温度的默契闲聊",
         "comedic": "翻找半天发现它藏在最离谱的灯下黑角落，两人相视笑场",
         "suspense": "找回小物时，发现它不知何时被人动过或沾上了一丝陌生痕迹"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_09",
@@ -6493,7 +8516,11 @@
         "warm": "远方飘来柔和的热闹声响与光影，成了随时可以起身同去的浪漫选项",
         "comedic": "外头的热闹阴差阳错闹出离谱动静，成了两人隔岸观火的现成乐子",
         "suspense": "喧嚣的掩护之下，远处隐约透出一丝与热闹格格不入的异常动向"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_10",
@@ -6506,7 +8533,11 @@
         "warm": "借口被轻轻戳穿，背后藏着的其实是一份笨拙又动人的体贴",
         "comedic": "穿帮瞬间角色急中生智疯狂找补，结果越描越黑笑果拉满",
         "suspense": "小谎穿帮的同时，意外牵扯出另一处原本被刻意掩盖的真隐情"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_11",
@@ -6519,7 +8550,11 @@
         "warm": "角色不动声色地把这份偏好兑现在眼前细节里，毫不邀功却格外暖心",
         "comedic": "角色记岔了一丁点细节，热心兑现时闹出让人忍俊不禁的可爱乌龙",
         "suspense": "角色展现出的了解程度微妙超出了寻常范畴，留下一丝耐人寻味的留白"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_12",
@@ -6532,7 +8567,11 @@
         "warm": "传闻传回来后演变成一段温暖善意的小佳话，听着让人会心一笑",
         "comedic": "传闻发酵后彻底面目全非，演变成极其离谱的喜剧版本让人喷饭",
         "suspense": "剥开离谱传闻的外壳，里面竟意外藏着一条指向真实的隐蔽线索"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_13",
@@ -6545,7 +8584,11 @@
         "warm": "小玩意顺利完工，角色带着藏不住的小得意随手塞给对方",
         "comedic": "成品最终效果与设想大相径庭，造型或功能清奇得令人沉默三秒",
         "suspense": "调试收尾时意外发现这件旧物内部藏着一处原本未知的暗巧或旧记"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_14",
@@ -6558,7 +8601,11 @@
         "warm": "小家伙又悄悄溜了回来温顺讨好，瞬间把空气烘得柔软治愈",
         "comedic": "小家伙带着极其滑稽的执念赖着不走或顺走小东西，引发一阵轻闹",
         "suspense": "小家伙不知从何处叼来或引向了一处带着微弱违和感的新线索"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_15",
@@ -6571,7 +8618,11 @@
         "warm": "违和感意外迎来了极其朴素温暖的合理解释，虚惊一场后更添笑意",
         "comedic": "追根溯源发现刚才疑神疑鬼半天，背后竟是个极其蠢萌的生活乌龙",
         "suspense": "另一处新细节恰好与刚才的违和感严丝合缝咬合，好奇心瞬间拉满"
-      }
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
     },
     {
       "id": "seed_16",
@@ -6584,6 +8635,202 @@
         "warm": "安静下来的此刻角色顺口补齐那半句，原来藏着一份温柔偏爱",
         "comedic": "绞尽脑汁把那半句想起来并补完，发现根本是句无关紧要的冷笑话",
         "suspense": "补齐的那半句轻描淡写，却意外抛出一枚意味深长的新伏笔钩子"
+      },
+      "domains": [
+        "life",
+        "romance"
+      ]
+    },
+    {
+      "id": "seed_17",
+      "name": "进行中的隐患工序",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "共事处理某件事务时，留了一处暂时凑合过去的小环节",
+      "stage2": "关键时刻凑合的环节竟稳稳撑住，顺势漂亮完工",
+      "domains": [
+        "life"
+      ],
+      "branches": {
+        "warm": "关键时刻凑合的环节竟稳稳撑住，顺势漂亮完工",
+        "comedic": "那个凑合的环节突然掉链子，引发一阵鸡飞狗跳的抢救",
+        "suspense": "检查隐患时意外发现原本的设计或原料本身就动过手脚"
+      }
+    },
+    {
+      "id": "seed_18",
+      "name": "约定好的切磋验收",
+      "minDelay": 4,
+      "maxDelay": 6,
+      "stage1": "随口定下稍后要检验某项新学的技巧或阶段性成果",
+      "stage2": "验收表现远超预期，换来对方毫不掩饰的真心赞赏",
+      "domains": [
+        "life"
+      ],
+      "branches": {
+        "warm": "验收表现远超预期，换来对方毫不掩饰的真心赞赏",
+        "comedic": "临场发挥意外跑偏闹出笑话，两人干脆笑成一团重来",
+        "suspense": "验收过程中无意间展露出一处令对方神色微变的异常天赋或旧习"
+      }
+    },
+    {
+      "id": "seed_19",
+      "name": "岔路遗留的路标异象",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "途中路过一处记号模糊或朝向古怪的指引，当时并未深究",
+      "stage2": "顺着后续线索发现那是前人留下的善意捷径提示",
+      "domains": [
+        "world"
+      ],
+      "branches": {
+        "warm": "顺着后续线索发现那是前人留下的善意捷径提示",
+        "comedic": "记号其实是当地某个恶作剧或过时旧牌，让人哭笑不得",
+        "suspense": "同款古怪记号再次在完全不该出现的前方路线上浮现"
+      }
+    },
+    {
+      "id": "seed_20",
+      "name": "随行补给的临界余量",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "盘点手头随身补给或体力状态时，留意到某项已所剩不多",
+      "stage2": "恰好在见底前找到极合心意的补给点或得人顺手相助",
+      "domains": [
+        "world"
+      ],
+      "branches": {
+        "warm": "恰好在见底前找到极合心意的补给点或得人顺手相助",
+        "comedic": "眼看要弹尽粮绝时，才想起角落里还塞着一份离谱备用品",
+        "suspense": "补给消耗速度明显快于常理，似乎在无人察觉时被动过"
+      }
+    },
+    {
+      "id": "seed_21",
+      "name": "听闻的前方异地风俗",
+      "minDelay": 4,
+      "maxDelay": 6,
+      "stage1": "路上听过客随口提过一句前方地界的古怪讲究或禁忌",
+      "stage2": "提前记下的规矩刚好派上用场，赢得当地人格外友善对待",
+      "domains": [
+        "world"
+      ],
+      "branches": {
+        "warm": "提前记下的规矩刚好派上用场，赢得当地人格外友善对待",
+        "comedic": "现学现卖用岔了场合，闹出一场无伤大雅的跨文化笑料",
+        "suspense": "亲眼撞见当地人正在极其严肃地执行那条透着诡异的旧俗"
+      }
+    },
+    {
+      "id": "seed_22",
+      "name": "公开场合的口头人情债",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "应酬或交涉中顺手帮人解了围，对方笑称改日必有厚报",
+      "stage2": "对方干脆利落地还回一份实打实的好意或有用情报",
+      "domains": [
+        "social"
+      ],
+      "branches": {
+        "warm": "对方干脆利落地还回一份实打实的好意或有用情报",
+        "comedic": "对方回赠的人情画风极其清奇，让人完全不知该怎么接",
+        "suspense": "对方借着还人情的名义顺势登门，暗中抛出一份烫手交易"
+      }
+    },
+    {
+      "id": "seed_23",
+      "name": "半途未敲定的条件交易",
+      "minDelay": 4,
+      "maxDelay": 6,
+      "stage1": "此前谈判有一条核心条件暂时搁置，双方约定稍后再议",
+      "stage2": "形势明朗后对方爽快让步，交易在愉快氛围里顺利落定",
+      "domains": [
+        "social"
+      ],
+      "branches": {
+        "warm": "形势明朗后对方爽快让步，交易在愉快氛围里顺利落定",
+        "comedic": "中间传话人把条件记混，闹出令人啼笑皆非的报价乌龙",
+        "suspense": "对方突然带着第三方筹码卷土重来，将原本的局势骤然拉紧"
+      }
+    },
+    {
+      "id": "seed_24",
+      "name": "触碰上位规矩的延迟余波",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "先前不经意间踩到了一点规矩边缘，当时对方只是淡淡略过",
+      "stage2": "事后才发觉对方早已不动声色替你把这件事悄然压下",
+      "domains": [
+        "social"
+      ],
+      "branches": {
+        "warm": "事后才发觉对方早已不动声色替你把这件事悄然压下",
+        "comedic": "以为要挨顿严厉敲打，结果等来的竟是一个极其幼稚的小惩罚",
+        "suspense": "外人退场后，对方慢条斯理旧事重提，正式开始私下算账"
+      }
+    },
+    {
+      "id": "seed_25",
+      "name": "没说开的一句带刺余话",
+      "minDelay": 2,
+      "maxDelay": 4,
+      "stage1": "刚才闲聊里有半句话说得略微生硬，双方当时都默契跳过",
+      "stage2": "气氛松弛后一方主动把那句带刺的话温柔解释清楚，彻底释怀",
+      "domains": [
+        "romance"
+      ],
+      "branches": {
+        "warm": "气氛松弛后一方主动把那句带刺的话温柔解释清楚，彻底释怀",
+        "comedic": "提起那句话才发现纯属当时嘴瓢表达错位，误会瞬间笑散",
+        "suspense": "那句没说开的刺悄悄发酵，在不经意的新话题里再次隐隐冒头"
+      }
+    },
+    {
+      "id": "seed_26",
+      "name": "两头撞车的隐蔽承诺",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "此前分别答应了两边看似不冲突的小事，没细算时间线",
+      "stage2": "两边意外错开或大方体谅，反而促成一场轻松愉快的碰面",
+      "domains": [
+        "social"
+      ],
+      "branches": {
+        "warm": "两边意外错开或大方体谅，反而促成一场轻松愉快的碰面",
+        "comedic": "两边偏偏在同一秒找上门来，瞬间上演高难度端水名场面",
+        "suspense": "其中一方早已察觉你的两头安排，挂着微笑开始不动声色试探"
+      }
+    },
+    {
+      "id": "seed_27",
+      "name": "挥之不去的被窥视感",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "刚才有一瞬感觉暗处似乎有视线停留，回头却空无一物",
+      "stage2": "查明只是熟悉之人暗中照看或一只好奇小生灵，虚惊一场",
+      "domains": [
+        "world"
+      ],
+      "branches": {
+        "warm": "查明只是熟悉之人暗中照看或一只好奇小生灵，虚惊一场",
+        "comedic": "抓包发现是某个熟人鬼鬼祟祟在躲着干件极蠢的小事",
+        "suspense": "视线感不仅没散，反而在完全封闭的新环境里再度贴近"
+      }
+    },
+    {
+      "id": "seed_28",
+      "name": "按间隔重复的诡异微兆",
+      "minDelay": 3,
+      "maxDelay": 5,
+      "stage1": "环境里闪过一次说不清原因的细微异常声响或光线闪烁",
+      "stage2": "找到了极其朴素合理的物理成因，让人长舒一口气",
+      "domains": [
+        "world"
+      ],
+      "branches": {
+        "warm": "找到了极其朴素合理的物理成因，让人长舒一口气",
+        "comedic": "追查源头发现是件极其荒诞的生活机械巧合，气氛瞬间破功",
+        "suspense": "同样节奏的微兆再次准点响起，且这一次明显比刚才更近了一步"
       }
     }
   ],
@@ -6598,6 +8845,9 @@
         "bond_depth",
         "nsfw_play",
         "combat_tactic"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6610,6 +8860,9 @@
         "bond_depth",
         "nsfw_play",
         "combat_tactic"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6621,6 +8874,9 @@
       "tags": [
         "nsfw_play",
         "romance_sweet"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6632,6 +8888,9 @@
       "tags": [
         "nsfw_play",
         "slice_vibe"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6643,6 +8902,9 @@
       "tags": [
         "bond_depth",
         "nsfw_play"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6654,6 +8916,9 @@
       "tags": [
         "combat_tactic",
         "bond_depth"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6665,6 +8930,9 @@
       "tags": [
         "combat_tactic",
         "nsfw_play"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6676,7 +8944,106 @@
       "tags": [
         "combat_tactic",
         "solo_ambient"
+      ],
+      "domains": [
+        "*"
       ]
+    },
+    {
+      "id": "dis_09",
+      "title": "戏真对撞",
+      "container": "轻佻漫不经心的玩笑口吻",
+      "payload": "藏在尾音里沉甸甸的半句真心",
+      "cue": "让角色用极其随意的调侃语气说出一句其实分量极重的真心话，说罢不给深究机会便轻巧带过。",
+      "domains": [
+        "romance",
+        "life"
+      ],
+      "tags": []
+    },
+    {
+      "id": "dis_10",
+      "title": "强弱对撞",
+      "container": "一向强大可靠的主导姿态",
+      "payload": "在极微末琐事上笨拙露怯或求助",
+      "cue": "让气场强大的角色在眼前一件毫不相干的小事上突然束手无策，流露出反差极强的笨拙求助。",
+      "domains": [
+        "life",
+        "romance"
+      ],
+      "tags": []
+    },
+    {
+      "id": "dis_11",
+      "title": "动静对撞",
+      "container": "周遭极度喧嚣忙碌或混乱",
+      "payload": "两人间骤然坠入一秒失声聚焦",
+      "cue": "在周围极度嘈杂紧迫的背景里，把镜头突然切进两人对视或低语的一秒真空安静，拉出电影级张力。",
+      "domains": [
+        "world",
+        "social"
+      ],
+      "tags": []
+    },
+    {
+      "id": "dis_12",
+      "title": "熟生对撞",
+      "container": "毫无顾忌的老熟人日常闲扯",
+      "payload": "突然闪过一秒极其郑重的公事口吻",
+      "cue": "在平时最松弛随意的相处间隙，角色突然收敛笑意用极郑重或正式的口吻交代一件事，瞬间拉高分量。",
+      "domains": [
+        "life",
+        "social"
+      ],
+      "tags": []
+    },
+    {
+      "id": "dis_13",
+      "title": "明暗对撞",
+      "container": "嘴上聊着最平淡的日常家常",
+      "payload": "眼神或细节里藏着极强占有欲或暗流",
+      "cue": "表面对话温和家常得毫无破绽，动作、站位或目光停留处却清晰透出令人心悸的掌控欲与深意。",
+      "domains": [
+        "social",
+        "romance"
+      ],
+      "tags": []
+    },
+    {
+      "id": "dis_14",
+      "title": "智拙对撞",
+      "container": "精明老练的专业逻辑与算计",
+      "payload": "偏偏在最蠢萌的常识盲区当场翻车",
+      "cue": "让平时算无遗策的角色用极其严密的逻辑认真推理，却因漏掉一个最朴素的生活常识而当场翻车。",
+      "domains": [
+        "life",
+        "world"
+      ],
+      "tags": []
+    },
+    {
+      "id": "dis_15",
+      "title": "温冷对撞",
+      "container": "周全温和的照料与体贴姿态",
+      "payload": "骨子里透出一丝捉摸不透的疏离压迫",
+      "cue": "角色手头照料得无微不至、语气温和，却在某个细微停顿里流露出不容置疑的冷静距离感。",
+      "domains": [
+        "social",
+        "romance"
+      ],
+      "tags": []
+    },
+    {
+      "id": "dis_16",
+      "title": "新旧对撞",
+      "container": "置身全新陌生变局或异境",
+      "payload": "突然冒出一个顽固不变的旧习惯",
+      "cue": "在截然不同的陌生环境或紧张变局里，角色下意识做出一个极其顽固的日常旧习惯，瞬间立住活人感。",
+      "domains": [
+        "world",
+        "life"
+      ],
+      "tags": []
     }
   ],
   "negativeConstraints": [
@@ -6688,6 +9055,9 @@
       "excludeModules": [
         "bond_depth",
         "nsfw_play"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6698,6 +9068,9 @@
       "excludeModules": [
         "caretaking_vuln",
         "nsfw_play"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6707,6 +9080,9 @@
       "constraintText": "悬念钩子不急于揭底，保留未尽感。",
       "excludeModules": [
         "nsfw_play"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6717,6 +9093,9 @@
       "excludeModules": [
         "romance_sweet",
         "nsfw_play"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6726,6 +9105,9 @@
       "constraintText": "禁止旁白解释动机，情绪只借动作透出。",
       "excludeModules": [
         "bond_depth"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6736,6 +9118,9 @@
       "excludeModules": [
         "bond_depth",
         "solo_ambient"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6745,6 +9130,9 @@
       "constraintText": "禁止点破角色在害羞、吃醋或紧张。",
       "excludeModules": [
         "bond_depth"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6752,14 +9140,20 @@
       "label": "心理说明书",
       "symptomPrompt": "给角色行为贴了性格标签，而非让反应自己说话。",
       "constraintText": "不给行为贴性格标签，让反应自己说话。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_09",
       "label": "心理说明书",
       "symptomPrompt": "用一句情绪总结收尾，而非停顿或视线变化。",
       "constraintText": "用极小的停顿或视线变化代替情绪总结。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_10",
@@ -6769,6 +9163,9 @@
       "excludeModules": [
         "caretaking_vuln",
         "nsfw_play"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6779,6 +9176,9 @@
       "excludeModules": [
         "combat_tactic",
         "bond_depth"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6786,7 +9186,10 @@
       "label": "客服顺从",
       "symptomPrompt": "角色像客服一样列举选项供人挑选。",
       "constraintText": "禁止像客服一样列举选项供挑选。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_13",
@@ -6795,6 +9198,9 @@
       "constraintText": "保持自身节奏，不必立刻接住所有话茬。",
       "excludeModules": [
         "combat_tactic"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6804,6 +9210,9 @@
       "constraintText": "允许带一点无伤大雅的小私心或小脾气。",
       "excludeModules": [
         "stranger_clash"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6811,43 +9220,61 @@
       "label": "强行升华",
       "symptomPrompt": "收尾总结了人生道理或强行抒情升华。",
       "constraintText": "收尾禁止总结人生道理或强行抒情升华。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_16",
       "label": "强行升华",
       "symptomPrompt": "收尾落在抽象感慨，而非具体动作或半句话。",
       "constraintText": "收尾停在具体日常动作或半句话上。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_17",
       "label": "强行升华",
       "symptomPrompt": "用空洞华丽的排比堆砌氛围。",
       "constraintText": "禁止空洞华丽排比堆砌氛围，保持克制。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_18",
       "label": "强行升华",
       "symptomPrompt": "出现“一切都很美好”式的空泛感叹。",
       "constraintText": "删掉“一切美好”感叹只留真实细节。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_19",
       "label": "强行升华",
       "symptomPrompt": "把小插曲强行拔高成深刻意义。",
       "constraintText": "不强行拔高小插曲的深意，点到即止。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_20",
       "label": "回复过满",
       "symptomPrompt": "台词写得太满，没有留白或安静。",
-      "constraintText": "台词留出呼吸感，允许几秒舒服的安静。",
+      "constraintText": "允许几秒没人接话的安静，不必填满。",
       "excludeModules": [
         "comedy_chaos"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6855,7 +9282,10 @@
       "label": "回复过满",
       "symptomPrompt": "节外生枝，没有聚焦眼下这一处微互动。",
       "constraintText": "只聚焦眼下微互动，不额外节外生枝。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_22",
@@ -6864,6 +9294,9 @@
       "constraintText": "放慢推进速度，不急着切下一阶段。",
       "excludeModules": [
         "combat_tactic"
+      ],
+      "domains": [
+        "*"
       ]
     },
     {
@@ -6871,7 +9304,10 @@
       "label": "回复过满",
       "symptomPrompt": "把话说完说尽，没给下一轮留接球空间。",
       "constraintText": "话留三分，把解读空间留给下一轮。",
-      "excludeModules": []
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
     },
     {
       "id": "sub_24",
@@ -6881,6 +9317,169 @@
       "excludeModules": [
         "combat_tactic",
         "comedy_chaos"
+      ],
+      "domains": [
+        "*"
+      ]
+    },
+    {
+      "id": "sub_25",
+      "label": "防读心全知",
+      "symptomPrompt": "上一轮角色是否像会读心术一样直接说破了玩家未表现出的内心想法？",
+      "constraintText": "只凭可见言行回应，不读心猜未说心理。",
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
+    },
+    {
+      "id": "sub_26",
+      "label": "防读心全知",
+      "symptomPrompt": "上一轮角色是否莫名知晓了自己当时不在场的信息？",
+      "constraintText": "不得知晓自己不在场时的细节。",
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
+    },
+    {
+      "id": "sub_27",
+      "label": "防读心全知",
+      "symptomPrompt": "上一轮角色是否每次都毫无障碍地瞬间精准领会所有潜台词？",
+      "constraintText": "允许误解意图，不必每次都秒懂。",
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
+    },
+    {
+      "id": "sub_28",
+      "label": "防读心全知",
+      "symptomPrompt": "上一轮旁白是否直接剧透了角色藏在心底或幕后的真相？",
+      "constraintText": "旁白不剧透角色未表露的真相。",
+      "excludeModules": [],
+      "domains": [
+        "*"
+      ]
+    },
+    {
+      "id": "sub_29",
+      "label": "防战斗解说",
+      "symptomPrompt": "上一轮战斗是否像说明书一样用大段旁白解说招式原理？",
+      "constraintText": "别用旁白像说明书一样拆解招式。",
+      "excludeModules": [],
+      "domains": [
+        "world"
+      ]
+    },
+    {
+      "id": "sub_30",
+      "label": "防战斗解说",
+      "symptomPrompt": "上一轮交锋是否过于单方面碾压、缺少你来我往的博弈感？",
+      "constraintText": "不许一回合碾压终结，留出反制空隙。",
+      "excludeModules": [],
+      "domains": [
+        "world"
+      ]
+    },
+    {
+      "id": "sub_31",
+      "label": "防战斗解说",
+      "symptomPrompt": "上一轮对手是否在战斗中废话过多、主动自爆能力或计划？",
+      "constraintText": "对手不许自爆底牌或长篇宣言。",
+      "excludeModules": [],
+      "domains": [
+        "world"
+      ]
+    },
+    {
+      "id": "sub_32",
+      "label": "防战斗解说",
+      "symptomPrompt": "上一轮动作描写是否像永动机一样缺乏真实消耗与环境阻力？",
+      "constraintText": "写出真实的体力消耗与环境阻力。",
+      "excludeModules": [],
+      "domains": [
+        "world"
+      ]
+    },
+    {
+      "id": "sub_33",
+      "label": "防惊悚破功",
+      "symptomPrompt": "上一轮悬疑或惊悚氛围是否过早把异常真相直接说破？",
+      "constraintText": "不点破异常真相，只留感官违和。",
+      "excludeModules": [],
+      "domains": [
+        "world"
+      ]
+    },
+    {
+      "id": "sub_34",
+      "label": "防惊悚破功",
+      "symptomPrompt": "上一轮是否堆砌了空洞的恐怖形容词而缺少具体异常细节？",
+      "constraintText": "别堆砌吓人形容词，用具体错位立寒意。",
+      "excludeModules": [],
+      "domains": [
+        "world"
+      ]
+    },
+    {
+      "id": "sub_35",
+      "label": "防惊悚破功",
+      "symptomPrompt": "上一轮角色是否急着给出强行合理的解释把诡异氛围彻底破坏？",
+      "constraintText": "不许角色立刻用科学解释强行安抚。",
+      "excludeModules": [],
+      "domains": [
+        "world"
+      ]
+    },
+    {
+      "id": "sub_36",
+      "label": "防群像背景",
+      "symptomPrompt": "上一轮多人在场时，配角是否沦为沉默背景板或只会附和？",
+      "constraintText": "配角不许当背景板，给出独立态度。",
+      "excludeModules": [],
+      "domains": [
+        "social"
+      ]
+    },
+    {
+      "id": "sub_37",
+      "label": "防群像背景",
+      "symptomPrompt": "上一轮群像对话是否像排队报数一样机械工整？",
+      "constraintText": "不许机械轮流发言，允许自然插话。",
+      "excludeModules": [],
+      "domains": [
+        "social"
+      ]
+    },
+    {
+      "id": "sub_38",
+      "label": "防亲密流水",
+      "symptomPrompt": "上一轮亲密互动是否推进过快、跳过了前戏与感官铺垫？",
+      "constraintText": "不许跳过铺垫直接快进，放慢焦距。",
+      "excludeModules": [],
+      "domains": [
+        "romance"
+      ]
+    },
+    {
+      "id": "sub_39",
+      "label": "防亲密流水",
+      "symptomPrompt": "上一轮亲密台词是否丢失了角色原本的鲜明性格变得模板化？",
+      "constraintText": "不许抹平性格变成套路顺从台词。",
+      "excludeModules": [],
+      "domains": [
+        "romance"
+      ]
+    },
+    {
+      "id": "sub_40",
+      "label": "防亲密流水",
+      "symptomPrompt": "上一轮是否在高潮或高浓情绪后立刻生硬转场、缺少余韵？",
+      "constraintText": "峰值后不许立刻跳切，留出缓神余韵。",
+      "excludeModules": [],
+      "domains": [
+        "romance"
       ]
     }
   ]

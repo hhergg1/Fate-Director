@@ -74,6 +74,22 @@ export function resolveDailySubModules(globalSettings, runtimeData = null) {
   };
 }
 
+/** 域绑定空上下文：没有上下文信息时等价于「不过滤」。 */
+const EMPTY_DOMAIN_CONTEXT = Object.freeze({ activeModules: [], activeDomains: [], isPureSolo: false });
+
+/**
+ * 域匹配：`['*']` 是通用条目；strict 模式下纯独处态只认独处专用条目，
+ * 避免单人局凭空冒出多人互动。
+ */
+export function domainAllowed(domains, domainContext, { strict = false } = {}) {
+  const list = Array.isArray(domains) ? domains : [];
+  if (list.length === 0) return true;
+  const ctx = domainContext || EMPTY_DOMAIN_CONTEXT;
+  if (list.includes('*')) return strict && ctx.isPureSolo ? false : true;
+  const active = new Set(ctx.activeDomains || []);
+  return list.some((d) => active.has(d));
+}
+
 // ---------------------------------------------------------------- 模块权重与抽卡
 
 function moduleRoutingMultiplier(mod, probe) {
@@ -145,9 +161,15 @@ export function pickGravityFocus(runtimeData, probe, rng = Math.random) {
   return pickWeighted(dims, (d) => d.weight, rng);
 }
 
-export function fillSlotTemplate(mod, runtimeData, rng = Math.random) {
-  const templates = runtimeData?.furnaceAndSlots?.slotTemplates || [];
+export function fillSlotTemplate(mod, runtimeData, rng = Math.random, domainContext = null) {
+  const allTemplates = runtimeData?.furnaceAndSlots?.slotTemplates || [];
   const banks = runtimeData?.furnaceAndSlots?.slotBanks || {};
+  // 域绑定：只从当前启用模块覆盖的域里挑模板；纯独处态再排除多人模板。
+  const templates = allTemplates.filter((tpl) => {
+    if (!domainContext) return true;
+    if (domainContext.isPureSolo && tpl.allowSolo === false) return false;
+    return domainAllowed(tpl.domains, domainContext, { strict: true });
+  });
   if (!templates.length) return null;
 
   let tierMatch = 'general';
@@ -166,10 +188,10 @@ export function fillSlotTemplate(mod, runtimeData, rng = Math.random) {
     return bank[Math.floor(rng() * bank.length)];
   });
 
-  return { id: tpl.id, title: `槽位·${tpl.name}`, text: filled, level: 'L1' };
+  return { id: tpl.id, title: `槽位·${tpl.name}`, text: filled, level: 'L1', domains: tpl.domains || [], allowSolo: tpl.allowSolo !== false };
 }
 
-export function drawFurnaceSparks(mod, runtimeData, rng = Math.random) {
+export function drawFurnaceSparks(mod, runtimeData, rng = Math.random, domainContext = null) {
   const furnace = runtimeData?.furnaceAndSlots?.furnace;
   if (!furnace) return null;
 
@@ -177,6 +199,12 @@ export function drawFurnaceSparks(mod, runtimeData, rng = Math.random) {
   if (mod.id === 'edge_tease' || mod.id === 'nsfw_play') trackKey = 'intimate';
   else if (mod.id === 'combat_tactic') trackKey = 'combat';
   else if (['mystery_hook', 'dilemma_bargain', 'bond_depth'].includes(mod.id)) trackKey = 'dramatic';
+  else if (mod.id === 'coop_craft') trackKey = 'craft';
+  else if (mod.id === 'journey_wander' || mod.id === 'crisis_eerie') trackKey = 'journey';
+  else if (mod.id === 'power_shadow' || mod.id === 'social_mask') trackKey = 'social';
+  else if (mod.id === 'friction_repair') trackKey = 'dramatic';
+  // 纯独处态只走旅途 / 探索轨，杜绝多人意象。
+  if (domainContext?.isPureSolo) trackKey = furnace.journey ? 'journey' : 'general';
 
   const track = furnace[trackKey] || furnace.general;
   if (!track?.action?.length || !track?.image?.length) return null;
@@ -196,6 +224,7 @@ export function drawFurnaceSparks(mod, runtimeData, rng = Math.random) {
 
   return {
     id: `furnace_${trackKey}`,
+    trackKey,
     title: `火花·${a1}×${i1}`,
     text: `以「${a1}」与「${i1}」为意象火花（辅以「${a2}」的微偏折），自然长出贴合当前人设与场景的细节反应。`,
     level: 'L1',
@@ -280,13 +309,14 @@ export function buildSlotDecision({ mod, slot, focus }) {
   return baseDecision(mod, {
     kind: 'slot', cardId: slot.id, title: slot.title, level: slot.level,
     focus: focus?.name || '', cueText: slot.text,
+    slotDomains: slot.domains || [], slotAllowSolo: slot.allowSolo !== false,
   });
 }
 
 export function buildFurnaceDecision({ mod, sparks, focus }) {
   return baseDecision(mod, {
     kind: 'furnace', cardId: sparks.id, title: sparks.title, level: sparks.level,
-    focus: focus?.name || '', cueText: sparks.text,
+    focus: focus?.name || '', cueText: sparks.text, furnaceTrack: sparks.trackKey || '',
   });
 }
 
@@ -375,9 +405,10 @@ export function maturedForeshadow({ chatState, runtimeData }) {
 }
 
 /** 埋设新伏笔：已有活动伏笔时绝不叠加（并发上限 1）。rate 由 6 轨概率表提供。 */
-export function plantForeshadow({ chatState, runtimeData, probe, rng = Math.random, rate = FORESHADOW_PLANT_RATE }) {
+export function plantForeshadow({ chatState, runtimeData, probe, rng = Math.random, rate = FORESHADOW_PLANT_RATE, domainContext = null }) {
   if (chatState?.activeForeshadowing) return null;
-  const seeds = runtimeData?.singleTurnPool?.delayedSeeds || [];
+  const seeds = (runtimeData?.singleTurnPool?.delayedSeeds || [])
+    .filter((seed) => domainAllowed(seed.domains, domainContext));
   if (seeds.length === 0) return null;
   const chance = Math.max(0, Math.min(1, Number(rate) || 0));
   if (chance <= 0) return null;
@@ -538,17 +569,18 @@ const TRACK_ATTEMPTS = {
   slots(ctx) {
     const mod = pickModuleForTrack(ctx);
     if (!mod) return null;
-    const slot = fillSlotTemplate(mod, ctx.runtimeData, ctx.rng);
+    const slot = fillSlotTemplate(mod, ctx.runtimeData, ctx.rng, ctx.domainContext);
     return slot ? toItem('slots', buildSlotDecision({ mod, slot, focus: ctx.focus })) : null;
   },
   furnace(ctx) {
     const mod = pickModuleForTrack(ctx);
     if (!mod) return null;
-    const sparks = drawFurnaceSparks(mod, ctx.runtimeData, ctx.rng);
+    const sparks = drawFurnaceSparks(mod, ctx.runtimeData, ctx.rng, ctx.domainContext);
     return sparks ? toItem('furnace', buildFurnaceDecision({ mod, sparks, focus: ctx.focus })) : null;
   },
   contrast(ctx) {
-    const formulas = ctx.runtimeData?.singleTurnPool?.contrastFormulas || [];
+    const formulas = (ctx.runtimeData?.singleTurnPool?.contrastFormulas || [])
+      .filter((f) => domainAllowed(f.domains, ctx.domainContext, { strict: true }));
     const recipe = pickContrastRecipe({ formulas, chatState: ctx.chatState, rng: ctx.rng, excludeId: ctx.excludeContrastId });
     return recipe ? toItem('contrast', buildContrastDecision(recipe, ctx.focus)) : null;
   },
@@ -559,12 +591,15 @@ const TRACK_ATTEMPTS = {
       probe: ctx.probe,
       rng: ctx.rng,
       rate: ctx.rates.foreshadowing,
+      domainContext: ctx.domainContext,
     });
     return planted ? toItem('foreshadowing', planted) : null;
   },
   negativeConstraints(ctx) {
+    const constraints = (ctx.runtimeData?.singleTurnPool?.negativeConstraints || [])
+      .filter((c) => domainAllowed(c.domains, ctx.domainContext));
     const picked = pickNegativeConstraint({
-      constraints: ctx.runtimeData?.singleTurnPool?.negativeConstraints || [],
+      constraints,
       primaryModuleId: ctx.primaryModuleId || '',
       allowPlayerImpersonation: ctx.globalSettings?.allowPlayerImpersonation === true,
       rng: ctx.rng,
@@ -626,6 +661,7 @@ export function planDailyLocal({
   l1Only = false,
   excludeContrastId = null,
   guarantee = false,
+  domainContext = null,
 } = {}) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   if (chatState?.snoozeTurns > 0) return { triggered: false, reason: 'snoozed' };
@@ -657,6 +693,7 @@ export function planDailyLocal({
     excludeSet,
     forceL1Only: l1Only || arcSqueeze,
     excludeContrastId,
+    domainContext,
     sched: buildSchedulingContext(chatState),
     focus: pickGravityFocus(runtimeData, probe, rng),
     primaryModuleId: '',
@@ -718,6 +755,8 @@ export function buildDailyBrainCandidates({
   excludeCardIds = null,
   l1Only = false,
   maxCandidates = 48,
+  domainContext = null,
+  contrastBudget = 5,
 }) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   const subs = resolveDailySubModules(globalSettings, runtimeData);
@@ -727,7 +766,10 @@ export function buildDailyBrainCandidates({
   const eligibleMods = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe);
   const sched = buildSchedulingContext(chatState);
   const focus = pickGravityFocus(runtimeData, probe, rng);
-  const fixedCount = (subs.slots ? 2 : 0) + (subs.furnace ? 2 : 0) + (subs.contrast ? 8 : 0);
+  const formulas = (runtimeData?.singleTurnPool?.contrastFormulas || [])
+    .filter((f) => domainAllowed(f.domains, domainContext, { strict: true }));
+  const contrastPool = subs.contrast ? Math.min(formulas.length, Math.max(0, contrastBudget)) : 0;
+  const fixedCount = (subs.slots ? 2 : 0) + (subs.furnace ? 2 : 0) + contrastPool;
   const cardBudget = Math.max(0, maxCandidates - fixedCount);
   const totalEligibleCards = eligibleMods.reduce((sum, e) => sum + (e.mod.cards?.length || 0), 0);
 
@@ -758,7 +800,7 @@ export function buildDailyBrainCandidates({
     : (runtimeData?.singleTurnPool?.modules || [])[0];
   if (modForAmmo && subs.slots) {
     for (let i = 0; i < 2; i += 1) {
-      const slot = fillSlotTemplate(modForAmmo, runtimeData, rng);
+      const slot = fillSlotTemplate(modForAmmo, runtimeData, rng, domainContext);
       if (slot) entries.push({
         track: 'slot',
         label: `🧩 ${slot.title}`,
@@ -769,7 +811,7 @@ export function buildDailyBrainCandidates({
   }
   if (modForAmmo && subs.furnace) {
     for (let i = 0; i < 2; i += 1) {
-      const sparks = drawFurnaceSparks(modForAmmo, runtimeData, rng);
+      const sparks = drawFurnaceSparks(modForAmmo, runtimeData, rng, domainContext);
       if (sparks) entries.push({
         track: 'furnace',
         label: `🔥 ${sparks.title}`,
@@ -778,8 +820,11 @@ export function buildDailyBrainCandidates({
       });
     }
   }
-  if (subs.contrast) {
-    for (const recipe of (runtimeData?.singleTurnPool?.contrastFormulas || [])) {
+  if (subs.contrast && contrastPool > 0) {
+    // 每轮轮换抽取 4–6 套进场竞标，绝不把 16 套全塞死挤爆单卡额度。
+    const offset = Math.floor(rng() * Math.max(1, formulas.length));
+    const rotated = [...formulas.slice(offset), ...formulas.slice(0, offset)].slice(0, contrastPool);
+    for (const recipe of rotated) {
       entries.push({
         track: 'contrast',
         label: `⚡ 错频·${recipe.title}`,

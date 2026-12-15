@@ -39,25 +39,45 @@ export const FORBIDDEN_CONTROL_TAGS = [
 ];
 
 export const MODULE_ORDER = [
-  { id: 'life_friction', num: '①', name: '物理微摩擦与环境落地', short: '微摩擦', icon: '☕', color: '#6b9b8e', safeRandom: true },
-  { id: 'human_quirk', num: '②', name: '活人毛边与反差破功', short: '活人感', icon: '🎭', color: '#7aa874', safeRandom: true },
-  { id: 'romance_sweet', num: '③', name: '慢热暧昧与纯爱拉扯', short: '慢暧昧', icon: '💕', color: '#d97a96', safeRandom: true, context_req: ['affinity_mid'] },
-  { id: 'ensemble_banter', num: '④', name: '群像化学与多边互动', short: '群像', icon: '🥂', color: '#6b96c4', safeRandom: true, context_req: ['multi_npc'] },
-  { id: 'world_alive', num: '⑤', name: '外部世界与生态呼吸', short: '生态', icon: '🍃', color: '#5fa897', safeRandom: true },
-  { id: 'mystery_hook', num: '⑥', name: '探索好奇与轻度悬念', short: '轻悬念', icon: '🔍', color: '#7e78b8', safeRandom: false },
-  { id: 'dilemma_bargain', num: '⑦', name: '心理博弈与趣味两难', short: '微两难', icon: '⚖️', color: '#8f74ab', safeRandom: false },
-  { id: 'slice_vibe', num: '⑧', name: '留白治愈与空气滤镜', short: '空气感', icon: '🫧', color: '#76b5c5', safeRandom: true },
-  { id: 'edge_tease', num: '⑨', name: '极致擦边与临界寸止', short: '擦边', icon: '🔥', color: '#d9843b', safeRandom: false, tier: 'edge_tease' },
-  { id: 'nsfw_play', num: '⑩', name: '亲密实战与感官潮汐', short: '色色', icon: '💋', color: '#b54865', safeRandom: false, tier: 'nsfw_play' },
-  { id: 'bond_depth', num: '⑪', name: '羁绊深潜与灵魂剖白', short: '走心', icon: '🕯️', color: '#6c85ad', safeRandom: false },
-  { id: 'comedy_chaos', num: '⑫', name: '荒诞喜剧与脱线整活', short: '喜剧', icon: '🎪', color: '#d4a24c', safeRandom: true },
-  { id: 'caretaking_vuln', num: '⑬', name: '照料依赖与脆弱卸防', short: '照料', icon: '🩹', color: '#d18888', safeRandom: true },
-  { id: 'jealousy_arena', num: '⑭', name: '暗流修罗场与体面较劲', short: '修罗场', icon: '🦊', color: '#c46a87', safeRandom: false, context_req: ['multi_npc'] },
-  { id: 'combat_tactic', num: '⑮', name: '战术交锋与危机博弈', short: '战术', icon: '⚔️', color: '#5b7fa8', safeRandom: false },
-  { id: 'stranger_clash', num: '⑯', name: '初遇试探与立场摩擦', short: '初遇', icon: '🤝', color: '#8a8f98', safeRandom: false, context_req: ['stranger_low'] },
-  { id: 'solo_ambient', num: '⑰', name: '单人独处与独行留白', short: '独处', icon: '🌙', color: '#7d8fa8', safeRandom: true, context_req: ['solo_only'] },
-  { id: 'banter_turn', num: '⑱', name: '纯对话与闲扯拐点', short: '纯对话', icon: '💬', color: '#c9a227', safeRandom: true },
+  { id: 'life_friction', num: '①', domain: 'life', name: '物理微摩擦与环境落地', short: '微摩擦', icon: '☕', color: '#6b9b8e', safeRandom: true },
+  { id: 'human_quirk', num: '②', domain: 'life', name: '活人毛边与反差破功', short: '活人感', icon: '🎭', color: '#7aa874', safeRandom: true },
+  { id: 'romance_sweet', num: '③', domain: 'romance', name: '慢热暧昧与纯爱拉扯', short: '慢暧昧', icon: '💕', color: '#d97a96', safeRandom: true, context_req: ['affinity_mid'] },
+  { id: 'ensemble_banter', num: '④', domain: 'social', name: '群像化学与多边互动', short: '群像', icon: '🥂', color: '#6b96c4', safeRandom: true, context_req: ['multi_npc'] },
+  { id: 'world_alive', num: '⑤', domain: 'world', name: '外部世界与生态呼吸', short: '生态', icon: '🍃', color: '#5fa897', safeRandom: true },
+  { id: 'mystery_hook', num: '⑥', domain: 'world', name: '探索好奇与轻度悬念', short: '轻悬念', icon: '🔍', color: '#7e78b8', safeRandom: false },
+  { id: 'dilemma_bargain', num: '⑦', domain: 'social', name: '心理博弈与趣味两难', short: '微两难', icon: '⚖️', color: '#8f74ab', safeRandom: false },
+  { id: 'slice_vibe', num: '⑧', domain: 'life', name: '留白治愈与空气滤镜', short: '空气感', icon: '🫧', color: '#76b5c5', safeRandom: true },
+  { id: 'edge_tease', num: '⑨', domain: 'romance', name: '极致擦边与临界寸止', short: '擦边', icon: '🔥', color: '#d9843b', safeRandom: false, tier: 'edge_tease' },
+  { id: 'nsfw_play', num: '⑩', domain: 'romance', name: '亲密实战与感官潮汐', short: '色色', icon: '💋', color: '#b54865', safeRandom: false, tier: 'nsfw_play' },
+  { id: 'bond_depth', num: '⑪', domain: 'romance', name: '羁绊深潜与灵魂剖白', short: '走心', icon: '🕯️', color: '#6c85ad', safeRandom: false },
+  { id: 'comedy_chaos', num: '⑫', domain: 'life', name: '荒诞喜剧与脱线整活', short: '喜剧', icon: '🎪', color: '#d4a24c', safeRandom: true },
+  { id: 'caretaking_vuln', num: '⑬', domain: 'romance', name: '照料依赖与脆弱卸防', short: '照料', icon: '🩹', color: '#d18888', safeRandom: true },
+  { id: 'jealousy_arena', num: '⑭', domain: 'social', name: '暗流修罗场与体面较劲', short: '修罗场', icon: '🦊', color: '#c46a87', safeRandom: false, context_req: ['multi_npc'] },
+  { id: 'combat_tactic', num: '⑮', domain: 'world', name: '战术交锋与危机博弈', short: '战术', icon: '⚔️', color: '#5b7fa8', safeRandom: false },
+  { id: 'stranger_clash', num: '⑯', domain: 'social', name: '初遇试探与立场摩擦', short: '初遇', icon: '🤝', color: '#8a8f98', safeRandom: false, context_req: ['stranger_low'] },
+  { id: 'solo_ambient', num: '⑰', domain: 'world', name: '单人独处与独行留白', short: '独处', icon: '🌙', color: '#7d8fa8', safeRandom: true, context_req: ['solo_only'] },
+  { id: 'banter_turn', num: '⑱', domain: 'life', name: '纯对话与闲扯拐点', short: '纯对话', icon: '💬', color: '#c9a227', safeRandom: true },
+  // v6.0 新增 6 模块（19–24）。
+  { id: 'coop_craft', num: '⑲', domain: 'life', name: '共事协作与师徒切磋', short: '共事', icon: '🛠️', color: '#8f9e6a', safeRandom: true },
+  { id: 'journey_wander', num: '⑳', domain: 'world', name: '旅途迁徙与异境漫游', short: '旅途', icon: '🧳', color: '#6a9ea8', safeRandom: true },
+  { id: 'power_shadow', num: '㉑', domain: 'social', name: '权力位差与暗面牵引', short: '位差', icon: '👑', color: '#a2738f', safeRandom: false },
+  { id: 'friction_repair', num: '㉒', domain: 'romance', name: '真实摩擦与裂痕修复', short: '修复', icon: '💔', color: '#c47a86', safeRandom: false },
+  { id: 'social_mask', num: '㉓', domain: 'social', name: '社交交涉与公开假面', short: '假面', icon: '🎩', color: '#7f8fb0', safeRandom: false },
+  { id: 'crisis_eerie', num: '㉔', domain: 'world', name: '危机求生与诡异惊悚', short: '惊悚', icon: '👁️', color: '#8a6f5e', safeRandom: false },
 ];
+
+/** 4 大 UI 分组（4×6 矩阵）：与词库文档「分组与域绑定」表严格一致。 */
+export const MODULE_DOMAIN_GROUPS = Object.freeze([
+  { domain: 'life', title: '🌿 日常与共处' },
+  { domain: 'romance', title: '💗 情感与亲密' },
+  { domain: 'social', title: '🎭 关系与博弈' },
+  { domain: 'world', title: '🧭 世界与危机' },
+]);
+
+/** 单个域的全部模块（顺序沿用 MODULE_ORDER）。 */
+export function modulesOfDomain(domain) {
+  return MODULE_ORDER.filter((m) => m.domain === domain);
+}
 
 export const DEFAULT_SAFE_RANDOM_POOL = MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id);
 
@@ -160,5 +180,9 @@ export function createDefaultBlocks() {
   blocks.human_quirk = 'x1';
   blocks.world_alive = 'x1';
   blocks.slice_vibe = 'x1';
+  // v6.0 新增模块的默认权重：只温和开启两条与日常画风最兼容的轨，
+  // 强风格模块（旅途 / 位差 / 假面 / 惊悚）默认关闭，由预设或用户按需开启。
+  blocks.coop_craft = 'x1';
+  blocks.friction_repair = 'x1';
   return blocks;
 }

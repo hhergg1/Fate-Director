@@ -9,7 +9,7 @@ import { DAILY_TRACKS, MAX_CUE_CHARS, MODULE_ORDER } from '../src/constants.js';
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
 import { getGlobalSettings, getChatState } from '../src/storage.js';
 import { createDefaultGlobalSettings, migrateGlobalSettings } from '../src/core/schema.js';
-import { planSingleTurn, previewNextDailyCue } from '../src/singleTurnEngine.js';
+import { planSingleTurn, previewNextDailyCue, resolveActiveDomains } from '../src/singleTurnEngine.js';
 import { buildDailyBundle, resolveDailyModuleRates } from '../src/dailyDiversification.js';
 import { composeCuePrompt } from '../src/promptComposer.js';
 import { DICE_DIFFICULTIES, PLAYER_FLAVOR_OPTIONS, roll1d100, rollEvent1d100 } from '../src/diceEngine.js';
@@ -135,7 +135,7 @@ test('D1-3 透明全随机与旧存档迁移：contrastRate / negativeConstraint
   assert.equal(clamped.dailyModuleRates.slots, 0);
 
   // 全随机是批量赋值：锁开 16 项、锁关 18 项（UI 侧已由 P4-29c 覆盖，这里校验数据契约）。
-  assert.equal(MODULE_ORDER.length, 18);
+  assert.equal(MODULE_ORDER.length, 24);
   assert.equal(createDefaultGlobalSettings().dailyModuleRates.foreshadowing, 0.25);
   assert.equal(resolveDailyModuleRates({}).cards, 1);
 });
@@ -322,4 +322,146 @@ test('D2-2 兼容抢话：6 条词库轨单发逐条零残留', async () => {
     }
     assert.equal(hit, 1, `${key} 轨必须能单独产出`);
   }
+});
+
+// ===================== 防串味域绑定（Domain Binding） =====================
+
+function allBlocksOff(cs) {
+  cs.blocks = Object.fromEntries(MODULE_ORDER.map((m) => [m.id, 'off']));
+}
+
+const domainCtx = (activeDomains, isPureSolo = false) => ({ activeModules: [], activeDomains, isPureSolo });
+
+test('D3-1 resolveActiveDomains：权重 / 屏蔽 / 纯独处三态判定', () => {
+  const weights = { life_friction: 'x1', combat_tactic: 'x2', nsfw_play: 'off', solo_ambient: 'blocked' };
+  const res = resolveActiveDomains(weights);
+  assert.deepEqual(res.activeModules, ['life_friction', 'combat_tactic']);
+  assert.deepEqual([...res.activeDomains].sort(), ['life', 'world']);
+  assert.equal(res.isPureSolo, false);
+
+  const solo = resolveActiveDomains({ solo_ambient: 'x1' });
+  assert.equal(solo.isPureSolo, true, '只开单人独处才是纯独处态');
+  assert.deepEqual(solo.activeDomains, ['world']);
+  assert.equal(resolveActiveDomains({}).isPureSolo, false);
+});
+
+test('D3-2 防串味：只开日常轻喜剧模块时 200 连抽零战斗/惊悚/亲密串入', async () => {
+  const base = await loadBaseData();
+  const gs = createDefaultGlobalSettings();
+  const runtimeData = getMergedRuntimeData(base, gs);
+  const cs = getChatState(createMockHost());
+  cs.activeForeshadowing = null;
+  gs.triggerRate = 100;
+  gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 0, negativeConstraints: 1 };
+  gs.dailySubModules = { cards: true, slots: true, furnace: true, contrast: true, foreshadowing: false, negativeConstraints: true };
+  allBlocksOff(cs);
+  for (const id of ['life_friction', 'human_quirk', 'slice_vibe', 'comedy_chaos', 'banter_turn', 'coop_craft']) cs.blocks[id] = 'x1';
+  const ctx = domainCtx(['life']);
+
+  let slots = 0;
+  let furnaces = 0;
+  let contrasts = 0;
+  let constraints = 0;
+  for (let i = 0; i < 200; i += 1) {
+    const res = planSingleTurn(cs, gs, runtimeData, flatProbe, { forceTrigger: true, rng: mulberry32(i + 1) });
+    if (!res.triggered) continue;
+    for (const item of res.items) {
+      if (item.track === 'cards') {
+        assert.equal(MODULE_ORDER.find((m) => m.id === item.moduleId)?.domain, 'life', `事件卡串入 ${item.moduleId}`);
+      }
+      if (item.track === 'slots') {
+        slots += 1;
+        assert.ok(item.slotDomains.includes('life'), `槽位串味：${item.slotDomains}`);
+      }
+      if (item.track === 'furnace') {
+        furnaces += 1;
+        assert.ok(['general', 'craft'].includes(item.furnaceTrack), `熔炉串轨：${item.furnaceTrack}`);
+      }
+      if (item.track === 'contrast') {
+        contrasts += 1;
+        const domains = item.contrast?.domains || [];
+        assert.ok(domains.includes('*') || domains.includes('life'), `错频串味：${domains}`);
+        assert.ok(!/亲密|擦边|战术|惊悚/.test(item.text), `错频内容串味：${item.text}`);
+      }
+      if (item.track === 'negativeConstraints') {
+        constraints += 1;
+        const domains = item.subtraction?.domains || ['*'];
+        assert.ok(domains.includes('*') || domains.includes('life'), `减法串味：${domains}`);
+        assert.ok(!['sub_29', 'sub_30', 'sub_31', 'sub_32', 'sub_33', 'sub_34', 'sub_35', 'sub_36', 'sub_37', 'sub_38', 'sub_39', 'sub_40'].includes(item.subtraction?.id), `抽到域外减法：${item.subtraction?.id}`);
+      }
+    }
+  }
+  assert.ok(slots > 0 && furnaces > 0 && contrasts > 0 && constraints > 0, '四条轨都必须真实跑到');
+});
+
+test('D3-3 纯单人独处态：槽位只出独处模板、熔炉只走旅途轨、错频不吃通用池', async () => {
+  const base = await loadBaseData();
+  const gs = createDefaultGlobalSettings();
+  const runtimeData = getMergedRuntimeData(base, gs);
+  const cs = getChatState(createMockHost());
+  cs.activeForeshadowing = null;
+  gs.triggerRate = 100;
+  gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 0, negativeConstraints: 0 };
+  gs.dailySubModules = { cards: true, slots: true, furnace: true, contrast: true, foreshadowing: false, negativeConstraints: false };
+  allBlocksOff(cs);
+  cs.blocks.solo_ambient = 'x1';
+  // 纯独处场景：soloScene 必须为真，否则 solo_only 模块会被上下文资格过滤器挡掉。
+  const soloProbe = { ...flatProbe, soloScene: true };
+
+  let slotHits = 0;
+  let furnaceHits = 0;
+  let contrastHits = 0;
+  for (let i = 0; i < 100; i += 1) {
+    const res = planSingleTurn(cs, gs, runtimeData, soloProbe, { forceTrigger: true, rng: mulberry32(i + 9) });
+    if (!res.triggered) continue;
+    for (const item of res.items) {
+      if (item.track === 'slots') {
+        slotHits += 1;
+        assert.equal(item.slotAllowSolo, true, `纯独处抽到多人模板：${item.title}`);
+        assert.ok(item.slotDomains.includes('world'), `纯独处只允许 world 域：${item.slotDomains}`);
+      }
+      if (item.track === 'furnace') {
+        furnaceHits += 1;
+        assert.equal(item.furnaceTrack, 'journey', `纯独处只走旅途轨：${item.furnaceTrack}`);
+      }
+      if (item.track === 'contrast') {
+        contrastHits += 1;
+        assert.ok((item.contrast?.domains || []).includes('world'), `纯独处不得吃通用错频：${item.contrast?.domains}`);
+      }
+    }
+  }
+  assert.ok(slotHits > 0 && furnaceHits > 0 && contrastHits > 0, `三条轨都必须真实跑到（slots=${slotHits} furnace=${furnaceHits} contrast=${contrastHits}）`);
+});
+
+test('D3-4 危机 + 战术同开：世界域专属槽位 / 熔炉 / 伏笔 / 减法全部可达', async () => {
+  const base = await loadBaseData();
+  const gs = createDefaultGlobalSettings();
+  const runtimeData = getMergedRuntimeData(base, gs);
+  const cs = getChatState(createMockHost());
+  cs.activeForeshadowing = null;
+  gs.triggerRate = 100;
+  gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 1, negativeConstraints: 1 };
+  gs.dailySubModules = { cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true };
+  allBlocksOff(cs);
+  cs.blocks.crisis_eerie = 'x1';
+  cs.blocks.combat_tactic = 'x1';
+
+  const furnaceTracks = new Set();
+  const slotDomains = new Set();
+  const constraintIds = new Set();
+  let seedPlanted = 0;
+  for (let i = 0; i < 160; i += 1) {
+    const res = planSingleTurn(cs, gs, runtimeData, flatProbe, { forceTrigger: true, rng: mulberry32(i + 31) });
+    if (!res.triggered) continue;
+    for (const item of res.items) {
+      if (item.track === 'furnace') furnaceTracks.add(item.furnaceTrack);
+      if (item.track === 'slots') for (const d of item.slotDomains) slotDomains.add(d);
+      if (item.track === 'negativeConstraints') constraintIds.add(item.subtraction?.id);
+      if (item.track === 'foreshadowing' && item.foreshadowPlanted) seedPlanted += 1;
+    }
+  }
+  assert.ok([...furnaceTracks].every((k) => ['combat', 'journey'].includes(k)), `熔炉应落在战斗/旅途：${[...furnaceTracks]}`);
+  assert.ok(slotDomains.has('world'), '必须能命中世界域槽位');
+  assert.ok([...constraintIds].some((id) => /^sub_(29|3[0-5])$/.test(id || '')), `必须能命中战斗/惊悚专属减法：${[...constraintIds]}`);
+  assert.ok(seedPlanted > 0, '必须能埋下伏笔');
 });

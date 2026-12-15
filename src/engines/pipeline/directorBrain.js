@@ -11,6 +11,7 @@
  */
 import { askDecisionQuestions, getDecisionConfig, isDecisionAvailable } from '../../decisionGateway.js';
 import { getDecisionProvider } from '../../decisionProviders.js';
+import { resolveActiveDomains } from '../../singleTurnEngine.js';
 import {
   buildDailyBrainCandidates,
   buildDailyBundle,
@@ -113,8 +114,11 @@ function buildArcStateText(arc) {
   ].join('\n');
 }
 
-/** 按轮次轮转 24 条病症，永远保留 5 条高频项，8–10 条封顶。 */
-export function selectDiagnosisConstraints(constraints, turnCount = 0, count = BRAIN_MAX_DIAGNOSIS) {
+/**
+ * 按轮次轮转病症：固定 5 条高频通用项，其余槽位优先装载当前激活域的专属病症，
+ * 域内不够才回落到通用池；8–10 条封顶。
+ */
+export function selectDiagnosisConstraints(constraints, turnCount = 0, count = BRAIN_MAX_DIAGNOSIS, domainContext = null) {
   if (!Array.isArray(constraints) || constraints.length === 0) return [];
   const byId = new Map(constraints.map((c) => [c.id, c]));
   const picked = [];
@@ -122,8 +126,18 @@ export function selectDiagnosisConstraints(constraints, turnCount = 0, count = B
     const item = byId.get(id);
     if (item && picked.length < count) picked.push(item);
   }
-  const rest = constraints.filter((c) => !HIGH_FREQUENCY_DIAGNOSIS.includes(c.id));
+  const active = new Set(domainContext?.activeDomains || []);
+  const isDomainSpecific = (c) => Array.isArray(c.domains)
+    && !c.domains.includes('*')
+    && c.domains.some((d) => active.has(d));
+  const domainRest = constraints.filter((c) => !HIGH_FREQUENCY_DIAGNOSIS.includes(c.id) && isDomainSpecific(c));
+  const rest = constraints.filter((c) => !HIGH_FREQUENCY_DIAGNOSIS.includes(c.id) && !isDomainSpecific(c));
   let cursor = Math.max(0, Math.floor(Number(turnCount) || 0)) * 3;
+  for (const item of domainRest) {
+    if (picked.length >= count) break;
+    if (!picked.some((p) => p.id === item.id)) picked.push(item);
+  }
+  cursor = Math.max(0, Math.floor(Number(turnCount) || 0)) * 3;
   while (picked.length < count && rest.length > 0) {
     const item = rest[cursor % rest.length];
     cursor += 1;
@@ -150,6 +164,8 @@ export function buildBrainPlan({
   rng = Math.random,
 }) {
   const subs = resolveDailySubModules(globalSettings, runtimeData);
+  // 域绑定：本轮可用的语义域，槽位 / 熔炉 / 错频 / 减法全部按它过滤。
+  const domainContext = resolveActiveDomains(chatState?.blocks || {});
   const cfg = getDecisionConfig(globalSettings);
   const provider = getDecisionProvider(cfg.providerId);
   const cap = Math.max(4, Math.min(BRAIN_MAX_QUESTIONS, Number(provider.maxQuestionsPerBatch) || BRAIN_MAX_QUESTIONS));
@@ -216,6 +232,8 @@ export function buildBrainPlan({
     dailyEntries = buildDailyBrainCandidates({
       chatState, globalSettings, runtimeData, probe, rng,
       maxCandidates: cap,
+      domainContext,
+      contrastBudget: 5,
     });
   }
 
@@ -236,7 +254,7 @@ export function buildBrainPlan({
     const cCount = zones.foreshadow ? Object.keys(zones.foreshadow.branches).length : 0;
     const available = Math.max(0, cap - dCount - cCount - reservedForA);
     const want = Math.min(BRAIN_MAX_DIAGNOSIS, Math.max(0, available));
-    diagnosisItems = selectDiagnosisConstraints(constraints, probe?.turnCount || 0, want);
+    diagnosisItems = selectDiagnosisConstraints(constraints, probe?.turnCount || 0, want, domainContext);
     zones.diagnosis = { items: [] };
     for (const item of diagnosisItems) {
       const qid = `diag_${item.id}`;

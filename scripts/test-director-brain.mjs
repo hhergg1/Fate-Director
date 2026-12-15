@@ -6,10 +6,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
+import { MODULE_ORDER } from '../src/constants.js';
 import { createDefaultChatState, createDefaultGlobalSettings, capMetadataObject } from '../src/core/schema.js';
 import { buildBrainPlan, interpretBrainAnswers, runDirectorBrain, resolveTrackThreshold, BRAIN_MAX_QUESTIONS } from '../src/engines/pipeline/directorBrain.js';
 import { runDecisionPipeline } from '../src/engines/pipeline/decisionPipeline.js';
 import { clearDecisionFailureCooldown } from '../src/decisionGateway.js';
+import { getEffectiveModuleWeights } from '../src/dailyDiversification.js';
 
 const probe = {
   turnCount: 12,
@@ -337,4 +339,31 @@ test('B-12 动态门槛单调：概率越高越容易过线，rate=0 永不参�
   const { fetchImpl } = mockDecision((qid) => (qid.startsWith('daily_') ? 0.99 : 0.1));
   const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
   assert.equal(res.singleDecision, null, '概率全为 0 时绝不因模型高分而出手');
+});
+
+test('B-13 24 模块 + 全词库全开：仍 1 次 HTTP、noul ≤ 60，A 区覆盖启用模块、B 区含激活域病症', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  for (const mod of MODULE_ORDER) cs.blocks[mod.id] = 'x1';
+  gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 1, negativeConstraints: 1 };
+
+  const plan = buildBrainPlan({
+    host, chatState: cs, globalSettings: gs, runtimeData, probe, arc: cs.activeArc, rng: () => 0.5,
+  });
+  assert.ok(plan.questionCount <= BRAIN_MAX_QUESTIONS, `题数超限：${plan.questionCount}`);
+  const coveredModules = new Set(plan.zones.daily.entries.map((e) => e.decision.moduleId));
+  const eligibleIds = getEffectiveModuleWeights(cs, gs, runtimeData, probe).map((e) => e.mod.id);
+  assert.ok(eligibleIds.length >= 20, `启用模块应足够多：${eligibleIds.length}`);
+  for (const id of eligibleIds) {
+    assert.ok(coveredModules.has(id), `A 区未覆盖启用模块：${id}`);
+  }
+  const diagIds = plan.zones.diagnosis.items.map((i) => i.constraintId);
+  assert.ok(diagIds.length >= 5 && diagIds.length <= 10, `B 区题数应为 8–10：${diagIds.length}`);
+  assert.ok(diagIds.some((id) => /^sub_(29|3\d|40)$/.test(id)), `B 区必须装载激活域专属病症：${diagIds}`);
+  assert.ok(diagIds.some((id) => ['sub_05', 'sub_01', 'sub_15', 'sub_16', 'sub_13'].includes(id)), 'B 区必须保留高频通用病症');
+
+  const { fetchImpl, calls } = mockDecision(() => 0.5);
+  await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  assert.equal(calls.length, 1, '全开也严格只发 1 次 HTTP');
+  assert.ok(Object.keys(calls[0].body.questions).length <= BRAIN_MAX_QUESTIONS);
+  assert.ok(Object.values(calls[0].body.questions).every((q) => q.type === 'noul'), '全部 noul、零输出 token');
 });

@@ -1,4 +1,4 @@
-import { APP_DISPLAY_NAME, DAILY_RATE_STEPS, DAILY_TRACK_BY_KEY, DAILY_TRACKS, DEFAULT_DAILY_MODULE_RATES, MODULE_ORDER } from '../constants.js';
+import { APP_DISPLAY_NAME, DAILY_RATE_STEPS, DAILY_TRACK_BY_KEY, DAILY_TRACKS, DEFAULT_DAILY_MODULE_RATES, MODULE_DOMAIN_GROUPS, MODULE_ORDER } from '../constants.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
 import { getEphemeralState, setEphemeralState } from '../core/store.js';
 import {
@@ -1614,13 +1614,12 @@ export function createMicroPanel({
       }).join('')
       : `<div class="fd-ratio-seg" style="width:100%;background:var(--fd-border);opacity:0.45;" title="尚无启用题材：点任一题材标签即刻开始"></div>`;
 
-    // 18 题材按 4 个语义分组；三态一眼可读（关 / ×1 / ×2·×3），不再使用神秘小圆点。
-    const themeGroups = [
-      { id: 'daily', title: '日常闲谈', ids: ['life_friction', 'human_quirk', 'slice_vibe', 'comedy_chaos', 'banter_turn', 'solo_ambient'] },
-      { id: 'relation', title: '关系情感', ids: ['romance_sweet', 'bond_depth', 'caretaking_vuln', 'stranger_clash', 'ensemble_banter', 'jealousy_arena'] },
-      { id: 'tension', title: '波澜张力', ids: ['world_alive', 'mystery_hook', 'dilemma_bargain', 'combat_tactic'] },
-      { id: 'adult', title: '亲密成人', ids: ['edge_tease', 'nsfw_play'] },
-    ];
+    // 24 题材 = 4 大语义分组 × 6 格：桌面 3 列 × 2 行，手机 2 列 × 3 行。
+    const themeGroups = MODULE_DOMAIN_GROUPS.map((group) => ({
+      id: group.domain,
+      title: group.title,
+      ids: MODULE_ORDER.filter((m) => m.domain === group.domain).map((m) => m.id),
+    }));
     const modById = Object.fromEntries(MODULE_ORDER.map((m) => [m.id, m]));
     const r18LockedNow = globalSettings.r18Lock !== false;
     const chipFor = (id) => {
@@ -1635,14 +1634,23 @@ export function createMicroPanel({
         ${locked ? '<span class="fd-theme-lock">🔒</span>' : ''}
       </button>`;
     };
-    const themeGroupsHtml = themeGroups.map((group) => `
+    const themeGroupsHtml = themeGroups.map((group) => {
+      const onCount = group.ids.filter((id) => ['x1', 'x2', 'x3'].includes(blocks[id])).length;
+      return `
       <div class="fd-theme-group" data-fd-group="${group.id}">
-        <div class="fd-theme-group-title">${group.title}</div>
+        <div class="fd-theme-group-head">
+          <span class="fd-theme-group-title">${group.title} · ${onCount}/${group.ids.length}</span>
+          <span class="fd-theme-group-actions">
+            <button type="button" class="fd-theme-mini" data-fd-group-fill="${group.id}" title="只把这一组 6 个模块设为 ×1（尊重 R18 锁）">全开</button>
+            <button type="button" class="fd-theme-mini" data-fd-group-clear="${group.id}" title="只把这一组 6 个模块清零">全关</button>
+          </span>
+        </div>
         <div class="fd-theme-chips">${group.ids.map(chipFor).join('')}</div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
     const summaryText = activeEntries.length === 0
-      ? '已启 0/18 · 点题材标签开始'
-      : `已启 ${activeEntries.length}/18 · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
+      ? `已启 0/${MODULE_ORDER.length} · 点题材标签开始`
+      : `已启 ${activeEntries.length}/${MODULE_ORDER.length} · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
     // 默认常开：任何预设（含全随机）之后题材标签都必须保持可点，绝不因预设而折叠。
     const poolOpen = themePoolOpen !== false;
     const cellsHtml = `
@@ -2152,6 +2160,40 @@ export function createMicroPanel({
       onStateChanged?.();
       render();
     });
+
+    // 分组一键微操：只动本组 6 个模块，其余 18 格纹丝不动。
+    const applyGroup = (domain, fill) => {
+      const cs = getChatState();
+      const gs = getGlobalSettings();
+      const r18Locked = gs.r18Lock !== false;
+      for (const m of MODULE_ORDER.filter((mod) => mod.domain === domain)) {
+        if (cs.blocks[m.id] === 'blocked') continue;
+        if (!fill) {
+          cs.blocks[m.id] = 'off';
+          continue;
+        }
+        const adult = m.id === 'edge_tease' || m.id === 'nsfw_play';
+        cs.blocks[m.id] = adult && r18Locked ? 'off' : 'x1';
+      }
+      cs.activePresetId = '';
+      saveChatState(host);
+      onStateChanged?.();
+      render();
+    };
+    for (const btn of el.querySelectorAll('[data-fd-group-fill]')) {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        applyGroup(btn.getAttribute('data-fd-group-fill'), true);
+      });
+    }
+    for (const btn of el.querySelectorAll('[data-fd-group-clear]')) {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        applyGroup(btn.getAttribute('data-fd-group-clear'), false);
+      });
+    }
 
     el.querySelector('#fd_open_rules')?.addEventListener('click', () => {
       close();

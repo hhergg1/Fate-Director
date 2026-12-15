@@ -1454,7 +1454,9 @@
 .fd-theme-groups { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
 .fd-theme-group { display: flex; flex-direction: column; gap: 3px; }
 .fd-theme-group-title { font-size: 9.5px; color: var(--fd-text-muted); }
-.fd-theme-chips { display: flex; flex-wrap: wrap; gap: 3px; }
+.fd-theme-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.fd-theme-group-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.fd-theme-group-actions { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
 .fd-theme-chip { position: relative; display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--fd-border); border-radius: 999px; background: transparent; color: var(--fd-text); font-size: 10px; padding: 2px 7px; cursor: pointer; touch-action: pan-y; -webkit-touch-callout: none; user-select: none; }
 .fd-theme-chip[data-fd-state="off"] { opacity: 0.45; border-style: dashed; }
 .fd-theme-chip[data-fd-state="blocked"] { opacity: 0.3; text-decoration: line-through; }
@@ -1512,6 +1514,8 @@
 
 @media (max-width: 680px) {
   .fd-engine-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 375px 手机：4×6 矩阵收敛为 2 列 × 3 行，保证 6 格完整不截断。 */
+  .fd-theme-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fd-theme-chip { padding: 2px 6px; }
   .fd-daily-head-actions { gap: 3px; }
 }
