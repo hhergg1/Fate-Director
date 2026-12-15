@@ -4,6 +4,7 @@
  * 该入口是「仅小魔棒」形态的唯一出口，因此 wand_only 时必须强制存在；
  * 其余形态由 showWandEntry 独立控制。
  */
+import { APP_DISPLAY_NAME } from '../constants.js';
 
 /**
  * 解析入口右侧的紧凑实时状态。
@@ -83,11 +84,11 @@ export function createWandMenuEntry({
     entryEl.className = 'list-group-item flex-container fd-wand-entry';
     entryEl.setAttribute('role', 'button');
     entryEl.setAttribute('tabindex', '0');
-    entryEl.title = '打开 Fate Director 微面板';
+    entryEl.title = `打开 ${APP_DISPLAY_NAME} 微面板`;
 
     const name = document.createElement('span');
     name.className = 'fd-wand-name';
-    name.textContent = '🪄 命运导演';
+    name.textContent = `🎭 ${APP_DISPLAY_NAME}`;
     statusEl = document.createElement('span');
     statusEl.className = 'fd-wand-status';
     entryEl.appendChild(name);

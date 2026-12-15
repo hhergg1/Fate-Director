@@ -20,7 +20,7 @@ import {
   resolveFloatingPosFromPoint,
 } from '../src/ui/floatingDock.js';
 import { resolveWandEntryStatus } from '../src/ui/wandMenuEntry.js';
-import { exportEngineConfig, validateAndImportConfig } from '../src/storage.js';
+import { buildExportFilename, exportEngineConfig, validateAndImportConfig } from '../src/storage.js';
 
 const CSS = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
 
@@ -156,6 +156,21 @@ test('F1-5 小魔棒状态优先级：总开关关闭 > 休眠/跳过 > 任意�
   assert.equal(resolveWandEntryStatus({}).label, '运行中');
 });
 
+test('F1-5b 新导出文件名统一 fate-weave-* 前缀，旧 schema 导入保持兼容', () => {
+  const at = new Date('2026-12-15T12:34:56.000Z');
+  assert.equal(buildExportFilename('config', at), 'fate-weave-config-20261215-123456.json');
+  assert.equal(buildExportFilename('pack', at), 'fate-weave-pack-20261215-123456.json');
+  assert.equal(buildExportFilename('diagnostics', at), 'fate-weave-diagnostics-20261215-123456.txt');
+  assert.equal(buildExportFilename('unknown', at), 'fate-weave-config-20261215-123456.json');
+
+  const legacy = JSON.stringify({
+    schema: 'fate-director-config-v1',
+    config: { uiDisplayMode: 'floor' },
+  });
+  const imported = validateAndImportConfig(legacy, createDefaultGlobalSettings());
+  assert.equal(imported.ok, true, '旧版 fate-director-config-v1 必须继续可导入');
+});
+
 test('F1-6 fixed 红线：悬浮球 / 悬浮条只用 left+top，绝不出现 bottom:0 或 inset:0', () => {
   for (const selector of ['.fd-floating-orb {', '.fd-floating-dock {']) {
     const rule = cssRule(selector);
@@ -167,4 +182,15 @@ test('F1-6 fixed 红线：悬浮球 / 悬浮条只用 left+top，绝不出现 bo
   }
   assert.match(CSS, /\.fd-mes-active \.ch_name\s*\{[^}]*flex-wrap:\s*wrap/s, '窄屏必须允许换行');
   assert.match(CSS, /\.fd-mes-active \.ch_name > \.fd-mes-controls\s*\{[^}]*order:\s*99/s, '控制条必须落到角色名下方');
+});
+
+test('F1-7 manifest：只改展示名，homePage / auto_update / version 原样保留', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.display_name, 'Fate & Weave');
+  assert.match(manifest.description, /Fate & Weave/);
+  assert.equal(manifest.author, 'Fate & Weave Team');
+  assert.equal(manifest.homePage, 'https://github.com/hhergg1/Fate-Director');
+  assert.equal(manifest.auto_update, true);
+  assert.equal(manifest.version, '1.1.0');
+  assert.equal(manifest.generate_interceptor, 'fateDirectorInterceptor');
 });

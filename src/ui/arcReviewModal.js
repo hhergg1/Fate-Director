@@ -9,6 +9,7 @@
  * 事件绑定只使用简单选择器（#id / [attr] / .class），以兼容单元测试的手写解析型假 DOM。
  */
 import { saveChatState } from '../storage.js';
+import { APP_DISPLAY_NAME } from '../constants.js';
 import {
   addRealHook,
   cancelActiveArc,
@@ -381,10 +382,10 @@ export function createArcReviewModal({
       : '';
 
     backdrop.innerHTML = `
-      <div class="fd-modal" role="dialog" aria-label="故事链剧本大纲">
+      <div class="fd-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 故事链剧本大纲">
         <div class="fd-modal-head">
           <div class="fd-row">
-            <strong>📜 剧本大纲</strong>
+            <strong>📜 ${APP_DISPLAY_NAME} 剧本大纲</strong>
             ${engineBadge}
             ${arc.isFinalAct ? '<span class="fd-btn fd-mini-chip fd-btn-warn">终幕收束</span>' : ''}
             <span class="fd-muted-note fd-num">${escapeHtml(arc.modelName || '')}${arc.durationMs ? ` · ${(arc.durationMs / 1000).toFixed(1)}s` : ''}</span>

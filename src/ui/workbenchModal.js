@@ -1,4 +1,5 @@
 import {
+  APP_DISPLAY_NAME,
   DEFAULT_SAFE_RANDOM_POOL,
   EXT_KEY,
   L2_POSITIONS,
@@ -6,6 +7,7 @@ import {
   THEMES,
 } from '../constants.js';
 import {
+  buildExportFilename,
   estimateGlobalSizeBytes,
   exportCustomPack,
   exportEngineConfig,
@@ -144,7 +146,7 @@ export function buildDiagnosticsReport(entries, meta = {}) {
   const list = Array.isArray(entries) ? entries : [];
   const safeMeta = meta && typeof meta === 'object' ? meta : {};
   const lines = [
-    '=== Fate Director 排障报告 ===',
+    `=== ${APP_DISPLAY_NAME} 排障报告 ===`,
     `版本: ${safeMeta.version ? String(safeMeta.version) : 'unknown'}`,
     `时间: ${safeMeta.timestamp ? String(safeMeta.timestamp) : '-'}`,
     `主题: ${safeMeta.theme ? String(safeMeta.theme) : '-'}`,
@@ -193,6 +195,36 @@ async function copyTextToClipboard(text) {
     return false;
   } finally {
     area?.remove();
+  }
+}
+
+/**
+ * 触发一次本地文件下载。浏览器不支持 Blob URL 时安全返回 false，
+ * 界面仍保留「生成到文本框」的复制路径。
+ */
+function downloadTextFile(filename, text, mime = 'application/json;charset=utf-8') {
+  const UrlCtor = globalThis.URL;
+  const BlobCtor = globalThis.Blob;
+  if (typeof document === 'undefined' || typeof UrlCtor?.createObjectURL !== 'function' || typeof BlobCtor !== 'function') {
+    return false;
+  }
+  let url = '';
+  let anchor = null;
+  try {
+    url = UrlCtor.createObjectURL(new BlobCtor([text], { type: mime }));
+    anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click?.();
+    return true;
+  } catch (err) {
+    reportError('workbench.downloadTextFile', err);
+    return false;
+  } finally {
+    anchor?.remove?.();
+    if (url) setTimeout(() => UrlCtor.revokeObjectURL?.(url), 0);
   }
 }
 
@@ -511,7 +543,7 @@ export function createWorkbenchModal({
 
       <section class="fd-section-card" id="fd_ui_entry_section">
         <div class="fd-section-title">🖥️ 界面与入口</div>
-        <div class="fd-muted-note" style="margin-bottom:4px;">决定 Fate Director 平时以什么形态出现在聊天界面；随时可一键互切。</div>
+        <div class="fd-muted-note" style="margin-bottom:4px;">决定 ${APP_DISPLAY_NAME} 平时以什么形态出现在聊天界面；随时可一键互切。</div>
         ${settingRow({
           title: '显示形态',
           desc: '楼层胶囊跟随最新 AI 楼层；悬浮窗可自由拖动贴边；仅小魔棒只保留扩展菜单入口。',
@@ -521,7 +553,7 @@ export function createWorkbenchModal({
           title: '🪄 在小魔棒菜单显示入口',
           desc: (gs.uiDisplayMode || 'floor') === 'wand_only'
             ? '仅小魔棒形态必须保留入口，否则将无法再打开面板（已自动锁定）。'
-            : '关闭后扩展菜单里不再出现「命运导演」一行。',
+            : `关闭后扩展菜单里不再出现「${APP_DISPLAY_NAME}」一行。`,
           controlHtml: `<input type="checkbox" id="fd_show_wand_entry" ${gs.showWandEntry !== false || (gs.uiDisplayMode || 'floor') === 'wand_only' ? 'checked' : ''} ${(gs.uiDisplayMode || 'floor') === 'wand_only' ? 'disabled' : ''}>`,
         })}
       </section>
@@ -1518,6 +1550,7 @@ export function createWorkbenchModal({
           <div class="fd-hub-title">🩺 诊断与排障（${entries.length} 条）</div>
           <div class="fd-row" style="gap:4px;">
             <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_diag_copy">一键复制脱敏排障报告</button>
+            <button type="button" class="fd-btn fd-mini-chip" id="fd_diag_download">下载报告</button>
             <button type="button" class="fd-btn fd-mini-chip" id="fd_diag_clear">清空日志</button>
           </div>
         </div>
@@ -1563,6 +1596,7 @@ export function createWorkbenchModal({
         </div>
         <div class="fd-btn-row">
           <button type="button" class="fd-btn" id="fd_exp_pack">导出自定义卡包 JSON</button>
+          <button type="button" class="fd-btn" id="fd_dl_pack">下载卡包文件</button>
         </div>
         <div class="fd-muted-note">把自定义卡片与命运刻度打包分享给朋友；对方导入后即可使用。</div>
       </section>
@@ -1574,6 +1608,7 @@ export function createWorkbenchModal({
         </div>
         <div class="fd-btn-row">
           <button type="button" class="fd-btn" id="fd_exp_config">导出引擎配置 JSON</button>
+          <button type="button" class="fd-btn" id="fd_dl_config">下载配置文件</button>
         </div>
         <textarea class="fd-textarea" id="fd_import_area" placeholder="在此粘贴要导入的配置或卡包 JSON（也可点击导出按钮直接预览生成内容）">${escapeHtml(importText)}</textarea>
         <div class="fd-btn-row">
@@ -1672,9 +1707,9 @@ export function createWorkbenchModal({
     else paneHtml = renderRulesHub(gs, cs);
 
     backdrop.innerHTML = `
-      <div class="fd-modal" role="dialog" aria-label="Fate Director 深度工作台">
+      <div class="fd-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 深度工作台">
         <div class="fd-modal-head">
-          <strong class="fd-modal-title">Fate Director 工作台 <span class="fd-scope-badge">全局默认</span></strong>
+          <strong class="fd-modal-title">${APP_DISPLAY_NAME} 工作台 <span class="fd-scope-badge">全局默认</span></strong>
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-modal-close" id="fd_wb_close" aria-label="关闭工作台">✕</button>
         </div>
         <div class="fd-modal-body">
@@ -2607,12 +2642,30 @@ export function createWorkbenchModal({
     });
     backdrop.querySelector('#fd_exp_config')?.addEventListener('click', () => {
       importText = JSON.stringify(exportEngineConfig(gs), null, 2);
-      dataNotice = { type: 'ok', msg: '已生成引擎配置 JSON 到下方文本框，请复制保存。' };
+      dataNotice = { type: 'ok', msg: `已生成引擎配置 JSON（默认文件名 ${buildExportFilename('config')}）到下方文本框，请复制保存。` };
       render();
     });
     backdrop.querySelector('#fd_exp_pack')?.addEventListener('click', () => {
       importText = JSON.stringify(exportCustomPack(gs), null, 2);
-      dataNotice = { type: 'ok', msg: '已生成自定义卡包 JSON 到下方文本框，请复制保存。' };
+      dataNotice = { type: 'ok', msg: `已生成自定义卡包 JSON（默认文件名 ${buildExportFilename('pack')}）到下方文本框，请复制保存。` };
+      render();
+    });
+    backdrop.querySelector('#fd_dl_config')?.addEventListener('click', () => {
+      const filename = buildExportFilename('config');
+      if (downloadTextFile(filename, JSON.stringify(exportEngineConfig(gs), null, 2))) {
+        dataNotice = { type: 'ok', msg: `已下载配置备份：${filename}` };
+      } else {
+        dataNotice = { type: 'err', msg: '当前环境不支持文件下载，请用左侧「导出引擎配置 JSON」后手动复制。' };
+      }
+      render();
+    });
+    backdrop.querySelector('#fd_dl_pack')?.addEventListener('click', () => {
+      const filename = buildExportFilename('pack');
+      if (downloadTextFile(filename, JSON.stringify(exportCustomPack(gs), null, 2))) {
+        dataNotice = { type: 'ok', msg: `已下载自定义卡包：${filename}` };
+      } else {
+        dataNotice = { type: 'err', msg: '当前环境不支持文件下载，请用左侧「导出自定义卡包 JSON」后手动复制。' };
+      }
       render();
     });
     const applyImportedConfig = (merged) => {
@@ -2685,11 +2738,25 @@ export function createWorkbenchModal({
         });
         const copied = await copyTextToClipboard(report);
         diagNotice = copied
-          ? { type: 'ok', msg: `已复制脱敏排障报告（${entries.length} 条日志）。` }
+          ? { type: 'ok', msg: `已复制脱敏排障报告（${entries.length} 条日志，默认文件名 ${buildExportFilename('diagnostics')}）。` }
           : { type: 'err', msg: '复制失败：当前环境不支持剪贴板，请手动展开日志复制。' };
         render();
       });
       task.catch((err) => reportError('workbench.copyDiagnostics', err));
+    });
+    backdrop.querySelector('#fd_diag_download')?.addEventListener('click', () => {
+      const entries = getDiagnostics();
+      const report = buildDiagnosticsReport(entries, {
+        version: EXTENSION_VERSION,
+        timestamp: new Date().toISOString(),
+        theme: gs.theme || 'native',
+        userAgent: globalThis.navigator?.userAgent || '',
+      });
+      const filename = buildExportFilename('diagnostics');
+      diagNotice = downloadTextFile(filename, report, 'text/plain;charset=utf-8')
+        ? { type: 'ok', msg: `已下载脱敏排障报告：${filename}` }
+        : { type: 'err', msg: '当前环境不支持文件下载，请用「一键复制脱敏排障报告」。' };
+      render();
     });
     backdrop.querySelector('#fd_diag_clear')?.addEventListener('click', () => {
       clearDiagnostics();

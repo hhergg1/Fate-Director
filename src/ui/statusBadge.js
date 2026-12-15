@@ -8,6 +8,7 @@
 import { closeMessageBadgePopover } from './messageBadge.js';
 import { findLatestAiMessageEl, findLatestChatMessage } from './dom.js';
 import { createCapsuleKernel } from './capsuleKernel.js';
+import { APP_DISPLAY_NAME } from '../constants.js';
 
 export function createStatusBadge({
   onTogglePanel,
@@ -52,7 +53,7 @@ export function createStatusBadge({
     const el = document.createElement('div');
     el.className = 'fd-mes-controls';
     el.setAttribute('role', 'toolbar');
-    el.setAttribute('aria-label', 'Fate Director 三引擎快捷控制');
+    el.setAttribute('aria-label', `${APP_DISPLAY_NAME} 三引擎快捷控制`);
 
     const view = kernel.createEngineBar();
 
@@ -187,8 +188,8 @@ export function createStatusBadge({
     emptyBtn = document.createElement('button');
     emptyBtn.type = 'button';
     emptyBtn.className = 'fd-empty-entry';
-    emptyBtn.title = 'Fate Director（当前为空存档：点这里查看 3 步上手并起链）';
-    emptyBtn.setAttribute('aria-label', '打开 Fate Director 微面板与 3 步上手引导');
+    emptyBtn.title = `${APP_DISPLAY_NAME}（当前为空存档：点这里查看 3 步上手并起链）`;
+    emptyBtn.setAttribute('aria-label', `打开 ${APP_DISPLAY_NAME} 微面板与 3 步上手引导`);
     emptyBtn.textContent = '🎨 上手';
     emptyBtn.addEventListener('click', (e) => {
       e.preventDefault();

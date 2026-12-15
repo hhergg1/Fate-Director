@@ -539,7 +539,7 @@ test('D15 capMetadataObject：核心骰面 / 卡片摘要优先保留，低优�
       attached: true,
       channel: 'user_tail',
       position: '最后一条 user 消息尾部',
-      appendedTail: '【命运导演】'.repeat(40).slice(0, 400),
+      appendedTail: '【Fate & Weave】'.repeat(40).slice(0, 400),
       tailPreview: '尾'.repeat(220),
       charCount: 400,
       estTokens: 267,

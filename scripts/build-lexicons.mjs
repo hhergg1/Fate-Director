@@ -7,11 +7,11 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'data');
 
-const FILE_STORY_1 = path.join(ROOT, 'Fate Director 全量纯方向叙事向量词库 (v5.0 3360+完整版).md');
-const FILE_STORY_2 = path.join(ROOT, 'Fate Director 全量纯方向叙事向量词库补全篇 (M14补全-M28 + 24套纯方向骨架.md');
-const FILE_SINGLE = path.join(ROOT, 'Fate Director 单轮全模块纯方向叙事向量词库 (v5.0 重构版).md');
+const FILE_STORY_1 = path.join(ROOT, 'Fate & Weave 全量纯方向叙事向量词库 (v5.0 3360+完整版).md');
+const FILE_STORY_2 = path.join(ROOT, 'Fate & Weave 全量纯方向叙事向量词库补全篇 (M14补全-M28 + 24套纯方向骨架.md');
+const FILE_SINGLE = path.join(ROOT, 'Fate & Weave 单轮全模块纯方向叙事向量词库 (v5.0 重构版).md');
 // v5.2 日常多元化补充包：第 18 模块 / 减法禁令 / 错频对撞 / 伏笔三分支。
-const FILE_DAILY_V52 = path.join(ROOT, 'Fate Director 日常多元化词库 v5.2 升级补充包.md');
+const FILE_DAILY_V52 = path.join(ROOT, 'Fate & Weave 日常多元化词库 v5.2 升级补充包.md');
 
 const META_SLOGAN_REWRITES = {
   'V05#100': '防御微松的瞬间，角色展露出超越表面设定的鲜活本真',

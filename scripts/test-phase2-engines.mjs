@@ -479,7 +479,7 @@ test('P2-12 Swipe / Regenerate 幂等：reroll / lock / free 均不二次推进�
 });
 
 test('P2-13 实际注入原文：appendedTail 精确记录且不被 220 字尾预览截断', async () => {
-  const longTail = `【命运导演】${'长'.repeat(300)}`;
+  const longTail = `【Fate & Weave】${'长'.repeat(300)}`;
   const dc = buildDeliveryCheck('用户正文', `用户正文${longTail}`, longTail);
   assert.equal(dc.attached, true);
   assert.equal(dc.channel, 'user_tail');

@@ -8,10 +8,11 @@
  */
 
 import { recordDiagnostic } from './diagnostics.js';
+import { APP_DISPLAY_NAME } from '../constants.js';
 
 export const ZH_CN = {
   // ---------- 通用 ----------
-  'common.appName': 'Fate Director（命运导演）',
+  'common.appName': APP_DISPLAY_NAME,
   'common.close': '关闭',
   'common.cancel': '取消',
   'common.confirm': '确认',
@@ -53,20 +54,20 @@ export const ZH_CN = {
   'error.retryHint': '可稍后重试；连续失败会自动降级到本地引擎。',
 
   // ---------- 抽屉卡片 ----------
-  'drawer.title': 'Fate Director（命运导演）',
+  'drawer.title': APP_DISPLAY_NAME,
   'drawer.subtitle': 'v1.1.0',
   'drawer.quick.microPanel': '打开微面板',
   'drawer.quick.workbench': '深度工作台',
   'drawer.quick.arcReview': '故事链剧本大纲',
   'drawer.quick.diagnostics': '查看诊断日志',
-  'drawer.toggle': '命运导演总开关',
+  'drawer.toggle': `${APP_DISPLAY_NAME} 总开关`,
   'drawer.toggle.on': '已开启',
   'drawer.toggle.off': '已关闭',
   'drawer.errorBadge': '⚠ {count} 个错误',
   'drawer.errorBadge.none': '无错误',
 
   // ---------- 斜杠指令帮助 ----------
-  'cmd.help.title': 'Fate Director 指令帮助',
+  'cmd.help.title': `${APP_DISPLAY_NAME} 指令帮助`,
   'cmd.help.roll': '/fd roll：立即掷一次命运骰（可带优/劣势与修正值）。',
   'cmd.help.draw': '/fd draw：立即抽一张日常卡并预览。',
   'cmd.help.arc': '/fd arc next|pause|resume|review：推进、暂停、恢复或打开剧本大纲。',
@@ -121,7 +122,7 @@ export const ZH_CN = {
   'drawer.footer.theme': '主题：{name}',
 
   // ---------- 斜杠指令（st/slashCommands） ----------
-  'slash.helpString': '/fd roll | draw | arc | snooze | status · 命运导演指令',
+  'slash.helpString': `/fd roll | draw | arc | snooze | status · ${APP_DISPLAY_NAME} 指令`,
   'slash.invalid': '无效的子命令：{sub}。可用：roll / draw / arc / snooze / status。',
   'slash.error': '指令「{sub}」执行失败，详情见诊断日志。',
   'slash.deps.missing': '指令依赖未就绪：缺少设置读取器。',
@@ -151,7 +152,7 @@ export const ZH_CN = {
   'slash.snooze.set': '💤 已休眠 {turns} 轮',
   'slash.snooze.wake': '已立刻唤醒',
   'slash.snooze.hint': '用法：/fd snooze <N>（0–999 的整数，N=0 立即唤醒）。',
-  'slash.status.header': '📋 Fate Director 状态',
+  'slash.status.header': `📋 ${APP_DISPLAY_NAME} 状态`,
   'slash.status.master': '总开关：{state}',
   'slash.status.on': '开',
   'slash.status.off': '关',
@@ -166,7 +167,7 @@ export const ZH_CN = {
   'slash.status.diceLine': '{mode} · 修正 {modifier} · 点数 {roll}',
 
   // ---------- Phase 4A：L1 导演台 ----------
-  'l1.title': '命运导演',
+  'l1.title': APP_DISPLAY_NAME,
   'l1.scope.chat': '当前聊天',
   'l1.tab.vibe': '氛围',
   'l1.tab.arc': '故事链',
@@ -345,7 +346,7 @@ export const ZH_CN = {
   'review.close': '关闭',
 
   // ---------- Phase 4B：工作台 4 大中心 ----------
-  'wb.title': 'Fate Director 工作台',
+  'wb.title': `${APP_DISPLAY_NAME} 工作台`,
   'wb.scope.global': '全局默认',
   'wb.hub.rules': '导演规则',
   'wb.hub.models': '模型通道',

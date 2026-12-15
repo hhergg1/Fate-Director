@@ -1,4 +1,4 @@
-import { DEFAULT_SAFE_RANDOM_POOL, MODULE_ORDER } from '../constants.js';
+import { APP_DISPLAY_NAME, DEFAULT_SAFE_RANDOM_POOL, MODULE_ORDER } from '../constants.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
 import { getEphemeralState, setEphemeralState } from '../core/store.js';
 import {
@@ -599,7 +599,7 @@ export function createMicroPanel({
           <span class="fd-scope-badge">${t('l1.scope.chat')}</span>
         </div>
         <div class="fd-l1-tools">
-          <button type="button" class="fd-switch" id="fd_main_switch" role="switch" aria-checked="${globalSettings.enabled ? 'true' : 'false'}" title="Fate Director 总开关"></button>
+          <button type="button" class="fd-switch" id="fd_main_switch" role="switch" aria-checked="${globalSettings.enabled ? 'true' : 'false'}" title="${APP_DISPLAY_NAME} 总开关"></button>
           <button type="button" class="fd-btn fd-icon-btn${chatState.snoozeTurns > 0 ? ' fd-active' : ''}" id="fd_btn_snooze" title="休眠倒计时">${snoozeLabel}</button>
           <button type="button" class="fd-btn fd-icon-btn${chatState.blindMode ? ' fd-active' : ''}" id="fd_btn_blind" title="${chatState.blindMode ? '盲抽模式已开启（防剧透）' : '盲抽模式已关闭'}">${chatState.blindMode ? '🙈' : '👁️'}</button>
           <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_display_mode" title="${displayTitle}" aria-label="${displayTitle}">${displayIcon}</button>

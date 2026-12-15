@@ -1,6 +1,14 @@
 export const EXT_KEY = 'fate_director';
 export const PROMPT_TAG = 'fate_director_live_cue';
 
+/**
+ * 对外展示品牌名。内部存储键、CSS 前缀、DOM id 与 /fd 指令永远不随品牌改名。
+ */
+export const APP_DISPLAY_NAME = 'Fate & Weave';
+
+/** 新导出文件的默认前缀；旧 fate-director-* schema 文件仍保持可导入。 */
+export const EXPORT_FILE_PREFIX = 'fate-weave';
+
 export const MAX_CUE_CHARS = 260;
 export const MAX_CUE_WITH_DICE_CHARS = 320;
 export const MAX_HISTORY_ITEMS = 30;
@@ -76,4 +84,3 @@ export function createDefaultBlocks() {
   blocks.slice_vibe = 'x1';
   return blocks;
 }
-

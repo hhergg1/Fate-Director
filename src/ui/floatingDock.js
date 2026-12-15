@@ -7,6 +7,7 @@
 import { normalizeFloatingPos } from '../core/schema.js';
 import { saveGlobalSettings } from '../storage.js';
 import { showToastMessage } from './dom.js';
+import { APP_DISPLAY_NAME } from '../constants.js';
 
 export const ORB_SIZE = 42;
 export const SAFE_MARGIN = 8;
@@ -140,7 +141,7 @@ export function createFloatingDock({
       orbEl.type = 'button';
       orbEl.id = 'fd-floating-orb';
       orbEl.className = 'fd-floating-orb';
-      orbEl.setAttribute('aria-label', 'Fate Director 悬浮窗');
+      orbEl.setAttribute('aria-label', `${APP_DISPLAY_NAME} 悬浮窗`);
       orbEl.setAttribute('aria-expanded', 'false');
       orbEl.innerHTML = '<span class="fd-floating-orb-icon">🎲</span><span class="fd-floating-orb-sleep">💤</span><span class="fd-floating-orb-armed">⏳</span>';
       orbEl.style.display = 'none';
@@ -161,7 +162,7 @@ export function createFloatingDock({
       dockEl.id = 'fd-floating-dock';
       dockEl.className = 'fd-floating-dock';
       dockEl.setAttribute('role', 'toolbar');
-      dockEl.setAttribute('aria-label', 'Fate Director 悬浮快捷条');
+      dockEl.setAttribute('aria-label', `${APP_DISPLAY_NAME} 悬浮快捷条`);
       dockEl.style.display = 'none';
 
       capsulesEl = document.createElement('div');
@@ -436,12 +437,12 @@ export function createFloatingDock({
     orbEl.classList.toggle('fd-orb-running', !off && !sleeping);
     orbEl.classList.toggle('fd-orb-armed', armed);
     orbEl.title = off
-      ? 'Fate Director 已停用 · 点开悬浮条查看'
+      ? `${APP_DISPLAY_NAME} 已停用 · 点开悬浮条查看`
       : sleeping
-        ? '命运导演休眠 / 跳过中 · 点开悬浮条唤醒'
+        ? `${APP_DISPLAY_NAME} 休眠 / 跳过中 · 点开悬浮条唤醒`
         : armed
           ? '有下轮挂起项 · 点开悬浮条继续操作'
-          : 'Fate Director 运行中 · 点开悬浮快捷条';
+          : `${APP_DISPLAY_NAME} 运行中 · 点开悬浮快捷条`;
   }
 
   function sync() {

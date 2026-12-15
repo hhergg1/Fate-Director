@@ -4,7 +4,7 @@ const ROOT_ATTR = 'data-fd-theme';
 
 /**
  * Apply one of the 4 supported pure-CSS-variable themes to the root element
- * and any open Fate Director portal containers.
+ * and any open Fate & Weave portal containers.
  * @param {string} themeId
  */
 export function applyTheme(themeId) {

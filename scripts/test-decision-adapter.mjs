@@ -88,7 +88,7 @@ test('D1-2 端点智能补全：不重复拼接 /systemone 或 /decisions', () =
 
 test('D1-3 OpenRouter 附带 X-Title；Gemini 模型前缀被剥离', () => {
   const headers = buildDecisionHeaders({ providerId: 'openrouter', apiKey: 'k' }, 'systemone');
-  assert.equal(headers['X-Title'], 'Fate Director');
+  assert.equal(headers['X-Title'], 'Fate & Weave');
   assert.equal(cleanGeminiModelId('google/models/gemini-decision-1'), 'gemini-decision-1');
   assert.equal(cleanGeminiModelId('models/gemini-decision-1'), 'gemini-decision-1');
   assert.equal(cleanGeminiModelId('gemini-decision-1'), 'gemini-decision-1');

@@ -2,7 +2,7 @@
  * 兼容门面：对外保留 v2 的全部导出签名，内部委托 core/schema.js 与 core/store.js。
  * 新代码请直接使用 src/core/*。
  */
-import { EXT_KEY, MAX_HISTORY_ITEMS, MAX_SNAPSHOT_BYTES } from './constants.js';
+import { EXPORT_FILE_PREFIX, EXT_KEY, MAX_HISTORY_ITEMS, MAX_SNAPSHOT_BYTES } from './constants.js';
 import { createDefaultGlobalSettings, migrateGlobalSettings, sanitizeGlobalSettingsForExport } from './core/schema.js';
 import {
   getChatState,
@@ -155,6 +155,22 @@ export function exportEngineConfig(globalSettings) {
     exportedAt: new Date().toISOString(),
     config: engineOnly,
   };
+}
+
+/**
+ * 新导出文件的默认文件名：fate-weave-<kind>-YYYYMMDD-HHmmss.<ext>。
+ * 仅影响文件名；导入侧仍接受旧 fate-director-* schema。
+ *
+ * @param {'config'|'pack'|'diagnostics'|string} kind
+ * @param {Date} [date]
+ * @returns {string}
+ */
+export function buildExportFilename(kind, date = new Date()) {
+  const safeKind = ['config', 'pack', 'diagnostics'].includes(kind) ? kind : 'config';
+  const iso = (date instanceof Date && Number.isFinite(date.getTime()) ? date : new Date()).toISOString();
+  const stamp = iso.replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-');
+  const ext = safeKind === 'diagnostics' ? 'txt' : 'json';
+  return `${EXPORT_FILE_PREFIX}-${safeKind}-${stamp}.${ext}`;
 }
 
 export function exportCustomPack(globalSettings) {

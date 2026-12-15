@@ -9,6 +9,7 @@
 import { reportError } from '../core/diagnostics.js';
 import { t } from '../core/i18n.js';
 import { mutateArc } from '../engines/arc/arcStateMachine.js';
+import { APP_DISPLAY_NAME } from '../constants.js';
 
 const KNOWN_SUBCOMMANDS = new Set(['roll', 'draw', 'arc', 'snooze', 'status']);
 const ARC_ACTIONS = ['next', 'pause', 'resume', 'review'];
@@ -384,7 +385,7 @@ export function registerFdSlashCommands({ host, deps = {} } = {}) {
       ctx.registerSlashCommand(
         'fd',
         async (args) => (await executeFdCommand(args, deps)).text,
-        'Fate Director 命令',
+        `${APP_DISPLAY_NAME} 命令`,
       );
       return true;
     }

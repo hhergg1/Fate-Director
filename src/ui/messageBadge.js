@@ -1,6 +1,7 @@
 import { readFloorSnapshot, saveChatState, saveGlobalSettings } from '../storage.js';
 import { stageSwipeReroll } from '../diceEngine.js';
 import { escapeHtml, findChatMessageById, findLatestChatMessage } from './dom.js';
+import { APP_DISPLAY_NAME } from '../constants.js';
 
 let singletonPopover = null;
 let popoverAnchorEl = null;
@@ -333,7 +334,7 @@ export function renderBadgeForMessageId(msgId, { host, globalSettings, chatState
   const diceStealth = (snap.diceVisibility || snap.dice?.visibility) === 'stealth';
   const eventDiceStealth = (snap.eventDiceVisibility || snap.eventDice?.visibility) === 'stealth';
   if (posMode === 'dot') {
-    badge.title = 'Fate Director 触发详情（点击查看）';
+    badge.title = `${APP_DISPLAY_NAME} 触发详情（点击查看）`;
   } else if (chatState.blindMode || diceStealth || eventDiceStealth) {
     badge.textContent = snap.roll != null || snap.eventRoll != null ? '🎲' : '🎭 盲盒';
     badge.title = diceStealth || eventDiceStealth ? '无感盲掷（点击查看/重roll）' : '盲抽模式已开启（点击揭晓详情）';
@@ -352,7 +353,7 @@ export function renderBadgeForMessageId(msgId, { host, globalSettings, chatState
       if (snap.arcStep) pieces.push(snap.arcStep);
       if (snap.title) pieces.push(snap.title);
       badge.textContent = pieces.join(' · ') || '命运';
-      badge.title = '点击查看本轮 Fate Director 详情';
+      badge.title = `点击查看本轮 ${APP_DISPLAY_NAME} 详情`;
     }
   }
 

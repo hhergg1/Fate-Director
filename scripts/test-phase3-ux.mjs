@@ -3040,6 +3040,7 @@ test('WAND-1 小魔棒入口：状态实时同步，点击关闭菜单并打开 
     ui.refresh();
     const entry = ui.dom.extensionsMenu.querySelector('#fd-wand-entry');
     assert.ok(entry);
+    assert.match(entry.textContent, /Fate & Weave/, '小魔棒入口必须使用新品牌名');
     assert.match(entry.textContent, /运行中/);
 
     await ui.lifecycle.stageDiceRoll({});
@@ -3129,6 +3130,29 @@ test('WB-UI-1 工作台「界面与入口」：三形态选择器 + 小魔棒开
     assert.notEqual(checkbox.getAttribute('disabled'), null, '仅小魔棒形态必须锁定入口开关');
   } finally {
     ui.workbench.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('BRAND-1 对外标题统一 Fate & Weave：微面板、工作台与剧本大纲同步', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'vibe');
+    let panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.match(panel.querySelector('.fd-l1-status-label').textContent, /🎭 Fate & Weave/, '微面板左上角必须使用新品牌');
+    ui.microPanel.close();
+
+    ui.workbench.open('rules');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.match(backdrop.querySelector('.fd-modal-title').textContent, /Fate & Weave 工作台/);
+    ui.workbench.close();
+
+    ui.arcReview.open();
+    const review = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.match(review.querySelector('.fd-modal-title')?.textContent || review.textContent, /Fate & Weave 剧本大纲/);
+    ui.arcReview.close();
+  } finally {
     await tick(5);
     ui.dom.restore();
   }

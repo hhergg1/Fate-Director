@@ -1,23 +1,23 @@
-# Fate Director（命运导演）项目交接文档
+# Fate & Weave 项目交接文档
 
 > 最后更新：2026-12-15
 > 公开发布版本：**v1.1.0**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）
-> 工作区：`d:\工作区\Fate Director`
+> 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
 ---
 
 ## 1. 项目概览与当前状态
 
-**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.1.0`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.1.0`），采用**「战略层：两阶段 AI / 机械故事链（实验性）」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **223 / 223 全部通过**
+  - `node --test scripts/test-*.mjs` → **226 / 226 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **43 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
-  - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
+  - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
 
 ---
@@ -25,7 +25,7 @@
 ## 2. 目录与模块清单
 
 ```text
-Fate Director/
+Fate & Weave/
 ├── manifest.json                 # ST 扩展清单（version 1.1.0，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
@@ -37,7 +37,7 @@ Fate Director/
 │   ├── test-engines.mjs          # 引擎基线测试（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/5+1 引擎、双骰 UI、AI 楼层限定/悬浮窗/小魔棒（71）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/5+1 引擎、双骰 UI、AI 楼层限定/悬浮窗/小魔棒/品牌标题（72）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
@@ -48,7 +48,7 @@ Fate Director/
 │   ├── test-daily-v52.mjs         # v5.2 词库完整性、6 子模块开关、1 核心 + ≤1 减法预算、错频老实触发、命运骰解耦、伏笔单槽/冻结/Swipe 幂等、挂起预览一致（14）
 │   ├── test-director-brain.mjs    # 四合一单次 HTTP、≤60 题、四区独立结算、挂起路径、渠道容量、失败降级、精简 X-Ray（10）
 │   ├── test-dice-v2.mjs           # 4 级难度区间、双轨独立难度、事件骰恒定通用、旧档迁移、挂起生命周期、4KB 保护、swipePolicy（7）
-│   └── test-ui-floating.mjs       # 界面三形态 Schema/迁移、导入导出、悬浮几何钳位、手势阈值、小魔棒状态、fixed 红线（7）
+│   └── test-ui-floating.mjs       # 界面三形态 Schema/迁移、导入导出文件名、悬浮几何钳位、手势阈值、小魔棒状态、fixed 红线、manifest 品牌兼容（9）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
 │   ├── single_turn_pool.json     # 12 引力维度 + 18 模块 392 卡（含 phase / motifs / contextReq）+ 16 套三分支伏笔 + 8 错频 + 24 减法禁令
 │   ├── furnace_and_slots.json    # 14 槽位模板 + 8 组词库 + 四轨 9,300 熔炉（左右词表带 group）
@@ -80,6 +80,10 @@ Fate Director/
                                   # floatingDock / wandMenuEntry / microPanel /
                                   # messageBadge / arcReviewModal / workbenchModal
 ```
+
+### 2.1 持久化与兼容说明
+
+为保持老存档向下兼容，内部 `extension_settings` 与 `chat_metadata` 键名沿用原内部标识：`fate_director`、楼层快照 `extra.fate_director`、注入标签 `fate_director_live_cue`、以及配置/卡包 schema `fate-director-config-v1` / `fate-director-pack-v1` **全部保持不变**。品牌更名只影响展示层、文档与新导出文件的默认文件名（`fate-weave-*`）；旧版导出的配置与卡包仍可正常导入。
 
 ---
 
@@ -137,7 +141,7 @@ Fate Director/
 # 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（223/223）
+# 2. 运行全部单元测试（226/226）
 node --test scripts/test-*.mjs
 
 # 3. 动态导入自检（index.js + src/**/*.js，共 43 个运行时模块）
@@ -281,7 +285,7 @@ node scripts/check-imports.mjs
 - **验证**：`node --test scripts/test-*.mjs`（**166/166**，新增 P4-20/P4-21）；无头 Chrome 在 **375×667** 与 **375×812** 下用真实触摸手势实测：面板底边 `655 / 800 ≤ 视口`，`.fd-l1-body` `clientHeight 194 / 292 ≥ 180` 且 `scrollHeight > clientHeight`，第 17 个模块与底部操作按钮均可划到，工作台可滚到底部、零横向溢出，顶栏 `maxChildRight=322.5 < 375`、零溢出零热区重叠；探针测完已删除。
 
 ### 7.14 v1.1.0 日常多元化 + 四合一决策 + 故事链 UI 瘦身
-- **词库 v5.2**：`build-lexicons.mjs` 直接读取根目录 `Fate Director 日常多元化词库 v5.2 升级补充包.md`（与其余词库源一样不纳入 git，只提交生成物）。新增第 18 模块 `banter_turn` 24 卡，单轮池 **18 模块 / 392 卡**；`contrastFormulas` 8 套、`negativeConstraints` 24 条（≤18 字，无字数/篇幅/玩家视角条款）、`delayedSeeds` 16 套升级为 `branches.{warm,comedic,suspense}`；8 套快捷预设补 `banter_turn` 权重。
+- **词库 v5.2**：`build-lexicons.mjs` 直接读取根目录 `Fate & Weave 日常多元化词库 v5.2 升级补充包.md`（与其余词库源一样不纳入 git，只提交生成物）。新增第 18 模块 `banter_turn` 24 卡，单轮池 **18 模块 / 392 卡**；`contrastFormulas` 8 套、`negativeConstraints` 24 条（≤18 字，无字数/篇幅/玩家视角条款）、`delayedSeeds` 16 套升级为 `branches.{warm,comedic,suspense}`；8 套快捷预设补 `banter_turn` 权重。
 - **Schema**：`dailySubModules`（6 开关，默认全开）、`contrastRate`（0.12）、`negativeConstraintRate`（0.30）、`decisionControlsTrigger`（true）；聊天级 `activeForeshadowing` 单槽（约 60B），旧 `activeSeeds` 迁移时只保留最近到期的一条后退休。
 - **日常引擎**：`src/dailyDiversification.js` 统一核心轨分配（卡 / 槽 / 炉 / 错频 / 伏笔互斥择一）+ 唯一修饰层减法禁令；单轮 Prompt 恒为 **1 核心 + ≤1 条 ≤18 字禁令**；核心全关安全空跑；错频在本地绝不按上下文自动静默；伏笔单槽、关开关冻结、Swipe/Regen 不扣减、分支只读 `lastMood` 不读骰点；`previewNextDailyCue` 与真正注入完全一致。
 - **四合一大脑**：`src/engines/pipeline/directorBrain.js` 把 A 日常竞标 / B 上一楼病症 / C 伏笔三分支 / D 故事链场记合并进一次 `askDecisionQuestions`（`decisionGateway` 单次调用、绝不分批）。题数上限 `min(60, 渠道单批上限)`；A 静默线、B 0.72 独立门槛、C 优先于 A、D 沿用滞回；`armedDailyCue` / 预抽卡只跳过 A/B/C、保留 D；失败无感降级本地。`decisionControlsTrigger=false` 时先掷本地概率。
@@ -309,3 +313,12 @@ node scripts/check-imports.mjs
 - **无锚点定位**：`microPanel` 显式 `open(null)` 时清空旧锚点；无锚点分支改为水平居中、`top:8px` 安全区，`maxHeight = Math.max(220, vh - top - 12)`，绝不写 `bottom`。
 - **Schema**：`uiDisplayMode`（floor / floating / wand_only，默认 floor）、`showWandEntry`（默认 true）、`floatingPos { edge, yRatio }`（默认 right / 0.35，比例 0.08~0.88）、`mobileFloatTipDismissed`（默认 false）。导入统一走 `migrateGlobalSettings` 归一化，`wand_only` 强制 `showWandEntry=true`。
 - **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**223/223**）、词库连续重建 5/5 字节一致、`git diff --check` 干净；无头 Chrome（CDP）在 **1280×800 暗 / 1280×800 浅 / 375×812 / 375×667** 四场景全部通过：User 为最新楼层时仅 AI 楼层 1 条胶囊、User/系统 0 残留、`.ch_name` `scrollWidth == clientWidth`（375 下 341/341）、角色名宽 32px；floating 后 `#chat` 胶囊清零，悬浮条 336×63（375）/ 514×39（桌面）、零横向溢出、三组胶囊、双骰与日常手抽/取消成功且保持展开、「贴回楼层」恢复 floor；L1 无锚点场景面板底边 `655/667`、`800/812`，居中且 `.fd-l1-body` 可滚到底；所有 fixed 元素无 `bottom:0` / `inset:0`。探针与临时文件已删除。
+
+### 7.17 v1.1.0 品牌更名：对外展示统一为 Fate & Weave
+- **只改展示层**：`manifest.json` 的 `display_name` 改为 `Fate & Weave`，新增品牌化 `description`，`author` 改为 `Fate & Weave Team`；`homePage`、`auto_update`、`version` 原样保留。
+- **单一品牌常量**：`src/constants.js` 新增 `APP_DISPLAY_NAME = 'Fate & Weave'` 与 `EXPORT_FILE_PREFIX = 'fate-weave'`；i18n、微面板、楼层条、悬浮窗、小魔棒、消息角标、工作台、剧本大纲与 `/fd` 命令描述统一引用。
+- **内部标识零破坏**：`EXT_KEY = 'fate_director'`、`PROMPT_TAG = 'fate_director_live_cue'`、`extra.fate_director`、`fate-director-config-v1` / `fate-director-pack-v1` schema、`.fd-*` CSS、`#fd-*` DOM id、`/fd-*` 指令与 `fateDirectorInterceptor` 全部保持原样；旧版配置 / 卡包仍可导入。
+- **新导出文件名**：`buildExportFilename(kind, date)` 统一生成 `fate-weave-config-YYYYMMDD-HHmmss.json`、`fate-weave-pack-*.json`、`fate-weave-diagnostics-*.txt`；工作台新增「下载配置文件 / 下载卡包文件 / 下载报告」按钮，导出提示同步显示默认文件名。
+- **词库源文件更名**：4 份根目录词库 Markdown 与 `build-lexicons.mjs` 路径同步改为 `Fate & Weave ...`；重新生成 `data/*.json` 后零字节漂移。
+- **文档**：README / HANDOFF 标题与正文更名；存储结构章节明确注明内部键名沿用旧标识以保老存档兼容；故事链在 README 中标注为实验性功能。
+- **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**226/226**）、词库重建零漂移、`git diff --check` 干净、`git status` 干净。

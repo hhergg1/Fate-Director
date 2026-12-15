@@ -15,6 +15,7 @@ import {
   getDecisionProvider,
   inferProviderIdFromEndpoint,
 } from './decisionProviders.js';
+import { APP_DISPLAY_NAME } from './constants.js';
 
 export const DECISION_PROTOCOLS = Object.freeze(['systemone', 'gemini_decisions', 'openai_decisions']);
 export const RETRYABLE_STATUS = Object.freeze([429, 502, 503, 504]);
@@ -150,7 +151,7 @@ export function buildDecisionHeaders(providerConfig = {}, protocol = 'systemone'
   } else if (authType === 'bearer' && key) {
     headers.Authorization = `Bearer ${key}`;
   }
-  if (provider.id === 'openrouter') headers['X-Title'] = 'Fate Director';
+  if (provider.id === 'openrouter') headers['X-Title'] = APP_DISPLAY_NAME;
   return headers;
 }
 
