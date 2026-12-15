@@ -91,9 +91,9 @@ export function getEffectiveModuleWeights(chatState, globalSettings, runtimeData
 
   for (const mod of modules) {
     const st = blocks[mod.id] || 'off';
-    if (st === 'x1' || st === 'x2') {
+    if (st === 'x1' || st === 'x2' || st === 'x3') {
       if (!checkItemEligibility(mod, probe, globalSettings)) continue;
-      explicitActive.push({ mod, weight: (st === 'x2' ? 2 : 1) * moduleRoutingMultiplier(mod, probe) });
+      explicitActive.push({ mod, weight: (st === 'x3' ? 3 : st === 'x2' ? 2 : 1) * moduleRoutingMultiplier(mod, probe) });
     }
   }
 
@@ -310,7 +310,7 @@ export function buildContrastDecision(recipe, focus) {
     triggered: true,
     kind: 'contrast',
     moduleId: 'contrast',
-    moduleName: '错频对撞',
+    moduleName: '意外反差',
     moduleIcon: '⚡',
     cardId: `contrast:${recipe.id}`,
     title: `错频·${recipe.title}`,
@@ -377,7 +377,7 @@ export function maturedForeshadow({ chatState, runtimeData }) {
     triggered: true,
     kind: 'seed_branch',
     moduleId: 'world_alive',
-    moduleName: '伏笔回响',
+    moduleName: '跨轮伏笔',
     moduleIcon: '🌱',
     cardId: seed.id,
     title: `伏笔回收·${seed.name}`,
@@ -403,7 +403,7 @@ export function plantForeshadow({ chatState, runtimeData, probe, rng = Math.rand
     triggered: true,
     kind: 'seed_stage1',
     moduleId: 'world_alive',
-    moduleName: '伏笔埋线',
+    moduleName: '跨轮伏笔',
     moduleIcon: '🌱',
     cardId: seed.id,
     title: `轻埋伏笔·${seed.name}`,

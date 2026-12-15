@@ -4,7 +4,7 @@
  */
 import { ALLOWED_GENERATION_TYPES } from '../../constants.js';
 import { planSingleTurnSmart } from '../../singleTurnEngine.js';
-import { getDiceSettings, roll1d100, stagedRollToDecision } from '../../diceEngine.js';
+import { describeArmedRoll, getDiceSettings, roll1d100, rollEvent1d100, stagedRollToDecision } from '../../diceEngine.js';
 import { composeCuePrompt } from '../../promptComposer.js';
 import { isDecisionAvailable } from '../../decisionGateway.js';
 import { runDirectorBrain } from './directorBrain.js';
@@ -38,6 +38,20 @@ export function diceReportFields(dice) {
     diceVisibility: dice.visibility === 'stealth' ? 'stealth' : 'visible',
     diceDirective: dice.directive || dice.tierCue || '',
     diceAnomaly: dice.anomalyText || dice.anomaly || '',
+  };
+}
+
+/** 客观事件骰的精简摘要：与玩家骰分栏，且全部进入 4KB 核心优先字段。 */
+export function eventDiceReportFields(dice) {
+  if (!dice) return {};
+  return {
+    eventDiceRoll: dice.roll,
+    eventDiceTier: dice.tierLabel || '',
+    eventDiceTierShort: dice.tierShort || '',
+    eventDiceTierColor: dice.tierColor || '',
+    eventDiceVisibility: dice.visibility === 'stealth' ? 'stealth' : 'visible',
+    eventDiceDirective: dice.directive || dice.tierCue || '',
+    eventDiceAnomaly: dice.anomalyText || dice.anomaly || '',
   };
 }
 
@@ -87,6 +101,8 @@ function baseReserve(chatState, overrides = {}) {
     stagedCueId: null,
     hadArmedRoll: false,
     armedRollId: null,
+    hadArmedEventRoll: false,
+    armedEventId: null,
     hadArmedDailyCue: false,
     armedDailyId: null,
     usedForce: false,
@@ -136,6 +152,7 @@ export async function runDecisionPipeline({
   type,
   inlineSpec = null,
   armedOneShotRoll = null,
+  armedEventRoll = null,
   armedDailyCue = null,
   forceNextTrigger = false,
   turnHistory = null,
@@ -179,14 +196,22 @@ export async function runDecisionPipeline({
   const stagedDecision = stagedRoll && stagedRoll.roll != null
     ? stagedRollToDecision(stagedRoll, { chatState, runtimeData, globalSettings })
     : null;
+  const diceSettings = getDiceSettings(globalSettings);
+  const playerDiceEnabled = diceSettings.playerDiceEnabled !== false;
+  const eventDiceEnabled = diceSettings.eventDiceEnabled === true;
   const autoDice = chatState?.diceAutoEveryTurn === true;
-  const autoSpec = autoDice ? { mode: 'normal', modifier: 0, intent: '' } : null;
+  const autoSpec = autoDice && playerDiceEnabled ? { mode: 'normal', modifier: 0, intent: '' } : null;
   const armedSpec = inlineSpec || armedOneShotRoll || null;
   const effectiveRollSpec = armedSpec || (stagedDecision
     ? { mode: stagedDecision.mode, modifier: stagedDecision.modifier, intent: stagedDecision.intent, scaleId: stagedDecision.dialId }
     : autoSpec);
   const preRolledDice = !inlineSpec && stagedDecision ? stagedDecision : null;
-  const hasDice = Boolean(effectiveRollSpec || preRolledDice || autoDice);
+  // 事件骰：已挂起优先锁点；否则每轮自动 / 无挂起时现掷。
+  const preRolledEvent = armedEventRoll && armedEventRoll.roll != null
+    ? describeArmedRoll(armedEventRoll, chatState, runtimeData, globalSettings)
+    : null;
+  const eventSpec = armedEventRoll || (autoDice && eventDiceEnabled ? { mode: 'normal', modifier: 0, intent: '' } : null);
+  const hasDice = Boolean(armedSpec || preRolledDice || (playerDiceEnabled && autoDice) || eventSpec || preRolledEvent);
 
   // 三引擎独立判定：总开关/休眠仅暂停日常与故事链，1d100 永远独立。
   const masterAwake = globalSettings?.enabled !== false && !(chatState?.snoozeTurns > 0);
@@ -244,6 +269,8 @@ export async function runDecisionPipeline({
   let swipeStagedCue = activeStaged;
   let swipePreRolledDice = preRolledDice;
   let swipeRollSpec = effectiveRollSpec;
+  let swipePreRolledEvent = preRolledEvent;
+  let swipeEventSpec = eventSpec;
   const swipeRerollActive = Boolean(
     globalSettings?.swipePolicy === 'reroll'
     && isSwipeOrRegen
@@ -288,10 +315,21 @@ export async function runDecisionPipeline({
       }
       swipeRollSpec = null;
     }
+    const wantEvent = eventDiceEnabled || turnHistory.originalRollMeta?.hadEvent === true;
+    if (wantEvent) {
+      if (armedEventRoll?.manualStaged === true) {
+        swipePreRolledEvent = describeArmedRoll(armedEventRoll, chatState, runtimeData, globalSettings);
+      } else {
+        const meta = turnHistory.originalRollMeta?.eventRollMeta || {};
+        swipePreRolledEvent = rollEvent1d100(meta, chatState, runtimeData, globalSettings, rng);
+      }
+      swipeEventSpec = null;
+    }
   }
   const hasSwipeDice = Boolean(swipeRollSpec || swipePreRolledDice);
+  const hasSwipeEvent = Boolean(swipeEventSpec || swipePreRolledEvent);
 
-  if (!hasDice && !hasSwipeDice && !arcActive && !dailyActive) {
+  if (!hasDice && !hasSwipeDice && !hasSwipeEvent && !arcActive && !dailyActive) {
     if (groupDeduped) {
       return skipResult({
         status: 'skipped_prob',
@@ -412,17 +450,27 @@ export async function runDecisionPipeline({
       ? roll1d100(swipeRollSpec, chatState, runtimeData, globalSettings, rng)
       : null);
     if (diceDecision && !diceDecision.visibility) {
-      diceDecision = { ...diceDecision, visibility: getDiceSettings(globalSettings).visibilityMode };
+      diceDecision = { ...diceDecision, visibility: diceSettings.visibilityMode };
+    }
+    let eventDiceDecision = swipePreRolledEvent || (swipeEventSpec
+      ? rollEvent1d100(swipeEventSpec, chatState, runtimeData, globalSettings, rng)
+      : null);
+    if (eventDiceDecision && !eventDiceDecision.visibility) {
+      eventDiceDecision = {
+        ...eventDiceDecision,
+        visibility: eventDiceDecision.stealth ? 'stealth' : diceSettings.visibilityMode,
+      };
     }
 
     const cueText = composeCuePrompt({
       arcDecision,
       singleDecision,
       diceDecision,
+      eventDiceDecision,
       directiveStrength: globalSettings?.directiveStrength || 'standard',
       allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
     });
-    decision = { cueText, arcDecision, singleDecision, diceDecision, arcJudge, decisionXray, brainMeta };
+    decision = { cueText, arcDecision, singleDecision, diceDecision, eventDiceDecision, arcJudge, decisionXray, brainMeta };
   }
 
   const reservePlan = baseReserve(chatState, {
@@ -436,6 +484,8 @@ export async function runDecisionPipeline({
     // 内联骰优先于挂起骰：此时挂起槽绝不能被顺带核销。
     hadArmedRoll: Boolean(armedOneShotRoll) && !inlineSpec,
     armedRollId: inlineSpec ? null : (armedOneShotRoll?.armedId || null),
+    hadArmedEventRoll: Boolean(armedEventRoll),
+    armedEventId: armedEventRoll?.armedId || null,
     hadArmedDailyCue: Boolean(armedDailyCue),
     armedDailyId: armedDailyCue?.armedId || null,
     usedForce,
@@ -502,7 +552,7 @@ export async function runDecisionPipeline({
       tailPreview: '',
     };
 
-  const diceOnly = Boolean(decision.diceDecision && !decision.arcDecision && !decision.singleDecision?.triggered);
+  const diceOnly = Boolean((decision.diceDecision || decision.eventDiceDecision) && !decision.arcDecision && !decision.singleDecision?.triggered);
   // 字段顺序即裁剪优先级：核心摘要 / 骰面在前，大体积辅助详情在后。
   const report = {
     status: 'injected',
@@ -515,9 +565,10 @@ export async function runDecisionPipeline({
     singleLens: decision.singleDecision?.lens || null,
     singlePhase: decision.singleDecision?.phase || null,
     ...diceReportFields(decision.diceDecision),
+    ...eventDiceReportFields(decision.eventDiceDecision),
     reasonText: diceOnly
       ? (globalSettings?.enabled === false ? '独立掷骰（总开关暂停）' : '独立掷骰（日常/故事链未参与）')
-      : (decision.diceDecision ? '独立掷骰（随消息尾部附着）' : (swipeStagedCue ? '已采用预抽待命卡' : `模式：${injectionMode}`)),
+      : (decision.diceDecision || decision.eventDiceDecision ? '独立掷骰（随消息尾部附着）' : (swipeStagedCue ? '已采用预抽待命卡' : `模式：${injectionMode}`)),
     dailyDecisionMeta: decision.singleDecision?.decisionMeta || decision.brainMeta || null,
     decisionXray: decision.decisionXray || null,
     rawCue: decision.cueText,

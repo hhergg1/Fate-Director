@@ -518,12 +518,12 @@ export function createWorkbenchModal({
         <div class="fd-section-title">🧩 日常多元化模块</div>
         <div class="fd-muted-note">每一轨都可独立关闭；无论开多少，单轮永远只产出「1 个核心 + 至多 1 条减法」。</div>
         ${[
-          ['cards', '🃏 主题方向卡', '18 个模块的纯方向卡，按权重抽一张。'],
-          ['slots', '🧩 纯方向槽位模板', '把卡池拆成结构化槽位，现拼现用。'],
-          ['furnace', '🔥 四轨灵感熔炉', '双词异组碰撞，长出更野的细节火花。'],
-          ['contrast', '⚡ 错频对撞反差', '正经外壳 × 离谱内核，制造不降智的反差。'],
-          ['foreshadowing', '🔮 分支演化伏笔', '先轻埋前兆，几轮后按氛围回收。'],
-          ['negativeConstraints', '✂️ 导演减法禁令', '每轮最多一条短禁令，治客服味与戏太满。'],
+          ['cards', '🃏 主题事件', '按题材抽具体方向：18 个模块的纯方向卡，按权重抽一张。'],
+          ['slots', '🧩 要素拼装', '抽象要素混搭不重样：把小波折、情绪转折与余韵拼成新片段。'],
+          ['furnace', '🔥 双词脑洞', '两词跨界撞出火花：两个不相关的方向词碰撞出意外展开。'],
+          ['contrast', '⚡ 意外反差', '故意打破当下画风：暧昧拉满时突遇接地气小插曲。'],
+          ['foreshadowing', '🔮 跨轮伏笔', '先埋钩子隔轮回收：本轮留个无害悬念，几轮后接回剧情。'],
+          ['negativeConstraints', '✂️ 导演禁令', '治 AI 说教与秒解误会：每轮最多一条 ≤18 字短禁令。'],
         ].map(([key, title, desc]) => settingRow({
           title,
           desc,
@@ -1362,6 +1362,7 @@ export function createWorkbenchModal({
     return `
       <div class="fd-card">
         <div class="fd-card-title"><span>🎚️ 1d100 命运刻度方案管理</span></div>
+        <div class="fd-muted-note">DIY 刻度会作为「玩家行动骰」的特化风味使用，自动兼容全部 4 级难度：难度只决定 11 档索引；若 DIY 不是 11 档，则按其自身区间优雅解析。</div>
         <div class="fd-grid-2">
           <label class="fd-muted-note">当前方案
             <select class="fd-input" id="fd_dice_scale_pick">

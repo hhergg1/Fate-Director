@@ -9,6 +9,8 @@ const CUE_MARKERS = [
   '[故事链导演指令',
   '[故事链宏观导演',
   '[命运判定结果',
+  '[玩家行动判定',
+  '[客观局势判定',
 ];
 
 /**
@@ -49,6 +51,7 @@ export function cleanMessageText(raw) {
     .replace(/\[本轮导演指令[\s\S]*?言行。\)/g, '')
     .replace(/\[故事链导演指令[\s\S]*?转弯。\)/g, '')
     .replace(/\[命运判定结果[\s\S]*?字眼。\)/g, '')
+    .replace(/\[(?:玩家行动判定|客观局势判定)[\s\S]*?字眼。\)/g, '')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

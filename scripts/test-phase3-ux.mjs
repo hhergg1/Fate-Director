@@ -797,6 +797,10 @@ async function bootUiHarness({ withArc = false, initialMessages = 1 } = {}) {
     onTogglePanel: (anchor) => microPanel.toggle(anchor),
     onOpenPanelTab: (anchor, tab) => microPanel.open(anchor, tab),
     onToggleDiceAuto: async () => { await lifecycle.toggleDiceAutoEveryTurn(); },
+    onTogglePlayerDice: async () => lifecycle.togglePlayerDiceEnabled(),
+    onToggleEventDice: async () => lifecycle.toggleEventDiceEnabled(),
+    onRerollEventDice: async () => lifecycle.rerollTopbarEventDice(),
+    onClearEventDice: () => lifecycle.clearArmedEventRoll(),
     onRerollDice: async () => { const res = await lifecycle.rerollTopbarDice(); refresh(); return res; },
     onToggleDaily: async () => { await lifecycle.toggleDailyEnabled(); refresh(); },
     onToggleArc: async () => { await lifecycle.toggleArcPaused(); refresh(); },
@@ -815,6 +819,7 @@ async function bootUiHarness({ withArc = false, initialMessages = 1 } = {}) {
     globalSettings: getGlobalSettings(host),
     chatState: getChatState(host),
     armedRoll: lifecycle.getArmedRoll(),
+    armedEventRoll: lifecycle.getArmedEventRoll(),
     armedDailyCue: lifecycle.getArmedDailyCue(),
     liveInlineRoll: null,
     runtimeData,
@@ -990,7 +995,18 @@ test('E2E-6 顶栏三引擎直控：开关 / 重roll / 起链入口全部真实�
 
     dispatchClick(diceSegs[0]);
     await tick(10);
-    assert.equal(ui.cs.diceAutoEveryTurn, true, '🎲 开关必须真实切换');
+    assert.equal(ui.gs.dice.playerDiceEnabled, false, '🎲 开关必须真实切换玩家行动骰');
+    dispatchClick(diceSegs[0]);
+    await tick(10);
+    assert.equal(ui.gs.dice.playerDiceEnabled, true);
+    const eventSwitch = groups[0].querySelector('.fd-mes-event-switch');
+    assert.ok(eventSwitch, '骰子胶囊必须有事件骰独立开关');
+    dispatchClick(eventSwitch);
+    await tick(10);
+    assert.equal(ui.gs.dice.eventDiceEnabled, true, '🌍 开关必须真实切换客观事件骰');
+    dispatchClick(eventSwitch);
+    await tick(10);
+    assert.equal(ui.gs.dice.eventDiceEnabled, false);
 
     // 日常胶囊内置重抽：只挂起日常卡，绝不改故事链；挂起后取消位才出现。
     assert.equal(dailySegs[3].style.display, 'none', '未挂起时取消按钮必须隐藏');
@@ -1004,14 +1020,16 @@ test('E2E-6 顶栏三引擎直控：开关 / 重roll / 起链入口全部真实�
     assert.equal(ui.lifecycle.getArmedDailyCue(), null, '日常胶囊 ✕ 必须真正取消挂起');
 
     // 骰子胶囊内置重抽：必换新点数，✕ 立即清空。
-    dispatchClick(diceSegs[2]);
+    const diceRollBtn = groups[0].querySelector('.fd-mes-roll');
+    const diceCancelBtn = groups[0].querySelector('.fd-mes-cancel');
+    dispatchClick(diceRollBtn);
     await tick(20);
     const firstRoll = ui.lifecycle.getArmedRoll()?.roll;
     assert.ok(firstRoll != null, '骰子胶囊重抽必须挂起骰点');
-    dispatchClick(diceSegs[2]);
+    dispatchClick(diceRollBtn);
     await tick(20);
     assert.notEqual(ui.lifecycle.getArmedRoll()?.roll, firstRoll, '连续重抽必须换新点数');
-    dispatchClick(diceSegs[3]);
+    dispatchClick(diceCancelBtn);
     await tick(10);
     assert.equal(ui.lifecycle.getArmedRoll(), null, '骰子胶囊 ✕ 必须真正取消挂起');
 
@@ -1045,6 +1063,8 @@ test('E2E-8 日常 & 骰子对称闭环：随时 Roll / 随时见全文 / 随时
     const groups = controls.querySelectorAll('.fd-mes-group');
     const dailySegs = groups[1].querySelectorAll('.fd-mes-seg');
     const diceSegs = groups[0].querySelectorAll('.fd-mes-seg');
+    const diceRollBtn = groups[0].querySelector('.fd-mes-roll');
+    const diceCancelBtn = groups[0].querySelector('.fd-mes-cancel');
 
     ui.microPanel.open(controls, 'arc');
     let panel = () => ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
@@ -1082,13 +1102,13 @@ test('E2E-8 日常 & 骰子对称闭环：随时 Roll / 随时见全文 / 随时
     assert.equal(dailySegs[3].style.display, 'none', '取消后顶栏 ✕ 必须隐藏');
 
     // ---- 骰子：Roll → 顶栏可见 → 跨 Tab 完整 Cue → 取消 ----
-    dispatchClick(diceSegs[2]);
+    dispatchClick(diceRollBtn);
     await tick(25);
     const roll = ui.lifecycle.getArmedRoll();
     assert.ok(roll?.roll != null, '顶栏骰子 🔄 必须挂起点数');
     ui.microPanel.render();
-    assert.ok(zone()?.textContent.includes('下轮命运骰'), '必须展示骰点挂起卡');
-    assert.notEqual(diceSegs[3].style.display, 'none');
+    assert.ok(zone()?.textContent.includes('下轮玩家行动骰'), '必须展示骰点挂起卡');
+    assert.notEqual(diceCancelBtn.style.display, 'none');
     dispatchClick(panel().querySelector('#fd_preview_dice_cancel'));
     await tick(10);
     assert.equal(ui.lifecycle.getArmedRoll(), null, '预览卡 ✕ 必须清空挂起骰点');
@@ -1097,7 +1117,7 @@ test('E2E-8 日常 & 骰子对称闭环：随时 Roll / 随时见全文 / 随时
     // ---- 双挂起共存：互不覆盖，各自独立取消 ----
     dispatchClick(dailySegs[2]);
     await tick(25);
-    dispatchClick(diceSegs[2]);
+    dispatchClick(diceRollBtn);
     await tick(25);
     ui.microPanel.render();
     assert.ok(ui.lifecycle.getArmedDailyCue()?.cardId && ui.lifecycle.getArmedRoll()?.roll != null, '必须允许双挂起');
@@ -1237,7 +1257,12 @@ test('P4-1 L1 三段骨架：当前状态条 + 3 标签 + 本轮结果条，默�
     const panel = openMicroPanel(ui);
     assert.ok(panel, '微面板必须真实挂载');
     assert.ok(panel.querySelector('.fd-l1-top'), '必须有顶部固定区');
-    assert.ok(panel.querySelector('.fd-next-preview'), '必须有当前状态条');
+    assert.equal(panel.querySelector('.fd-next-preview'), null, '无瞬态标签时当前状态条必须整行隐藏');
+    ui.cs.skipNextTurn = true;
+    ui.microPanel.render();
+    assert.ok(panel.querySelector('.fd-next-preview'), '有瞬态标签时当前状态条必须出现');
+    ui.cs.skipNextTurn = false;
+    ui.microPanel.render();
     const tabs = [...panel.querySelectorAll('[data-fd-tab]')];
     assert.equal(tabs.length, 3, '必须恰好 3 个标签');
     assert.deepEqual(tabs.map((x) => x.getAttribute('data-fd-tab')), ['vibe', 'arc', 'dice']);
@@ -2041,7 +2066,8 @@ test('P6-1 本轮展示：commit 后顶栏与微面板展示本轮已提交结�
     assert.ok(!text.includes('下轮预告') && !text.includes('下一轮将注入'), '不得出现下一轮剧透文案');
     const dailyView = ui.dom.document.querySelector('.fd-mes-daily .fd-mes-view');
     assert.ok(dailyView.textContent.includes('本轮') || dailyView.textContent.includes('🃏'), '顶栏必须展示本轮日常结果');
-    assert.ok(topbarDiceText(ui).includes('本轮') || topbarDiceText(ui).includes('每轮自动'), '顶栏骰子只展示本轮/策略状态');
+    if (report.diceRoll != null) assert.ok(topbarDiceText(ui).includes(String(report.diceRoll)), '顶栏骰子只展示本轮已提交结果');
+    else assert.ok(topbarDiceText(ui).includes('🎲'), '无骰点时只展示轨道图标');
     assert.equal(problemDiagnostics().length, 0, `不得有错误诊断：${JSON.stringify(problemDiagnostics())}`);
   } finally {
     await tick(5);
@@ -2687,6 +2713,140 @@ test('P4-27 创意工坊：392 卡全量可浏览，可按第 18 模块筛选', 
     fireEvent(filter, 'change');
     assert.equal(backdrop.querySelectorAll('[data-fd-card-row]').length, 24, '筛选后只剩 24 张纯对话卡');
   } finally {
+    ui.dom.restore();
+  }
+});
+
+// ===================== v1.1.0 增量：日常 5+1 引擎 / 题材池 / 命运骰双轨 =====================
+
+test('P4-28 日常 Tab：空状态隐藏、5+1 引擎微卡片、白话举例条与全关防呆', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const panel = openMicroPanel(ui);
+    assert.equal(panel.querySelector('.fd-next-preview'), null, '无瞬态标签时状态栏必须整行隐藏');
+    const cards = [...panel.querySelectorAll('[data-fd-subengine]')];
+    assert.equal(cards.length, 6, '必须是 5 条核心产出 + 1 条文风修饰');
+    const text = panel.textContent;
+    for (const sub of ['按题材抽具体方向', '抽象要素混搭不重样', '两词跨界撞出火花', '故意打破当下画风', '先埋钩子隔轮回收', '治AI说教与秒解误会']) {
+      assert.ok(text.includes(sub), `缺少常驻副标：${sub}`);
+    }
+    assert.ok(panel.querySelector('#fd_daily_example').textContent.includes('依据已选 18 题材权重'));
+
+    // 点刚切换的引擎，举例条必须即时换成它的白话例子（即使刚把它关掉）。
+    dispatchClick(panel.querySelector('[data-fd-subengine="contrast"]'));
+    assert.equal(ui.gs.dailySubModules.contrast, false);
+    assert.ok(panel.querySelector('#fd_daily_example').textContent.includes('暧昧拉满时'), '举例条必须实时解释刚点的引擎');
+
+    for (const key of ['cards', 'slots', 'furnace', 'foreshadowing']) {
+      dispatchClick(panel.querySelector(`[data-fd-subengine="${key}"]`));
+    }
+    assert.ok(panel.querySelector('#fd_daily_restore_recommended'), '5 条核心全关必须给一键恢复');
+    assert.match(panel.querySelector('#fd_daily_example').textContent, /至少开启 1 项产出引擎/);
+    dispatchClick(panel.querySelector('#fd_daily_restore_recommended'));
+    assert.ok(Object.values(ui.gs.dailySubModules).every(Boolean), '恢复推荐组合必须全开');
+  } finally {
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-29 题材权重池：4 分组 18 标签、三态可读、×2/×3 徽章、无神秘小圆点', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const panel = openMicroPanel(ui);
+    const pool = panel.querySelector('#fd_theme_pool');
+    assert.ok(pool, '必须有题材权重池');
+    assert.equal(pool.querySelectorAll('[data-fd-group]').length, 4, '必须 4 个语义分组');
+    assert.equal(pool.querySelectorAll('[data-fd-mod]').length, 18, '必须 18 个题材标签');
+    assert.equal(pool.querySelectorAll('.fd-random-dot').length, 0, '必须移除神秘小圆点');
+
+    const chip = () => panel.querySelector('[data-fd-mod="life_friction"]');
+    assert.equal(chip().getAttribute('data-fd-state'), 'x1');
+    dispatchClick(chip());
+    assert.equal(chip().getAttribute('data-fd-state'), 'x2');
+    assert.equal(chip().querySelector('[data-fd-x2]').textContent, '×2');
+    dispatchClick(chip().querySelector('[data-fd-x2]'));
+    assert.equal(chip().getAttribute('data-fd-state'), 'x3');
+    assert.equal(chip().querySelector('[data-fd-x2]').textContent, '×3');
+  } finally {
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-30 命运骰 Tab：双卡片、4 难度等宽、风味可换行、事件骰零风味', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'dice');
+    let panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    const playerCard = () => panel.querySelector('[data-fd-dice-card="player"]');
+    const eventCard = () => panel.querySelector('[data-fd-dice-card="event"]');
+    assert.ok(playerCard() && eventCard(), '必须双卡片');
+    assert.equal(playerCard().querySelectorAll('[data-fd-dice-difficulty]').length, 4, '玩家骰 4 级难度');
+    assert.ok(playerCard().querySelectorAll('[data-fd-flavor]').length >= 5, '玩家骰必须有风味胶囊');
+    assert.ok(playerCard().querySelector('#fd_dice_diy'), '必须有 DIY 入口');
+    assert.equal(eventCard().querySelectorAll('[data-fd-flavor]').length, 0, '事件骰恒定通用，绝不显示风味');
+
+    dispatchClick(eventCard().querySelector('#fd_event_dice_enable'));
+    await tick(10);
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.equal(ui.gs.dice.eventDiceEnabled, true);
+    assert.equal(eventCard().querySelectorAll('[data-fd-event-difficulty]').length, 4, '事件骰独立 4 级难度');
+
+    dispatchClick(playerCard().querySelector('[data-fd-dice-difficulty="brutal"]'));
+    await tick(10);
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.equal(ui.gs.dice.playerDiceDifficulty, 'brutal');
+    assert.equal(ui.gs.dice.eventDiceDifficulty, 'standard', '玩家难度绝不联动事件难度');
+  } finally {
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-31 一键定调只联动玩家骰风味，绝不覆盖已选难度', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.gs.dice.playerDiceDifficulty = 'brutal';
+    ui.gs.dice.eventDiceDifficulty = 'easy';
+    const panel = openMicroPanel(ui);
+    dispatchClick(panel.querySelector('[data-fd-preset="romance"]'));
+    assert.equal(ui.gs.dice.playerDiceFlavor, 'romance_sweet', '暧昧预设必须联动恋爱风味');
+    assert.equal(ui.gs.dice.playerDiceDifficulty, 'brutal', '绝不覆盖玩家难度');
+    assert.equal(ui.gs.dice.eventDiceDifficulty, 'easy', '绝不覆盖事件难度');
+  } finally {
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-32 顶栏骰子双轨：玩家 / 事件各自独立启停，关闭轨自动收窄', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const controls = ui.dom.document.querySelectorAll('.fd-mes-controls')[0];
+    const diceGroup = controls.querySelector('.fd-mes-dice');
+    const switches = diceGroup.querySelectorAll('.fd-mes-switch');
+    assert.equal(switches.length, 2, '必须是玩家 + 事件两段开关');
+
+    dispatchClick(switches[0]);
+    await tick(10);
+    assert.equal(ui.gs.dice.playerDiceEnabled, false, '玩家轨独立关闭');
+    assert.equal(ui.gs.dice.eventDiceEnabled, false, '不得误伤事件轨');
+    ui.refresh();
+    const views = diceGroup.querySelectorAll('.fd-mes-view');
+    assert.ok(views[0].classList.contains('fd-mes-track-off'), '关闭轨必须收窄');
+
+    dispatchClick(switches[1]);
+    await tick(10);
+    assert.equal(ui.gs.dice.eventDiceEnabled, true, '事件轨独立开启');
+    ui.refresh();
+    assert.ok(diceGroup.querySelectorAll('.fd-mes-view')[1].textContent.includes('🌍'));
+  } finally {
+    await tick(5);
     ui.dom.restore();
   }
 });

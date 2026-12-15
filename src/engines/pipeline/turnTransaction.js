@@ -7,7 +7,7 @@
  */
 import { createDefaultBlocks, PROMPT_TAG } from '../../constants.js';
 import { getChatState, saveChatState, saveGlobalSettings, appendHistory, writeFloorSnapshot } from '../../storage.js';
-import { createStagedRoll, getDiceSettings, rollOnce, stageSwipeReroll } from '../../diceEngine.js';
+import { createStagedRoll, getDiceSettings, rollEvent1d100, rollOnce, stageSwipeReroll } from '../../diceEngine.js';
 import { probeContext } from '../../contextProbe.js';
 import { recordDiagnostic } from '../../core/diagnostics.js';
 import {
@@ -139,6 +139,8 @@ export function createTurnTransactionManager({
   let current = null;
   let sequence = 0;
   let armedOneShotRoll = null;
+  // 客观事件骰：与玩家一次性骰完全平级的内存挂起槽（各自独立挂起 / 核销 / 保活）。
+  let armedEventRoll = null;
   // 已挂起的具体日常卡：与 armedOneShotRoll 平级的内存槽，只在落地提交时核销。
   let armedDailyCue = null;
   let armedIdentitySeq = 0;
@@ -211,6 +213,28 @@ export function createTurnTransactionManager({
     armedOneShotRoll = null;
   }
 
+  // ---------- 客观事件骰挂起槽（与玩家骰平级） ----------
+  function getArmedEventRoll() {
+    return armedEventRoll;
+  }
+
+  function setArmedEventRoll(spec) {
+    armedEventRoll = spec
+      ? { ...spec, armedId: spec.armedId || nextArmedId('event') }
+      : null;
+    if (armedEventRoll) {
+      const chatState = getChatState(host);
+      if (chatState.skipNextTurn) chatState.skipNextTurn = false;
+    }
+    onStateUpdated?.();
+    return armedEventRoll;
+  }
+
+  function clearArmedEventRoll() {
+    armedEventRoll = null;
+    onStateUpdated?.();
+  }
+
   // ---------- 日常卡挂起槽（生命周期与一次性骰点严格一致） ----------
   function getArmedDailyCue() {
     return armedDailyCue;
@@ -252,6 +276,7 @@ export function createTurnTransactionManager({
   /** 切换聊天时清空所有进程内一次性状态，避免暗骰/强制触发串台到新聊天。 */
   function resetTransient() {
     armedOneShotRoll = null;
+    armedEventRoll = null;
     armedDailyCue = null;
     forceNextTrigger = false;
     // 持久化的挂起骰归属某个聊天：切聊时只有确认是别的聊天留下的才清理，绝不误删本聊天的合法挂起。
@@ -487,6 +512,10 @@ export function createTurnTransactionManager({
       && (!armedOneShotRoll || !tx.reserved.armedRollId || armedOneShotRoll.armedId === tx.reserved.armedRollId)) {
       armedOneShotRoll = null;
     }
+    if (tx.reserved.hadArmedEventRoll
+      && (!armedEventRoll || !tx.reserved.armedEventId || armedEventRoll.armedId === tx.reserved.armedEventId)) {
+      armedEventRoll = null;
+    }
     if (tx.reserved.hadArmedDailyCue
       && (!armedDailyCue || !tx.reserved.armedDailyId || armedDailyCue.armedId === tx.reserved.armedDailyId)) {
       armedDailyCue = null;
@@ -647,7 +676,9 @@ export function createTurnTransactionManager({
           ? (decision.arcDecision.fadingOut
             ? decision.arcDecision.arcTitle || '故事链收束'
             : `第${decision.arcDecision.actIndex || 1}幕·第${(decision.arcDecision.nodeIndex ?? 0) + 1}节·${decision.arcDecision.stage || '推进'}`)
-          : st?.title || (decision.diceDecision ? `命运 ${decision.diceDecision.roll}` : ''),
+          : st?.title
+            || (decision.diceDecision ? `命运 ${decision.diceDecision.roll}` : '')
+            || (decision.eventDiceDecision ? `局势 ${decision.eventDiceDecision.roll}` : ''),
         focus: st?.focus || '',
         roll: decision.diceDecision?.roll ?? null,
         tier: decision.diceDecision?.tierLabel || '',
@@ -655,13 +686,19 @@ export function createTurnTransactionManager({
         diceVisibility: decision.diceDecision?.visibility || '',
         anomaly: decision.diceDecision?.anomalyText || decision.diceDecision?.anomaly || '',
         dice: diceSnapshotDetail(decision.diceDecision),
+        eventRoll: decision.eventDiceDecision?.roll ?? null,
+        eventTier: decision.eventDiceDecision?.tierLabel || '',
+        eventTierShort: decision.eventDiceDecision?.tierShort || '',
+        eventDiceVisibility: decision.eventDiceDecision?.visibility || '',
+        eventAnomaly: decision.eventDiceDecision?.anomalyText || decision.eventDiceDecision?.anomaly || '',
+        eventDice: diceSnapshotDetail(decision.eventDiceDecision),
         arcStep: arcSnapshotStep,
         arcCursor,
         brief: decision.arcDecision
           ? (decision.arcDecision.situationGoal
             || (decision.arcDecision.eventVectors || []).map((v) => v.text).join(' ＋ ')
             || '故事链局势推进')
-          : st?.cueText || decision.diceDecision?.tierCue || '',
+          : st?.cueText || decision.diceDecision?.tierCue || decision.eventDiceDecision?.tierCue || '',
       };
       const compact = writeFloorSnapshot(msg, snapshotPayload);
       appendHistory(chatState, {
@@ -807,6 +844,8 @@ export function createTurnTransactionManager({
       staged: getStagedRoll(),
       armed: armedOneShotRoll,
       effective: getEffectiveArmedRoll(),
+      eventArmed: armedEventRoll,
+      eventEffective: armedEventRoll,
     };
   }
 
@@ -826,6 +865,7 @@ export function createTurnTransactionManager({
     if (!next) {
       chatState.stagedRoll = null;
       armedOneShotRoll = null;
+      armedEventRoll = null;
       saveChatState(host);
       onStateUpdated?.();
       return { enabled: false, staged: null };
@@ -862,6 +902,56 @@ export function createTurnTransactionManager({
     return staged || getEffectiveArmedRoll();
   }
 
+  /** 手掷客观事件骰：与玩家骰完全平级，独立挂起 / 重掷 / 取消。 */
+  async function stageEventRoll(spec = {}) {
+    const globalSettings = getGlobalSettings(host);
+    const chatState = getChatState(host);
+    const settings = getDiceSettings(globalSettings);
+    const base = armedEventRoll || {};
+    const merged = {
+      mode: spec.mode || base.mode || 'normal',
+      modifier: Number(spec.modifier ?? base.modifier ?? 0) || 0,
+      intent: String(spec.intent ?? base.intent ?? '').trim(),
+    };
+    if (settings.visibilityMode === 'stealth') {
+      setArmedEventRoll({ ...merged, track: 'event', visibility: 'stealth', manualStaged: spec.manualStaged === true });
+      return { ...merged, track: 'event', visibility: 'stealth', roll: null };
+    }
+    const runtimeData = await getRuntimeData();
+    let result = rollEvent1d100(merged, chatState, runtimeData, globalSettings);
+    const excludeRoll = Number.isFinite(Number(spec.excludeRoll)) ? Number(spec.excludeRoll) : null;
+    if (excludeRoll != null) {
+      for (let attempt = 0; attempt < 40 && Number(result?.roll) === excludeRoll; attempt += 1) {
+        result = rollEvent1d100(merged, chatState, runtimeData, globalSettings);
+      }
+    }
+    const staged = createStagedRoll(result, {
+      visibility: 'visible',
+      manualStaged: spec.manualStaged === true,
+      chatId: readChatId(host),
+    });
+    return setArmedEventRoll(staged);
+  }
+
+  async function rerollTopbarEventDice() {
+    const base = armedEventRoll || {};
+    return stageEventRoll({
+      mode: base.mode || 'normal',
+      modifier: Number(base.modifier || 0),
+      intent: base.intent || '',
+      manualStaged: true,
+      excludeRoll: base.roll ?? null,
+    });
+  }
+
+  async function toggleArmedEventRoll() {
+    if (armedEventRoll) {
+      clearArmedEventRoll();
+      return null;
+    }
+    return stageEventRoll({ mode: 'normal', modifier: 0, intent: '' });
+  }
+
 
   return {
     prepare,
@@ -874,6 +964,9 @@ export function createTurnTransactionManager({
     getArmedRoll,
     setArmedRoll,
     clearArmedRoll,
+    getArmedEventRoll,
+    setArmedEventRoll,
+    clearArmedEventRoll,
     getArmedDailyCue,
     setArmedDailyCue,
     clearArmedDailyCue,
@@ -894,5 +987,8 @@ export function createTurnTransactionManager({
     toggleArmedRoll,
     toggleDiceAutoEveryTurn,
     rerollTopbarDice,
+    stageEventRoll,
+    rerollTopbarEventDice,
+    toggleArmedEventRoll,
   };
 }

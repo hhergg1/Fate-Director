@@ -51,6 +51,35 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   const clearArmedDailyCue = () => turn.clearArmedDailyCue();
   const cancelArmedDaily = () => turn.cancelArmedDaily();
   const cancelArmedRoll = () => turn.cancelArmedRoll();
+  const getArmedEventRoll = () => turn.getArmedEventRoll();
+  const clearArmedEventRoll = () => turn.clearArmedEventRoll();
+  const stageEventRoll = (spec) => turn.stageEventRoll(spec);
+  const rerollTopbarEventDice = () => turn.rerollTopbarEventDice();
+  const toggleArmedEventRoll = () => turn.toggleArmedEventRoll();
+
+  /** 顶栏 [x] 直接启停双轨（与自动每轮开关相互独立）。 */
+  function setPlayerDiceEnabled(value) {
+    const gs = getGlobalSettings(host);
+    gs.dice = gs.dice || {};
+    gs.dice.playerDiceEnabled = value === true;
+    saveGlobalSettings(host);
+    onStateUpdated?.();
+    return gs.dice.playerDiceEnabled;
+  }
+
+  function togglePlayerDiceEnabled() {
+    const gs = getGlobalSettings(host);
+    return setPlayerDiceEnabled(!(gs.dice?.playerDiceEnabled !== false));
+  }
+
+  function toggleEventDiceEnabled() {
+    const gs = getGlobalSettings(host);
+    gs.dice = gs.dice || {};
+    gs.dice.eventDiceEnabled = !(gs.dice.eventDiceEnabled === true);
+    saveGlobalSettings(host);
+    onStateUpdated?.();
+    return gs.dice.eventDiceEnabled;
+  }
 
   /**
    * 手抽 / 重抽下一轮日常卡：纯预览（零副作用）后写入内存挂起槽。
@@ -280,9 +309,18 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     }
     if (!turnHistory.originalRollMeta) {
       const dice = decision?.diceDecision;
+      const eventDice = decision?.eventDiceDecision;
       turnHistory.originalRollMeta = dice
-        ? { hadRoll: true, mode: dice.mode || 'normal', modifier: Number(dice.modifier || 0), intent: dice.intent || '', scaleId: dice.dialId || null }
-        : { hadRoll: false, mode: 'normal', modifier: 0, intent: '', scaleId: null };
+        ? {
+          hadRoll: true, mode: dice.mode || 'normal', modifier: Number(dice.modifier || 0), intent: dice.intent || '', scaleId: dice.dialId || null,
+          hadEvent: Boolean(eventDice),
+          eventRollMeta: eventDice ? { mode: eventDice.mode || 'normal', modifier: Number(eventDice.modifier || 0), intent: eventDice.intent || '' } : null,
+        }
+        : {
+          hadRoll: false, mode: 'normal', modifier: 0, intent: '', scaleId: null,
+          hadEvent: Boolean(eventDice),
+          eventRollMeta: eventDice ? { mode: eventDice.mode || 'normal', modifier: Number(eventDice.modifier || 0), intent: eventDice.intent || '' } : null,
+        };
     }
     const cardId = decision?.singleDecision?.cardId;
     if (cardId) turnHistory.triedCardIds.add(cardId);
@@ -346,6 +384,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       // 与主动挂起严格互斥：跳过下轮时清空待命卡、待命骰与已挂起的日常卡。
       chatState.stagedCue = null;
       turn.clearArmedDailyCue();
+      turn.clearArmedEventRoll();
       clearStagedRoll();
     }
     saveChatState(host);
@@ -382,6 +421,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
         type,
         inlineSpec: inlineStripped.rollSpec || null,
         armedOneShotRoll: turn.getArmedRoll(),
+        armedEventRoll: turn.getArmedEventRoll(),
         armedDailyCue: turn.getArmedDailyCue(),
         forceNextTrigger: turn.getForceNextTrigger(),
         turnHistory,
@@ -530,6 +570,8 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     handleGenerateInterceptor, handleChatCompletionPromptReady, commitReceivedMessage,
     clearLiveCue, sweepPendingTurnAfterGenerationEnd, dryRunPreview,
     getArmedRoll, setArmedRoll, toggleArmedRoll,
+    getArmedEventRoll, clearArmedEventRoll, stageEventRoll, rerollTopbarEventDice, toggleArmedEventRoll,
+    setPlayerDiceEnabled, togglePlayerDiceEnabled, toggleEventDiceEnabled,
     getArmedDailyCue, clearArmedDailyCue, cancelArmedDaily, cancelArmedRoll, armNextDailyCue, rerollArmedDailyCue,
     getStagedRoll, clearStagedRoll, stageDiceRoll, rerollStagedRoll,
     setDiceVisibility, rerollLastDiceForSwipe, getDiceState,

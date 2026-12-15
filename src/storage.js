@@ -63,6 +63,17 @@ export function buildCompactSnapshot(raw) {
       anomaly: String(raw.dice.anomalyText || '').slice(0, 24),
     }
     : null;
+  const eventDice = raw.eventDice && typeof raw.eventDice === 'object'
+    ? {
+      roll: typeof raw.eventDice.roll === 'number' ? raw.eventDice.roll : null,
+      tier: String(raw.eventDice.tierLabel || '').slice(0, 20),
+      tierShort: String(raw.eventDice.tierShort || '').slice(0, 8),
+      color: String(raw.eventDice.tierColor || '').slice(0, 20),
+      visibility: raw.eventDice.visibility === 'stealth' ? 'stealth' : 'visible',
+      directive: String(raw.eventDice.directive || '').slice(0, 90),
+      anomaly: String(raw.eventDice.anomalyText || '').slice(0, 24),
+    }
+    : null;
 
   const compact = {
     v: 1,
@@ -79,6 +90,12 @@ export function buildCompactSnapshot(raw) {
     arcStep: raw.arcStep || '',
     brief: String(raw.brief || '').slice(0, 44),
     dice,
+    eventRoll: typeof raw.eventRoll === 'number' ? raw.eventRoll : null,
+    eventTier: String(raw.eventTier || '').slice(0, 20),
+    eventTierShort: String(raw.eventTierShort || '').slice(0, 8),
+    eventDiceVisibility: raw.eventDiceVisibility || '',
+    eventAnomaly: String(raw.eventAnomaly || '').slice(0, 18),
+    eventDice,
   };
 
   for (const k of Object.keys(compact)) {
@@ -114,6 +131,9 @@ export function writeFloorSnapshot(msg, snapshot) {
   msg.extra[EXT_KEY] = compact;
   if (snapshot?.dice && typeof snapshot.dice === 'object') {
     msg.extra[EXT_KEY].diceFull = { ...snapshot.dice };
+  }
+  if (snapshot?.eventDice && typeof snapshot.eventDice === 'object') {
+    msg.extra[EXT_KEY].eventDiceFull = { ...snapshot.eventDice };
   }
   // arcCursor 与 diceFull 同级附加，不挤占 buildCompactSnapshot 的 200 字节摘要预算。
   if (snapshot?.arcCursor && typeof snapshot.arcCursor === 'object') {

@@ -2,6 +2,8 @@ import { DEFAULT_SAFE_RANDOM_POOL, MODULE_ORDER } from '../constants.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
 import { getEphemeralState, setEphemeralState } from '../core/store.js';
 import {
+  DICE_DIFFICULTIES,
+  PLAYER_FLAVOR_OPTIONS,
   describeArmedRoll,
   getDiceSettings,
   listDiceScales,
@@ -81,7 +83,7 @@ export function renderDecisionXray(decisionMeta, { open = false } = {}) {
         lines.push(`跨轨胜出：${decisionMeta.winner.label} ${fmt(decisionMeta.winner.score)}${decisionMeta.runnerUp ? ` > ${decisionMeta.runnerUp.label} ${fmt(decisionMeta.runnerUp.score)}` : ''}`);
       }
       if (decisionMeta.diagnosis) {
-        lines.push(`病症挂件：✂️ ${decisionMeta.diagnosis.label} ${fmt(decisionMeta.diagnosis.score)}${decisionMeta.diagnosis.applied ? '' : '（互斥未挂）'}`);
+        lines.push(`导演禁令：✂️ ${decisionMeta.diagnosis.label} ${fmt(decisionMeta.diagnosis.score)}${decisionMeta.diagnosis.applied ? '' : '（互斥未挂）'}`);
       }
       if (decisionMeta.foreshadowBranch) lines.push(`伏笔分支：${decisionMeta.foreshadowBranch.branch} ${fmt(decisionMeta.foreshadowBranch.score)}`);
       if (decisionMeta.arcJudge) lines.push(`故事链裁判：${fmt(decisionMeta.arcJudge.score)} · ${decisionMeta.arcJudge.advanced ? '推进下一节' : '留在本节'}`);
@@ -186,6 +188,13 @@ export function createMicroPanel({
   let launcherCustomBeat = 6;
   let cancelArcConfirm = false;
   let reweaveConfirm = false;
+  // 题材权重池折叠状态：null = 跟随预设（全随机收起、自定义展开）；用户手动点过后记住选择。
+  let themePoolOpen = null;
+  // 最近点过的多元引擎：白话举例条实时展示它，解决手机端无 hover。
+  let lastToggledEngine = 'cards';
+  // 命运骰 Tab：优劣势/修正抽屉与本次手操目标轨。
+  let diceAdvancedOpen = false;
+  let diceRollTarget = 'player';
   let swipeTipText = '';
   let xrayOpen = false;
   let lastAnchorEl = null;
@@ -400,7 +409,7 @@ export function createMicroPanel({
 
   function snapshotSafeHeatFallback(chatState) {
     const b = chatState.blocks || {};
-    const hasHeat = b.edge_tease === 'x1' || b.edge_tease === 'x2' || b.nsfw_play === 'x1' || b.nsfw_play === 'x2';
+    const hasHeat = ['x1', 'x2', 'x3'].includes(b.edge_tease) || ['x1', 'x2', 'x3'].includes(b.nsfw_play);
     if (!hasHeat && !chatState.highHeatTurnsLeft) {
       chatState.previousCalmPresetId = chatState.activePresetId || 'daily';
       chatState.previousCalmBlocks = { ...b };
@@ -409,7 +418,7 @@ export function createMicroPanel({
 
   function activateHeatCooldownIfNeeded(globalSettings, chatState) {
     const b = chatState.blocks || {};
-    const hasHeat = b.edge_tease === 'x1' || b.edge_tease === 'x2' || b.nsfw_play === 'x1' || b.nsfw_play === 'x2';
+    const hasHeat = ['x1', 'x2', 'x3'].includes(b.edge_tease) || ['x1', 'x2', 'x3'].includes(b.nsfw_play);
     const revertTurns = globalSettings.highHeatRevertTurns ?? 6;
     if (hasHeat && globalSettings.highHeatAutoRevert !== false && revertTurns > 0 && !chatState.highHeatTurnsLeft) {
       chatState.highHeatTurnsLeft = revertTurns;
@@ -427,10 +436,17 @@ export function createMicroPanel({
       chatState.blocks[m.id] = 'off';
     }
     for (const [id, w] of Object.entries(preset.weights || {})) {
-      if (w >= 2) chatState.blocks[id] = 'x2';
+      if (w >= 3) chatState.blocks[id] = 'x3';
+      else if (w >= 2) chatState.blocks[id] = 'x2';
       else if (w >= 1) chatState.blocks[id] = 'x1';
     }
     chatState.activePresetId = preset.id || preset.name;
+    // 一键定调只联动玩家骰风味，绝不覆盖用户已选好的难度。
+    if (preset.flavor) {
+      globalSettings.dice = globalSettings.dice || {};
+      globalSettings.dice.playerDiceFlavor = preset.flavor;
+      saveGlobalSettings(host);
+    }
     activateHeatCooldownIfNeeded(globalSettings, chatState);
     saveChatState(host);
     onStateChanged?.();
@@ -443,9 +459,11 @@ export function createMicroPanel({
     const cur = chatState.blocks[modId] || 'off';
     if (!makeX2) {
       snapshotSafeHeatFallback(chatState);
-      chatState.blocks[modId] = cur === 'off' || cur === 'blocked' ? 'x1' : 'off';
-    } else if (cur === 'x1' || cur === 'x2') {
-      chatState.blocks[modId] = cur === 'x1' ? 'x2' : 'x1';
+      chatState.blocks[modId] = cur === 'off' || cur === 'blocked'
+        ? 'x1'
+        : cur === 'x1' ? 'x2' : cur === 'x2' ? 'x3' : 'off';
+    } else if (cur === 'x1' || cur === 'x2' || cur === 'x3') {
+      chatState.blocks[modId] = cur === 'x1' ? 'x2' : cur === 'x2' ? 'x3' : 'x1';
     }
     chatState.activePresetId = '';
     activateHeatCooldownIfNeeded(globalSettings, chatState);
@@ -594,7 +612,7 @@ export function createMicroPanel({
     `;
   }
 
-  function buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedDaily }) {
+  function buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedEventInfo, armedDaily }) {
     const chip = (tab, cls, text) => `<button type="button" class="fd-preview-chip${cls ? ` ${cls}` : ''}" data-fd-goto="${tab}">${text}</button>`;
     const cancelChip = (kind, text) => `<button type="button" class="fd-preview-chip fd-staged" data-fd-cancel="${kind}" title="点击取消该待命干预">${text} ×</button>`;
     const chips = [];
@@ -622,12 +640,19 @@ export function createMicroPanel({
         ? `<span class="fd-preview-chip fd-active">演算中 · 已挂起 ${armedInfo.stealth ? '暗骰' : armedInfo.roll}</span>`
         : cancelChip('dice', label));
     }
+    if (armedEventInfo) {
+      const label = armedEventInfo.stealth ? '事件骰已挂起 · 暗骰' : `事件骰已挂起 ${armedEventInfo.roll} ${armedEventInfo.tierShort}`;
+      chips.push(inFlight
+        ? `<span class="fd-preview-chip fd-active">演算中 · 事件骰已挂起 ${armedEventInfo.stealth ? '暗骰' : armedEventInfo.roll}</span>`
+        : cancelChip('event', label));
+    }
     // 已挂起具体日常卡时，绝不再并列渲染「待命：下轮卡」，否则两颗胶囊互相打架。
     if (chatState.stagedCue && !armedDaily) chips.push(cancelChip('cue', '待命：下轮卡'));
 
     // 常态信息（日常开、骰子自动、第 N 幕 x/y 节）已在各 Tab 内完整呈现：
     // 这一行只保留真正需要玩家留意的瞬态干预，避免复读噪音。
-
+    // 没有任何瞬态标签时整行不渲染，绝不留空框占首屏高度。
+    if (chips.length === 0) return '';
     return `<div class="fd-next-preview" title="${t('l1.preview.clickHint')}"><span class="fd-next-preview-label">${t('l1.preview.label')}</span>${chips.join('')}</div>`;
   }
 
@@ -647,8 +672,8 @@ export function createMicroPanel({
     return parts.length ? `<div class="fd-armed-preview-lens">${parts.join(' · ')}</div>` : '';
   }
 
-  function buildArmedPreviewHtml({ armedDaily, armedInfo, inFlight }) {
-    if (!armedDaily && !armedInfo) return '';
+  function buildArmedPreviewHtml({ armedDaily, armedInfo, armedEventInfo, inFlight }) {
+    if (!armedDaily && !armedInfo && !armedEventInfo) return '';
     const busyNote = inFlight
       ? '<div class="fd-armed-preview-busy">⏳ 本轮演算中 · 已使用挂起；此处改动只影响下一轮</div>'
       : '';
@@ -674,7 +699,7 @@ export function createMicroPanel({
       ? `
         <div class="fd-armed-preview" data-fd-armed-kind="dice">
           <div class="fd-armed-preview-head">
-            <span class="fd-armed-preview-title">🎲 下轮命运骰 · <strong style="color:${escapeHtml(armedInfo.tierColor || 'inherit')};">${armedInfo.stealth ? '暗骰' : `${armedInfo.roll} ${escapeHtml(armedInfo.tierShort || '')}`}</strong></span>
+            <span class="fd-armed-preview-title">🎲 下轮玩家行动骰 · <strong style="color:${escapeHtml(armedInfo.tierColor || 'inherit')};">${armedInfo.stealth ? '暗骰' : `${armedInfo.roll} ${escapeHtml(armedInfo.tierShort || '')}`}</strong></span>
             <span class="fd-armed-preview-tag">${escapeHtml(armedInfo.scaleIcon || '🎲')} ${escapeHtml(armedInfo.scaleName || '')}${armedInfo.stealth ? '' : ` · ${escapeHtml(armedInfo.tierLabel || '')}`}</span>
             <span class="fd-armed-preview-actions">
               <button type="button" class="fd-btn fd-mini-chip" id="fd_preview_dice_reroll">🔄 重掷</button>
@@ -688,7 +713,24 @@ export function createMicroPanel({
         </div>`
       : '';
 
-    return `<div class="fd-armed-zone" id="fd_armed_zone">${busyNote}${dailyCard}${diceCard}</div>`;
+    const eventCard = armedEventInfo
+      ? `
+        <div class="fd-armed-preview" data-fd-armed-kind="event-dice">
+          <div class="fd-armed-preview-head">
+            <span class="fd-armed-preview-title">🌍 下轮客观事件骰 · <strong style="color:${escapeHtml(armedEventInfo.tierColor || 'inherit')};">${armedEventInfo.stealth ? '暗骰' : `${armedEventInfo.roll} ${escapeHtml(armedEventInfo.tierShort || '')}`}</strong></span>
+            <span class="fd-armed-preview-tag">🌍 万象通用·客观事件${armedEventInfo.stealth ? '' : ` · ${escapeHtml(armedEventInfo.tierLabel || '')}`}</span>
+            <span class="fd-armed-preview-actions">
+              <button type="button" class="fd-btn fd-mini-chip" id="fd_preview_event_dice_reroll">🔄 重掷</button>
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_preview_event_dice_cancel">✕ 取消</button>
+            </span>
+          </div>
+          <div class="fd-armed-preview-cue">${armedEventInfo.stealth
+            ? '🙈 暗骰：点数与 Cue 在落地后揭晓（明暗只影响展示，不影响判定）'
+            : escapeHtml(armedEventInfo.directive || '当前档位暂无额外 Cue，按局势自然演出。')}</div>
+        </div>`
+      : '';
+
+    return `<div class="fd-armed-zone" id="fd_armed_zone">${busyNote}${dailyCard}${diceCard}${eventCard}</div>`;
   }
 
   function buildNoticesHtml({ globalSettings, chatState, drift, heatActive }) {
@@ -741,14 +783,8 @@ export function createMicroPanel({
   function buildVibeTab({
     globalSettings,
     chatState,
-    presets,
     presetsHtml,
     cellsHtml,
-    randomBtnCell,
-    r18BtnCell,
-    ratioHtml,
-    activeEntries,
-    randomPool,
     staged,
     report,
     inFlight,
@@ -756,6 +792,10 @@ export function createMicroPanel({
     armedDaily,
   }) {
     const dailyOn = chatState.dailyEnabled !== false;
+    const r18Locked = globalSettings.r18Lock !== false;
+    const subs = globalSettings.dailySubModules || {};
+    const allCoreOff = ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing'].every((key) => subs[key] === false);
+
     const strengthSeg = renderSegmented({
       name: 'strength',
       value: globalSettings.directiveStrength || 'standard',
@@ -786,23 +826,53 @@ export function createMicroPanel({
       ],
     }) : '';
 
+    const engines = [
+      { key: 'cards', icon: '🃏', name: '主题事件', sub: '按题材抽具体方向', example: '依据已选 18 题材权重，抽一张零道具纯方向导演卡。' },
+      { key: 'slots', icon: '🧩', name: '要素拼装', sub: '抽象要素混搭不重样', example: '随机把小波折、情绪转折与余韵拼成全新日常片段。' },
+      { key: 'furnace', icon: '🔥', name: '双词脑洞', sub: '两词跨界撞出火花', example: '用两个不相关的方向词碰撞出意料之外的轻小说展开。' },
+      { key: 'contrast', icon: '⚡', name: '意外反差', sub: '故意打破当下画风', example: '暧昧拉满时突遇接地气小插曲，或严肃对峙里突然破功。' },
+      { key: 'foreshadowing', icon: '🔮', name: '跨轮伏笔', sub: '先埋钩子隔轮回收', example: '本轮悄悄留个无害小悬念，3–6 轮后动态接回剧情。' },
+    ];
+    const modifier = { key: 'negativeConstraints', icon: '✂️', name: '导演禁令', sub: '治AI说教与秒解误会', example: '额外附一句短禁令，如「禁止用旁白解释角色心理」。' };
+
+    const engineCard = (engine, isModifier = false) => {
+      const on = subs[engine.key] !== false;
+      return `<button type="button" class="fd-engine-card${on ? ' fd-on' : ''}${isModifier ? ' fd-engine-modifier' : ''}" data-fd-subengine="${engine.key}" role="switch" aria-checked="${on ? 'true' : 'false'}">
+        <span class="fd-engine-card-icon">${engine.icon}</span>
+        <span class="fd-engine-card-name">${engine.name}</span>
+        <span class="fd-engine-card-sub">${engine.sub}</span>
+        <span class="fd-engine-card-check">${on ? '✓' : ''}</span>
+      </button>`;
+    };
+
+    const activeEngine = engines.find((e) => e.key === lastToggledEngine) || engines[0];
+    const exampleHtml = allCoreOff
+      ? '<span class="fd-engine-example-warn">⚠️ 至少开启 1 项产出引擎日常才会生效</span><button type="button" class="fd-btn fd-mini-chip" id="fd_daily_restore_recommended">恢复推荐组合</button>'
+      : `💬 ${escapeHtml(activeEngine.example)}`;
+
     return `
       <div class="fd-tab-pane" data-fd-pane="vibe">
-        <div class="fd-tab-title-row">
-          <span class="fd-tab-title">🎭 ${t('l1.daily.title')}</span>
-          <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
-            <button type="button" class="fd-btn fd-mini-chip${dailyOn ? ' fd-btn-primary' : ''}" id="fd_btn_daily_toggle" title="日常微导演独立开关（与骰点、故事链互不误伤）">🃏 日常${dailyOn ? '开' : '关'}</button>
-            <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" id="fd_btn_skip_next">${chatState.skipNextTurn ? t('l1.daily.skipActive') : t('l1.daily.skip')}</button>
+        <div class="fd-tab-title-row fd-daily-title-row">
+          <span class="fd-tab-title">🎭 日常微导演</span>
+          <div class="fd-daily-head-actions">
+            <button type="button" class="fd-r18-pill${r18Locked ? ' fd-on' : ''}" data-fd-r18-lock="1" data-fd-state="${r18Locked ? 'x1' : 'off'}" title="R18 全局安全锁：开启时亲密成人题材与敏感预设灰显">${r18Locked ? '🔒 R18' : '🔓 R18'}</button>
+            <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" id="fd_btn_skip_next">⏭️ ${chatState.skipNextTurn ? '已跳过' : '跳过下轮'}</button>
+            <button type="button" class="fd-btn fd-mini-chip${dailyOn ? ' fd-btn-primary' : ''}" id="fd_btn_daily_toggle" title="日常微导演独立开关（与骰点、故事链互不误伤）">${dailyOn ? '[x] 开' : '[ ] 关'}</button>
           </div>
         </div>
+        ${r18Locked ? '<div class="fd-muted-note">🔒 R18 安全锁已开启：亲密成人题材与敏感预设暂时灰显，点顶行 R18 解锁。</div>' : ''}
 
-        ${presets.length ? `<div class="fd-presets-row" id="fd_presets_row">${presetsHtml}</div>` : ''}
+        ${presetsHtml ? `<div class="fd-presets-row" id="fd_presets_row">${presetsHtml}</div>` : ''}
 
-        <div class="fd-blocks-grid">${cellsHtml}${randomBtnCell}${r18BtnCell}</div>
-        <div class="fd-ratio-bar">${ratioHtml}</div>
-        ${activeEntries.length === 0
-          ? `<div class="fd-muted-note">🌀 ${t('l1.daily.ratioSafe', { count: randomPool.size })}</div>`
-          : `<div class="fd-muted-note">左键 关→×1→×2 · 右键/长按 屏蔽 · 点 ×1/×2 徽章切换权重</div>`}
+        <div class="fd-engine-section">
+          <div class="fd-engine-section-title">玩法引擎 · 核心产出（每轮只出 1 项）</div>
+          <div class="fd-engine-grid">${engines.map((e) => engineCard(e)).join('')}</div>
+          <div class="fd-engine-section-title">文风修饰（每轮最多 1 条）</div>
+          ${engineCard(modifier, true)}
+        </div>
+        <div class="fd-engine-example${allCoreOff ? ' fd-engine-example-danger' : ''}" id="fd_daily_example">${exampleHtml}</div>
+
+        ${cellsHtml}
 
         ${armedDaily ? `
         <div class="fd-armed-card${inFlight ? ' fd-armed-card-busy' : ''}">
@@ -842,14 +912,13 @@ export function createMicroPanel({
               </div>
             </div>
           ` : `
-            <div class="fd-row">
-              <span class="fd-muted-note">${t('l1.daily.stagedEmpty')}</span>
-              <div style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end;">
-                <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" id="fd_btn_arm_daily">${armedDaily ? '🔄 重抽下轮卡' : '🎴 手抽下轮卡'}</button>
-                ${armedDaily ? '<button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_btn_cancel_armed_daily">✕ 取消挂起</button>' : ''}
-              </div>
-            </div>
+            <div class="fd-muted-note">${t('l1.daily.stagedEmpty')}</div>
           `}
+        </div>
+
+        <div class="fd-daily-quick-actions">
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_btn_arm_daily">🎴 手抽下轮试试</button>
+          <button type="button" class="fd-link-btn" id="fd_open_rules">⚙️ 调概率与规则 →</button>
         </div>
 
         <div class="fd-section-card fd-quick-bar">
@@ -1173,136 +1242,175 @@ export function createMicroPanel({
   // ---------- Tab 3：命运骰 ----------
 
   function buildDiceTab({
+    globalSettings,
     chatState,
-    activeDice,
     activeDiceVisibility,
     diceMode,
     diceModifier,
     diceIntent,
     diceScales,
-    currentScaleId,
     lastReport,
     inFlight,
     armedInfo,
+    armedEventInfo,
   }) {
+    const settings = getDiceSettings(globalSettings);
+    const playerOn = settings.playerDiceEnabled !== false;
+    const eventOn = settings.eventDiceEnabled === true;
+    const diffMeta = (id) => DICE_DIFFICULTIES.find((d) => d.id === id) || DICE_DIFFICULTIES[1];
     const lastRoll = lastReport?.diceRoll;
     const lastStealth = lastReport?.diceVisibility === 'stealth';
-    const heroHtml = inFlight
-      ? `
-        <div class="fd-dice-hero" data-fd-dice-hero="idle">
-          <div class="fd-dice-hero-idle">⏳ 命运演算中…回复落地后揭晓本轮结果</div>
-        </div>
-      `
-      : lastRoll != null
-        ? `
-        <div class="fd-dice-hero" data-fd-dice-hero="visible">
-          <div class="fd-muted-note">本轮结果</div>
-          <div class="fd-dice-hero-num" style="color:${escapeHtml(lastReport.diceTierColor || 'inherit')};">${lastStealth ? '🙈' : lastRoll}</div>
-          <div class="fd-dice-hero-tier" style="color:${escapeHtml(lastReport.diceTierColor || 'inherit')};">${lastStealth ? '无感盲掷' : escapeHtml(lastReport.diceTierShort || lastReport.diceTier || '')}</div>
-          <div class="fd-dice-hero-meta">
-            ${lastReport.diceAnomaly ? `<span class="fd-intent-tag fd-anomaly-tag">异变：${escapeHtml(lastReport.diceAnomaly)}</span>` : ''}
-          </div>
-          ${lastReport.diceDirective ? `<div class="fd-tab-hint">${escapeHtml(lastReport.diceDirective)}</div>` : ''}
-        </div>
-      `
-        : `
-        <div class="fd-dice-hero" data-fd-dice-hero="idle">
-          <div class="fd-dice-hero-idle">🎲 本轮暂无骰点 · 发送时现场判定</div>
-        </div>
-      `;
-    // 玩家主动挂起的下轮骰点：内容对玩家已知，因此完整展示 + 原地重掷 + 一键取消；
-    // 系统自动抽取的内容依然只在落地后出现。
-    const armedCardHtml = armedInfo
-      ? `
-        <div class="fd-armed-card${inFlight ? ' fd-armed-card-busy' : ''}">
-          <div class="fd-armed-card-head">
-            <span>${inFlight ? '⏳ 命运演算中 · 使用已挂起' : '⏳ 下轮已挂起'}</span>
-            <span class="fd-armed-card-num" style="color:${escapeHtml(armedInfo.tierColor)};">${armedInfo.stealth ? '🙈' : armedInfo.roll}</span>
-          </div>
-          <div class="fd-armed-card-tier" style="color:${escapeHtml(armedInfo.tierColor)};">
-            ${escapeHtml(armedInfo.scaleIcon)} ${escapeHtml(armedInfo.scaleName)} · ${armedInfo.stealth ? '暗骰（落地后揭晓）' : escapeHtml(armedInfo.tierLabel)}
-          </div>
-          ${armedInfo.stealth || !armedInfo.directive ? '' : `<div class="fd-armed-card-cue">${escapeHtml(armedInfo.directive)}</div>`}
-          ${inFlight
-            ? '<div class="fd-muted-note">回复落地后才翻牌；本轮其余内容一律保密。</div>'
-            : `<div class="fd-armed-card-actions">
-                 <button type="button" class="fd-btn fd-mini-chip" id="fd_armed_reroll">${t('l1.dice.reroll')}</button>
-                 <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_armed_cancel">${t('l1.dice.clear')}</button>
-               </div>`}
-        </div>`
-      : '';
-    const pendingHtml = `
-      <div class="fd-row" style="justify-content:flex-start;gap:4px;flex-wrap:wrap;">
-        <button type="button" class="fd-btn fd-mini-chip${armedInfo ? ' fd-btn-primary' : ''}" id="fd_btn_arm_dice">${armedInfo ? '🔄 重掷下轮骰' : '🎲 手掷下轮骰'}</button>
-        ${armedInfo ? '<button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_btn_cancel_armed_dice">✕ 取消挂起</button>' : ''}
+    const lastEvent = lastReport?.eventDiceRoll;
+    const lastEventStealth = lastReport?.eventDiceVisibility === 'stealth';
+
+    const difficultySeg = (attr, value) => renderSegmented({
+      name: attr,
+      value,
+      attrName: `data-fd-${attr}`,
+      size: 'sm',
+      block: true,
+      options: DICE_DIFFICULTIES.map((d) => ({ value: d.id, label: `${d.icon}${d.label}` })),
+    });
+
+    const builtInFlavorIds = new Set(['daily', 'romance', 'edge_tease', 'nsfw_play', 'combat']);
+    const diyFlavors = diceScales
+      .filter((scale) => !builtInFlavorIds.has(scale.id))
+      .map((scale) => ({ id: scale.id, label: scale.name, icon: scale.icon || '🎨' }));
+    const flavorOptions = [...PLAYER_FLAVOR_OPTIONS, ...diyFlavors];
+    const flavorChips = flavorOptions.map((flavor) => `<button type="button" class="fd-flavor-chip${settings.playerDiceFlavor === flavor.id ? ' fd-active' : ''}" data-fd-flavor="${escapeHtml(flavor.id)}">${escapeHtml(`${flavor.icon} ${flavor.label}`)}</button>`).join('');
+
+    const heroFor = (track, value, stealth, tierShort, color) => `
+      <div class="fd-dice-hero fd-dice-hero-sm" data-fd-dice-hero="${value != null ? 'visible' : 'idle'}"${track === 'event' ? ' data-fd-dice-hero-event="1"' : ''}>
+        <div class="fd-muted-note">${track === 'event' ? '🌍 事件' : '🎲 玩家'} · ${inFlight ? '演算中' : '本轮'}</div>
+        <div class="fd-dice-hero-num" style="color:${escapeHtml(color || 'inherit')};">${value == null ? '–' : (stealth ? '🙈' : value)}</div>
+        <div class="fd-dice-hero-tier">${escapeHtml(stealth ? '盲掷' : (tierShort || '待判定'))}</div>
       </div>`;
+
+    const playerArmedCard = armedInfo ? `
+      <div class="fd-armed-card${inFlight ? ' fd-armed-card-busy' : ''}">
+        <div class="fd-armed-card-head">
+          <span>${inFlight ? '⏳ 演算中 · 使用已挂起' : '⏳ 玩家骰已挂起'}</span>
+          <span class="fd-armed-card-num" style="color:${escapeHtml(armedInfo.tierColor)};">${armedInfo.stealth ? '🙈' : armedInfo.roll}</span>
+        </div>
+        <div class="fd-armed-card-tier" style="color:${escapeHtml(armedInfo.tierColor)};">${escapeHtml(armedInfo.scaleIcon)} ${escapeHtml(armedInfo.scaleName)} · ${armedInfo.stealth ? '暗骰（落地后揭晓）' : escapeHtml(armedInfo.tierLabel)}</div>
+        ${armedInfo.stealth || !armedInfo.directive ? '' : `<div class="fd-armed-card-cue">${escapeHtml(armedInfo.directive)}</div>`}
+        ${inFlight ? '' : `<div class="fd-armed-card-actions">
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_armed_reroll">${t('l1.dice.reroll')}</button>
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_armed_cancel">${t('l1.dice.clear')}</button>
+        </div>`}
+      </div>` : '';
+
+    const eventArmedCard = armedEventInfo ? `
+      <div class="fd-armed-card${inFlight ? ' fd-armed-card-busy' : ''}">
+        <div class="fd-armed-card-head">
+          <span>${inFlight ? '⏳ 演算中 · 使用已挂起' : '⏳ 事件骰已挂起'}</span>
+          <span class="fd-armed-card-num" style="color:${escapeHtml(armedEventInfo.tierColor)};">${armedEventInfo.stealth ? '🙈' : armedEventInfo.roll}</span>
+        </div>
+        <div class="fd-armed-card-tier" style="color:${escapeHtml(armedEventInfo.tierColor)};">🌍 万象通用·客观事件 · ${armedEventInfo.stealth ? '暗骰（落地后揭晓）' : escapeHtml(armedEventInfo.tierLabel)}</div>
+        ${armedEventInfo.stealth || !armedEventInfo.directive ? '' : `<div class="fd-armed-card-cue">${escapeHtml(armedEventInfo.directive)}</div>`}
+        ${inFlight ? '' : `<div class="fd-armed-card-actions">
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_event_armed_reroll">${t('l1.dice.reroll')}</button>
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_event_armed_cancel">${t('l1.dice.clear')}</button>
+        </div>`}
+      </div>` : '';
+
+    const manualRow = `
+      <div class="fd-dice-manual-row">
+        ${playerOn ? `<button type="button" class="fd-btn fd-mini-chip${armedInfo ? ' fd-btn-primary' : ''}" id="fd_btn_arm_dice">${armedInfo ? '🔄 重掷玩家骰' : '🎲 手掷玩家骰'}</button>` : ''}
+        ${eventOn ? `<button type="button" class="fd-btn fd-mini-chip${armedEventInfo ? ' fd-btn-primary' : ''}" id="fd_btn_arm_event">${armedEventInfo ? '🔄 重掷事件骰' : '🌍 手掷事件骰'}</button>` : ''}
+        <button type="button" class="fd-link-btn" id="fd_dice_advanced_toggle">🛠️ 优劣势/修正 ${diceAdvancedOpen ? '▴' : '▾'}</button>
+      </div>`;
+
+    const advancedDrawer = diceAdvancedOpen ? `
+      <div class="fd-dice-advanced" id="fd_dice_advanced">
+        ${playerOn && eventOn ? `<div class="fd-row fd-dice-advanced-row"><span class="fd-muted-note">目标轨</span>${renderSegmented({
+          name: 'roll-target',
+          value: diceRollTarget,
+          attrName: 'data-fd-roll-target',
+          size: 'sm',
+          options: [{ value: 'player', label: '🎲 玩家' }, { value: 'event', label: '🌍 事件' }],
+        })}</div>` : ''}
+        <div class="fd-row fd-dice-advanced-row"><span class="fd-muted-note">优劣势</span>${renderSegmented({
+          name: 'dice-mode',
+          value: diceMode,
+          attrName: 'data-fd-dice-mode',
+          size: 'sm',
+          options: [
+            { value: 'dis', label: t('l1.dice.mode.dis') },
+            { value: 'normal', label: t('l1.dice.mode.normal') },
+            { value: 'adv', label: t('l1.dice.mode.adv') },
+          ],
+        })}</div>
+        <div class="fd-row fd-dice-advanced-row"><span class="fd-muted-note">修正</span>
+          <div class="fd-stepper">
+            <button type="button" class="fd-btn fd-mini-chip fd-stepper-btn" data-fd-mod-delta="-1">−</button>
+            <span class="fd-stepper-value fd-num" id="fd_dice_modifier_value">${diceModifier > 0 ? '+' : ''}${diceModifier}</span>
+            <button type="button" class="fd-btn fd-mini-chip fd-stepper-btn" data-fd-mod-delta="1">＋</button>
+          </div>
+        </div>
+        <div class="fd-row fd-dice-advanced-row"><span class="fd-muted-note">意图</span>
+          <input type="text" class="fd-input" id="fd_dice_intent" value="${escapeHtml(diceIntent)}" placeholder="${t('l1.dice.intentPlaceholder')}" style="min-width:0;flex:1;">
+        </div>
+      </div>` : '';
 
     return `
       <div class="fd-tab-pane" data-fd-pane="dice">
         <div class="fd-tab-hint">🎲 ${t('l1.dice.independent')}</div>
-        ${renderSettingRow({
-          title: t('l1.dice.auto'),
-          controlHtml: `<button type="button" class="fd-btn fd-mini-chip${chatState.diceAutoEveryTurn ? ' fd-btn-primary' : ''}" id="fd_dice_auto_toggle">${chatState.diceAutoEveryTurn ? '开' : '关'}</button>`,
-        })}
-        ${renderSettingRow({
-          title: t('l1.dice.visibility'),
-          controlHtml: renderSegmented({
+        <div class="fd-dice-global-row">
+          <button type="button" class="fd-btn fd-mini-chip${chatState.diceAutoEveryTurn ? ' fd-btn-primary' : ''}" id="fd_dice_auto_toggle">${chatState.diceAutoEveryTurn ? '[x] 每轮自动' : '[ ] 每轮自动'}</button>
+          ${renderSegmented({
             name: 'dice-vis',
             value: activeDiceVisibility,
             attrName: 'data-fd-dice-vis',
             size: 'sm',
             options: [{ value: 'visible', label: t('l1.dice.visible') }, { value: 'stealth', label: t('l1.dice.stealth') }],
-          }),
-        })}
-        ${armedCardHtml}
-        ${heroHtml}
-        ${pendingHtml}
-        <div class="fd-section-card">
-          <div class="fd-section-title">🎛️ 掷骰参数（改动即挂起下轮骰点）</div>
-          ${renderSettingRow({
-            title: t('l1.dice.mode'),
-            controlHtml: renderSegmented({
-              name: 'dice-mode',
-              value: diceMode,
-              attrName: 'data-fd-dice-mode',
-              size: 'sm',
-              options: [
-                { value: 'dis', label: t('l1.dice.mode.dis') },
-                { value: 'normal', label: t('l1.dice.mode.normal') },
-                { value: 'adv', label: t('l1.dice.mode.adv') },
-              ],
-            }),
-          })}
-          ${renderSettingRow({
-            title: t('l1.dice.modifier'),
-            controlHtml: `<div class="fd-stepper">
-              <button type="button" class="fd-btn fd-mini-chip fd-stepper-btn" data-fd-mod-delta="-1">−</button>
-              <span class="fd-stepper-value fd-num" id="fd_dice_modifier_value">${diceModifier > 0 ? '+' : ''}${diceModifier}</span>
-              <button type="button" class="fd-btn fd-mini-chip fd-stepper-btn" data-fd-mod-delta="1">＋</button>
-            </div>`,
-          })}
-          ${renderSettingRow({
-            title: t('l1.dice.intent'),
-            controlHtml: `<input type="text" class="fd-input" id="fd_dice_intent" value="${escapeHtml(diceIntent)}" placeholder="${t('l1.dice.intentPlaceholder')}" style="min-width:130px;">`,
-          })}
-          ${renderSettingRow({
-            title: t('l1.dice.scale'),
-            controlHtml: `${renderSegmented({
-              name: 'dice-scale',
-              value: currentScaleId,
-              attrName: 'data-fd-scale',
-              size: 'sm',
-              options: diceScales.map((scale) => ({ value: scale.id, label: `${scale.icon || '🎲'} ${scale.name}` })),
-            })}<button type="button" class="fd-btn fd-mini-chip" id="fd_dice_diy" title="打开工作台命运刻度 DIY">${t('l1.dice.diy')}</button>`,
           })}
         </div>
+
+        <div class="fd-dice-track-card" data-fd-dice-card="player">
+          <div class="fd-dice-track-head">
+            <span class="fd-dice-track-title">🎲 玩家行动骰</span>
+            <span class="fd-dice-track-sub">判定你的言行成败</span>
+            <button type="button" class="fd-btn fd-mini-chip${playerOn ? ' fd-btn-primary' : ''}" id="fd_player_dice_toggle">${playerOn ? '[x]' : '[ ]'}</button>
+          </div>
+          ${playerOn ? `
+            <div class="fd-dice-track-row"><span class="fd-dice-track-label">难度</span>${difficultySeg('dice-difficulty', settings.playerDiceDifficulty)}</div>
+            <div class="fd-dice-track-row fd-dice-flavor-row">
+              <span class="fd-dice-track-label">风味</span>
+              <div class="fd-dice-flavor-chips">${flavorChips}</div>
+              <button type="button" class="fd-link-btn" id="fd_dice_diy" title="打开工作台命运刻度 DIY">🛠️ DIY →</button>
+            </div>` : `<div class="fd-dice-track-off">[ ] 玩家行动骰 · 已关闭 <button type="button" class="fd-btn fd-mini-chip" id="fd_player_dice_enable">开启</button></div>`}
+        </div>
+
+        <div class="fd-dice-track-card" data-fd-dice-card="event">
+          <div class="fd-dice-track-head">
+            <span class="fd-dice-track-title">🌍 客观事件骰</span>
+            <span class="fd-dice-track-sub">判定外界局势 · 恒定万象通用</span>
+            <button type="button" class="fd-btn fd-mini-chip${eventOn ? ' fd-btn-primary' : ''}" id="fd_event_dice_toggle">${eventOn ? '[x]' : '[ ]'}</button>
+          </div>
+          ${eventOn
+            ? `<div class="fd-dice-track-row"><span class="fd-dice-track-label">难度</span>${difficultySeg('event-difficulty', settings.eventDiceDifficulty)}</div>`
+            : `<div class="fd-dice-track-off">[ ] 客观事件骰 · 已关闭 <button type="button" class="fd-btn fd-mini-chip" id="fd_event_dice_enable">开启</button></div>`}
+        </div>
+
+        <div class="fd-dice-summary" id="fd_dice_summary">当前：${playerOn ? `玩家${diffMeta(settings.playerDiceDifficulty).label}(${diffMeta(settings.playerDiceDifficulty).hint})` : '玩家骰关闭'}${eventOn ? ` · 外界${diffMeta(settings.eventDiceDifficulty).label}(${diffMeta(settings.eventDiceDifficulty).hint})` : ''}</div>
+
+        ${playerArmedCard}
+        ${eventArmedCard}
+        <div class="fd-dice-hero-row">
+          ${heroFor('player', lastRoll, lastStealth, lastReport?.diceTierShort || lastReport?.diceTier, lastReport?.diceTierColor)}
+          ${eventOn || lastEvent != null ? heroFor('event', lastEvent, lastEventStealth, lastReport?.eventDiceTierShort || lastReport?.eventDiceTier, lastReport?.eventDiceTierColor) : ''}
+        </div>
+
+        ${manualRow}
+        ${advancedDrawer}
       </div>
     `;
   }
 
   // ---------- 底部：上轮实况 ----------
 
-  function buildFooterHtml({ report, lastDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight }) {
+  function buildFooterHtml({ report, lastDiceHtml, lastEventDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight }) {
     let reportIcon = '○';
     let reportText = t('l1.report.none');
     if (inFlight) {
@@ -1384,6 +1492,7 @@ export function createMicroPanel({
       <div class="fd-report-line">
         <span class="fd-report-summary" title="${escapeHtml(reportText)}"><span class="${reportIcon === '●' ? 'fd-report-dot-on' : 'fd-report-dot-off'}">${reportIcon}</span>${escapeHtml(reportText)}</span>
         ${lastDiceHtml}
+        ${lastEventDiceHtml}
         <button type="button" class="fd-btn fd-mini-chip" id="fd_toggle_report_detail">${showReportDetail ? '收起 ▴' : '展开 ▾'}</button>
       </div>
       ${detailHtml}
@@ -1409,7 +1518,7 @@ export function createMicroPanel({
     const blocks = chatState.blocks || {};
     const activeEntries = MODULE_ORDER.map((m) => ({
       mod: m,
-      weight: blocks[m.id] === 'x2' ? 2 : blocks[m.id] === 'x1' ? 1 : 0,
+      weight: blocks[m.id] === 'x3' ? 3 : blocks[m.id] === 'x2' ? 2 : blocks[m.id] === 'x1' ? 1 : 0,
     })).filter((x) => x.weight > 0);
     const totalWeight = activeEntries.reduce((sum, x) => sum + x.weight, 0);
     const isRandomMode = activeEntries.length === 0;
@@ -1419,27 +1528,12 @@ export function createMicroPanel({
     const presetsHtml = presets
       .map((p) => {
         const active = (p.id && chatState.activePresetId === p.id) || (p.isFullRandom && isRandomMode);
-        return `<button type="button" class="fd-preset-chip${active ? ' fd-active' : ''}" data-fd-preset="${escapeHtml(p.id || p.name)}">${escapeHtml(p.icon ? `${p.icon} ${p.name}` : p.name)}</button>`;
+        const locked = globalSettings.r18Lock !== false && ['edge_tease', 'nsfw_play'].includes(p.id);
+        return `<button type="button" class="fd-preset-chip${active ? ' fd-active' : ''}${locked ? ' fd-r18-locked' : ''}" data-fd-preset="${escapeHtml(p.id || p.name)}" title="${locked ? 'R18 安全锁开启中：解锁后可启用敏感预设' : ''}">${escapeHtml(p.icon ? `${p.icon} ${p.name}` : p.name)}</button>`;
       })
       .join('');
 
-    const heatActive = blocks.edge_tease === 'x1' || blocks.edge_tease === 'x2' || blocks.nsfw_play === 'x1' || blocks.nsfw_play === 'x2';
-
-    const cellsHtml = MODULE_ORDER.map((m) => {
-      const state = blocks[m.id] || 'off';
-      const inRandom = isRandomMode && randomPool.has(m.id);
-      const isActive = state === 'x1' || state === 'x2';
-      return `
-        <div class="fd-block-cell${inRandom ? ' fd-in-random-pool' : ''}" data-fd-mod="${m.id}" data-fd-state="${state}" style="--fd-block-color:${m.color};" title="${escapeHtml(m.name)}（左键开关 · 右键/长按屏蔽）">
-          ${inRandom ? '<span class="fd-random-dot"></span>' : ''}
-          <span class="fd-block-name">${escapeHtml(`${m.icon}${m.short}`)}</span>
-          ${isActive ? `<button type="button" class="fd-x2-badge${state === 'x2' ? ' fd-is-x2' : ''}" data-fd-x2="${m.id}" title="加倍权重">${state === 'x2' ? '×2' : '×1'}</button>` : ''}
-        </div>
-      `;
-    }).join('');
-
-    const randomBtnCell = `<div class="fd-block-cell" data-fd-all-random="1" data-fd-state="${isRandomMode ? 'x1' : 'off'}" title="清空单选切回全随机"><span class="fd-block-name">🌀 全随机</span></div>`;
-    const r18BtnCell = `<div class="fd-block-cell" data-fd-r18-lock="1" data-fd-state="${globalSettings.r18Lock ? 'x1' : 'off'}" title="控制是否锁定成人/亲密内容"><span class="fd-block-name">${globalSettings.r18Lock ? '🔒 R18锁' : '🔓 开放'}</span></div>`;
+    const heatActive = ['x1', 'x2', 'x3'].includes(blocks.edge_tease) || ['x1', 'x2', 'x3'].includes(blocks.nsfw_play);
 
     const ratioHtml = activeEntries.length > 0
       ? activeEntries.map(({ mod, weight }) => {
@@ -1447,6 +1541,44 @@ export function createMicroPanel({
         return `<div class="fd-ratio-seg" style="width:${(weight / totalWeight) * 100}%;background:${mod.color};" title="${escapeHtml(mod.name)} ${pct}%"></div>`;
       }).join('')
       : `<div class="fd-ratio-seg" style="width:100%;background:var(--fd-accent);opacity:0.45;" title="安全全随机底池（${randomPool.size} 模块）"></div>`;
+
+    // 18 题材按 4 个语义分组；三态一眼可读（关 / ×1 / ×2·×3），不再使用神秘小圆点。
+    const themeGroups = [
+      { id: 'daily', title: '日常闲谈', ids: ['life_friction', 'human_quirk', 'slice_vibe', 'comedy_chaos', 'banter_turn', 'solo_ambient'] },
+      { id: 'relation', title: '关系情感', ids: ['romance_sweet', 'bond_depth', 'caretaking_vuln', 'stranger_clash', 'ensemble_banter', 'jealousy_arena'] },
+      { id: 'tension', title: '波澜张力', ids: ['world_alive', 'mystery_hook', 'dilemma_bargain', 'combat_tactic'] },
+      { id: 'adult', title: '亲密成人', ids: ['edge_tease', 'nsfw_play'] },
+    ];
+    const modById = Object.fromEntries(MODULE_ORDER.map((m) => [m.id, m]));
+    const r18LockedNow = globalSettings.r18Lock !== false;
+    const chipFor = (id) => {
+      const m = modById[id];
+      if (!m) return '';
+      const state = blocks[id] || 'off';
+      const weight = state === 'x3' ? 3 : state === 'x2' ? 2 : state === 'x1' ? 1 : 0;
+      const locked = r18LockedNow && (id === 'edge_tease' || id === 'nsfw_play');
+      return `<button type="button" class="fd-theme-chip${locked ? ' fd-theme-locked' : ''}" data-fd-mod="${id}" data-fd-state="${state}" style="--fd-block-color:${m.color};" title="${escapeHtml(m.name)}（左键 关→×1→×2→×3 · 右键/长按屏蔽）${locked ? ' · R18 锁定中' : ''}">
+        <span class="fd-theme-chip-name">${escapeHtml(`${m.icon}${m.short}`)}</span>
+        ${weight >= 2 ? `<span class="fd-theme-badge" data-fd-x2="${id}" title="点击降权">×${weight}</span>` : ''}
+        ${locked ? '<span class="fd-theme-lock">🔒</span>' : ''}
+      </button>`;
+    };
+    const themeGroupsHtml = themeGroups.map((group) => `
+      <div class="fd-theme-group" data-fd-group="${group.id}">
+        <div class="fd-theme-group-title">${group.title}</div>
+        <div class="fd-theme-chips">${group.ids.map(chipFor).join('')}</div>
+      </div>`).join('');
+    const summaryText = activeEntries.length === 0
+      ? `安全随机 ${randomPool.size}/18`
+      : `已启 ${activeEntries.length} 项 · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
+    const poolOpen = themePoolOpen === null ? !isRandomMode : themePoolOpen;
+    const cellsHtml = `
+      <details class="fd-theme-pool" id="fd_theme_pool" ${poolOpen ? 'open' : ''}>
+        <summary class="fd-theme-pool-head"><span class="fd-theme-pool-title">题材权重池 · ${escapeHtml(summaryText)}</span><span class="fd-theme-pool-hint">展开微调 ▾</span></summary>
+        <div class="fd-theme-groups">${themeGroupsHtml}</div>
+        <div class="fd-ratio-bar">${ratioHtml}</div>
+        <div class="fd-muted-note">左键 关→×1→×2→×3 · 右键/长按 屏蔽</div>
+      </details>`;
 
     const report = lifecycle.getLastTurnReport();
     const forceNext = lifecycle.getForceNextTrigger();
@@ -1464,6 +1596,8 @@ export function createMicroPanel({
     const activeDice = diceState.staged || diceState.effective || null;
     // 挂起骰只锁点数：档位 / 色标 / Cue 每次渲染都按当前激活刻度实时解析。
     const armedInfo = describeArmedRoll(activeDice, chatState, runtimeData, globalSettings);
+    const armedEventRoll = typeof lifecycle.getArmedEventRoll === 'function' ? lifecycle.getArmedEventRoll() : null;
+    const armedEventInfo = describeArmedRoll(armedEventRoll, chatState, runtimeData, globalSettings);
     const activeDiceVisibility = activeDice?.visibility || diceState.visibility || 'visible';
     const diceScales = listDiceScales(globalSettings, runtimeData);
     const currentScaleId = activeDice?.scaleId || resolveDiceScaleId(chatState, runtimeData, globalSettings);
@@ -1472,6 +1606,9 @@ export function createMicroPanel({
     const diceIntent = activeDice?.intent || '';
     const lastDiceHtml = report?.diceRoll != null
       ? `<span class="fd-report-summary" style="flex:0 0 auto;color:${escapeHtml(report.diceTierColor || 'var(--fd-text-muted)')};" title="${escapeHtml(report.diceDirective || '')}">🎲 ${report.diceVisibility === 'stealth' ? '盲掷' : `${report.diceRoll}${report.diceTierShort ? ` ${report.diceTierShort}` : ''}`}</span>`
+      : '';
+    const lastEventDiceHtml = report?.eventDiceRoll != null
+      ? `<span class="fd-report-summary" style="flex:0 0 auto;color:${escapeHtml(report.eventDiceTierColor || 'var(--fd-text-muted)')};" title="${escapeHtml(report.eventDiceDirective || '')}">🌍 ${report.eventDiceVisibility === 'stealth' ? '盲掷' : `${report.eventDiceRoll}${report.eventDiceTierShort ? ` ${report.eventDiceTierShort}` : ''}`}</span>`
       : '';
 
     const drift = getEphemeralState('arcDrift');
@@ -1483,6 +1620,7 @@ export function createMicroPanel({
       ? buildArcTab({ globalSettings, chatState, runtimeData, drift })
       : activeTab === 'dice'
         ? buildDiceTab({
+          globalSettings,
           chatState,
           activeDice,
           activeDiceVisibility,
@@ -1494,6 +1632,7 @@ export function createMicroPanel({
           lastReport: report,
           inFlight,
           armedInfo,
+          armedEventInfo,
         })
         : buildVibeTab({
           globalSettings,
@@ -1501,11 +1640,6 @@ export function createMicroPanel({
           presets,
           presetsHtml,
           cellsHtml,
-          randomBtnCell,
-          r18BtnCell,
-          ratioHtml,
-          activeEntries,
-          randomPool,
           staged,
           report,
           inFlight,
@@ -1516,14 +1650,14 @@ export function createMicroPanel({
     el.innerHTML = `
       <div class="fd-l1-top">
         ${buildHeaderHtml({ globalSettings, chatState })}
-        ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedDaily })}
-        ${buildArmedPreviewHtml({ armedDaily, armedInfo, inFlight })}
+        ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedEventInfo, armedDaily })}
+        ${buildArmedPreviewHtml({ armedDaily, armedInfo, armedEventInfo, inFlight })}
         ${buildNoticesHtml({ globalSettings, chatState, drift, heatActive })}
       </div>
       ${buildTabsHtml(engineActivity)}
       <div class="fd-l1-body">${bodyHtml}</div>
       <div class="fd-l1-bottom">
-        ${buildFooterHtml({ report, lastDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight })}
+        ${buildFooterHtml({ report, lastDiceHtml, lastEventDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight })}
       </div>
     `;
 
@@ -1605,6 +1739,7 @@ export function createMicroPanel({
         const kind = chip.getAttribute('data-fd-cancel');
         if (kind === 'force') lifecycle.setForceNextTrigger(false);
         else if (kind === 'dice') lifecycle.cancelArmedRoll();
+        else if (kind === 'event') lifecycle.clearArmedEventRoll();
         else if (kind === 'cue') lifecycle.discardStagedCue();
         else if (kind === 'daily-armed') lifecycle.cancelArmedDaily();
         else if (kind === 'skip' && getChatState().skipNextTurn) lifecycle.toggleSkipNextTurn();
@@ -1753,6 +1888,39 @@ export function createMicroPanel({
       render();
     });
 
+    // 5+1 多元引擎微卡片：点一下切换开关，并用白话举例条即时解释刚点的这一项。
+    for (const btn of el.querySelectorAll('[data-fd-subengine]')) {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-fd-subengine');
+        const gs = getGlobalSettings();
+        gs.dailySubModules = { ...(gs.dailySubModules || {}) };
+        gs.dailySubModules[key] = gs.dailySubModules[key] === false;
+        lastToggledEngine = key;
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+
+    el.querySelector('#fd_daily_restore_recommended')?.addEventListener('click', () => {
+      const gs = getGlobalSettings();
+      gs.dailySubModules = {
+        cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true,
+      };
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
+
+    el.querySelector('#fd_theme_pool')?.addEventListener('toggle', (e) => {
+      themePoolOpen = Boolean(e.target.open);
+    });
+
+    el.querySelector('#fd_open_rules')?.addEventListener('click', () => {
+      close();
+      onOpenWorkbench?.('rules');
+    });
+
     el.querySelector('#fd_btn_daily_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.toggleDailyEnabled();
       onStateChanged?.();
@@ -1808,8 +1976,18 @@ export function createMicroPanel({
       render();
     });
     el.querySelector('#fd_preview_dice_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      await applyDiceSpec({});
+      await applyDiceSpec({}, 'player');
     }));
+    el.querySelector('#fd_preview_event_dice_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await lifecycle.rerollTopbarEventDice();
+      onStateChanged?.();
+      render();
+    }));
+    el.querySelector('#fd_preview_event_dice_cancel')?.addEventListener('click', () => {
+      lifecycle.clearArmedEventRoll();
+      onStateChanged?.();
+      render();
+    });
     el.querySelector('#fd_preview_dice_cancel')?.addEventListener('click', () => {
       lifecycle.cancelArmedRoll();
       onStateChanged?.();
@@ -2091,21 +2269,31 @@ export function createMicroPanel({
       }));
     }
 
-    const applyDiceSpec = async (patch = {}) => {
-      const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
-      const base = state?.effective || state?.staged || lifecycle.getArmedRoll() || {};
-      await lifecycle.stageDiceRoll({
-        mode: patch.mode ?? base.mode ?? 'normal',
-        modifier: patch.modifier ?? base.modifier ?? 0,
-        intent: patch.intent ?? base.intent ?? '',
-        scaleId: patch.scaleId ?? base.scaleId ?? null,
-      });
+    const applyDiceSpec = async (patch = {}, targetOverride = null) => {
+      const target = targetOverride || diceRollTarget;
+      if (target === 'event') {
+        const base = lifecycle.getArmedEventRoll() || {};
+        await lifecycle.stageEventRoll({
+          mode: patch.mode ?? base.mode ?? 'normal',
+          modifier: patch.modifier ?? base.modifier ?? 0,
+          intent: patch.intent ?? base.intent ?? '',
+        });
+      } else {
+        const state = typeof lifecycle.getDiceState === 'function' ? lifecycle.getDiceState() : null;
+        const base = state?.effective || state?.staged || lifecycle.getArmedRoll() || {};
+        await lifecycle.stageDiceRoll({
+          mode: patch.mode ?? base.mode ?? 'normal',
+          modifier: patch.modifier ?? base.modifier ?? 0,
+          intent: patch.intent ?? base.intent ?? '',
+          scaleId: patch.scaleId ?? base.scaleId ?? null,
+        });
+      }
       onStateChanged?.();
       render();
     };
 
     el.querySelector('#fd_btn_arm_dice')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      await applyDiceSpec({});
+      await applyDiceSpec({}, 'player');
     }));
     el.querySelector('#fd_btn_cancel_armed_dice')?.addEventListener('click', () => {
       lifecycle.cancelArmedRoll();
@@ -2124,13 +2312,92 @@ export function createMicroPanel({
 
     // 挂起卡片：原地重掷（只换点数，不碰本轮结果 / 游标 / 冷却）与一键取消。
     el.querySelector('#fd_armed_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      await applyDiceSpec({});
+      await applyDiceSpec({}, 'player');
     }));
     el.querySelector('#fd_armed_cancel')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       lifecycle.cancelArmedRoll();
       onStateChanged?.();
       render();
     }));
+
+    // ---- 命运骰 2.0：双轨独立开关 / 难度 / 风味 / 手掷 ----
+    for (const btn of el.querySelectorAll('[data-fd-dice-difficulty]')) {
+      btn.addEventListener('click', () => {
+        const gs = getGlobalSettings();
+        gs.dice.playerDiceDifficulty = btn.getAttribute('data-fd-dice-difficulty');
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+    for (const btn of el.querySelectorAll('[data-fd-event-difficulty]')) {
+      btn.addEventListener('click', () => {
+        const gs = getGlobalSettings();
+        gs.dice.eventDiceDifficulty = btn.getAttribute('data-fd-event-difficulty');
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+    for (const btn of el.querySelectorAll('[data-fd-flavor]')) {
+      btn.addEventListener('click', () => {
+        const gs = getGlobalSettings();
+        gs.dice.playerDiceFlavor = btn.getAttribute('data-fd-flavor') || 'none';
+        const cs = getChatState();
+        cs.dialOverride = 'auto';
+        saveGlobalSettings(host);
+        saveChatState(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+    el.querySelector('#fd_player_dice_toggle')?.addEventListener('click', () => {
+      lifecycle.togglePlayerDiceEnabled();
+      onStateChanged?.();
+      render();
+    });
+    el.querySelector('#fd_player_dice_enable')?.addEventListener('click', () => {
+      lifecycle.setPlayerDiceEnabled(true);
+      onStateChanged?.();
+      render();
+    });
+    el.querySelector('#fd_event_dice_toggle')?.addEventListener('click', () => {
+      lifecycle.toggleEventDiceEnabled();
+      onStateChanged?.();
+      render();
+    });
+    el.querySelector('#fd_event_dice_enable')?.addEventListener('click', () => {
+      const gs = getGlobalSettings();
+      gs.dice.eventDiceEnabled = true;
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
+    el.querySelector('#fd_btn_arm_event')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await lifecycle.stageEventRoll({});
+      onStateChanged?.();
+      render();
+    }));
+    el.querySelector('#fd_event_armed_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+      await lifecycle.rerollTopbarEventDice();
+      onStateChanged?.();
+      render();
+    }));
+    el.querySelector('#fd_event_armed_cancel')?.addEventListener('click', () => {
+      lifecycle.clearArmedEventRoll();
+      onStateChanged?.();
+      render();
+    });
+    el.querySelector('#fd_dice_advanced_toggle')?.addEventListener('click', () => {
+      diceAdvancedOpen = !diceAdvancedOpen;
+      render();
+    });
+    for (const btn of el.querySelectorAll('[data-fd-roll-target]')) {
+      btn.addEventListener('click', () => {
+        diceRollTarget = btn.getAttribute('data-fd-roll-target') === 'event' ? 'event' : 'player';
+        render();
+      });
+    }
 
     for (const btn of el.querySelectorAll('[data-fd-dice-mode]')) {
       btn.addEventListener('click', () => {

@@ -26,6 +26,53 @@ const DEFAULT_TIERS = [
   { min: 98, max: 100, tier: 'miracle', label: '天命奇迹', color: '#eab308', cue: '罕见的完美天胡，天时、运气与局势奇妙共振，促成远超想象的完美结果或足以铭记的高光名场面。' },
 ];
 
+/** 4 级难度：区间数据来自 data/dice_and_presets.json，缺省时用下方内置兜底。 */
+export const DICE_DIFFICULTIES = Object.freeze([
+  { id: 'easy', label: '轻松', icon: '🌱', short: '轻松', hint: '36+ 顺遂' },
+  { id: 'standard', label: '标准', icon: '⚖️', short: '标准', hint: '56+ 顺遂' },
+  { id: 'hard', label: '硬核', icon: '⚔️', short: '硬核', hint: '71+ 顺遂' },
+  { id: 'brutal', label: '绝境', icon: '💀', short: '绝境', hint: '83+ 顺遂' },
+]);
+export const DICE_DIFFICULTY_IDS = DICE_DIFFICULTIES.map((d) => d.id);
+
+export const DEFAULT_DIFFICULTY_RANGES = Object.freeze({
+  easy: [[1, 2], [3, 7], [8, 13], [14, 20], [21, 27], [28, 35], [36, 50], [51, 65], [66, 78], [79, 90], [91, 100]],
+  standard: [[1, 3], [4, 10], [11, 20], [21, 32], [33, 45], [46, 55], [56, 68], [69, 80], [81, 90], [91, 97], [98, 100]],
+  hard: [[1, 8], [9, 20], [21, 35], [36, 50], [51, 60], [61, 70], [71, 78], [79, 85], [86, 91], [92, 96], [97, 100]],
+  brutal: [[1, 12], [13, 28], [29, 47], [48, 65], [66, 74], [75, 82], [83, 88], [89, 93], [94, 96], [97, 98], [99, 100]],
+});
+
+/** 玩家风味 id → 内置刻度 id。DIY 风味直接使用自定义刻度 id。 */
+export const FLAVOR_DIAL_MAP = Object.freeze({
+  romance_sweet: 'romance',
+  edge_tease: 'edge_tease',
+  nsfw_tide: 'nsfw_play',
+  combat_clash: 'combat',
+});
+
+/** 玩家行动骰可挂载的风味（纯万象 + 4 个内置 + 任意 DIY）。 */
+export const PLAYER_FLAVOR_OPTIONS = Object.freeze([
+  { id: 'none', label: '纯万象', icon: '🎲' },
+  { id: 'edge_tease', label: '暧昧', icon: '🔥' },
+  { id: 'romance_sweet', label: '恋爱', icon: '💕' },
+  { id: 'nsfw_tide', label: '感官', icon: '💋' },
+  { id: 'combat_clash', label: '战斗', icon: '⚔️' },
+]);
+
+const EVENT_FALLBACK_TIERS = [
+  { tier: 'sudden_crisis', label: '骤变危机', color: '#991b1b', cue: '外部局势骤然恶化：环境、第三方或突发变故同时施压，局面被迫转入危机应对。' },
+  { tier: 'sudden_block', label: '突生阻滞', color: '#dc2626', cue: '外界冒出明确阻力：道路、规则、他人态度或资源突然收紧，原定节奏被打断。' },
+  { tier: 'adverse', label: '局势偏逆', color: '#ea580c', cue: '大环境开始向不利一侧倾斜：风向、时机或外围条件接连拖后腿。' },
+  { tier: 'ripple', label: '微生波折', color: '#d97706', cue: '出现一处不大不小的外部波折或误会，需要多花半拍处理。' },
+  { tier: 'hidden_var', label: '暗藏变数', color: '#ca8a04', cue: '表面平稳，暗处却埋着一条尚未显形的变数或第三方动向。' },
+  { tier: 'calm', label: '波澜不惊', color: '#64748b', cue: '外界维持原样，没有额外助力也没有明显阻力，局势按自身惯性流动。' },
+  { tier: 'tailwind', label: '顺风微助', color: '#0d9488', cue: '外部条件轻微转好：时机、环境或旁人的态度恰好递来一点方便。' },
+  { tier: 'better', label: '天时渐佳', color: '#16a34a', cue: '局势稳步向好：阻力减弱、信息变清晰，外部开始站在这一边。' },
+  { tier: 'great', label: '局势大好', color: '#2563eb', cue: '外部环境明显有利：资源、时机与人心同时到位，局面豁然开朗。' },
+  { tier: 'momentum', label: '顺水推舟', color: '#7c3aed', cue: '大势已成：外部力量主动推着事情往前走，几乎不费力气就能借势。' },
+  { tier: 'perfect', label: '天时地利', color: '#eab308', cue: '外部条件臻于完美：天时、地利与第三方动向罕见地全部对齐。' },
+];
+
 export function resolveActiveDialId(chatState, diceAndPresets) {
   if (chatState?.dialOverride && chatState.dialOverride !== 'auto' && diceAndPresets?.dials?.[chatState.dialOverride]) {
     return chatState.dialOverride;
@@ -52,9 +99,10 @@ export function resolveActiveDialId(chatState, diceAndPresets) {
 }
 
 export function resolveFurnaceTrackForDial(dialId) {
-  if (dialId === 'edge_tease' || dialId === 'nsfw_play') return 'intimate';
-  if (dialId === 'combat') return 'combat';
-  if (dialId === 'romance' || dialId === 'drama') return 'dramatic';
+  const key = FLAVOR_DIAL_MAP[dialId] || dialId;
+  if (key === 'edge_tease' || key === 'nsfw_play') return 'intimate';
+  if (key === 'combat') return 'combat';
+  if (key === 'romance' || key === 'drama') return 'dramatic';
   return 'general';
 }
 
@@ -64,6 +112,11 @@ export function getDiceSettings(globalSettings) {
     visibilityMode: dice.visibilityMode === 'stealth' ? 'stealth' : 'visible',
     followFlavor: dice.followFlavor !== false,
     defaultScaleId: String(dice.defaultScaleId || ''),
+    playerDiceEnabled: dice.playerDiceEnabled !== false,
+    playerDiceDifficulty: DICE_DIFFICULTY_IDS.includes(dice.playerDiceDifficulty) ? dice.playerDiceDifficulty : 'standard',
+    playerDiceFlavor: String(dice.playerDiceFlavor || 'none'),
+    eventDiceEnabled: dice.eventDiceEnabled === true,
+    eventDiceDifficulty: DICE_DIFFICULTY_IDS.includes(dice.eventDiceDifficulty) ? dice.eventDiceDifficulty : 'standard',
   };
 }
 
@@ -145,6 +198,155 @@ export function resolveRollAgainstScale(roll, scale) {
   return tiers.find((t) => n >= t.min && n <= t.max) || nearestTier(tiers, n) || null;
 }
 
+// ---------------------------------------------------------------- 命运骰 2.0：正交双轨
+
+/** 4 级难度区间：优先读数据包，缺省用内置兜底。 */
+export function resolveDifficultyRanges(difficulty, runtimeData) {
+  const id = DICE_DIFFICULTY_IDS.includes(difficulty) ? difficulty : 'standard';
+  const fromData = runtimeData?.diceAndPresets?.difficulties?.[id];
+  return Array.isArray(fromData) && fromData.length ? fromData : DEFAULT_DIFFICULTY_RANGES[id];
+}
+
+/** 把 1..100 的最终点数映射到 11 档索引 0..10（区间外取最近档，绝不返回 -1）。 */
+export function resolveDifficultyTierIndex(roll, difficulty, runtimeData) {
+  const n = clamp(Number(roll) || 1, 1, 100);
+  const ranges = resolveDifficultyRanges(difficulty, runtimeData);
+  let best = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < ranges.length; i += 1) {
+    const [min, max] = ranges[i];
+    if (n >= min && n <= max) return i;
+    const dist = n < min ? min - n : n - max;
+    if (dist < bestDist) { bestDist = dist; best = i; }
+  }
+  return best;
+}
+
+export function resolveTrackTiers(track, runtimeData) {
+  const fromData = runtimeData?.diceAndPresets?.tracks?.[track];
+  if (Array.isArray(fromData) && fromData.length === 11) return fromData;
+  return track === 'event' ? EVENT_FALLBACK_TIERS : DEFAULT_TIERS;
+}
+
+export function difficultyMeta(difficulty) {
+  return DICE_DIFFICULTIES.find((d) => d.id === difficulty) || DICE_DIFFICULTIES[1];
+}
+
+/** 玩家风味：显式配置优先，其次兼容旧 chatState.dialOverride。 */
+export function resolvePlayerFlavor(globalSettings, chatState = null) {
+  const configured = String(globalSettings?.dice?.playerDiceFlavor || 'none');
+  if (configured && configured !== 'none') return configured;
+  const legacy = String(chatState?.dialOverride || '');
+  if (!legacy || legacy === 'auto' || legacy === 'daily') return 'none';
+  return legacy;
+}
+
+/** 兼容旧 UI/测试的 dialId：玩家轨保持「当前激活刻度」语义，事件轨固定万象事件。 */
+function resolveLegacyDialId({ track, flavor, chatState, globalSettings, runtimeData }) {
+  if (track === 'event') return 'universal_event';
+  if (flavor && flavor !== 'none') return flavor;
+  const dials = Object.fromEntries(listDiceScales(globalSettings, runtimeData).map((scale) => [scale.id, scale]));
+  return resolveActiveDialId(chatState, { dials, presets: runtimeData?.diceAndPresets?.presets || [] });
+}
+
+function resolveFlavorTier(flavor, tierIndex, roll, globalSettings, runtimeData) {
+  if (!flavor || flavor === 'none') return null;
+  const dialId = FLAVOR_DIAL_MAP[flavor] || flavor;
+  const scale = listDiceScales(globalSettings, runtimeData).find((item) => item.id === dialId);
+  if (!scale) return null;
+  const tiers = Array.isArray(scale.tiers) ? scale.tiers : [];
+  if (tiers.length === 11) {
+    const sorted = [...tiers].sort((a, b) => Number(a.min) - Number(b.min));
+    return sorted[tierIndex] || null;
+  }
+  // 旧 DIY 刻度不是 11 档：按它自己的区间解析，100% 兼容。
+  return resolveRollAgainstScale(roll, scale);
+}
+
+/**
+ * 双轨正交判定：难度只决定 11 档索引；玩家轨可叠加题材风味，事件轨恒定万象通用。
+ */
+export function rollDiceTrack({
+  track = 'player',
+  rollSpec = {},
+  chatState = null,
+  globalSettings = {},
+  runtimeData = null,
+  rng = Math.random,
+} = {}) {
+  const isEvent = track === 'event';
+  const settings = getDiceSettings(globalSettings);
+  const difficulty = isEvent ? settings.eventDiceDifficulty : settings.playerDiceDifficulty;
+  const flavor = isEvent ? 'none' : resolvePlayerFlavor(globalSettings, chatState);
+  const mode = rollSpec?.mode || 'normal';
+  const modifier = Number(rollSpec?.modifier || 0);
+  const intent = String(rollSpec?.intent || '').trim();
+
+  const r1 = d100(rng);
+  const r2 = mode === 'adv' || mode === 'dis' ? d100(rng) : null;
+  let baseRoll = r1;
+  if (mode === 'adv') baseRoll = Math.max(r1, r2);
+  else if (mode === 'dis') baseRoll = Math.min(r1, r2);
+  const finalRoll = clamp(baseRoll + modifier, 1, 100);
+
+  const tierIndex = resolveDifficultyTierIndex(finalRoll, difficulty, runtimeData);
+  const baseTier = resolveTrackTiers(track, runtimeData)[tierIndex] || {};
+  const flavorTier = resolveFlavorTier(flavor, tierIndex, finalRoll, globalSettings, runtimeData);
+  const tier = flavorTier
+    ? { ...baseTier, ...flavorTier, cue: flavorTier.cue || baseTier.cue, color: flavorTier.color || baseTier.color }
+    : baseTier;
+  const diffMeta = difficultyMeta(difficulty);
+
+  let anomaly = null;
+  if (globalSettings?.diceDoubleAnomaly !== false && finalRoll % 11 === 0) {
+    const trackName = resolveFurnaceTrackForDial(flavor !== 'none' ? flavor : 'daily');
+    const furnaceTrack = runtimeData?.furnaceAndSlots?.furnace?.[trackName] || runtimeData?.furnaceAndSlots?.furnace?.general;
+    if (furnaceTrack?.action?.length && furnaceTrack?.image?.length) {
+      const pair = pickFurnacePair({
+        action: furnaceTrack.action,
+        image: furnaceTrack.image,
+        actionGroups: furnaceTrack.actionGroups,
+        imageGroups: furnaceTrack.imageGroups,
+        rng,
+      });
+      if (pair) anomaly = `${pair.left}×${pair.right}`;
+    }
+  }
+
+  const flavorMeta = PLAYER_FLAVOR_OPTIONS.find((f) => f.id === flavor);
+  return {
+    track: isEvent ? 'event' : 'player',
+    difficulty,
+    difficultyLabel: diffMeta.label,
+    difficultyIcon: diffMeta.icon,
+    tierIndex,
+    roll: finalRoll,
+    rawRolls: r2 !== null ? [r1, r2] : [r1],
+    mode,
+    modifier,
+    intent,
+    flavor,
+    dialId: resolveLegacyDialId({ track: isEvent ? 'event' : 'player', flavor, chatState, globalSettings, runtimeData }),
+    dialName: flavor !== 'none'
+      ? (flavorMeta?.label || flavor)
+      : (isEvent ? '万象通用·客观事件' : '万象通用·玩家行动'),
+    dialIcon: flavor !== 'none' ? (flavorMeta?.icon || '🎨') : (isEvent ? '🌍' : '🎲'),
+    tier: tier.tier,
+    tierLabel: tier.label,
+    tierShort: shortTierLabel(tier.label),
+    tierColor: tier.color || '#7aa874',
+    tierCue: tier.cue,
+    directive: tier.cue,
+    anomaly,
+    anomalyText: anomaly || '',
+  };
+}
+
+/** 客观事件骰：与玩家骰共用难度映射，但恒定万象通用、永不挂题材风味。 */
+export function rollEvent1d100(rollSpec, chatState, runtimeData, globalSettings, rng = Math.random) {
+  return rollDiceTrack({ track: 'event', rollSpec, chatState, globalSettings, runtimeData, rng });
+}
+
 /**
  * 「主动挂起」的骰点只锁定点数，档位名 / 色标 / Cue 一律按**当前激活刻度**实时解析，
  * 因此挂起后切换刻度盘会立即联动，绝不会残留旧刻度的文案。
@@ -153,22 +355,41 @@ export function describeArmedRoll(staged, chatState, runtimeData, globalSettings
   if (!staged || typeof staged !== 'object') return null;
   const stealth = staged.visibility === 'stealth';
   const roll = Number.isFinite(Number(staged.roll)) ? Number(staged.roll) : null;
-  const { scale, scaleId } = resolveDiceScale(chatState, runtimeData, globalSettings);
-  const tier = roll != null ? resolveRollAgainstScale(roll, scale) : null;
+  const track = staged.track === 'event' ? 'event' : 'player';
+  const settings = getDiceSettings(globalSettings);
+  const difficulty = track === 'event' ? settings.eventDiceDifficulty : settings.playerDiceDifficulty;
+  const flavor = track === 'event' ? 'none' : resolvePlayerFlavor(globalSettings, chatState);
+  const tierIndex = roll != null ? resolveDifficultyTierIndex(roll, difficulty, runtimeData) : null;
+  const baseTier = tierIndex != null ? resolveTrackTiers(track, runtimeData)[tierIndex] : null;
+  const flavorTier = resolveFlavorTier(flavor, tierIndex, roll, globalSettings, runtimeData);
+  const tier = flavorTier
+    ? { ...baseTier, ...flavorTier, cue: flavorTier.cue || baseTier?.cue, color: flavorTier.color || baseTier?.color }
+    : baseTier;
+  const diffMeta = difficultyMeta(difficulty);
+  const flavorMeta = PLAYER_FLAVOR_OPTIONS.find((f) => f.id === flavor);
+  const legacyDialId = resolveLegacyDialId({ track, flavor, chatState, globalSettings, runtimeData });
   return {
     roll,
     stealth,
+    track,
+    difficulty,
+    difficultyLabel: diffMeta.label,
+    difficultyIcon: diffMeta.icon,
+    tierIndex,
+    flavor,
     rawRolls: Array.isArray(staged.rawRolls) ? [...staged.rawRolls] : (roll != null ? [roll] : []),
     mode: staged.mode || 'normal',
     modifier: Number(staged.modifier || 0),
     intent: String(staged.intent || ''),
-    scaleId,
-    scaleName: scale?.name || '万象通用·自适应',
-    scaleIcon: scale?.icon || '🎲',
+    scaleId: legacyDialId,
+    scaleName: flavor !== 'none'
+      ? (flavorMeta?.label || flavor)
+      : (track === 'event' ? '万象通用·客观事件' : '万象通用·玩家行动'),
+    scaleIcon: flavor !== 'none' ? (flavorMeta?.icon || '🎨') : (track === 'event' ? '🌍' : '🎲'),
     tierId: tier?.tier || '',
     tierLabel: tier?.label || '',
     tierShort: tier ? shortTierLabel(tier.label) : '',
-    tierColor: tier?.color || scale?.color || '#7aa874',
+    tierColor: tier?.color || '#7aa874',
     directive: tier?.cue || '',
     manualStaged: staged.manualStaged === true,
     chatId: staged.chatId || '',
@@ -231,10 +452,7 @@ export function rollWithScale(scale, rollSpec = {}, globalSettings = {}, rng = M
 }
 
 export function roll1d100(rollSpec, chatState, runtimeData, globalSettings, rng = Math.random) {
-  const { scale, scaleId } = resolveDiceScale(chatState, runtimeData, globalSettings, rollSpec?.scaleId || null);
-  const result = rollWithScale(scale, rollSpec, globalSettings, rng, runtimeData);
-  result.dialId = scaleId;
-  return result;
+  return rollDiceTrack({ track: 'player', rollSpec, chatState, globalSettings, runtimeData, rng });
 }
 
 export function rollOnce(rollSpec, chatState, runtimeData, globalSettings, rng = Math.random) {
@@ -259,6 +477,10 @@ export function createStagedRoll(rollResult, overrides = {}) {
     tierColor: rollResult?.tierColor || '#7aa874',
     directive: rollResult?.directive || rollResult?.tierCue || '',
     anomalyText: rollResult?.anomalyText || rollResult?.anomaly || '',
+    track: rollResult?.track || 'player',
+    difficulty: rollResult?.difficulty || 'standard',
+    flavor: rollResult?.flavor || 'none',
+    tierIndex: Number.isInteger(rollResult?.tierIndex) ? rollResult.tierIndex : null,
     visibility,
     manualStaged: overrides.manualStaged === true,
     ...(overrides.chatId ? { chatId: String(overrides.chatId) } : {}),
@@ -294,6 +516,9 @@ export function stagedRollToDecision(staged, { chatState, runtimeData, globalSet
     anomaly: staged.anomalyText || null,
     anomalyText: staged.anomalyText || '',
     visibility: resolved.visibility ?? staged.visibility,
+    track: resolved.track || staged.track || 'player',
+    difficulty: resolved.difficulty || staged.difficulty || 'standard',
+    flavor: resolved.flavor || staged.flavor || 'none',
   };
 }
 

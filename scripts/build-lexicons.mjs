@@ -859,14 +859,14 @@ function buildDiceAndPresets() {
   };
 
   const presets = [
-    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 0 } },
-    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1 } },
-    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1, banter_turn: 1, combat_tactic: 0, stranger_clash: 1 } },
-    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', weights: { nsfw_play: 2, edge_tease: 1, banter_turn: 0, combat_tactic: 0, stranger_clash: 0 } },
-    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1, banter_turn: 1, combat_tactic: 1, stranger_clash: 2 } },
-    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1 } },
-    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1, banter_turn: 1, combat_tactic: 3, stranger_clash: 2 } },
-    { id: 'random_all', name: '全随机', icon: '🌀', dial: 'daily', isFullRandom: true, weights: {} },
+    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', flavor: 'none', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 0 } },
+    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', flavor: 'romance_sweet', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1 } },
+    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', flavor: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1, banter_turn: 1, combat_tactic: 0, stranger_clash: 1 } },
+    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', flavor: 'nsfw_tide', weights: { nsfw_play: 2, edge_tease: 1, banter_turn: 0, combat_tactic: 0, stranger_clash: 0 } },
+    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', flavor: 'none', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1, banter_turn: 1, combat_tactic: 1, stranger_clash: 2 } },
+    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', flavor: 'none', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1 } },
+    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', flavor: 'none', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1, banter_turn: 1, combat_tactic: 3, stranger_clash: 2 } },
+    { id: 'random_all', name: '全随机', icon: '🌀', dial: 'daily', flavor: 'none', isFullRandom: true, weights: {} },
   ];
 
   const map14to28 = {
@@ -878,7 +878,71 @@ function buildDiceAndPresets() {
     combat_tactic: ['M19', 'M20'], stranger_clash: ['M09', 'M27'], solo_ambient: ['M01', 'M23'],
   };
 
-  return { dials, presets, map14to28, safeRandomDefaultIds: SINGLE_MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id) };
+  // 命运骰 2.0：4 级难度区间 + 玩家万象基底 + 客观事件万象基底。
+  // standard 严格复用 daily 的 11 档区间，保证老用户默认手感 100% 不变。
+  const dailyRanges = dials.daily.tiers.map((tier) => [tier.min, tier.max]);
+  const difficulties = {
+    easy: [[1, 2], [3, 7], [8, 13], [14, 20], [21, 27], [28, 35], [36, 50], [51, 65], [66, 78], [79, 90], [91, 100]],
+    standard: dailyRanges,
+    hard: [[1, 8], [9, 20], [21, 35], [36, 50], [51, 60], [61, 70], [71, 78], [79, 85], [86, 91], [92, 96], [97, 100]],
+    brutal: [[1, 12], [13, 28], [29, 47], [48, 65], [66, 74], [75, 82], [83, 88], [89, 93], [94, 96], [97, 98], [99, 100]],
+  };
+  for (const [id, ranges] of Object.entries(difficulties)) {
+    let cursor = 1;
+    for (const [min, max] of ranges) {
+      if (min !== cursor || max < min) throw new Error(`Difficulty ${id} not contiguous at ${cursor}`);
+      cursor = max + 1;
+    }
+    if (cursor !== 101) throw new Error(`Difficulty ${id} does not cover 1..100`);
+    if (ranges.length !== 11) throw new Error(`Difficulty ${id} must have 11 tiers`);
+  }
+
+  const playerCues = [
+    '行动彻底落空并触发连锁反噬：局面失控、代价超出预期，必须先收拾残局再谈目标。',
+    '尝试明确失败并付出实质代价（体力、时间、体面、筹码或处境恶化），局势滑向不利。',
+    '行动被阻力打断未能成事，还暴露一处短板、破绽或牵制后续的隐患。',
+    '未按原意达成但未酿成硬伤：结果阴差阳错拐向意外岔路、插曲或新线索。',
+    '勉强触及目标，过程磕绊且必须咽下明确代价（额外消耗、妥协、尴尬或后患）。',
+    '成败悬而未决，却在停顿间浮现一处风向变化或细小线索，把转机推向下一拍。',
+    '过程稳妥合拍，干脆达成核心预期，没有节外生枝，局面按意图稳步向前。',
+    '不仅顺利成事，还额外收获利好（抢占先机、省下消耗、拿到新线索或氛围转好）。',
+    '结果远超常规预期，一举打破僵局、瓶颈或隔阂，带来肉眼可见的转折与正反馈。',
+    '时机、分寸与运气精准咬合，以极小代价撬动远超预期的回报，主动权牢牢在手。',
+    '罕见的完美天胡：天时、运气与局势奇妙共振，促成远超想象的完美结果或高光名场面。',
+  ];
+  const tracks = {
+    player: dials.daily.tiers.map((tier, idx) => ({
+      ...tier,
+      track: 'player',
+      index: idx,
+      cue: playerCues[idx],
+    })),
+    event: [
+      { index: 0, tier: 'sudden_crisis', label: '骤变危机', color: '#991b1b', cue: '外部局势骤然恶化：环境、第三方或突发变故同时施压，局面被迫转入危机应对。' },
+      { index: 1, tier: 'sudden_block', label: '突生阻滞', color: '#dc2626', cue: '外界冒出明确阻力：道路、规则、他人态度或资源突然收紧，原定节奏被打断。' },
+      { index: 2, tier: 'adverse', label: '局势偏逆', color: '#ea580c', cue: '大环境开始向不利一侧倾斜：风向、时机或外围条件接连拖后腿。' },
+      { index: 3, tier: 'ripple', label: '微生波折', color: '#d97706', cue: '出现一处不大不小的外部波折或误会，需要多花半拍处理。' },
+      { index: 4, tier: 'hidden_var', label: '暗藏变数', color: '#ca8a04', cue: '表面平稳，暗处却埋着一条尚未显形的变数或第三方动向。' },
+      { index: 5, tier: 'calm', label: '波澜不惊', color: '#64748b', cue: '外界维持原样，没有额外助力也没有明显阻力，局势按自身惯性流动。' },
+      { index: 6, tier: 'tailwind', label: '顺风微助', color: '#0d9488', cue: '外部条件轻微转好：时机、环境或旁人的态度恰好递来一点方便。' },
+      { index: 7, tier: 'better', label: '天时渐佳', color: '#16a34a', cue: '局势稳步向好：阻力减弱、信息变清晰，外部开始站在这一边。' },
+      { index: 8, tier: 'great', label: '局势大好', color: '#2563eb', cue: '外部环境明显有利：资源、时机与人心同时到位，局面豁然开朗。' },
+      { index: 9, tier: 'momentum', label: '顺水推舟', color: '#7c3aed', cue: '大势已成：外部力量主动推着事情往前走，几乎不费力气就能借势。' },
+      { index: 10, tier: 'perfect', label: '天时地利', color: '#eab308', cue: '外部条件臻于完美：天时、地利与第三方动向罕见地全部对齐。' },
+    ],
+  };
+  for (const [id, list] of Object.entries(tracks)) {
+    if (list.length !== 11) throw new Error(`Track ${id} must have 11 tiers`);
+  }
+
+  return {
+    dials,
+    presets,
+    map14to28,
+    difficulties,
+    tracks,
+    safeRandomDefaultIds: SINGLE_MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id),
+  };
 }
 
 function main() {

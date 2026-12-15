@@ -45,12 +45,14 @@ function trimChinese(text, max) {
 }
 
 function buildDiceBlock(dice) {
+  const isEvent = dice.track === 'event';
   const intentPrefix = dice.intent ? `意图「${dice.intent}」` : '';
   const anomalySuffix = dice.anomaly ? `，附带命运偏折(${dice.anomaly})` : '';
+  const difficulty = dice.difficultyLabel ? `${dice.difficultyLabel}·` : '';
   return {
-    kind: 'dice',
+    kind: isEvent ? 'eventDice' : 'dice',
     priority: 3,
-    core: `[命运判定结果：${dice.roll}/100 · ${dice.tierLabel}] ${intentPrefix}${dice.tierCue || ''}${anomalySuffix}`,
+    core: `${isEvent ? '[客观局势判定]' : '[玩家行动判定]'} 点数 ${dice.roll}/100（${difficulty}${dice.tierLabel || '判定'}） ${intentPrefix}${dice.tierCue || ''}${anomalySuffix}`.trim(),
     meta: [],
   };
 }
@@ -152,6 +154,7 @@ export function composeCuePrompt({
   arcDecision = null,
   singleDecision = null,
   diceDecision = null,
+  eventDiceDecision = null,
   directiveStrength = 'standard',
   allowPlayerImpersonation = false,
 }) {
@@ -159,15 +162,16 @@ export function composeCuePrompt({
   const allowImpersonation = allowPlayerImpersonation === true;
   const blocks = [];
   if (diceDecision) blocks.push(buildDiceBlock(diceDecision));
+  if (eventDiceDecision) blocks.push(buildDiceBlock(eventDiceDecision));
   if (arcDecision) blocks.push(buildArcBlock(arcDecision));
   if (singleDecision?.triggered) blocks.push(buildDailyBlock(singleDecision, strength, Boolean(arcDecision)));
   if (blocks.length === 0) return '';
 
-  const hardLimit = diceDecision ? MAX_CUE_WITH_DICE_CHARS : MAX_CUE_CHARS;
+  const hardLimit = diceDecision || eventDiceDecision ? MAX_CUE_WITH_DICE_CHARS : MAX_CUE_CHARS;
   const discipline = buildDiscipline({
     strength,
     hasArc: Boolean(arcDecision),
-    hasDice: Boolean(diceDecision),
+    hasDice: Boolean(diceDecision || eventDiceDecision),
     pivot: arcDecision?.pivot,
     allowPlayerImpersonation: allowImpersonation,
   });
@@ -186,8 +190,10 @@ export function composeCuePrompt({
   while (assemble(blocks, allowImpersonation).length > budget && guard < 40) {
     guard += 1;
     const ordered = [...blocks].sort((a, b) => {
-      if (a.kind === 'dice' && b.kind !== 'dice') return 1;
-      if (b.kind === 'dice' && a.kind !== 'dice') return -1;
+      const aDice = a.kind === 'dice' || a.kind === 'eventDice';
+      const bDice = b.kind === 'dice' || b.kind === 'eventDice';
+      if (aDice && !bDice) return 1;
+      if (bDice && !aDice) return -1;
       return blockText(b, allowImpersonation).length - blockText(a, allowImpersonation).length;
     });
     const target = ordered[0];

@@ -164,8 +164,8 @@ function packDecisionContext(host, layers = 4, maxChars = 1200) {
 function buildDecksSignature(chatState, globalSettings) {
   const blocks = chatState?.blocks || {};
   const active = MODULE_ORDER
-    .filter((m) => blocks[m.id] === 'x1' || blocks[m.id] === 'x2')
-    .map((m) => `${m.id}${blocks[m.id] === 'x2' ? '2' : '1'}`)
+    .filter((m) => ['x1', 'x2', 'x3'].includes(blocks[m.id]))
+    .map((m) => `${m.id}${blocks[m.id] === 'x3' ? '3' : blocks[m.id] === 'x2' ? '2' : '1'}`)
     .sort();
   return [
     active.join(','),
@@ -227,7 +227,7 @@ function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, e
       text,
       kind: 'seed',
       moduleId: 'world_alive',
-      moduleName: '伏笔回响',
+      moduleName: '跨轮伏笔',
       moduleIcon: '🌱',
       seed: { id: foreshadowSeed.id, name: foreshadowSeed.name, branch, text },
       weight: 1,
@@ -377,10 +377,10 @@ function entryToDecision(entry, runtimeData, probe, rng) {
       triggered: true,
       kind: 'seed_branch',
       moduleId: 'world_alive',
-      moduleName: '伏笔回响',
+      moduleName: '跨轮伏笔',
       moduleIcon: '🌱',
       cardId: seed.id,
-      title: `伏笔回响·${seed.name}`,
+      title: `跨轮伏笔·${seed.name}`,
       level: 'L2',
       focus: '旧线回流',
       cueText: seed.text,
@@ -414,7 +414,7 @@ function entryToDecision(entry, runtimeData, probe, rng) {
 
 function isHighHeat(chatState) {
   const b = chatState?.blocks || {};
-  return b.edge_tease === 'x1' || b.edge_tease === 'x2' || b.nsfw_play === 'x1' || b.nsfw_play === 'x2';
+  return ['x1', 'x2', 'x3'].includes(b.edge_tease) || ['x1', 'x2', 'x3'].includes(b.nsfw_play);
 }
 
 /**

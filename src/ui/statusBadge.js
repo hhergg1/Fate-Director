@@ -1,5 +1,5 @@
 import { MODULE_ORDER } from '../constants.js';
-import { describeArmedRoll } from '../diceEngine.js';
+import { describeArmedRoll, getDiceSettings } from '../diceEngine.js';
 import { closeMessageBadgePopover } from './messageBadge.js';
 import { findLatestChatMessage } from './dom.js';
 import { getEphemeralState } from '../core/store.js';
@@ -13,7 +13,7 @@ function clampText(value, max) {
 
 function resolveDailyModeLabel(chatState, runtimeData) {
   const blocks = chatState?.blocks || {};
-  const activeEntries = MODULE_ORDER.filter((m) => blocks[m.id] === 'x1' || blocks[m.id] === 'x2');
+  const activeEntries = MODULE_ORDER.filter((m) => ['x1', 'x2', 'x3'].includes(blocks[m.id]));
   if (activeEntries.length === 0) return '全随机';
   const presetId = chatState?.activePresetId || '';
   const preset = (runtimeData?.diceAndPresets?.presets || []).find((p) => p.id === presetId || p.name === presetId);
@@ -32,6 +32,10 @@ export function createStatusBadge({
   onOpenPanelTab,
   onToggleDiceAuto,
   onRerollDice,
+  onTogglePlayerDice,
+  onToggleEventDice,
+  onRerollEventDice,
+  onClearEventDice,
   onManualDailyRoll,
   onToggleDaily,
   onToggleArc,
@@ -63,8 +67,8 @@ export function createStatusBadge({
     sw.addEventListener('click', async (e) => {
       stopEvent(e);
       if (key === 'dice') {
-        await runAction('dice-switch', onToggleDiceAuto);
-        showToast(lastArgs?.chatState?.diceAutoEveryTurn ? '🎲 每轮自动掷骰已开启' : '🎲 每轮自动掷骰已关闭');
+        const enabled = await runAction('dice-switch', onTogglePlayerDice);
+        showToast(enabled ? '🎲 玩家行动骰已开启' : '🎲 玩家行动骰已关闭');
       } else if (key === 'daily') {
         const arc = lastArgs?.chatState?.activeArc;
         const arcActive = Boolean(arc && !arc.paused && lastArgs?.globalSettings?.enabled !== false && !(lastArgs?.chatState?.snoozeTurns > 0));
@@ -108,6 +112,35 @@ export function createStatusBadge({
     group.appendChild(sw);
     group.appendChild(viewBtn);
 
+    // 事件骰：与玩家骰并列的第二段 [x] 🌍，独立启停。
+    let eventSw = null;
+    let eventDot = null;
+    let eventView = null;
+    if (key === 'dice') {
+      eventSw = document.createElement('button');
+      eventSw.type = 'button';
+      eventSw.className = 'fd-mes-seg fd-mes-switch fd-mes-event-switch';
+      eventSw.setAttribute('aria-label', '客观事件骰开关');
+      eventDot = document.createElement('span');
+      eventDot.className = 'fd-mes-dot';
+      eventSw.appendChild(eventDot);
+      eventSw.addEventListener('click', async (e) => {
+        stopEvent(e);
+        const enabled = await runAction('event-dice-switch', onToggleEventDice);
+        showToast(enabled ? '🌍 客观事件骰已开启' : '🌍 客观事件骰已关闭');
+      });
+      eventView = document.createElement('button');
+      eventView.type = 'button';
+      eventView.className = 'fd-mes-seg fd-mes-view fd-mes-event-view';
+      eventView.addEventListener('click', (e) => {
+        stopEvent(e);
+        onOpenPanelTab?.(eventView, 'dice');
+      });
+      // 此刻 roll / cancel 尚未创建：直接追加即可保证顺序为 [玩家][事件][🎲][✕]。
+      group.appendChild(eventSw);
+      group.appendChild(eventView);
+    }
+
     // 重抽与取消就近归属：按钮必须在自己的胶囊内部，绝不再做全局孤立按钮。
     let rollBtn = null;
     let cancelBtn = null;
@@ -119,11 +152,16 @@ export function createStatusBadge({
       rollBtn.addEventListener('click', async (e) => {
         stopEvent(e);
         if (key === 'dice') {
-          const res = await runAction('topbar-dice-roll', onRerollDice);
+          const settings = getDiceSettings(lastArgs?.globalSettings || {});
+          const results = [];
+          if (settings.playerDiceEnabled !== false) results.push(await runAction('topbar-dice-roll', onRerollDice));
+          if (settings.eventDiceEnabled === true) results.push(await runAction('topbar-event-roll', onRerollEventDice));
+          const res = results.find(Boolean);
           if (res) {
+            const label = res.track === 'event' ? '🌍 事件骰' : '🎲 玩家骰';
             showToast(res.visibility === 'stealth' || res.roll == null
-              ? '🎲 下轮已挂起：暗骰'
-              : `🎲 下轮已挂起：${res.roll} ${res.tierShort || ''}`.trim());
+              ? `${label} 下轮已挂起：暗骰`
+              : `${label} 下轮已挂起：${res.roll} ${res.tierShort || ''}`.trim());
           }
         } else {
           const res = await runAction('topbar-daily-roll', onManualDailyRoll);
@@ -139,6 +177,7 @@ export function createStatusBadge({
         stopEvent(e);
         if (key === 'dice') {
           await runAction('topbar-dice-cancel', onClearDice);
+          await runAction('topbar-event-cancel', onClearEventDice);
           showToast('已取消下轮挂起骰点');
         } else {
           await runAction('topbar-daily-cancel', onCancelArmedDaily);
@@ -148,7 +187,7 @@ export function createStatusBadge({
       group.appendChild(rollBtn);
       group.appendChild(cancelBtn);
     }
-    return { group, sw, dot, view: viewBtn, roll: rollBtn, cancel: cancelBtn };
+    return { group, sw, dot, view: viewBtn, eventSw, eventDot, eventView, roll: rollBtn, cancel: cancelBtn };
   }
 
   function createLatestBar() {
@@ -317,36 +356,68 @@ export function createStatusBadge({
 
   function resolveDiceView(args) {
     const { globalSettings = {}, chatState = {}, runtimeData, lastReport, inFlight } = args;
-    const auto = chatState.diceAutoEveryTurn === true;
+    const settings = getDiceSettings(globalSettings);
+    const playerEnabled = settings.playerDiceEnabled !== false;
+    const eventEnabled = settings.eventDiceEnabled === true;
+    // 玩家主动挂起的手掷骰：只锁点数，档位按当前难度 / 风味实时解析。
+    const playerArmed = describeArmedRoll(chatState.stagedRoll || args.armedRoll, chatState, runtimeData, globalSettings);
+    const eventArmed = describeArmedRoll(args.armedEventRoll, chatState, runtimeData, globalSettings);
     const lastRoll = lastReport?.diceRoll ?? null;
-    const lastShort = lastReport?.diceTierShort || lastReport?.diceTier || '';
     const lastStealth = lastReport?.diceVisibility === 'stealth';
-    // 玩家主动挂起的手掷骰：只锁点数，档位按当前激活刻度实时解析。
-    const armed = describeArmedRoll(chatState.stagedRoll || args.armedRoll, chatState, runtimeData, globalSettings);
+    const lastEvent = lastReport?.eventDiceRoll ?? null;
+    const lastEventStealth = lastReport?.eventDiceVisibility === 'stealth';
+    const both = playerEnabled && eventEnabled;
 
-    let text = '🎲 关';
-    let color = '';
-    if (inFlight) {
-      // 在途回合只显示非剧透状态：系统现场抽取的内容绝不提前露出；
-      // 但玩家自己挂起的点数属于已知信息，允许以简短状态延续显示，避免闪烁消失。
-      text = armed && inFlight.armedUsedRoll != null ? `🎲 演算中 · 挂起 ${inFlight.armedUsedRoll}` : '🎲 演算中';
-    } else if (armed) {
-      text = armed.stealth ? '🎲 下轮已挂 · 暗骰' : `🎲 下轮已定 · ${armed.roll} ${armed.tierShort}`;
-      color = armed.stealth ? '' : armed.tierColor;
-    } else if (lastRoll != null) {
-      text = lastStealth ? '🎲 本轮盲掷' : `🎲 本轮${lastRoll}·${lastShort || '判定'}`;
-      color = lastStealth ? '' : (lastReport.diceTierColor || '');
-    } else if (auto) {
-      text = '🎲 每轮自动';
-    }
-    groupTitle('dice', inFlight
-      ? (armed && inFlight.armedUsedRoll != null ? `本轮演算中 · 使用已挂起 ${inFlight.armedUsedRoll}：回复落地后揭晓其余内容` : '本轮演算中：回复落地后揭晓')
-      : armed
-        ? (armed.stealth ? '下轮已挂起暗骰：落地后揭晓' : `下轮已挂起：${armed.roll}/100 · ${armed.tierLabel}（${armed.scaleName}）\n点开可重掷或取消`)
+    const playerNum = !playerEnabled
+      ? null
+      : playerArmed
+        ? (playerArmed.stealth ? '🙈' : String(playerArmed.roll ?? '?'))
         : lastRoll != null
-          ? `本轮结果：${lastStealth ? '无感盲掷' : `${lastRoll}/100 · ${lastReport.diceTier || ''}`}${lastReport.diceAnomaly ? `（异变：${lastReport.diceAnomaly}）` : ''}`
-          : auto ? '每轮自动 1d100：发送时现场判定' : '每轮自动 1d100 已关闭');
-    return { text, color, active: auto, armed: Boolean(armed) };
+          ? (lastStealth ? '🙈' : String(lastRoll))
+          : null;
+    const playerShort = playerArmed
+      ? (playerArmed.stealth ? '暗骰' : playerArmed.tierShort)
+      : lastStealth ? '盲掷' : (lastReport?.diceTierShort || lastReport?.diceTier || '');
+    const playerColor = playerArmed
+      ? playerArmed.tierColor
+      : lastRoll != null && !lastStealth ? (lastReport?.diceTierColor || '') : '';
+
+    const eventNum = !eventEnabled
+      ? null
+      : eventArmed
+        ? (eventArmed.stealth ? '🙈' : String(eventArmed.roll ?? '?'))
+        : lastEvent != null
+          ? (lastEventStealth ? '🙈' : String(lastEvent))
+          : null;
+    const eventShort = eventArmed
+      ? (eventArmed.stealth ? '暗骰' : eventArmed.tierShort)
+      : lastEventStealth ? '盲掷' : (lastReport?.eventDiceTierShort || lastReport?.eventDiceTier || '');
+    const eventColor = eventArmed
+      ? eventArmed.tierColor
+      : lastEvent != null && !lastEventStealth ? (lastReport?.eventDiceTierColor || '') : '';
+
+    const playerText = `🎲${playerNum != null ? ` ${playerNum}` : ''}${!both && playerNum != null && playerShort ? `·${playerShort}` : ''}`;
+    const eventText = `🌍${eventNum != null ? ` ${eventNum}` : ''}${!both && eventNum != null && eventShort ? `·${eventShort}` : ''}`;
+
+    groupTitle('dice', [
+      playerEnabled
+        ? `玩家行动骰：${playerArmed ? `下轮已挂起 ${playerArmed.roll ?? '暗骰'} · ${playerArmed.tierLabel}` : lastRoll != null ? `本轮 ${lastRoll}/100 · ${lastReport.diceTier || ''}` : `已开启（${settings.playerDiceDifficulty}）`}`
+        : '玩家行动骰已关闭',
+      eventEnabled
+        ? `客观事件骰：${eventArmed ? `下轮已挂起 ${eventArmed.roll ?? '暗骰'} · ${eventArmed.tierLabel}` : lastEvent != null ? `本轮 ${lastEvent}/100 · ${lastReport.eventDiceTier || ''}` : `已开启（${settings.eventDiceDifficulty}）`}`
+        : '客观事件骰已关闭',
+      '点 [x] 图标启停对应轨道；点文字打开命运骰 Tab',
+    ].join('\n'));
+
+    return {
+      player: { enabled: playerEnabled, text: playerText, color: playerColor, armed: Boolean(playerArmed) },
+      event: { enabled: eventEnabled, text: eventText, color: eventColor, armed: Boolean(eventArmed) },
+      active: playerEnabled || eventEnabled,
+      armed: Boolean(playerArmed || eventArmed),
+      armedPlayer: Boolean(playerArmed),
+      armedEvent: Boolean(eventArmed),
+      both,
+    };
   }
 
   function resolveDailyView(args) {
@@ -446,16 +517,28 @@ export function createStatusBadge({
     latestBar.el.setAttribute('data-fd-theme', globalSettings.theme || 'native');
 
     const diceView = resolveDiceView(lastArgs);
-    latestBar.dice.dot.className = `fd-mes-dot${diceView.active ? ' fd-mes-dot-on' : ''}`;
-    latestBar.dice.sw.title = diceView.active ? '关闭每轮自动掷骰' : '开启每轮自动掷骰（独立于总开关）';
-    latestBar.dice.sw.classList.toggle('fd-mes-off', !diceView.active);
-    setSegmentText(latestBar.dice.view, 'dice-view', diceView.text);
-    latestBar.dice.view.style.color = diceView.color || '';
-    latestBar.dice.view.classList.toggle('fd-mes-dim', !diceView.active && !diceView.color);
-    latestBar.dice.view.classList.toggle('fd-mes-armed', Boolean(diceView.armed));
+    latestBar.dice.dot.className = `fd-mes-dot${diceView.player.enabled ? ' fd-mes-dot-on' : ''}`;
+    latestBar.dice.sw.title = diceView.player.enabled ? '关闭玩家行动骰' : '开启玩家行动骰';
+    latestBar.dice.sw.classList.toggle('fd-mes-off', !diceView.player.enabled);
+    setSegmentText(latestBar.dice.view, 'dice-view', diceView.player.text);
+    latestBar.dice.view.style.color = diceView.player.color || '';
+    latestBar.dice.view.classList.toggle('fd-mes-dim', !diceView.player.enabled);
+    latestBar.dice.view.classList.toggle('fd-mes-armed', diceView.armedPlayer);
+    latestBar.dice.view.classList.toggle('fd-mes-track-off', !diceView.player.enabled);
+    if (latestBar.dice.eventSw) {
+      latestBar.dice.eventDot.className = `fd-mes-dot${diceView.event.enabled ? ' fd-mes-dot-on' : ''}`;
+      latestBar.dice.eventSw.title = diceView.event.enabled ? '关闭客观事件骰' : '开启客观事件骰';
+      latestBar.dice.eventSw.classList.toggle('fd-mes-off', !diceView.event.enabled);
+      setSegmentText(latestBar.dice.eventView, 'event-dice-view', diceView.event.text);
+      latestBar.dice.eventView.style.color = diceView.event.color || '';
+      latestBar.dice.eventView.classList.toggle('fd-mes-dim', !diceView.event.enabled);
+      latestBar.dice.eventView.classList.toggle('fd-mes-armed', diceView.armedEvent);
+      latestBar.dice.eventView.classList.toggle('fd-mes-track-off', !diceView.event.enabled);
+    }
     if (latestBar.dice.roll) {
       latestBar.dice.roll.title = diceView.armed ? '重掷下轮骰（必换新点数）' : '手掷下轮骰';
-      latestBar.dice.roll.classList.toggle('fd-mes-armed', Boolean(diceView.armed));
+      latestBar.dice.roll.classList.toggle('fd-mes-armed', diceView.armed);
+      latestBar.dice.roll.style.display = diceView.active ? '' : 'none';
     }
     if (latestBar.dice.cancel) {
       latestBar.dice.cancel.style.display = diceView.armed ? '' : 'none';
@@ -494,9 +577,9 @@ export function createStatusBadge({
     latestBar.arc.view.classList.toggle('fd-mes-dim', !arcView.hasArc);
 
     const blocks = chatState.blocks || {};
-    const heat = blocks.edge_tease === 'x1' || blocks.edge_tease === 'x2'
+    const heat = ['x1', 'x2', 'x3'].includes(blocks.edge_tease)
       ? 'edge'
-      : blocks.nsfw_play === 'x1' || blocks.nsfw_play === 'x2'
+      : ['x1', 'x2', 'x3'].includes(blocks.nsfw_play)
         ? 'nsfw'
         : '';
     latestBar.warnDot.style.display = heat ? 'block' : 'none';

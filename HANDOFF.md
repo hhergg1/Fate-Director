@@ -14,7 +14,7 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **196 / 196 全部通过**
+  - `node --test scripts/test-*.mjs` → **208 / 208 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **40 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
@@ -37,7 +37,7 @@ Fate Director/
 │   ├── test-engines.mjs          # 引擎基线测试（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化（58）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/5+1 引擎与双骰 UI（63）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
@@ -46,11 +46,12 @@ Fate Director/
 │   ├── test-armed-roll.mjs        # 主动挂起手掷：中断保活/落地核销、切刻度联动、生效豁免与互斥、切聊清零、删楼保活、内联优先（6）
 │   ├── test-arc-daily-armed.mjs   # 日常挂起闭环、重编本节已移除、归一化节数伸缩、宽容补齐、裁判 O(1)、幕间休整、元数据优先级（15）
 │   ├── test-daily-v52.mjs         # v5.2 词库完整性、6 子模块开关、1 核心 + ≤1 减法预算、错频老实触发、命运骰解耦、伏笔单槽/冻结/Swipe 幂等、挂起预览一致（14）
-│   └── test-director-brain.mjs    # 四合一单次 HTTP、≤60 题、四区独立结算、挂起路径、渠道容量、失败降级、精简 X-Ray（10）
+│   ├── test-director-brain.mjs    # 四合一单次 HTTP、≤60 题、四区独立结算、挂起路径、渠道容量、失败降级、精简 X-Ray（10）
+│   └── test-dice-v2.mjs           # 4 级难度区间、双轨独立难度、事件骰恒定通用、旧档迁移、挂起生命周期、4KB 保护、swipePolicy（7）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
 │   ├── single_turn_pool.json     # 12 引力维度 + 18 模块 392 卡（含 phase / motifs / contextReq）+ 16 套三分支伏笔 + 8 错频 + 24 减法禁令
 │   ├── furnace_and_slots.json    # 14 槽位模板 + 8 组词库 + 四轨 9,300 熔炉（左右词表带 group）
-│   ├── dice_and_presets.json     # 5 套 1d100 刻度盘 + 8 档快捷预设 + 14→28 映射表
+│   ├── dice_and_presets.json     # 5 套 1d100 刻度盘 + 8 档快捷预设 + 14→28 映射表 + 4 级难度区间 + 玩家/事件双轨基底
 │   ├── story_arc_vectors.json    # V01–V12 (1,200) + M01–M31 (2,385) = 3,585 词 + 节拍亲和 / 混血矩阵
 │   └── story_arc_skeletons.json  # 28 套纯方向叙事骨架 + 10 条骨架突变器
 └── src/
@@ -286,3 +287,11 @@ node scripts/check-imports.mjs
 - **故事链 UI**：未开链态单行 4 档节奏（仅自定义展开轮数 / 节数 / ∞），主键 `🎬 开始执导`，高级选项降级为文字链；运行态单行标题 + 分段节拍条 + `⏭️ 下一节` / `📜 剧本大纲` 2 主键，暂停 / 换幕 / 结束收进次级文字行并保留行内确认；工作台删除重复节数设置，只留幕间与顶栏迷雾；「审稿室」全面更名「剧本大纲」，时间轴待演节点击展开，保留 `AbortController`、按 `node.id` 回写与脏态确认。
 - **版本**：`manifest.json`（`homePage` / `auto_update` 原样保留）、`EXTENSION_VERSION`、抽屉副标题、README、HANDOFF 全部对齐 `1.1.0`。
 - **验证**：`node scripts/check-imports.mjs`（40 模块）、`node --test scripts/test-*.mjs`（**196/196**）、词库连续重建 5/5 字节一致、`git diff --check` / `git status` 干净；无头 Chrome（真实 CDP 触摸与滚轮手势）在 1280×800 暗 / 浅、375×812、375×667 共 **32/32** 项通过：顶栏双挂起零溢出、日常 Tab 20 格可滚到底（clientHeight 208–306 < scrollHeight 656–845）、故事链运行态 4 段节拍条 + 2 主键、工作台 6 开关 / 无重复节数、创意工坊 392 卡、剧本大纲 4 节点、零运行时错误；探针与临时文件已删除。
+
+### 7.15 v1.1.0 增量：日常主界面重构 + 命运骰 2.0 正交双轨
+- **日常 UI**：空状态栏无瞬态标签时整行不渲染；5+1 引擎做成微卡片（4 字名 + 7 字副标 + 开启高亮），点任意卡片即时在白话举例条解释；5 条核心全关显示黄字防呆与「恢复推荐组合」；18 题材改为 4 语义分组可折叠权重池，三态（关 / ×1 / ×2·×3）取代神秘小圆点；R18 提到顶行，网格里重复的「全随机」删除。
+- **权重**：`blocks` 新增 `x3` 状态（3 倍权重），schema / 引擎 / 预设 / 热区判定全部同步。
+- **命运骰 2.0**：`dice.playerDiceEnabled / playerDiceDifficulty / playerDiceFlavor / eventDiceEnabled / eventDiceDifficulty`；`data/dice_and_presets.json` 新增 4 套难度区间（standard 严格等于原 daily 11 档）与 `tracks.player / tracks.event` 两套 11 档基底；事件骰恒定 `universal_event`、绝不继承玩家风味。旧 `diceEnabled / activeDialId` 一次性迁移且幂等。
+- **UI**：命运骰 Tab 重写为双卡片（玩家：难度 4 格 + 风味胶囊 + DIY；事件：仅难度 4 格），动态局势摘要、按需折叠的优劣势/修正/意图抽屉；顶栏升级双轨胶囊（独立 [x]、关闭轨收窄、双轨并行显示）；跨 Tab 挂起卡与底部「本轮生效」同时展示双骰。
+- **生命周期**：`armedEventRoll` 与玩家骰平级（set/get/clear、STOP 保活、commit 核销、切聊清空、与跳过互斥）；`swipePolicy lock/reroll/free` 同时覆盖双骰；`isSwipeOrRegen` 不重复推进调度；楼层快照与 messageBadge 记录/回显双骰；`eventDice*` 进入 `capMetadataObject` 核心白名单。
+- **验证**：`node scripts/check-imports.mjs`（40 模块）、`node --test scripts/test-*.mjs`（**208/208**）、词库连续重建 5/5 字节一致、`git diff --check` 干净；无头 Chrome（真实 CDP 触摸/滚轮）在 1280×800 暗/浅、375×812、375×667 共 **29/29** 项通过：顶栏「玩家骰 + 事件骰 + 日常卡 + 故事链」极限态零溢出零热区重叠、日常 Tab 6 微卡片 / 4 分组 18 标签 / 可滚到底、命运骰双卡片 4 难度等宽（68–74px 全等）/ 风味零裁断 / 事件骰零风味、浅色主题关键文字对比度 ≥3:1、零运行时错误；探针测完已删除。

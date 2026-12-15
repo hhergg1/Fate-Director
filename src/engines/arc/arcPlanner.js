@@ -160,7 +160,7 @@ export function resolveArcModules(chatState, runtimeData, globalSettings, probe,
   } else {
     const blocks = chatState?.blocks || {};
     const active14 = Object.entries(blocks)
-      .filter(([, st]) => st === 'x1' || st === 'x2')
+      .filter(([, st]) => st === 'x1' || st === 'x2' || st === 'x3')
       .map(([id]) => id);
     const source14 = active14.length > 0 ? active14 : ['life_friction', 'human_quirk', 'slice_vibe'];
     for (const id14 of source14) {

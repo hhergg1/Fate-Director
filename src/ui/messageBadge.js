@@ -167,6 +167,17 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
         ${diceDetail?.directive ? `<div class="fd-muted-note">档位指令：${escapeHtml(diceDetail.directive)}</div>` : ''}
         ${diceDetail?.anomaly ? `<div class="fd-muted-note">异变词：${escapeHtml(diceDetail.anomaly)}</div>` : ''}`)
     : '';
+  const eventDiceDetail = (snapshot.eventDiceFull && typeof snapshot.eventDiceFull === 'object')
+    ? snapshot.eventDiceFull
+    : (snapshot.eventDice && typeof snapshot.eventDice === 'object' ? snapshot.eventDice : null);
+  const eventStealth = (snapshot.eventDiceVisibility || eventDiceDetail?.visibility) === 'stealth';
+  const eventRollInfo = snapshot.eventRoll != null
+    ? (eventStealth
+      ? '<div><strong>客观局势：</strong>🙈 无感盲掷</div>'
+      : `<div><strong>客观局势：</strong><span class="fd-num">${snapshot.eventRoll}/100</span> · ${escapeHtml(snapshot.eventTierShort || snapshot.eventTier || '')}${eventDiceDetail?.anomaly || snapshot.eventAnomaly ? ' ✨异变' : ''}</div>
+        ${snapshot.eventTier ? `<div class="fd-muted-note">档位：${escapeHtml(snapshot.eventTier)}</div>` : ''}
+        ${eventDiceDetail?.directive ? `<div class="fd-muted-note">局势指令：${escapeHtml(eventDiceDetail.directive)}</div>` : ''}`)
+    : '';
   const arcInfo = snapshot.arcStep
     ? `<div><strong>故事链节点：</strong>${escapeHtml(snapshot.arcStep)}</div>`
     : '';
@@ -182,6 +193,7 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
       ${snapshot.deck ? `<div><strong>来源：</strong>${escapeHtml(snapshot.deck)}</div>` : ''}
       ${arcInfo}
       ${rollInfo}
+      ${eventRollInfo}
       ${snapshot.brief ? `<div style="margin-top:4px;color:var(--fd-text-muted);">${escapeHtml(snapshot.brief)}</div>` : ''}
       <div class="fd-muted-note" id="fd-pop-dice-reroll-status"></div>
     </div>
@@ -319,17 +331,22 @@ export function renderBadgeForMessageId(msgId, { host, globalSettings, chatState
   badge.setAttribute('data-fd-theme', document.documentElement.getAttribute('data-fd-theme') || 'native');
 
   const diceStealth = (snap.diceVisibility || snap.dice?.visibility) === 'stealth';
+  const eventDiceStealth = (snap.eventDiceVisibility || snap.eventDice?.visibility) === 'stealth';
   if (posMode === 'dot') {
     badge.title = 'Fate Director 触发详情（点击查看）';
-  } else if (chatState.blindMode || diceStealth) {
-    badge.textContent = snap.roll != null ? '🎲' : '🎭 盲盒';
-    badge.title = diceStealth ? '无感盲掷（点击查看/重roll）' : '盲抽模式已开启（点击揭晓详情）';
-    if (diceStealth) badge.style.opacity = '0.55';
+  } else if (chatState.blindMode || diceStealth || eventDiceStealth) {
+    badge.textContent = snap.roll != null || snap.eventRoll != null ? '🎲' : '🎭 盲盒';
+    badge.title = diceStealth || eventDiceStealth ? '无感盲掷（点击查看/重roll）' : '盲抽模式已开启（点击揭晓详情）';
+    if (diceStealth || eventDiceStealth) badge.style.opacity = '0.55';
   } else {
     if (snap.roll != null) {
       badge.textContent = snap.tierShort ? `${snap.roll}·${snap.tierShort}` : `${snap.roll}`;
       badge.style.color = snap.dice?.color || '';
       badge.title = `命运 ${snap.roll}/100 · ${snap.tier || ''}（点击查看详情/重roll）`;
+    } else if (snap.eventRoll != null) {
+      badge.textContent = snap.eventTierShort ? `🌍 ${snap.eventRoll}·${snap.eventTierShort}` : `🌍 ${snap.eventRoll}`;
+      badge.style.color = snap.eventDice?.color || '';
+      badge.title = `客观局势 ${snap.eventRoll}/100 · ${snap.eventTier || ''}（点击查看详情）`;
     } else {
       const pieces = [];
       if (snap.arcStep) pieces.push(snap.arcStep);

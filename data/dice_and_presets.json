@@ -487,6 +487,7 @@
       "name": "日常",
       "icon": "🍵",
       "dial": "daily",
+      "flavor": "none",
       "weights": {
         "life_friction": 1,
         "human_quirk": 1,
@@ -502,6 +503,7 @@
       "name": "暧昧",
       "icon": "💕",
       "dial": "romance",
+      "flavor": "romance_sweet",
       "weights": {
         "romance_sweet": 2,
         "slice_vibe": 1,
@@ -517,6 +519,7 @@
       "name": "擦边",
       "icon": "🔥",
       "dial": "edge_tease",
+      "flavor": "edge_tease",
       "weights": {
         "edge_tease": 2,
         "romance_sweet": 1,
@@ -530,6 +533,7 @@
       "name": "色色",
       "icon": "💋",
       "dial": "nsfw_play",
+      "flavor": "nsfw_tide",
       "weights": {
         "nsfw_play": 2,
         "edge_tease": 1,
@@ -543,6 +547,7 @@
       "name": "群像",
       "icon": "🥂",
       "dial": "daily",
+      "flavor": "none",
       "weights": {
         "ensemble_banter": 2,
         "comedy_chaos": 1,
@@ -558,6 +563,7 @@
       "name": "乐子",
       "icon": "🎪",
       "dial": "daily",
+      "flavor": "none",
       "weights": {
         "comedy_chaos": 2,
         "human_quirk": 1,
@@ -572,6 +578,7 @@
       "name": "悬念",
       "icon": "🔍",
       "dial": "daily",
+      "flavor": "none",
       "weights": {
         "mystery_hook": 2,
         "dilemma_bargain": 1,
@@ -587,6 +594,7 @@
       "name": "全随机",
       "icon": "🌀",
       "dial": "daily",
+      "flavor": "none",
       "isFullRandom": true,
       "weights": {}
     }
@@ -661,6 +669,385 @@
     "solo_ambient": [
       "M01",
       "M23"
+    ]
+  },
+  "difficulties": {
+    "easy": [
+      [
+        1,
+        2
+      ],
+      [
+        3,
+        7
+      ],
+      [
+        8,
+        13
+      ],
+      [
+        14,
+        20
+      ],
+      [
+        21,
+        27
+      ],
+      [
+        28,
+        35
+      ],
+      [
+        36,
+        50
+      ],
+      [
+        51,
+        65
+      ],
+      [
+        66,
+        78
+      ],
+      [
+        79,
+        90
+      ],
+      [
+        91,
+        100
+      ]
+    ],
+    "standard": [
+      [
+        1,
+        3
+      ],
+      [
+        4,
+        10
+      ],
+      [
+        11,
+        20
+      ],
+      [
+        21,
+        32
+      ],
+      [
+        33,
+        45
+      ],
+      [
+        46,
+        55
+      ],
+      [
+        56,
+        68
+      ],
+      [
+        69,
+        80
+      ],
+      [
+        81,
+        90
+      ],
+      [
+        91,
+        97
+      ],
+      [
+        98,
+        100
+      ]
+    ],
+    "hard": [
+      [
+        1,
+        8
+      ],
+      [
+        9,
+        20
+      ],
+      [
+        21,
+        35
+      ],
+      [
+        36,
+        50
+      ],
+      [
+        51,
+        60
+      ],
+      [
+        61,
+        70
+      ],
+      [
+        71,
+        78
+      ],
+      [
+        79,
+        85
+      ],
+      [
+        86,
+        91
+      ],
+      [
+        92,
+        96
+      ],
+      [
+        97,
+        100
+      ]
+    ],
+    "brutal": [
+      [
+        1,
+        12
+      ],
+      [
+        13,
+        28
+      ],
+      [
+        29,
+        47
+      ],
+      [
+        48,
+        65
+      ],
+      [
+        66,
+        74
+      ],
+      [
+        75,
+        82
+      ],
+      [
+        83,
+        88
+      ],
+      [
+        89,
+        93
+      ],
+      [
+        94,
+        96
+      ],
+      [
+        97,
+        98
+      ],
+      [
+        99,
+        100
+      ]
+    ]
+  },
+  "tracks": {
+    "player": [
+      {
+        "min": 1,
+        "max": 3,
+        "tier": "catastrophe",
+        "label": "崩盘反噬",
+        "color": "#991b1b",
+        "cue": "行动彻底落空并触发连锁反噬：局面失控、代价超出预期，必须先收拾残局再谈目标。",
+        "track": "player",
+        "index": 0
+      },
+      {
+        "min": 4,
+        "max": 10,
+        "tier": "backfire",
+        "label": "挫败付价",
+        "color": "#dc2626",
+        "cue": "尝试明确失败并付出实质代价（体力、时间、体面、筹码或处境恶化），局势滑向不利。",
+        "track": "player",
+        "index": 1
+      },
+      {
+        "min": 11,
+        "max": 20,
+        "tier": "blocked",
+        "label": "受阻留患",
+        "color": "#ea580c",
+        "cue": "行动被阻力打断未能成事，还暴露一处短板、破绽或牵制后续的隐患。",
+        "track": "player",
+        "index": 2
+      },
+      {
+        "min": 21,
+        "max": 32,
+        "tier": "deflected",
+        "label": "偏轨插曲",
+        "color": "#d97706",
+        "cue": "未按原意达成但未酿成硬伤：结果阴差阳错拐向意外岔路、插曲或新线索。",
+        "track": "player",
+        "index": 3
+      },
+      {
+        "min": 33,
+        "max": 45,
+        "tier": "costly",
+        "label": "险成有价",
+        "color": "#ca8a04",
+        "cue": "勉强触及目标，过程磕绊且必须咽下明确代价（额外消耗、妥协、尴尬或后患）。",
+        "track": "player",
+        "index": 4
+      },
+      {
+        "min": 46,
+        "max": 55,
+        "tier": "stalemate",
+        "label": "胶着微澜",
+        "color": "#64748b",
+        "cue": "成败悬而未决，却在停顿间浮现一处风向变化或细小线索，把转机推向下一拍。",
+        "track": "player",
+        "index": 5
+      },
+      {
+        "min": 56,
+        "max": 68,
+        "tier": "smooth",
+        "label": "顺遂落地",
+        "color": "#0d9488",
+        "cue": "过程稳妥合拍，干脆达成核心预期，没有节外生枝，局面按意图稳步向前。",
+        "track": "player",
+        "index": 6
+      },
+      {
+        "min": 69,
+        "max": 80,
+        "tier": "advantage",
+        "label": "得手占优",
+        "color": "#16a34a",
+        "cue": "不仅顺利成事，还额外收获利好（抢占先机、省下消耗、拿到新线索或氛围转好）。",
+        "track": "player",
+        "index": 7
+      },
+      {
+        "min": 81,
+        "max": 90,
+        "tier": "breakthrough",
+        "label": "破局出彩",
+        "color": "#2563eb",
+        "cue": "结果远超常规预期，一举打破僵局、瓶颈或隔阂，带来肉眼可见的转折与正反馈。",
+        "track": "player",
+        "index": 8
+      },
+      {
+        "min": 91,
+        "max": 97,
+        "tier": "masterstroke",
+        "label": "神来妙手",
+        "color": "#7c3aed",
+        "cue": "时机、分寸与运气精准咬合，以极小代价撬动远超预期的回报，主动权牢牢在手。",
+        "track": "player",
+        "index": 9
+      },
+      {
+        "min": 98,
+        "max": 100,
+        "tier": "miracle",
+        "label": "天命奇迹",
+        "color": "#eab308",
+        "cue": "罕见的完美天胡：天时、运气与局势奇妙共振，促成远超想象的完美结果或高光名场面。",
+        "track": "player",
+        "index": 10
+      }
+    ],
+    "event": [
+      {
+        "index": 0,
+        "tier": "sudden_crisis",
+        "label": "骤变危机",
+        "color": "#991b1b",
+        "cue": "外部局势骤然恶化：环境、第三方或突发变故同时施压，局面被迫转入危机应对。"
+      },
+      {
+        "index": 1,
+        "tier": "sudden_block",
+        "label": "突生阻滞",
+        "color": "#dc2626",
+        "cue": "外界冒出明确阻力：道路、规则、他人态度或资源突然收紧，原定节奏被打断。"
+      },
+      {
+        "index": 2,
+        "tier": "adverse",
+        "label": "局势偏逆",
+        "color": "#ea580c",
+        "cue": "大环境开始向不利一侧倾斜：风向、时机或外围条件接连拖后腿。"
+      },
+      {
+        "index": 3,
+        "tier": "ripple",
+        "label": "微生波折",
+        "color": "#d97706",
+        "cue": "出现一处不大不小的外部波折或误会，需要多花半拍处理。"
+      },
+      {
+        "index": 4,
+        "tier": "hidden_var",
+        "label": "暗藏变数",
+        "color": "#ca8a04",
+        "cue": "表面平稳，暗处却埋着一条尚未显形的变数或第三方动向。"
+      },
+      {
+        "index": 5,
+        "tier": "calm",
+        "label": "波澜不惊",
+        "color": "#64748b",
+        "cue": "外界维持原样，没有额外助力也没有明显阻力，局势按自身惯性流动。"
+      },
+      {
+        "index": 6,
+        "tier": "tailwind",
+        "label": "顺风微助",
+        "color": "#0d9488",
+        "cue": "外部条件轻微转好：时机、环境或旁人的态度恰好递来一点方便。"
+      },
+      {
+        "index": 7,
+        "tier": "better",
+        "label": "天时渐佳",
+        "color": "#16a34a",
+        "cue": "局势稳步向好：阻力减弱、信息变清晰，外部开始站在这一边。"
+      },
+      {
+        "index": 8,
+        "tier": "great",
+        "label": "局势大好",
+        "color": "#2563eb",
+        "cue": "外部环境明显有利：资源、时机与人心同时到位，局面豁然开朗。"
+      },
+      {
+        "index": 9,
+        "tier": "momentum",
+        "label": "顺水推舟",
+        "color": "#7c3aed",
+        "cue": "大势已成：外部力量主动推着事情往前走，几乎不费力气就能借势。"
+      },
+      {
+        "index": 10,
+        "tier": "perfect",
+        "label": "天时地利",
+        "color": "#eab308",
+        "cue": "外部条件臻于完美：天时、地利与第三方动向罕见地全部对齐。"
+      }
     ]
   },
   "safeRandomDefaultIds": [

@@ -80,6 +80,7 @@ function refreshUI() {
     globalSettings: gs,
     chatState: cs,
     armedRoll: lifecycle.getArmedRoll(),
+    armedEventRoll: lifecycle.getArmedEventRoll(),
     armedDailyCue: lifecycle.getArmedDailyCue(),
     liveInlineRoll,
     runtimeData,
@@ -225,6 +226,25 @@ async function initFateDirector() {
       await lifecycle.toggleDiceAutoEveryTurn();
       refreshUI();
     },
+    onTogglePlayerDice: async () => {
+      const enabled = lifecycle.togglePlayerDiceEnabled();
+      refreshUI();
+      return enabled;
+    },
+    onToggleEventDice: async () => {
+      const enabled = lifecycle.toggleEventDiceEnabled();
+      refreshUI();
+      return enabled;
+    },
+    onRerollEventDice: async () => {
+      const staged = await lifecycle.rerollTopbarEventDice();
+      refreshUI();
+      return staged;
+    },
+    onClearEventDice: () => {
+      lifecycle.clearArmedEventRoll();
+      refreshUI();
+    },
     onRerollDice: async () => {
       const staged = await lifecycle.rerollTopbarDice();
       refreshUI();
@@ -281,6 +301,7 @@ async function initFateDirector() {
       getChatState: () => getChatState(host),
       saveChatState: () => saveChatState(host),
       stageDice: (spec) => lifecycle.stageDiceRoll(spec),
+      stageEventDice: (spec) => lifecycle.stageEventRoll(spec),
       drawDaily: () => lifecycle.stageNextCue(),
       arcNext: async () => {
         const cs = getChatState(host);

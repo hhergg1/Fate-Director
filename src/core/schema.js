@@ -74,6 +74,7 @@ function deepClone(value) {
 const THEME_IDS = THEMES.map((t) => t.id);
 const L2_POSITION_IDS = L2_POSITIONS.map((p) => p.id);
 const MODULE_IDS = MODULE_ORDER.map((m) => m.id);
+const DICE_DIFFICULTY_IDS = ['easy', 'standard', 'hard', 'brutal'];
 
 // ---------- Schema 遍历 ----------
 function isLeaf(node) {
@@ -108,7 +109,7 @@ function normalizeBlocks(value, fallback) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
   const out = { ...fallback };
   for (const id of MODULE_IDS) {
-    if (['off', 'x1', 'x2', 'blocked'].includes(value[id])) out[id] = value[id];
+    if (['off', 'x1', 'x2', 'x3', 'blocked'].includes(value[id])) out[id] = value[id];
   }
   return out;
 }
@@ -160,6 +161,7 @@ const textEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : null
 const CORE_PRIORITY_META_KEYS = new Set([
   'status', 'timestamp', 'turnIndex', 'summaryTitle', 'charCount',
   'diceRoll', 'diceTier', 'diceTierShort', 'diceTierColor', 'diceVisibility', 'diceDirective', 'diceAnomaly',
+  'eventDiceRoll', 'eventDiceTier', 'eventDiceTierShort', 'eventDiceTierColor', 'eventDiceVisibility', 'eventDiceDirective', 'eventDiceAnomaly',
   'roll', 'tierLabel', 'tierShort', 'mode', 'arcDailyMode', 'cardId', 'title', 'moduleName',
   'singlePhase', 'singleLens', 'arcStep', 'arcCursor',
   'decisionXray',
@@ -398,6 +400,12 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     visibilityMode: { default: 'visible', normalize: asEnum(['visible', 'stealth']) },
     followFlavor: { default: true, normalize: asBool },
     defaultScaleId: { default: '', normalize: asString },
+    // 命运骰 2.0：玩家行动骰 / 客观事件骰双轨，各自独立的启停与 4 级难度。
+    playerDiceEnabled: { default: true, normalize: asBool },
+    playerDiceDifficulty: { default: 'standard', normalize: asEnum(DICE_DIFFICULTY_IDS) },
+    playerDiceFlavor: { default: 'none', normalize: asString },
+    eventDiceEnabled: { default: false, normalize: asBool },
+    eventDiceDifficulty: { default: 'standard', normalize: asEnum(DICE_DIFFICULTY_IDS) },
   },
   showInputTopbar: { default: true, normalize: asBool },
   // v5.1 一次性迁移标记：老配置的安全随机池补入新模块后置 true，之后用户的手动移除不再被覆盖。
@@ -549,6 +557,22 @@ export function migrateGlobalSettings(raw) {
     pre.safeRandomPool = pool;
   }
   pre.safeRandomPoolV51 = true;
+
+  // 命运骰 2.0：旧 diceEnabled / activeDialId 无损迁入玩家行动骰配置。
+  const legacyDice = asRecord(pre.dice);
+  const legacyEnabled = pre.diceEnabled ?? legacyDice.enabled;
+  const legacyDial = pre.activeDialId ?? legacyDice.activeDialId;
+  if (legacyDice.playerDiceEnabled === undefined && typeof legacyEnabled === 'boolean') {
+    legacyDice.playerDiceEnabled = legacyEnabled;
+  }
+  if (legacyDice.playerDiceFlavor === undefined && legacyDial) {
+    legacyDice.playerDiceFlavor = String(legacyDial) === 'daily' ? 'none' : String(legacyDial);
+  }
+  delete legacyDice.enabled;
+  delete legacyDice.activeDialId;
+  pre.dice = legacyDice;
+  delete pre.diceEnabled;
+  delete pre.activeDialId;
 
   const result = normalizeNode(pre, GLOBAL_SETTINGS_SCHEMA);
   result.version = SCHEMA_VERSION;

@@ -138,11 +138,16 @@ function describeStagedDice(staged, deps) {
 }
 
 async function runRoll(rest, deps) {
-  if (typeof deps.stageDice !== 'function') {
+  const tokens = Array.isArray(rest) ? [...rest] : [];
+  const eventIdx = tokens.findIndex((token) => String(token).toLowerCase() === 'event');
+  const wantEvent = eventIdx >= 0;
+  if (wantEvent) tokens.splice(eventIdx, 1);
+  const stage = wantEvent ? deps.stageEventDice : deps.stageDice;
+  if (typeof stage !== 'function') {
     return { ok: false, subcommand: 'roll', text: t('slash.roll.engineMissing') };
   }
-  const spec = parseRollSpec(rest);
-  const staged = await deps.stageDice(spec);
+  const spec = parseRollSpec(tokens);
+  const staged = await stage(spec);
   if (!staged || typeof staged !== 'object') {
     return { ok: false, subcommand: 'roll', text: t('slash.roll.empty') };
   }
@@ -150,7 +155,7 @@ async function runRoll(rest, deps) {
   // stageDice 若已自行写入则不重复覆盖/保存；否则落到 chatState.stagedRoll。
   // 暗骰占位对象只代表「已武装」，绝不能落进 stagedRoll（否则会泄露/污染明骰状态）。
   const chatState = deps.getChatState();
-  if (staged.visibility !== 'stealth' && chatState && typeof chatState === 'object' && chatState.stagedRoll !== staged) {
+  if (!wantEvent && staged.visibility !== 'stealth' && chatState && typeof chatState === 'object' && chatState.stagedRoll !== staged) {
     chatState.stagedRoll = staged;
     deps.saveChatState?.();
   }
@@ -166,7 +171,7 @@ async function runRoll(rest, deps) {
   if (spec.modifier !== 0) parts.push(t('slash.roll.modifierSuffix', { modifier: signedNumber(spec.modifier) }));
   if (spec.intent) parts.push(t('slash.roll.intentSuffix', { intent: spec.intent }));
 
-  return { ok: true, subcommand: 'roll', text: parts.join('') };
+  return { ok: true, subcommand: 'roll', text: `${wantEvent ? '🌍 事件骰：' : ''}${parts.join('')}` };
 }
 
 async function runDraw(deps) {
