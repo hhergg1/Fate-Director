@@ -11,6 +11,7 @@ import {
   migrateGlobalSettings,
   normalizeFloatingPos,
 } from '../src/core/schema.js';
+import { ZH_CN } from '../src/core/i18n.js';
 import {
   ORB_SIZE,
   SAFE_MARGIN,
@@ -184,13 +185,17 @@ test('F1-6 fixed 红线：悬浮根容器只用 left+top，绝不出现 bottom:0
   assert.match(CSS, /\.fd-mes-active \.ch_name > \.fd-mes-controls\s*\{[^}]*order:\s*99/s, '控制条必须落到角色名下方');
 });
 
-test('F1-7 manifest：只改展示名，homePage / auto_update / version 原样保留', () => {
+test('F1-7 manifest：只改展示名，homePage / auto_update 原样保留且版本三处一致', () => {
   const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   assert.equal(manifest.display_name, 'Fate & Weave');
   assert.match(manifest.description, /Fate & Weave/);
   assert.equal(manifest.author, 'Fate & Weave Team');
   assert.equal(manifest.homePage, 'https://github.com/hhergg1/Fate-Director');
   assert.equal(manifest.auto_update, true);
-  assert.equal(manifest.version, '1.2.0');
+  // 版本不再写死：manifest 是唯一事实源，README 标题与 i18n 抽屉副标题必须同步。
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.ok(readme.includes(`扩展 v${manifest.version}`), 'README 标题版本必须与 manifest 一致');
+  assert.equal(ZH_CN['drawer.subtitle'], `v${manifest.version}`, '抽屉副标题版本必须与 manifest 一致');
   assert.equal(manifest.generate_interceptor, 'fateDirectorInterceptor');
 });
