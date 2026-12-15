@@ -843,6 +843,7 @@ async function bootUiHarness({ withArc = false, initialMessages = 1 } = {}) {
     onOpenArcPanel: (anchor) => microPanel.openLauncher(anchor),
     onClearDice: () => { lifecycle.cancelArmedRoll(); refresh(); },
     onSetArcDailyMode: (mode) => { lifecycle.setArcDailyMode(mode); },
+    onSetDisplayMode: (mode) => setDisplayMode(mode),
   });
 
   const floatingDock = createFloatingDock({
@@ -2950,7 +2951,11 @@ test('E2E-9 楼层胶囊只挂最新可见 AI 楼层：User / 系统 / 隐藏楼
 test('FLOAT-1 syncDisplayMode 原子切换：大面板永远是临时弹层，floor / wand_only 强制销毁悬浮根', async () => {
   const ui = await bootUiHarness();
   try {
-    ui.setDisplayMode('floating');
+    const floatEntry = ui.dom.document.querySelector('#chat .fd-mes-controls .fd-mes-float-entry');
+    assert.ok(floatEntry, '顶栏最左侧必须提供悬浮窗入口');
+    assert.equal(floatEntry.parentElement.children[0], floatEntry, '悬浮窗入口必须位于顶栏最左侧');
+    dispatchClick(floatEntry);
+    assert.equal(ui.gs.uiDisplayMode, 'floating', '点最左入口必须切到悬浮窗');
     let root = ui.dom.document.querySelector('#fd-floating-root');
     const mini = ui.dom.document.querySelector('#fd-floating-minibar');
     assert.ok(root && mini, 'floating 形态必须渲染常驻悬浮层');

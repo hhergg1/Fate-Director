@@ -25,6 +25,7 @@ export function createStatusBadge({
   onClearDice,
   onCancelArmedDaily,
   onSetArcDailyMode,
+  onSetDisplayMode,
 }) {
   let lastArgs = null;
   let latestBar = null;
@@ -57,6 +58,19 @@ export function createStatusBadge({
 
     const view = kernel.createEngineBar();
 
+    // 顶栏最左侧：一键进入悬浮窗模式（楼层条与悬浮层严格互斥）。
+    const floatEntry = document.createElement('button');
+    floatEntry.type = 'button';
+    floatEntry.className = 'fd-mes-float-entry';
+    floatEntry.title = '切到悬浮窗模式（手机/美化推荐）';
+    floatEntry.setAttribute('aria-label', '切到悬浮窗模式');
+    floatEntry.textContent = '🫧';
+    floatEntry.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onSetDisplayMode?.('floating');
+    });
+
     const palette = document.createElement('button');
     palette.type = 'button';
     palette.className = 'fd-mes-palette';
@@ -76,12 +90,13 @@ export function createStatusBadge({
     });
 
     // 三引擎胶囊各自就近承载自己的重抽 / 取消；不再保留任何全局孤立手抽按钮。
+    el.appendChild(floatEntry);
     el.appendChild(view.groups.dice.group);
     el.appendChild(view.groups.daily.group);
     el.appendChild(view.groups.arc.group);
     el.appendChild(palette);
 
-    return { el, ...view.groups, view, palette, warnDot };
+    return { el, ...view.groups, view, palette, warnDot, floatEntry };
   }
 
   // 酒馆会把 #message_template 的 innerHTML 克隆进每一层消息：

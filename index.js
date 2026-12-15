@@ -323,6 +323,7 @@ async function initFateDirector() {
       lifecycle.setArcDailyMode(mode);
       refreshUI();
     },
+    onSetDisplayMode: setDisplayMode,
   });
 
   floatingDock = createFloatingDock({
