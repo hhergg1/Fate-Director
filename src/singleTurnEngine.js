@@ -56,6 +56,20 @@ export function resolveActiveDomains(moduleWeights = {}, blockedModules = []) {
   return { activeModules, activeDomains: [...activeDomains], isPureSolo };
 }
 
+/**
+ * 带题材安全锁的域上下文：锁开启时把锁单并入屏蔽列表，
+ * 使被锁题材对应的槽位 / 熔炉 / 伏笔 / 减法 / 错频在运行时同步静音。
+ * 纯读：绝不修改 chatState.blocks 或全局设置。
+ *
+ * @param {object} globalSettings
+ * @param {object} chatState
+ * @returns {{ activeModules: string[], activeDomains: string[], isPureSolo: boolean }}
+ */
+export function resolveDomainContext(globalSettings, chatState) {
+  const locked = globalSettings?.moduleLockEnabled === false ? [] : (globalSettings?.lockedModuleIds || []);
+  return resolveActiveDomains(chatState?.blocks || {}, locked);
+}
+
 
 /**
  * 纯无状态预抽：复用完整调度权重（阶段游标 / 三层母题衰减 / 氛围惯性 / 独处路由 / 副透镜）
@@ -114,7 +128,7 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
   const arcActive = Boolean(options.arcActive);
   // coexist_full：故事链激活时日常不降频、不锁 L1；其余模式沿用 arcSingleTurnFreq 与 L1 限制。
   const arcSqueeze = arcActive && options.dailyFull !== true;
-  const domainContext = options.domainContext || resolveActiveDomains(chatState?.blocks || {});
+  const domainContext = options.domainContext || resolveDomainContext(globalSettings, chatState);
   return planDailyLocal({
     chatState, globalSettings, runtimeData, probe,
     rng: options.rng || Math.random,

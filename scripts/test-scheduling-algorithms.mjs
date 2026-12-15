@@ -294,7 +294,7 @@ test('S2-8 落地才推进：prepare 不写阶段游标/母题冷却，commit �
   const host = createMockHost({ chat: [{ is_user: true, mes: '我们继续往前走。' }] });
   const gs = getGlobalSettings(host);
   gs.triggerRate = 100;
-  gs.r18Lock = false;
+  gs.moduleLockEnabled = false;
   // 固定只走「卡牌」弹药，保证抽到的一定是带阶段标记的 nsfw_play 卡片。
   gs.ammoWeights = { card: 100, slot: 0, furnace: 0 };
   // 多元化新轨会合法地抢走核心产出：本用例只验证调度状态推进，先关掉它们保持确定性。

@@ -1,4 +1,4 @@
-import { APP_DISPLAY_NAME, DAILY_RATE_STEPS, DAILY_TRACK_BY_KEY, DAILY_TRACKS, DEFAULT_DAILY_MODULE_RATES, MODULE_DOMAIN_GROUPS, MODULE_ORDER } from '../constants.js';
+import { APP_DISPLAY_NAME, DAILY_CORE_TRACK_KEYS, DAILY_TRACK_BY_KEY, DAILY_TRACKS, DEFAULT_DAILY_MODULE_RATES, DEFAULT_DAILY_TRACK_WEIGHTS, MODULE_DOMAIN_GROUPS, MODULE_ORDER, isModuleLocked } from '../constants.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
 import { getEphemeralState, setEphemeralState } from '../core/store.js';
 import {
@@ -19,7 +19,7 @@ import {
   resolveActNodeCount,
 } from '../storyArcEngine.js';
 import { isDecisionAvailable } from '../decisionGateway.js';
-import { resolveDailyModuleRates } from '../dailyDiversification.js';
+import { computeTrackShares, resolveDailyModuleRates, resolveDailyTrackWeights } from '../dailyDiversification.js';
 import { t } from '../core/i18n.js';
 import { recordDiagnostic, reportError } from '../core/diagnostics.js';
 import { escapeHtml, renderSegmented, renderSettingRow, showToastMessage, withButtonLock } from './dom.js';
@@ -198,7 +198,6 @@ export function createMicroPanel({
   // 题材权重池折叠状态：null / true = 展开（默认常开，任何预设都不再自动折叠）；false = 用户手动收起。
   let themePoolOpen = null;
   // 最近点过的多元引擎：白话举例条实时展示它，解决手机端无 hover。
-  let lastToggledEngine = 'cards';
   // 命运骰 Tab：优劣势/修正抽屉与本次手操目标轨。
   let diceAdvancedOpen = false;
   let diceRollTarget = 'player';
@@ -417,50 +416,34 @@ export function createMicroPanel({
     }
   }
 
-  function snapshotSafeHeatFallback(chatState) {
-    const b = chatState.blocks || {};
-    const hasHeat = ['x1', 'x2', 'x3'].includes(b.edge_tease) || ['x1', 'x2', 'x3'].includes(b.nsfw_play);
-    if (!hasHeat && !chatState.highHeatTurnsLeft) {
-      chatState.previousCalmPresetId = chatState.activePresetId || 'daily';
-      chatState.previousCalmBlocks = { ...b };
-    }
-  }
-
-  function activateHeatCooldownIfNeeded(globalSettings, chatState) {
-    const b = chatState.blocks || {};
-    const hasHeat = ['x1', 'x2', 'x3'].includes(b.edge_tease) || ['x1', 'x2', 'x3'].includes(b.nsfw_play);
-    const revertTurns = globalSettings.highHeatRevertTurns ?? 6;
-    if (hasHeat && globalSettings.highHeatAutoRevert !== false && revertTurns > 0 && !chatState.highHeatTurnsLeft) {
-      chatState.highHeatTurnsLeft = revertTurns;
-    } else if (!hasHeat) {
-      chatState.highHeatTurnsLeft = 0;
-    }
-  }
-
   function applyPreset(preset) {
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
-    snapshotSafeHeatFallback(chatState);
+    // 题材安全锁：预设只改未上锁题材，锁单内的原始权重原样保留（无损）。
+    const lockedSnapshot = {};
+    for (const m of MODULE_ORDER) {
+      if (isModuleLocked(globalSettings, m.id)) lockedSnapshot[m.id] = chatState.blocks[m.id];
+    }
 
     for (const m of MODULE_ORDER) {
       chatState.blocks[m.id] = 'off';
     }
     if (preset.isFullRandom) {
       // 全随机 = 透明批量赋值：绝不忽略用户权重去走黑盒安全池。
-      // R18 锁开：16 个非成人题材置 ×1（擦边 / 色色保持 0）；锁关：18 个全部 ×1。
-      const r18Locked = globalSettings.r18Lock !== false;
+      // 题材锁开：锁单内题材保持原值；锁关：24 个全部 ×1。
       for (const m of MODULE_ORDER) {
-        const adult = m.id === 'edge_tease' || m.id === 'nsfw_play';
-        if (adult && r18Locked) continue;
+        if (isModuleLocked(globalSettings, m.id)) continue;
         chatState.blocks[m.id] = 'x1';
       }
     } else {
       for (const [id, w] of Object.entries(preset.weights || {})) {
+        if (isModuleLocked(globalSettings, id)) continue;
         if (w >= 3) chatState.blocks[id] = 'x3';
         else if (w >= 2) chatState.blocks[id] = 'x2';
         else if (w >= 1) chatState.blocks[id] = 'x1';
       }
     }
+    Object.assign(chatState.blocks, lockedSnapshot);
     chatState.activePresetId = preset.id || preset.name;
     // 一键定调只联动玩家骰风味，绝不覆盖用户已选好的难度。
     if (preset.flavor) {
@@ -468,7 +451,6 @@ export function createMicroPanel({
       globalSettings.dice.playerDiceFlavor = preset.flavor;
       saveGlobalSettings(host);
     }
-    activateHeatCooldownIfNeeded(globalSettings, chatState);
     saveChatState(host);
     onStateChanged?.();
     render();
@@ -477,9 +459,12 @@ export function createMicroPanel({
   function toggleBlock(modId, makeX2 = false) {
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
+    if (isModuleLocked(globalSettings, modId)) {
+      showToastMessage('该题材已被题材锁锁定，解锁或移出锁单后可调');
+      return;
+    }
     const cur = chatState.blocks[modId] || 'off';
     if (!makeX2) {
-      snapshotSafeHeatFallback(chatState);
       chatState.blocks[modId] = cur === 'off' || cur === 'blocked'
         ? 'x1'
         : cur === 'x1' ? 'x2' : cur === 'x2' ? 'x3' : 'off';
@@ -487,13 +472,17 @@ export function createMicroPanel({
       chatState.blocks[modId] = cur === 'x1' ? 'x2' : cur === 'x2' ? 'x3' : 'x1';
     }
     chatState.activePresetId = '';
-    activateHeatCooldownIfNeeded(globalSettings, chatState);
     saveChatState(host);
     onStateChanged?.();
     render();
   }
 
   function toggleBlockBlacklist(modId) {
+    const globalSettings = getGlobalSettings();
+    if (isModuleLocked(globalSettings, modId)) {
+      showToastMessage('该题材已被题材锁锁定，解锁或移出锁单后可调');
+      return;
+    }
     const chatState = getChatState();
     const cur = chatState.blocks[modId] || 'off';
     chatState.blocks[modId] = cur === 'blocked' ? 'off' : 'blocked';
@@ -799,7 +788,7 @@ export function createMicroPanel({
     return `<div class="fd-armed-zone" id="fd_armed_zone">${busyNote}${dailyCard}${diceCard}${eventCard}</div>`;
   }
 
-  function buildNoticesHtml({ globalSettings, chatState, drift, heatActive }) {
+  function buildNoticesHtml({ globalSettings, drift }) {
     const notices = [];
     // 删楼/分支回溯提示永远置顶，且与当前 Tab 无关。
     if (drift?.drifted) {
@@ -810,13 +799,6 @@ export function createMicroPanel({
             <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_drift_rollback">${t('l1.notice.driftRollback')}</button>
             <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_drift_dismiss">${t('l1.notice.driftDismiss')}</button>
           </span>
-        </div>`);
-    }
-    if (heatActive && Number(chatState.highHeatTurnsLeft) > 0) {
-      notices.push(`
-        <div class="fd-notice fd-notice-warn" data-fd-notice="heat">
-          <span class="fd-notice-text">${t('l1.notice.heat', { turns: chatState.highHeatTurnsLeft })}</span>
-          <span class="fd-notice-actions"><button type="button" class="fd-btn fd-mini-chip" id="fd_heat_reset_now">${t('l1.notice.heatNow')}</button></span>
         </div>`);
     }
     if (globalSettings.firstHintDismissed === false) {
@@ -858,8 +840,9 @@ export function createMicroPanel({
     armedDaily,
   }) {
     const dailyOn = chatState.dailyEnabled !== false;
-    const r18Locked = globalSettings.r18Lock !== false;
     const subs = globalSettings.dailySubModules || {};
+    const lockOn = globalSettings.moduleLockEnabled !== false;
+    const lockedCount = Array.isArray(globalSettings.lockedModuleIds) ? globalSettings.lockedModuleIds.length : 0;
     const strengthSeg = renderSegmented({
       name: 'strength',
       value: globalSettings.directiveStrength || 'standard',
@@ -891,57 +874,56 @@ export function createMicroPanel({
     }) : '';
 
     const rates = resolveDailyModuleRates(globalSettings);
-    // 统一 2 列 × 3 行：6 个模块同一套卡片，不再有 5+1 割裂分区。
+    const weights = resolveDailyTrackWeights(globalSettings);
+    const { percents } = computeTrackShares(weights, subs);
+    const allTracksOff = DAILY_TRACKS.every((track) => subs[track.key] === false);
+    // 每张卡完全自包含：独立 Toggle + 内嵌 step=1 滑块 + 可编辑数字框（无共享底部调参栏）。
     const trackCardsHtml = DAILY_TRACKS.map((track) => {
       const on = subs[track.key] !== false;
-      const pct = Math.round((rates[track.key] ?? track.rate) * 100);
-      const focused = lastToggledEngine === track.key;
-      return `<div class="fd-engine-card${on ? ' fd-on' : ''}${focused ? ' fd-engine-focused' : ''}" data-fd-subengine="${track.key}" role="switch" aria-checked="${on ? 'true' : 'false'}" tabindex="0">
-        <span class="fd-engine-card-head">
+      const isCore = track.layer === 'core';
+      const value = isCore
+        ? Math.round(Number(weights[track.key]) || 0)
+        : Math.round((Number(rates[track.key]) || 0) * 100);
+      const shareBadge = isCore
+        ? `<span class="fd-engine-share" data-fd-engine-share="${track.key}">实际 ${percents[track.key]}%</span>`
+        : '';
+      return `<div class="fd-engine-card${on ? ' fd-on' : ''}${on ? '' : ' fd-off'}" data-fd-subengine="${track.key}">
+        <div class="fd-engine-card-head">
           <span class="fd-engine-card-name">${track.icon} ${track.name}</span>
-          <button type="button" class="fd-engine-rate-pill${on ? '' : ' fd-off'}" data-fd-rate-step="${track.key}" title="点一下循环常用档位（15/30/50/75/100%），不会关闭模块">${on ? `${pct}%` : '关'}</button>
-        </span>
-        <span class="fd-engine-card-sub">${track.sub}</span>
-      </div>`;
-    }).join('');
-
-    const focusedTrack = DAILY_TRACKS.find((track) => track.key === lastToggledEngine) || DAILY_TRACKS[0];
-    const focusedRate = rates[focusedTrack.key] ?? focusedTrack.rate;
-    const allTracksOff = DAILY_TRACKS.every((track) => subs[track.key] === false);
-    const exampleHtml = allTracksOff
-      ? '<span class="fd-engine-example-warn">⚠️ 日常模块已全部关闭</span><button type="button" class="fd-btn fd-mini-chip" id="fd_daily_restore_recommended">恢复默认</button>'
-      : `💬 ${escapeHtml(focusedTrack.name)} · ${escapeHtml(focusedTrack.sample)}`;
-    const rateFocusHtml = `
-      <div class="fd-rate-focus" id="fd_rate_focus">
-        <div class="fd-rate-focus-row" id="fd_daily_example">${exampleHtml}</div>
-        <div class="fd-rate-focus-row">
-          <span class="fd-rate-focus-label" id="fd_rate_label">${focusedTrack.rateLabel}</span>
-          <button type="button" class="fd-btn fd-mini-chip" data-fd-rate-delta="-5" aria-label="降低 5%">-5%</button>
-          <input type="range" class="fd-rate-slider" id="fd_rate_slider" min="0" max="100" step="5" value="${Math.round(focusedRate * 100)}" data-fd-rate-slider="${focusedTrack.key}" aria-label="${focusedTrack.name} ${focusedTrack.rateLabel}">
-          <span class="fd-rate-value" id="fd_rate_value">${Math.round(focusedRate * 100)}%</span>
-          <button type="button" class="fd-btn fd-mini-chip" data-fd-rate-delta="5" aria-label="提高 5%">+5%</button>
+          ${shareBadge}
+          <label class="fd-switch" title="${on ? '关闭该模块' : '开启该模块'}">
+            <input type="checkbox" id="fd_daily_sub_${track.key}" data-fd-engine-toggle="${track.key}" ${on ? 'checked' : ''}>
+            <span class="fd-switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="fd-engine-card-sub">${track.sub}</div>
+        <div class="fd-engine-card-slider">
+          <input type="range" class="fd-slider" min="0" max="100" step="1" value="${value}" data-fd-engine-range="${track.key}" ${on ? '' : 'disabled'} aria-label="${track.name} ${track.rateLabel}">
+          <input type="number" class="fd-input fd-engine-num" min="0" max="100" step="1" value="${value}" data-fd-engine-num="${track.key}" ${on ? '' : 'disabled'} aria-label="${track.name} ${track.rateLabel}">
         </div>
       </div>`;
+    }).join('');
 
     return `
       <div class="fd-tab-pane" data-fd-pane="vibe">
         <div class="fd-tab-title-row fd-daily-title-row">
           <span class="fd-tab-title">🎭 日常微导演</span>
           <div class="fd-daily-head-actions">
-            <button type="button" class="fd-r18-pill${r18Locked ? ' fd-on' : ''}" data-fd-r18-lock="1" data-fd-state="${r18Locked ? 'x1' : 'off'}" title="R18 全局安全锁：开启时亲密成人题材与敏感预设灰显">${r18Locked ? '🔒 R18' : '🔓 R18'}</button>
+            <button type="button" class="fd-lock-pill${lockOn ? ' fd-on' : ''}" data-fd-lock-toggle="1" title="题材安全锁：锁住的题材在运行时权重视为 0，但绝不改动你设的 ×1/×2/×3">${lockOn ? `🔒 题材锁 (${lockedCount})` : '🔓 题材锁'}</button>
+            <button type="button" class="fd-lock-gear" data-fd-lock-config="1" title="自定义锁单" aria-label="自定义锁单">⚙</button>
             <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" id="fd_btn_skip_next">⏭️ ${chatState.skipNextTurn ? '已跳过' : '跳过下轮'}</button>
             <button type="button" class="fd-btn fd-mini-chip fd-daily-toggle-pill${dailyOn ? ' fd-btn-primary fd-on' : ''}" id="fd_btn_daily_toggle" aria-pressed="${dailyOn ? 'true' : 'false'}" title="日常微导演独立开关（与骰点、故事链互不误伤）"><span class="fd-daily-toggle-dot"></span>${dailyOn ? '开' : '关'}</button>
           </div>
         </div>
-        ${r18Locked ? '<div class="fd-muted-note">🔒 R18 安全锁已开启：亲密成人题材与敏感预设暂时灰显，点顶行 R18 解锁。</div>' : ''}
+        ${lockOn && lockedCount ? `<div class="fd-muted-note" id="fd_lock_note">🔒 题材锁已开启（${lockedCount} 个题材）：被锁题材灰显，运行时权重视为 0，原权重保留。</div>` : ''}
 
         ${presetsHtml ? `<div class="fd-presets-row" id="fd_presets_row">${presetsHtml}</div>` : ''}
 
         <div class="fd-engine-section">
-          <div class="fd-engine-section-title">日常玩法模块（支持叠加）</div>
+          <div class="fd-engine-section-title">日常玩法模块 · 三层漏斗</div>
           <div class="fd-engine-grid">${trackCardsHtml}</div>
         </div>
-        ${rateFocusHtml}
+        <div class="fd-engine-empty" id="fd_daily_all_off" ${allTracksOff ? '' : 'hidden'}>⚠️ 日常模块已全部关闭 <button type="button" class="fd-btn fd-mini-chip" id="fd_daily_restore_recommended">恢复默认</button></div>
 
         ${cellsHtml}
 
@@ -1589,23 +1571,24 @@ export function createMicroPanel({
 
     // ---- 日常模块与占比 ----
     const blocks = chatState.blocks || {};
-    const activeEntries = MODULE_ORDER.map((m) => ({
+    const isLocked = (id) => isModuleLocked(globalSettings, id);
+    const storedEntries = MODULE_ORDER.map((m) => ({
       mod: m,
       weight: blocks[m.id] === 'x3' ? 3 : blocks[m.id] === 'x2' ? 2 : blocks[m.id] === 'x1' ? 1 : 0,
     })).filter((x) => x.weight > 0);
+    // 占比条 / 摘要只统计「真实生效」的题材；锁单内的原权重仍原样保留在 blocks 里。
+    const activeEntries = storedEntries.filter((x) => !isLocked(x.mod.id));
     const totalWeight = activeEntries.reduce((sum, x) => sum + x.weight, 0);
-    const isRandomMode = activeEntries.length === 0;
+    const isRandomMode = storedEntries.length === 0;
 
     const presets = [...(runtimeData?.diceAndPresets?.presets || [])];
     const presetsHtml = presets
       .map((p) => {
         const active = (p.id && chatState.activePresetId === p.id) || (p.isFullRandom && isRandomMode);
-        const locked = globalSettings.r18Lock !== false && ['edge_tease', 'nsfw_play'].includes(p.id);
-        return `<button type="button" class="fd-preset-chip${active ? ' fd-active' : ''}${locked ? ' fd-r18-locked' : ''}" data-fd-preset="${escapeHtml(p.id || p.name)}" title="${locked ? 'R18 安全锁开启中：解锁后可启用敏感预设' : ''}">${escapeHtml(p.icon ? `${p.icon} ${p.name}` : p.name)}</button>`;
+        const locked = isLocked(p.id);
+        return `<button type="button" class="fd-preset-chip${active ? ' fd-active' : ''}${locked ? ' fd-lock-dim' : ''}" data-fd-preset="${escapeHtml(p.id || p.name)}" title="${locked ? '题材锁开启中：该预设涉及的题材已被锁定' : ''}">${escapeHtml(p.icon ? `${p.icon} ${p.name}` : p.name)}</button>`;
       })
       .join('');
-
-    const heatActive = ['x1', 'x2', 'x3'].includes(blocks.edge_tease) || ['x1', 'x2', 'x3'].includes(blocks.nsfw_play);
 
     const ratioHtml = activeEntries.length > 0
       ? activeEntries.map(({ mod, weight }) => {
@@ -1621,27 +1604,28 @@ export function createMicroPanel({
       ids: MODULE_ORDER.filter((m) => m.domain === group.domain).map((m) => m.id),
     }));
     const modById = Object.fromEntries(MODULE_ORDER.map((m) => [m.id, m]));
-    const r18LockedNow = globalSettings.r18Lock !== false;
     const chipFor = (id) => {
       const m = modById[id];
       if (!m) return '';
       const state = blocks[id] || 'off';
       const weight = state === 'x3' ? 3 : state === 'x2' ? 2 : state === 'x1' ? 1 : 0;
-      const locked = r18LockedNow && (id === 'edge_tease' || id === 'nsfw_play');
-      return `<button type="button" class="fd-theme-chip${locked ? ' fd-theme-locked' : ''}" data-fd-mod="${id}" data-fd-state="${state}" style="--fd-block-color:${m.color};" title="${escapeHtml(m.name)}（左键 关→×1→×2→×3 · 右键/长按屏蔽）${locked ? ' · R18 锁定中' : ''}">
+      const locked = isLocked(id);
+      return `<button type="button" class="fd-theme-chip${locked ? ' fd-theme-locked' : ''}" data-fd-mod="${id}" data-fd-state="${state}" style="--fd-block-color:${m.color};" title="${escapeHtml(m.name)}（左键 关→×1→×2→×3 · 右键/长按屏蔽）${locked ? ' · 题材锁锁定中' : ''}">
         <span class="fd-theme-chip-name">${escapeHtml(`${m.icon}${m.short}`)}</span>
         ${weight >= 2 ? `<span class="fd-theme-badge" data-fd-x2="${id}" title="点击降权">×${weight}</span>` : ''}
         ${locked ? '<span class="fd-theme-lock">🔒</span>' : ''}
       </button>`;
     };
     const themeGroupsHtml = themeGroups.map((group) => {
-      const onCount = group.ids.filter((id) => ['x1', 'x2', 'x3'].includes(blocks[id])).length;
+      // 分组计数 = 真实生效数（被锁题材不计入），另附锁单命中数。
+      const onCount = group.ids.filter((id) => ['x1', 'x2', 'x3'].includes(blocks[id]) && !isLocked(id)).length;
+      const lockedCount = group.ids.filter((id) => isLocked(id)).length;
       return `
       <div class="fd-theme-group" data-fd-group="${group.id}">
         <div class="fd-theme-group-head">
-          <span class="fd-theme-group-title">${group.title} · ${onCount}/${group.ids.length}</span>
+          <span class="fd-theme-group-title">${group.title} · ${onCount}/${group.ids.length}${lockedCount ? ` · 🔒${lockedCount}` : ''}</span>
           <span class="fd-theme-group-actions">
-            <button type="button" class="fd-theme-mini" data-fd-group-fill="${group.id}" title="只把这一组 6 个模块设为 ×1（尊重 R18 锁）">全开</button>
+            <button type="button" class="fd-theme-mini" data-fd-group-fill="${group.id}" title="只把这一组 6 个模块设为 ×1（跳过题材锁锁住的）">全开</button>
             <button type="button" class="fd-theme-mini" data-fd-group-clear="${group.id}" title="只把这一组 6 个模块清零">全关</button>
           </span>
         </div>
@@ -1649,8 +1633,8 @@ export function createMicroPanel({
       </div>`;
     }).join('');
     const summaryText = activeEntries.length === 0
-      ? `已启 0/${MODULE_ORDER.length} · 点题材标签开始`
-      : `已启 ${activeEntries.length}/${MODULE_ORDER.length} · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
+      ? `生效 0/${MODULE_ORDER.length}${storedEntries.length ? ` · 已设 ${storedEntries.length}（被锁 ${storedEntries.length}）` : ' · 点题材标签开始'}`
+      : `生效 ${activeEntries.length}/${MODULE_ORDER.length}${storedEntries.length > activeEntries.length ? ` · 🔒${storedEntries.length - activeEntries.length}` : ''} · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
     // 默认常开：任何预设（含全随机）之后题材标签都必须保持可点，绝不因预设而折叠。
     const poolOpen = themePoolOpen !== false;
     const cellsHtml = `
@@ -1658,7 +1642,7 @@ export function createMicroPanel({
         <summary class="fd-theme-pool-head">
           <span class="fd-theme-pool-title">题材权重池 · ${escapeHtml(summaryText)}</span>
           <span class="fd-theme-pool-actions">
-            <button type="button" class="fd-theme-mini" data-fd-pool-fill="1" title="把可用题材全部设为 ×1（尊重 R18 锁）">全开×1</button>
+            <button type="button" class="fd-theme-mini" data-fd-pool-fill="1" title="把可用题材全部设为 ×1（跳过题材锁锁住的）">全开×1</button>
             <button type="button" class="fd-theme-mini" data-fd-pool-clear="1" title="把全部题材清零">全清</button>
             <span class="fd-theme-pool-hint">${poolOpen ? '收起 ▴' : '展开微调 ▾'}</span>
           </span>
@@ -1741,7 +1725,7 @@ export function createMicroPanel({
         ${buildMobileFloatTipHtml(globalSettings)}
         ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedEventInfo, armedDaily })}
         ${buildArmedPreviewHtml({ armedDaily, armedInfo, armedEventInfo, inFlight })}
-        ${buildNoticesHtml({ globalSettings, chatState, drift, heatActive })}
+        ${buildNoticesHtml({ globalSettings, drift })}
       </div>
       ${buildTabsHtml(engineActivity)}
       <div class="fd-l1-body">${bodyHtml}</div>
@@ -1876,21 +1860,6 @@ export function createMicroPanel({
     }
 
     // ---------- 通知槽 ----------
-    el.querySelector('#fd_heat_reset_now')?.addEventListener('click', () => {
-      const cs = getChatState();
-      if (cs.previousCalmBlocks) {
-        cs.blocks = { ...cs.previousCalmBlocks };
-        cs.activePresetId = cs.previousCalmPresetId || 'daily';
-      } else {
-        for (const m of MODULE_ORDER) cs.blocks[m.id] = 'off';
-        cs.activePresetId = '';
-      }
-      cs.highHeatTurnsLeft = 0;
-      saveChatState(host);
-      onStateChanged?.();
-      render();
-    });
-
     el.querySelector('#fd_onboard_ok')?.addEventListener('click', () => {
       const gs = getGlobalSettings();
       gs.firstHintDismissed = true;
@@ -2016,104 +1985,93 @@ export function createMicroPanel({
       });
     }
 
-    el.querySelector('[data-fd-all-random]')?.addEventListener('click', () => {
-      const cs = getChatState();
-      for (const m of MODULE_ORDER) {
-        if (cs.blocks[m.id] !== 'blocked') cs.blocks[m.id] = 'off';
+    el.querySelector('[data-fd-lock-toggle]')?.addEventListener('click', () => {
+      const gs = getGlobalSettings();
+      gs.moduleLockEnabled = gs.moduleLockEnabled === false;
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
+    el.querySelector('[data-fd-lock-config]')?.addEventListener('click', () => {
+      close();
+      onOpenWorkbench?.('lock');
+    });
+
+    // 6 卡完全自包含：只有独立 Toggle 启停；滑块 / 数字框拖动期间零重绘、零落盘。
+    const pendingWeights = { ...resolveDailyTrackWeights(getGlobalSettings()) };
+    const isCoreKey = (key) => DAILY_CORE_TRACK_KEYS.includes(key);
+    const refreshEngineShares = () => {
+      const gs = getGlobalSettings();
+      const { percents } = computeTrackShares(pendingWeights, gs.dailySubModules || {});
+      for (const key of DAILY_CORE_TRACK_KEYS) {
+        const badge = el.querySelector(`[data-fd-engine-share="${key}"]`);
+        if (badge) badge.textContent = `实际 ${percents[key]}%`;
       }
-      cs.activePresetId = 'random_all';
-      cs.highHeatTurnsLeft = 0;
-      saveChatState(host);
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('[data-fd-r18-lock]')?.addEventListener('click', () => {
-      const gs = getGlobalSettings();
-      gs.r18Lock = !gs.r18Lock;
-      saveGlobalSettings(host);
-      onStateChanged?.();
-      render();
-    });
-
-    // 6 卡：点主体切开关并聚焦；点右上角概率胶囊只调概率、绝不关闭模块。
-    for (const card of el.querySelectorAll('[data-fd-subengine]')) {
-      const key = card.getAttribute('data-fd-subengine');
-      const toggle = () => {
-        const gs = getGlobalSettings();
-        gs.dailySubModules = { ...(gs.dailySubModules || {}) };
-        gs.dailySubModules[key] = gs.dailySubModules[key] === false;
-        lastToggledEngine = key;
-        saveGlobalSettings(host);
-        onStateChanged?.();
-        render();
-      };
-      card.addEventListener('click', (e) => {
-        if (e.target.closest?.('[data-fd-rate-step]')) return;
-        toggle();
-      });
-      card.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        e.preventDefault();
-        toggle();
-      });
-    }
-
-    for (const pill of el.querySelectorAll('[data-fd-rate-step]')) {
-      pill.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const key = pill.getAttribute('data-fd-rate-step');
-        const gs = getGlobalSettings();
-        const rates = { ...resolveDailyModuleRates(gs) };
-        const wasOff = (gs.dailySubModules || {})[key] === false;
-        if (wasOff) {
-          // 原本关闭：点胶囊 = 开启并跳到该模块默认值（不是循环）。
-          rates[key] = DAILY_TRACK_BY_KEY[key]?.rate ?? 0.3;
-        } else {
-          const cur = Math.round(rates[key] * 100);
-          const steps = DAILY_RATE_STEPS.map((v) => Math.round(v * 100));
-          rates[key] = (steps.find((v) => v > cur) ?? steps[0]) / 100;
-        }
-        gs.dailyModuleRates = rates;
-        if (wasOff) {
-          gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: true };
-        }
-        lastToggledEngine = key;
-        saveGlobalSettings(host);
-        onStateChanged?.();
-        render();
-      });
-    }
-
-    const nudgeDailyRate = (delta) => {
-      const gs = getGlobalSettings();
-      const rates = { ...resolveDailyModuleRates(gs) };
-      const key = lastToggledEngine;
-      rates[key] = Math.max(0, Math.min(100, Math.round(rates[key] * 100) + delta)) / 100;
-      gs.dailyModuleRates = rates;
-      saveGlobalSettings(host);
-      onStateChanged?.();
-      render();
+      const allOff = DAILY_TRACKS.every((track) => gs.dailySubModules?.[track.key] === false);
+      const emptyRow = el.querySelector('#fd_daily_all_off');
+      if (emptyRow) emptyRow.hidden = !allOff;
     };
-    for (const btn of el.querySelectorAll('[data-fd-rate-delta]')) {
-      btn.addEventListener('click', () => nudgeDailyRate(Number(btn.getAttribute('data-fd-rate-delta')) || 0));
-    }
-    const rateSlider = el.querySelector('[data-fd-rate-slider]');
-    rateSlider?.addEventListener('input', (e) => {
-      const key = e.target.getAttribute('data-fd-rate-slider');
+    const commitTrackValue = (key, value) => {
       const gs = getGlobalSettings();
-      const rates = { ...resolveDailyModuleRates(gs) };
-      rates[key] = Math.max(0, Math.min(100, Number(e.target.value) || 0)) / 100;
-      gs.dailyModuleRates = rates;
+      if (isCoreKey(key)) {
+        pendingWeights[key] = value;
+        gs.dailyTrackWeights = { ...resolveDailyTrackWeights(gs), ...pendingWeights };
+      } else {
+        gs.dailyModuleRates = { ...resolveDailyModuleRates(gs), [key]: value / 100 };
+      }
       saveGlobalSettings(host);
-      // 拖动中只做局部更新：整块重绘会销毁滑块、直接打断拖动。
-      const valueEl = el.querySelector('#fd_rate_value');
-      if (valueEl) valueEl.textContent = `${Math.round(rates[key] * 100)}%`;
-      const pill = el.querySelector(`[data-fd-rate-step="${key}"]`);
-      if (pill) pill.textContent = `${Math.round(rates[key] * 100)}%`;
-      onStateChanged?.();
-    });
-    rateSlider?.addEventListener('change', () => render());
+    };
+    for (const range of el.querySelectorAll('[data-fd-engine-range]')) {
+      const key = range.getAttribute('data-fd-engine-range');
+      const num = el.querySelector(`[data-fd-engine-num="${key}"]`);
+      const paint = () => range.style.setProperty('--fd-fill', `${range.value}%`);
+      paint();
+      range.addEventListener('input', () => {
+        if (num) num.value = range.value;
+        paint();
+        if (isCoreKey(key)) {
+          pendingWeights[key] = Number(range.value) || 0;
+          refreshEngineShares();
+        }
+      });
+      range.addEventListener('change', () => commitTrackValue(key, Math.max(0, Math.min(100, Number(range.value) || 0))));
+    }
+    for (const num of el.querySelectorAll('[data-fd-engine-num]')) {
+      const key = num.getAttribute('data-fd-engine-num');
+      const range = el.querySelector(`[data-fd-engine-range="${key}"]`);
+      num.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          num.blur();
+        }
+      });
+      num.addEventListener('change', () => {
+        const value = Math.max(0, Math.min(100, Math.round(Number(num.value) || 0)));
+        num.value = String(value);
+        if (range) {
+          range.value = String(value);
+          range.style.setProperty('--fd-fill', `${value}%`);
+        }
+        commitTrackValue(key, value);
+        if (isCoreKey(key)) refreshEngineShares();
+      });
+    }
+    for (const box of el.querySelectorAll('[data-fd-engine-toggle]')) {
+      const key = box.getAttribute('data-fd-engine-toggle');
+      box.addEventListener('change', () => {
+        const gs = getGlobalSettings();
+        gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: box.checked };
+        const card = box.closest('[data-fd-subengine]');
+        card?.classList.toggle('fd-on', box.checked);
+        card?.classList.toggle('fd-off', !box.checked);
+        const range = el.querySelector(`[data-fd-engine-range="${key}"]`);
+        const num = el.querySelector(`[data-fd-engine-num="${key}"]`);
+        if (range) range.disabled = !box.checked;
+        if (num) num.disabled = !box.checked;
+        saveGlobalSettings(host);
+        refreshEngineShares();
+      });
+    }
 
     el.querySelector('#fd_daily_restore_recommended')?.addEventListener('click', () => {
       const gs = getGlobalSettings();
@@ -2121,6 +2079,7 @@ export function createMicroPanel({
         cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true,
       };
       gs.dailyModuleRates = { ...DEFAULT_DAILY_MODULE_RATES };
+      gs.dailyTrackWeights = { ...DEFAULT_DAILY_TRACK_WEIGHTS };
       saveGlobalSettings(host);
       onStateChanged?.();
       render();
@@ -2133,17 +2092,16 @@ export function createMicroPanel({
       if (hint) hint.textContent = themePoolOpen ? '收起 ▴' : '展开微调 ▾';
     });
 
-    // 题材池快捷钮：全开×1 尊重 R18 锁；全清一律清零；都必须阻止冒泡以免误触折叠。
+    // 题材池快捷钮：全开×1 跳过题材锁锁住的（保留其原权重）；全清一律清零；都必须阻止冒泡。
     el.querySelector('[data-fd-pool-fill]')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       const cs = getChatState();
       const gs = getGlobalSettings();
-      const r18Locked = gs.r18Lock !== false;
       for (const m of MODULE_ORDER) {
         if (cs.blocks[m.id] === 'blocked') continue;
-        const adult = m.id === 'edge_tease' || m.id === 'nsfw_play';
-        cs.blocks[m.id] = adult && r18Locked ? 'off' : 'x1';
+        if (isModuleLocked(gs, m.id)) continue;
+        cs.blocks[m.id] = 'x1';
       }
       cs.activePresetId = '';
       saveChatState(host);
@@ -2165,15 +2123,14 @@ export function createMicroPanel({
     const applyGroup = (domain, fill) => {
       const cs = getChatState();
       const gs = getGlobalSettings();
-      const r18Locked = gs.r18Lock !== false;
       for (const m of MODULE_ORDER.filter((mod) => mod.domain === domain)) {
         if (cs.blocks[m.id] === 'blocked') continue;
         if (!fill) {
           cs.blocks[m.id] = 'off';
           continue;
         }
-        const adult = m.id === 'edge_tease' || m.id === 'nsfw_play';
-        cs.blocks[m.id] = adult && r18Locked ? 'off' : 'x1';
+        if (isModuleLocked(gs, m.id)) continue;
+        cs.blocks[m.id] = 'x1';
       }
       cs.activePresetId = '';
       saveChatState(host);

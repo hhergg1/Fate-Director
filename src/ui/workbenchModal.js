@@ -1,13 +1,15 @@
 import {
   APP_DISPLAY_NAME,
+  DAILY_CORE_TRACK_KEYS,
   DAILY_TRACKS,
+  DEFAULT_LOCKED_MODULE_IDS,
   EXT_KEY,
   L2_POSITIONS,
   MODULE_DOMAIN_GROUPS,
   MODULE_ORDER,
   THEMES,
 } from '../constants.js';
-import { resolveDailyModuleRates } from '../dailyDiversification.js';
+import { computeTrackShares, resolveDailyModuleRates, resolveDailyTrackWeights } from '../dailyDiversification.js';
 import {
   buildExportFilename,
   estimateGlobalSizeBytes,
@@ -240,11 +242,12 @@ function downloadTextFile(filename, text, mime = 'application/json;charset=utf-8
  * 返回 { tab, subTab?, focusCard? }；未知 id 一律回落 rules，绝不产生死链。
  *
  * @param {unknown} tab 旧/新页签 id
- * @returns {{ tab: 'rules'|'models'|'studio'|'debug', subTab?: 'cards'|'dice', focusCard?: 'writer'|'decision' }}
+ * @returns {{ tab: 'rules'|'models'|'studio'|'debug', subTab?: 'cards'|'dice', focusCard?: 'writer'|'decision'|'lock' }}
  */
 export function resolveWorkbenchTarget(tab) {
   const map = {
     overview: { tab: 'rules' }, appearance: { tab: 'rules' }, rules: { tab: 'rules' },
+    lock: { tab: 'rules', focusCard: 'lock' },
     arc: { tab: 'models', focusCard: 'writer' }, decision: { tab: 'models', focusCard: 'decision' },
     models: { tab: 'models' }, cards: { tab: 'studio', subTab: 'cards' }, dice: { tab: 'studio', subTab: 'dice' },
     studio: { tab: 'studio' }, data: { tab: 'debug' }, diagnostics: { tab: 'debug' }, debug: { tab: 'debug' },
@@ -452,6 +455,116 @@ const CARD_RENDER_ALL_LIMIT = 600;
     `;
   }
 
+  /**
+   * 单张自包含的漏斗卡片：Toggle + 内嵌 step=1 滑块 + 可编辑数字框。
+   * 第 2 层核心轨显示「实际 XX%」只读占比徽章；第 3 层独立轨显示概率百分比。
+   */
+  function renderFunnelCard(gs, track, { weights, percents, rates }) {
+    const on = gs.dailySubModules?.[track.key] !== false;
+    const isCore = track.layer === 'core';
+    const value = isCore
+      ? Math.round(Number(weights[track.key]) || 0)
+      : Math.round((Number(rates[track.key]) || 0) * 100);
+    const shareBadge = isCore
+      ? `<span class="fd-funnel-share" data-fd-share="${track.key}">实际 ${percents[track.key]}%</span>`
+      : '';
+    return `
+      <div class="fd-funnel-card${on ? '' : ' fd-off'}" data-fd-funnel="${track.key}">
+        <div class="fd-funnel-head">
+          <span class="fd-funnel-name">${track.icon} ${escapeHtml(track.name)}</span>
+          ${shareBadge}
+          <label class="fd-switch" title="${on ? '关闭该模块' : '开启该模块'}">
+            <input type="checkbox" id="fd_daily_sub_${track.key}" data-fd-funnel-toggle="${track.key}" ${on ? 'checked' : ''}>
+            <span class="fd-switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="fd-funnel-card-desc">${escapeHtml(track.funnelSub || track.sub)}</div>
+        <div class="fd-funnel-slider-row">
+          <span class="fd-funnel-slider-label">${isCore ? '权重' : escapeHtml(track.rateLabel)}</span>
+          <input type="range" class="fd-slider" min="0" max="100" step="1" value="${value}" data-fd-funnel-range="${track.key}" style="--fd-fill:${value}%" ${on ? '' : 'disabled'} aria-label="${escapeHtml(track.name)} ${escapeHtml(track.rateLabel)}">
+          <input type="number" class="fd-input fd-funnel-num" min="0" max="100" step="1" value="${value}" data-fd-funnel-num="${track.key}" ${on ? '' : 'disabled'} aria-label="${escapeHtml(track.name)} ${escapeHtml(track.rateLabel)}">
+        </div>
+      </div>`;
+  }
+
+  /** 三层漏斗：第 1 层总阀 / 第 2 层 4 选 1 配比 / 第 3 层独立增强。 */
+  function renderDailyFunnel(gs) {
+    const triggerRate = clampInt(gs.triggerRate, 0, 100, 70);
+    const weights = resolveDailyTrackWeights(gs);
+    const rates = resolveDailyModuleRates(gs);
+    const { shares, percents } = computeTrackShares(weights, gs.dailySubModules || {});
+    const coreTracks = DAILY_TRACKS.filter((track) => track.layer === 'core');
+    const independentTracks = DAILY_TRACKS.filter((track) => track.layer === 'independent');
+    const hasCore = coreTracks.some((track) => shares[track.key] > 0);
+    const ratioSegs = coreTracks.map((track) => `<span class="fd-funnel-seg" data-fd-share-seg="${track.key}" style="width:${(shares[track.key] * 100).toFixed(3)}%;background:${track.color};"></span>`).join('');
+    const legend = coreTracks.map((track) => `<span class="fd-funnel-legend-item" data-fd-legend="${track.key}"><i style="background:${track.color};"></i>${track.icon} <b>${percents[track.key]}%</b></span>`).join('');
+    return `
+      <section class="fd-section-card" id="fd_daily_funnel_section">
+        <div class="fd-section-title">🧩 日常触发与玩法构成</div>
+        <div class="fd-muted-note" style="margin-bottom:6px;">三层漏斗：先过总阀，再 4 选 1 出主事件，最后叠独立增强。与命运骰、故事链完全解耦。</div>
+
+        <div class="fd-funnel-layer">
+          <div class="fd-funnel-layer-title"><span class="fd-funnel-step">第 1 层</span>触发总闸</div>
+          <div class="fd-funnel-row">
+            <span class="fd-funnel-label">日常插话概率</span>
+            <input type="range" class="fd-slider" id="fd_wb_trig" min="0" max="100" step="1" value="${triggerRate}" style="--fd-fill:${triggerRate}%">
+            <input type="number" class="fd-input fd-funnel-num" id="fd_wb_trig_num" min="0" max="100" step="1" value="${triggerRate}">
+            <span class="fd-num">%</span>
+          </div>
+          <div class="fd-funnel-desc">每一轮有多大概率触发日常模块。</div>
+          ${gs.decisionControlsTrigger !== false
+            ? '<div class="fd-funnel-note">🧠 当前由决策模型决定时机 · 此滑块仅作离线兜底</div>'
+            : ''}
+        </div>
+
+        <div class="fd-funnel-layer">
+          <div class="fd-funnel-layer-title"><span class="fd-funnel-step">第 2 层</span>主玩法配比 <span class="fd-funnel-sub">每次触发 4 选 1 · 合计 100%</span></div>
+          <div class="fd-funnel-ratio" id="fd_funnel_ratio">${ratioSegs}</div>
+          <div class="fd-funnel-legend" id="fd_funnel_legend">${legend}</div>
+          <div class="fd-funnel-grid">${coreTracks.map((track) => renderFunnelCard(gs, track, { weights, percents, rates })).join('')}</div>
+          <div class="fd-funnel-empty" id="fd_funnel_empty" ${hasCore ? 'hidden' : ''}>当前未启用任何主玩法，本轮不会产出主事件</div>
+        </div>
+
+        <div class="fd-funnel-layer">
+          <div class="fd-funnel-layer-title"><span class="fd-funnel-step">第 3 层</span>独立附加机制 <span class="fd-funnel-sub">不占上方配比，各自独立判定</span></div>
+          <div class="fd-funnel-grid">${independentTracks.map((track) => renderFunnelCard(gs, track, { weights, percents, rates })).join('')}</div>
+        </div>
+      </section>`;
+  }
+
+  /** 题材安全锁：总开关 + 4 组 24 题材锁单 + 恢复默认。 */
+  function renderModuleLockSection(gs) {
+    const locked = new Set(Array.isArray(gs.lockedModuleIds) ? gs.lockedModuleIds : []);
+    const enabled = gs.moduleLockEnabled !== false;
+    return `
+      <div class="fd-lock-section" id="fd_module_lock_section">
+        <div class="fd-setting-title">🔒 题材安全锁</div>
+        <div class="fd-setting-desc" style="margin-bottom:4px;">锁住的题材在运行时权重视为 0；绝不改动你在题材池里设的 ×1/×2/×3，解锁即恢复。</div>
+        ${settingRow({
+          title: '启用题材安全锁',
+          desc: '关闭后锁单不生效（锁单内容仍保留，随时可再开）。',
+          controlHtml: `<input type="checkbox" id="fd_module_lock_enabled" ${enabled ? 'checked' : ''}>`,
+        })}
+        <div class="fd-lock-head">
+          <span class="fd-lock-count" id="fd_lock_count">已锁 ${locked.size} / ${MODULE_ORDER.length}</span>
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_lock_restore_default">恢复默认 R18</button>
+        </div>
+        <div class="fd-lock-groups">
+          ${MODULE_DOMAIN_GROUPS.map((group) => `
+            <div class="fd-lock-group">
+              <div class="fd-lock-group-title">${group.title}</div>
+              <div class="fd-lock-chips">
+                ${MODULE_ORDER.filter((m) => m.domain === group.domain).map((m) => `
+                  <label class="fd-lock-chip${locked.has(m.id) ? ' fd-on' : ''}">
+                    <input type="checkbox" data-fd-lock-mod="${m.id}" ${locked.has(m.id) ? 'checked' : ''}>
+                    <span>${m.icon} ${escapeHtml(m.short)}</span>
+                  </label>`).join('')}
+              </div>
+            </div>`).join('')}
+        </div>
+      </div>`;
+  }
+
   function renderRulesHub(gs, cs) {
     const triggerRate = clampInt(gs.triggerRate, 0, 100, 70);
 
@@ -556,11 +669,6 @@ const CARD_RENDER_ALL_LIMIT = 600;
       <section class="fd-section-card">
         <div class="fd-section-title">🎯 常用设置</div>
         <div class="fd-setting-desc" style="margin-bottom:4px;">平时最常动的几项；数字阈值和底层选项都收进下方「进阶调参」。</div>
-        ${settingRow({
-          title: '日常插话概率',
-          desc: '每一轮有多大概率给出日常小事件。',
-          controlHtml: `<input type="range" min="0" max="100" step="5" value="${triggerRate}" id="fd_wb_trig" style="width:150px;"> <span class="fd-num" id="fd_wb_trig_val">${triggerRate}%</span>`,
-        })}
         ${settingRow({ title: '导演力度', desc: '简报措辞有多强：轻微更含蓄，强烈更明确。', controlHtml: strengthSeg })}
         ${settingRow({ title: '重新生成时', desc: '锁定本轮结果、重新抽一张，还是完全自由。', controlHtml: swipeSeg })}
         ${settingRow({ title: '故事链和日常同时开着时', desc: '故事链运行期间，日常卡怎么参与。', controlHtml: arcDailySeg })}
@@ -571,34 +679,11 @@ const CARD_RENDER_ALL_LIMIT = 600;
         })}
       </section>
 
-      <section class="fd-section-card">
-        <div class="fd-section-title">🧩 日常玩法模块（支持叠加）</div>
-        <div class="fd-muted-note">每一轨独立开关、独立概率，同一轮可多轨同时命中；与命运骰、故事链完全解耦。</div>
-        ${DAILY_TRACKS.map((track) => settingRow({
-          title: `${track.icon} ${track.name}`,
-          desc: track.sub,
-          controlHtml: `<span class="fd-row" style="gap:4px;align-items:center;">
-            <input type="checkbox" id="fd_daily_sub_${track.key}" ${gs.dailySubModules?.[track.key] !== false ? 'checked' : ''}>
-            <input type="number" class="fd-input" id="fd_daily_rate_${track.key}" min="0" max="100" step="5" style="width:62px;" value="${Math.round((Number(gs.dailyModuleRates?.[track.key] ?? track.rate)) * 100)}"> %
-          </span>`,
-        })).join('')}
-        ${!DAILY_TRACKS.some((track) => gs.dailySubModules?.[track.key] !== false)
-          ? '<div class="fd-muted-note" id="fd_daily_all_off_hint">⚠️ 至少开启一项日常产出模块，否则日常会安全空跑（不注入、不报错）。</div>'
-          : ''}
-      </section>
+      ${renderDailyFunnel(gs)}
 
       <section class="fd-section-card">
         <div class="fd-section-title">🛡️ 安全与外观</div>
-        ${settingRow({
-          title: 'R18 内容锁',
-          desc: '锁定亲密实战模块；关闭后才会放出。',
-          controlHtml: `<input type="checkbox" id="fd_r18_main" ${gs.r18Lock !== false ? 'checked' : ''}>`,
-        })}
-        ${settingRow({
-          title: '连同擦边内容一起锁',
-          desc: '把「⑨ 极致擦边」也纳入安全锁。',
-          controlHtml: `<input type="checkbox" id="fd_r18_edge" ${gs.lockEdgeTease ? 'checked' : ''}>`,
-        })}
+        ${renderModuleLockSection(gs)}
         <div class="fd-setting-title">🎨 主题皮肤</div>
         <div class="fd-theme-grid">
           ${THEMES.map((theme) => `
@@ -633,11 +718,6 @@ const CARD_RENDER_ALL_LIMIT = 600;
           title: '连续空抽保底',
           desc: '连续空 N 轮后，下一轮概率拉到 95%。',
           controlHtml: `<input type="number" class="fd-input" min="1" max="10" value="${clampInt(gs.pityThreshold, 1, 10, 2)}" id="fd_wb_pity">`,
-        })}
-        ${settingRow({
-          title: '高能后降温轮数',
-          desc: '0 = 关闭；擦边 / 亲密内容激活时开始倒计时。',
-          controlHtml: `<input type="number" class="fd-input" min="0" max="30" value="${clampInt(gs.highHeatRevertTurns, 0, 30, 6)}" id="fd_wb_heat_turns">`,
         })}
         ${settingRow({
           title: '高能后冷静一轮',
@@ -1775,21 +1855,40 @@ const CARD_RENDER_ALL_LIMIT = 600;
       saveGlobalSettings(host);
       render();
     });
-    backdrop.querySelector('#fd_wb_trig')?.addEventListener('input', (e) => {
-      const val = Number(e.target.value);
-      gs.triggerRate = val;
-      const lbl = backdrop.querySelector('#fd_wb_trig_val');
-      if (lbl) lbl.textContent = `${val}%`;
-      saveGlobalSettings(host);
-    });
+    // 第 1 层总阀：拖动只同步数字框与轨道填充，松手（change）才落盘。
+    {
+      const range = backdrop.querySelector('#fd_wb_trig');
+      const num = backdrop.querySelector('#fd_wb_trig_num');
+      const paint = (value) => {
+        if (range) {
+          range.value = String(value);
+          range.style.setProperty('--fd-fill', `${value}%`);
+        }
+        if (num) num.value = String(value);
+      };
+      range?.addEventListener('input', () => {
+        if (num) num.value = range.value;
+        range.style.setProperty('--fd-fill', `${range.value}%`);
+      });
+      range?.addEventListener('change', () => {
+        gs.triggerRate = clampInt(range.value, 0, 100, 70);
+        paint(gs.triggerRate);
+        saveGlobalSettings(host);
+      });
+      num?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          num.blur();
+        }
+      });
+      num?.addEventListener('change', () => {
+        gs.triggerRate = clampInt(num.value, 0, 100, 70);
+        paint(gs.triggerRate);
+        saveGlobalSettings(host);
+      });
+    }
     backdrop.querySelector('#fd_wb_pity')?.addEventListener('change', (e) => {
       gs.pityThreshold = Math.max(1, Number(e.target.value) || 2);
-      saveGlobalSettings(host);
-    });
-    backdrop.querySelector('#fd_wb_heat_turns')?.addEventListener('change', (e) => {
-      const val = Math.max(0, Number(e.target.value) || 0);
-      gs.highHeatRevertTurns = val;
-      gs.highHeatAutoRevert = val > 0;
       saveGlobalSettings(host);
     });
     backdrop.querySelector('#fd_wb_cd')?.addEventListener('change', (e) => {
@@ -2811,36 +2910,111 @@ const CARD_RENDER_ALL_LIMIT = 600;
       saveGlobalSettings(host);
       onStateChanged?.();
     });
-    for (const track of DAILY_TRACKS) {
-      backdrop.querySelector(`#fd_daily_sub_${track.key}`)?.addEventListener('change', (e) => {
-        gs.dailySubModules = { ...(gs.dailySubModules || {}), [track.key]: Boolean(e.target.checked) };
+    // ---------- 三层漏斗：拖动零重绘 / 零落盘，只有 change / blur / Enter 提交 ----------
+    {
+      const pendingWeights = { ...resolveDailyTrackWeights(gs) };
+      /** O(1) 原地更新：占比徽章、比例彩条、图例、空态。绝不 render()、绝不落盘。 */
+      const paintShares = () => {
+        const { shares, percents } = computeTrackShares(pendingWeights, gs.dailySubModules || {});
+        for (const key of DAILY_CORE_TRACK_KEYS) {
+          const shareEl = backdrop.querySelector(`[data-fd-share="${key}"]`);
+          if (shareEl) shareEl.textContent = `实际 ${percents[key]}%`;
+          const seg = backdrop.querySelector(`[data-fd-share-seg="${key}"]`);
+          if (seg) seg.style.width = `${(shares[key] * 100).toFixed(3)}%`;
+          const legend = backdrop.querySelector(`[data-fd-legend="${key}"] b`);
+          if (legend) legend.textContent = `${percents[key]}%`;
+        }
+        const empty = backdrop.querySelector('#fd_funnel_empty');
+        if (empty) empty.hidden = DAILY_CORE_TRACK_KEYS.some((key) => shares[key] > 0);
+      };
+      const commit = (key, value, isCore) => {
+        if (isCore) {
+          pendingWeights[key] = value;
+          gs.dailyTrackWeights = { ...resolveDailyTrackWeights(gs), ...pendingWeights };
+        } else {
+          gs.dailyModuleRates = { ...resolveDailyModuleRates(gs), [key]: value / 100 };
+        }
         saveGlobalSettings(host);
-        onStateChanged?.();
-        render();
-      });
-      // 与微面板共用同一份 dailyModuleRates：两端改的是同一个字段，实时同步。
-      backdrop.querySelector(`#fd_daily_rate_${track.key}`)?.addEventListener('input', (e) => {
-        gs.dailyModuleRates = {
-          ...resolveDailyModuleRates(gs),
-          [track.key]: Math.max(0, Math.min(1, (Number(e.target.value) || 0) / 100)),
-        };
-        saveGlobalSettings(host);
-        onStateChanged?.();
-      });
+      };
+      for (const range of backdrop.querySelectorAll('[data-fd-funnel-range]')) {
+        const key = range.getAttribute('data-fd-funnel-range');
+        const isCore = DAILY_CORE_TRACK_KEYS.includes(key);
+        const num = backdrop.querySelector(`[data-fd-funnel-num="${key}"]`);
+        range.addEventListener('input', () => {
+          if (num) num.value = range.value;
+          range.style.setProperty('--fd-fill', `${range.value}%`);
+          if (isCore) {
+            pendingWeights[key] = Number(range.value) || 0;
+            paintShares();
+          }
+        });
+        range.addEventListener('change', () => commit(key, clampInt(range.value, 0, 100, 0), isCore));
+      }
+      for (const num of backdrop.querySelectorAll('[data-fd-funnel-num]')) {
+        const key = num.getAttribute('data-fd-funnel-num');
+        const isCore = DAILY_CORE_TRACK_KEYS.includes(key);
+        const range = backdrop.querySelector(`[data-fd-funnel-range="${key}"]`);
+        num.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            num.blur();
+          }
+        });
+        num.addEventListener('change', () => {
+          const value = clampInt(num.value, 0, 100, 0);
+          num.value = String(value);
+          if (range) {
+            range.value = String(value);
+            range.style.setProperty('--fd-fill', `${value}%`);
+          }
+          commit(key, value, isCore);
+          if (isCore) paintShares();
+        });
+      }
+      for (const box of backdrop.querySelectorAll('[data-fd-funnel-toggle]')) {
+        const key = box.getAttribute('data-fd-funnel-toggle');
+        box.addEventListener('change', () => {
+          gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: box.checked };
+          box.closest('[data-fd-funnel]')?.classList.toggle('fd-off', !box.checked);
+          const range = backdrop.querySelector(`[data-fd-funnel-range="${key}"]`);
+          const num = backdrop.querySelector(`[data-fd-funnel-num="${key}"]`);
+          if (range) range.disabled = !box.checked;
+          if (num) num.disabled = !box.checked;
+          saveGlobalSettings(host);
+          if (DAILY_CORE_TRACK_KEYS.includes(key)) paintShares();
+        });
+      }
     }
     backdrop.querySelector('#fd_hotkeys')?.addEventListener('change', (e) => {
       gs.hotkeysEnabled = e.target.checked;
       saveGlobalSettings(host);
     });
-    backdrop.querySelector('#fd_r18_main')?.addEventListener('change', (e) => {
-      gs.r18Lock = e.target.checked;
+    // ---------- 题材安全锁 ----------
+    backdrop.querySelector('#fd_module_lock_enabled')?.addEventListener('change', (e) => {
+      gs.moduleLockEnabled = e.target.checked;
       saveGlobalSettings(host);
       onStateChanged?.();
     });
-    backdrop.querySelector('#fd_r18_edge')?.addEventListener('change', (e) => {
-      gs.lockEdgeTease = e.target.checked;
+    for (const box of backdrop.querySelectorAll('[data-fd-lock-mod]')) {
+      box.addEventListener('change', () => {
+        const id = box.getAttribute('data-fd-lock-mod');
+        const wanted = new Set(gs.lockedModuleIds || []);
+        if (box.checked) wanted.add(id);
+        else wanted.delete(id);
+        gs.lockedModuleIds = MODULE_ORDER.filter((m) => wanted.has(m.id)).map((m) => m.id);
+        box.closest('.fd-lock-chip')?.classList.toggle('fd-on', box.checked);
+        const count = backdrop.querySelector('#fd_lock_count');
+        if (count) count.textContent = `已锁 ${gs.lockedModuleIds.length} / ${MODULE_ORDER.length}`;
+        saveGlobalSettings(host);
+        onStateChanged?.();
+      });
+    }
+    backdrop.querySelector('#fd_lock_restore_default')?.addEventListener('click', () => {
+      gs.moduleLockEnabled = true;
+      gs.lockedModuleIds = [...DEFAULT_LOCKED_MODULE_IDS];
       saveGlobalSettings(host);
       onStateChanged?.();
+      render();
     });
   }
 
@@ -2865,8 +3039,10 @@ const CARD_RENDER_ALL_LIMIT = 600;
     render();
     // 旧入口（arc / decision）聚焦到对应模型卡片时，把它滚进可视区（假 DOM 无此方法则跳过）。
     if (focusCard) {
-      backdrop.querySelector(focusCard === 'writer' ? '#fd_writer_card' : '#fd_decision_card')
-        ?.scrollIntoView?.({ block: 'nearest' });
+      const focusSelector = focusCard === 'writer'
+        ? '#fd_writer_card'
+        : focusCard === 'lock' ? '#fd_module_lock_section' : '#fd_decision_card';
+      backdrop.querySelector(focusSelector)?.scrollIntoView?.({ block: 'nearest' });
     }
     onOverlayVisibilityChanged?.();
   }

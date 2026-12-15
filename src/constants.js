@@ -83,60 +83,73 @@ export const DEFAULT_SAFE_RANDOM_POOL = MODULE_ORDER.filter((m) => m.safeRandom)
 
 /**
  * 日常玩法 6 轨元数据（唯一真源）：面板、工作台、顶栏、悬浮条、X-Ray 全部读它。
- * rate 为默认独立概率（0..1），rateLabel 决定精调条上的文案。
+ * rate 为默认概率（0..1）：核心 4 轨仅作旧档兼容的默认权重来源，层 3 两项仍是独立概率。
+ * layer 决定它属于第 2 层（4 选 1 主玩法配比）还是第 3 层（独立附加机制）。
  * 顺序即「导演通告单」的渲染优先级：主事件 → 节奏参考 → 气氛反差 → 灵感佐料 → 伏笔暗线 → 写法硬约束。
  */
 export const DAILY_TRACKS = Object.freeze([
   {
     key: 'cards',
+    layer: 'core',
+    color: '#6b96c4',
     icon: '🃏',
     name: '现成事件卡',
     sub: '按题材抽一条写好的小事',
     rate: 1,
-    rateLabel: '独立概率',
+    rateLabel: '权重',
     sample: '示例：把对方随口一句故意按字面曲解抬杠',
   },
   {
     key: 'slots',
+    layer: 'core',
+    color: '#5fa897',
     icon: '🧩',
     name: '三段拼剧情',
     sub: '现拼「起因→转折→余韵」骨架',
     rate: 0.30,
-    rateLabel: '独立概率',
+    rateLabel: '权重',
     sample: '示例：提起旧事 → 语气突然卡壳 → 顺手岔开话题',
   },
   {
     key: 'furnace',
+    layer: 'core',
+    color: '#d9843b',
     icon: '🔥',
     name: '双词给灵感',
     sub: '丢两个反差词让 AI 自由发挥',
     rate: 0.35,
-    rateLabel: '独立概率',
+    rateLabel: '权重',
     sample: '示例：一本正经 × 莫名心虚（融入神态或措辞）',
   },
   {
     key: 'contrast',
+    layer: 'core',
+    color: '#7e78b8',
     icon: '⚡',
     name: '气氛反差',
     sub: '突然制造画风反差打破平淡',
     rate: 0.15,
-    rateLabel: '独立概率',
+    rateLabel: '权重',
     sample: '示例：用极严肃的架势，较真一件极幼稚的小事',
   },
   {
     key: 'foreshadowing',
+    layer: 'independent',
     icon: '🔮',
     name: '跨轮伏笔',
     sub: '埋个细节，隔 3~6 轮再接回',
+    funnelSub: '无在途伏笔时，顺手埋下跨轮细节的独立概率',
     rate: 0.25,
     rateLabel: '埋笔概率',
     sample: '示例：轻埋「视线多停半秒」→ 4轮后揭晓早注意到了',
   },
   {
     key: 'negativeConstraints',
+    layer: 'independent',
     icon: '✂️',
     name: '防套路禁令',
     sub: '给 AI 立规矩，治说教与圆场',
+    funnelSub: '日常出手时，额外附带 1 条反套路禁令的独立概率',
     rate: 0.30,
     rateLabel: '独立概率',
     sample: '示例：本轮禁止用旁白解释心理，只靠动作透出',
@@ -149,13 +162,39 @@ export const DAILY_TRACK_BY_KEY = Object.freeze(
   Object.fromEntries(DAILY_TRACKS.map((t) => [t.key, t])),
 );
 
-/** 6 轨默认独立概率表。 */
+/** 第 2 层主玩法配比：4 选 1 互斥抽选的默认权重（整数 0..100，相对比例）。 */
+export const DAILY_CORE_TRACK_KEYS = Object.freeze(['cards', 'slots', 'furnace', 'contrast']);
+
+/** 第 3 层独立增强：各自独立判定，不参与 4 选 1 配比。 */
+export const DAILY_INDEPENDENT_TRACK_KEYS = Object.freeze(['foreshadowing', 'negativeConstraints']);
+
+export const DEFAULT_DAILY_TRACK_WEIGHTS = Object.freeze({
+  cards: 55,
+  slots: 18,
+  furnace: 17,
+  contrast: 10,
+});
+
+/** 6 轨默认概率表（核心 4 项仅作旧档迁移来源；层 3 两项是真实独立概率）。 */
 export const DEFAULT_DAILY_MODULE_RATES = Object.freeze(
   Object.fromEntries(DAILY_TRACKS.map((t) => [t.key, t.rate])),
 );
 
-/** 概率胶囊一键步进的常用档位。 */
-export const DAILY_RATE_STEPS = Object.freeze([0.15, 0.30, 0.50, 0.75, 1]);
+/** 题材安全锁的默认锁单：等价于旧版 R18 硬锁（擦边 + 色色）。 */
+export const DEFAULT_LOCKED_MODULE_IDS = Object.freeze(['edge_tease', 'nsfw_play']);
+
+/**
+ * 某题材此刻是否被题材安全锁屏蔽（纯读，绝不改写任何状态）。
+ *
+ * @param {{moduleLockEnabled?: boolean, lockedModuleIds?: string[]}} globalSettings
+ * @param {string} moduleId
+ * @returns {boolean}
+ */
+export function isModuleLocked(globalSettings, moduleId) {
+  if (globalSettings?.moduleLockEnabled === false) return false;
+  const list = globalSettings?.lockedModuleIds;
+  return Array.isArray(list) && list.includes(moduleId);
+}
 
 export const THEMES = [
   { id: 'native', name: '原生融合', desc: '100% 继承 SillyTavern 当前主题配色' },

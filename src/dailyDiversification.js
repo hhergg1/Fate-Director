@@ -8,7 +8,15 @@
  * 全部函数不读写外部状态、不访问 DOM、不依赖 SillyTavern，且一律支持注入 rng，
  * 因此本地模式与决策模型模式可以复用同一套候选生成逻辑。
  */
-import { DAILY_TRACKS, DAILY_TRACK_BY_KEY, MODULE_ORDER } from './constants.js';
+import {
+  DAILY_CORE_TRACK_KEYS,
+  DAILY_INDEPENDENT_TRACK_KEYS,
+  DAILY_TRACKS,
+  DAILY_TRACK_BY_KEY,
+  DEFAULT_DAILY_TRACK_WEIGHTS,
+  MODULE_ORDER,
+  isModuleLocked,
+} from './constants.js';
 import { checkItemEligibility } from './contextProbe.js';
 import {
   RECENT_CARD_WINDOW,
@@ -23,7 +31,11 @@ export const DAILY_SUBMODULE_KEYS = Object.freeze([
   'cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints',
 ]);
 
-export const CORE_TRACK_KEYS = Object.freeze(['cards', 'slots', 'furnace', 'contrast', 'foreshadowing']);
+/** 第 2 层 4 选 1 主产出轨。 */
+export const CORE_TRACK_KEYS = DAILY_CORE_TRACK_KEYS;
+
+/** 第 3 层独立增强轨（各自独立判定，不占 4 选 1 配比）。 */
+export const INDEPENDENT_TRACK_KEYS = DAILY_INDEPENDENT_TRACK_KEYS;
 
 /** 伏笔埋设概率（沿用 v5.1 的 12%）。 */
 export const FORESHADOW_PLANT_RATE = 0.12;
@@ -54,6 +66,68 @@ export function pickWeighted(items, weightFn, rng = Math.random) {
     if (r <= 0) return items[i];
   }
   return items[items.length - 1];
+}
+
+/**
+ * 三层漏斗的第 2 层：把 4 项权重归一化成真实出场占比。
+ *
+ * - `shares`：引擎抽选用（0..1，合计 ≈ 1；全关/全 0 时全为 0）；
+ * - `percents`：UI 展示用整数百分比，最大余数法保证合计恒为 100；
+ * - `total`：有效权重和，0 表示本轮不会产出主事件。
+ *
+ * 纯函数：UI 与引擎调用同一实现，保证展示值与真实抽取概率 1:1。
+ */
+export function computeTrackShares(weights = {}, subs = {}) {
+  const effective = {};
+  let total = 0;
+  for (const key of DAILY_CORE_TRACK_KEYS) {
+    const raw = Math.floor(Number(weights?.[key]));
+    const weight = subs?.[key] === false ? 0 : (Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 0);
+    effective[key] = weight;
+    total += weight;
+  }
+  const shares = {};
+  const percents = {};
+  if (total <= 0) {
+    for (const key of DAILY_CORE_TRACK_KEYS) {
+      shares[key] = 0;
+      percents[key] = 0;
+    }
+    return { shares, percents, effective, total: 0 };
+  }
+  const remainders = [];
+  let assigned = 0;
+  for (const key of DAILY_CORE_TRACK_KEYS) {
+    shares[key] = effective[key] / total;
+    const exact = effective[key] * 100 / total;
+    percents[key] = Math.floor(exact);
+    assigned += percents[key];
+    remainders.push({ key, frac: exact - percents[key] });
+  }
+  remainders.sort((a, b) => b.frac - a.frac || DAILY_CORE_TRACK_KEYS.indexOf(a.key) - DAILY_CORE_TRACK_KEYS.indexOf(b.key));
+  let left = 100 - assigned;
+  for (let i = 0; i < remainders.length && left > 0; i += 1, left -= 1) percents[remainders[i].key] += 1;
+  return { shares, percents, effective, total };
+}
+
+/**
+ * 按归一化占比抽恰好 1 条核心轨。
+ *
+ * @param {Record<string, number>} shares computeTrackShares().shares
+ * @param {() => number} [rng]
+ * @param {string[]} [availableKeys] 此刻真正可用的轨（会按它们的占比重新归一化）
+ * @returns {string|null} 全 0 / 无可用轨时返回 null
+ */
+export function pickCoreTrack(shares = {}, rng = Math.random, availableKeys = DAILY_CORE_TRACK_KEYS) {
+  const keys = availableKeys.filter((key) => Number(shares?.[key]) > 0);
+  const total = keys.reduce((sum, key) => sum + Number(shares[key]), 0);
+  if (!keys.length || total <= 0) return null;
+  let r = rng() * total;
+  for (const key of keys) {
+    r -= Number(shares[key]);
+    if (r <= 0) return key;
+  }
+  return keys[keys.length - 1];
 }
 
 /**
@@ -106,6 +180,8 @@ export function getEffectiveModuleWeights(chatState, globalSettings, runtimeData
   const explicitActive = [];
 
   for (const mod of modules) {
+    // 题材安全锁：只在这里拦截，绝不改写 chatState.blocks 里玩家设的原始权重。
+    if (isModuleLocked(globalSettings, mod.id)) continue;
     const st = blocks[mod.id] || 'off';
     if (st === 'x1' || st === 'x2' || st === 'x3') {
       if (!checkItemEligibility(mod, probe, globalSettings)) continue;
@@ -460,6 +536,17 @@ export function resolveDailyModuleRates(globalSettings) {
   return out;
 }
 
+/** 读出第 2 层 4 选 1 权重（整数 0..100）：缺键回落默认，非法值钳位。 */
+export function resolveDailyTrackWeights(globalSettings) {
+  const src = globalSettings?.dailyTrackWeights || {};
+  const out = {};
+  for (const key of DAILY_CORE_TRACK_KEYS) {
+    const n = Math.floor(Number(src[key]));
+    out[key] = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : DEFAULT_DAILY_TRACK_WEIGHTS[key];
+  }
+  return out;
+}
+
 /** 单轨是否命中：rate<=0 必不中，rate>=1 必中（不消耗 rng），其余 rng()<rate。 */
 export function rollTrackRate(rate, rng = Math.random) {
   const r = Math.max(0, Math.min(1, Number(rate) || 0));
@@ -629,13 +716,17 @@ function isTrackAvailable(key, ctx) {
 }
 
 /**
- * 手抽保底：6 轨全未中时，按各开启轨的 dailyModuleRates 加权必抽中 1 轨。
- * 概率全为 0 时退化为等权，保证手抽永远有可见结果。
+ * 手抽保底：三层全未中时，按「第 2 层份额 → 第 3 层概率」加权必抽中 1 项。
+ * 权重全为 0 时退化为等权，保证手抽永远有可见结果。
  */
-function guaranteeOneTrack(ctx, enabledKeys) {
-  const pool = enabledKeys.filter((key) => isTrackAvailable(key, ctx));
+function guaranteeOneTrack(ctx) {
+  const pool = [
+    ...DAILY_CORE_TRACK_KEYS.filter((key) => ctx.subs[key]),
+    ...DAILY_INDEPENDENT_TRACK_KEYS.filter((key) => ctx.subs[key]),
+  ].filter((key) => isTrackAvailable(key, ctx));
+  const weightOf = (key) => (CORE_TRACK_KEYS.includes(key) ? ctx.shares[key] : ctx.rates[key]);
   while (pool.length > 0) {
-    const picked = pickWeighted(pool, (key) => ctx.rates[key], ctx.rng) || pool[0];
+    const picked = pickWeighted(pool, weightOf, ctx.rng) || pool[0];
     const idx = pool.indexOf(picked);
     if (idx >= 0) pool.splice(idx, 1);
     const item = TRACK_ATTEMPTS[picked]?.(ctx);
@@ -645,8 +736,11 @@ function guaranteeOneTrack(ctx, enabledKeys) {
 }
 
 /**
- * 完整本地日常流程：休眠 → 到期伏笔 → 冷却 → 触发率 → 6 轨独立并行 → 组合包。
- * 返回值保留旧 planSingleTurn 的全部兼容字段，并额外携带 items[]（本轮齐交火的全部条目）。
+ * 完整本地日常流程（三层漏斗）：
+ *   休眠 → 到期伏笔强回收 → 冷却 → 第 1 层总阀 → 第 2 层 4 选 1 → 第 3 层独立增强 → 组合包。
+ *
+ * 第 2 层与 UI 共用 computeTrackShares/pickCoreTrack：真实抽取概率严格等于展示占比。
+ * 返回值保留旧 planSingleTurn 的全部兼容字段，并额外携带 items[]（本轮全部条目）。
  */
 export function planDailyLocal({
   chatState,
@@ -668,6 +762,7 @@ export function planDailyLocal({
 
   const subs = resolveDailySubModules(globalSettings, runtimeData);
   const rates = resolveDailyModuleRates(globalSettings);
+  const { shares } = computeTrackShares(resolveDailyTrackWeights(globalSettings), subs);
 
   // 到期伏笔优先于触发率与冷却：这是上一轮埋下的债，必须兑现。
   if (subs.foreshadowing && !noSeeds) {
@@ -689,6 +784,8 @@ export function planDailyLocal({
     probe,
     rng,
     rates,
+    subs,
+    shares,
     noSeeds,
     excludeSet,
     forceL1Only: l1Only || arcSqueeze,
@@ -704,25 +801,33 @@ export function planDailyLocal({
     }),
   };
 
-  // 6 轨各自独立掷点：同轮可多轨叠加，互不毙掉。
-  const enabledKeys = DAILY_TRACKS.map((t) => t.key).filter((key) => subs[key]);
   const items = [];
-  for (const key of enabledKeys) {
-    if (!rollTrackRate(rates[key], rng)) continue;
-    if (!isTrackAvailable(key, ctx)) continue;
-    const item = TRACK_ATTEMPTS[key]?.(ctx);
+
+  // 第 2 层 · 4 选 1 主玩法：恰好尝试 1 轨（不可用的轨按剩余占比重新归一化）。
+  const coreAvailable = DAILY_CORE_TRACK_KEYS.filter((key) => subs[key] && shares[key] > 0 && isTrackAvailable(key, ctx));
+  const coreTrack = pickCoreTrack(shares, rng, coreAvailable);
+  if (coreTrack) {
+    const item = TRACK_ATTEMPTS[coreTrack]?.(ctx);
     if (item) items.push(item);
   }
 
+  // 第 3 层 · 独立增强：伏笔（无在途伏笔时才埋）与禁令（仅本轮确实出手时附带）。
+  if (subs.foreshadowing && isTrackAvailable('foreshadowing', ctx) && rollTrackRate(rates.foreshadowing, rng)) {
+    const item = TRACK_ATTEMPTS.foreshadowing(ctx);
+    if (item) items.push(item);
+  }
+  if (items.length > 0 && subs.negativeConstraints && isTrackAvailable('negativeConstraints', ctx) && rollTrackRate(rates.negativeConstraints, rng)) {
+    const item = TRACK_ATTEMPTS.negativeConstraints(ctx);
+    if (item) items.push(item);
+  }
+
+  if (items.length === 0 && guarantee) {
+    const forced = guaranteeOneTrack(ctx);
+    if (forced) items.push(forced);
+  }
   if (items.length === 0) {
-    if (guarantee && enabledKeys.length > 0) {
-      const forced = guaranteeOneTrack(ctx, enabledKeys);
-      if (forced) items.push(forced);
-    }
-    if (items.length === 0) {
-      const noCore = !CORE_TRACK_KEYS.some((key) => subs[key]);
-      return { triggered: false, reason: noCore ? 'daily_all_off' : 'empty_pool' };
-    }
+    const anyEnabled = DAILY_TRACKS.some((track) => subs[track.key]);
+    return { triggered: false, reason: anyEnabled ? 'empty_pool' : 'daily_all_off' };
   }
   return buildDailyBundle(items);
 }
@@ -741,9 +846,10 @@ function cardEntry(mod, card, focus, lens) {
 
 /**
  * 为四合一决策的 A 区组装候选：
- * - 单卡全池直扫或每模块代表卡；
- * - 槽位 / 熔炉各预拼 2 条；
- * - 8 套错频配方全部进场。
+ * 三层漏斗下 A 区只竞标**唯一被选中的核心轨**（coreTrack）：
+ * - cards：单卡全池直扫或每模块代表卡；
+ * - slots / furnace：各预拼 2 条；
+ * - contrast：轮换抽取若干套错频配方。
  * 纯函数：绝不推进洗牌袋、游标或冷却。
  */
 export function buildDailyBrainCandidates({
@@ -757,23 +863,22 @@ export function buildDailyBrainCandidates({
   maxCandidates = 48,
   domainContext = null,
   contrastBudget = 5,
+  coreTrack = null,
 }) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   const subs = resolveDailySubModules(globalSettings, runtimeData);
   const entries = [];
-  if (!subs.cards && !subs.slots && !subs.furnace && !subs.contrast) return entries;
+  if (!coreTrack || !CORE_TRACK_KEYS.includes(coreTrack) || !subs[coreTrack]) return entries;
 
   const eligibleMods = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe);
   const sched = buildSchedulingContext(chatState);
   const focus = pickGravityFocus(runtimeData, probe, rng);
   const formulas = (runtimeData?.singleTurnPool?.contrastFormulas || [])
     .filter((f) => domainAllowed(f.domains, domainContext, { strict: true }));
-  const contrastPool = subs.contrast ? Math.min(formulas.length, Math.max(0, contrastBudget)) : 0;
-  const fixedCount = (subs.slots ? 2 : 0) + (subs.furnace ? 2 : 0) + contrastPool;
-  const cardBudget = Math.max(0, maxCandidates - fixedCount);
+  const cardBudget = Math.max(0, maxCandidates);
   const totalEligibleCards = eligibleMods.reduce((sum, e) => sum + (e.mod.cards?.length || 0), 0);
 
-  if (subs.cards && cardBudget > 0 && eligibleMods.length > 0) {
+  if (coreTrack === 'cards' && cardBudget > 0 && eligibleMods.length > 0) {
     const gateFor = (mod) => phaseGate({ moduleId: mod.id, cursor: sched.phaseCursors?.[mod.id] || 0, contextSignal: detectContextSignal(probe) });
     if (totalEligibleCards <= cardBudget) {
       for (const { mod } of eligibleMods) {
@@ -798,7 +903,7 @@ export function buildDailyBrainCandidates({
   const modForAmmo = eligibleMods.length
     ? pickWeighted(eligibleMods, (e) => e.weight, rng)?.mod
     : (runtimeData?.singleTurnPool?.modules || [])[0];
-  if (modForAmmo && subs.slots) {
+  if (modForAmmo && coreTrack === 'slots') {
     for (let i = 0; i < 2; i += 1) {
       const slot = fillSlotTemplate(modForAmmo, runtimeData, rng, domainContext);
       if (slot) entries.push({
@@ -809,7 +914,7 @@ export function buildDailyBrainCandidates({
       });
     }
   }
-  if (modForAmmo && subs.furnace) {
+  if (modForAmmo && coreTrack === 'furnace') {
     for (let i = 0; i < 2; i += 1) {
       const sparks = drawFurnaceSparks(modForAmmo, runtimeData, rng, domainContext);
       if (sparks) entries.push({
@@ -820,7 +925,8 @@ export function buildDailyBrainCandidates({
       });
     }
   }
-  if (subs.contrast && contrastPool > 0) {
+  const contrastPool = coreTrack === 'contrast' ? Math.min(formulas.length, Math.max(0, contrastBudget)) : 0;
+  if (contrastPool > 0) {
     // 每轮轮换抽取 4–6 套进场竞标，绝不把 16 套全塞死挤爆单卡额度。
     const offset = Math.floor(rng() * Math.max(1, formulas.length));
     const rotated = [...formulas.slice(offset), ...formulas.slice(0, offset)].slice(0, contrastPool);

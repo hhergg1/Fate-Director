@@ -6,7 +6,10 @@
  */
 import {
   DAILY_TRACKS,
+  DAILY_CORE_TRACK_KEYS,
   DEFAULT_DAILY_MODULE_RATES,
+  DEFAULT_DAILY_TRACK_WEIGHTS,
+  DEFAULT_LOCKED_MODULE_IDS,
   DEFAULT_SAFE_RANDOM_POOL,
   L2_POSITIONS,
   MODULE_ORDER,
@@ -78,6 +81,30 @@ export function normalizeDailyModuleRates(value, fallback = DEFAULT_DAILY_MODULE
       : (Number.isFinite(base) ? Math.max(0, Math.min(1, base)) : track.rate);
   }
   return out;
+}
+
+/**
+ * 第 2 层主玩法配比权重：4 项整数 0..100，缺键回落默认值。
+ * 它只是「相对比例」，真实出场概率由 computeTrackShares 归一化得出。
+ */
+export function normalizeDailyTrackWeights(value, fallback = DEFAULT_DAILY_TRACK_WEIGHTS) {
+  const src = asObjectOrNull(value) || {};
+  const out = {};
+  for (const key of DAILY_CORE_TRACK_KEYS) {
+    const raw = Math.floor(Number(src[key]));
+    const base = Math.floor(Number(fallback?.[key]));
+    out[key] = Number.isFinite(raw)
+      ? Math.max(0, Math.min(100, raw))
+      : (Number.isFinite(base) ? Math.max(0, Math.min(100, base)) : 0);
+  }
+  return out;
+}
+
+/** 题材安全锁锁单：只保留合法模块 id，去重后按 MODULE_ORDER 顺序稳定排序。 */
+export function normalizeLockedModuleIds(value, fallback = DEFAULT_LOCKED_MODULE_IDS) {
+  const src = Array.isArray(value) ? value : fallback;
+  const wanted = new Set(src.filter((id) => MODULE_IDS.includes(id)));
+  return MODULE_ORDER.filter((m) => wanted.has(m.id)).map((m) => m.id);
 }
 
 function deepClone(value) {
@@ -376,8 +403,9 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   directiveStrength: { default: 'standard', normalize: asEnum(['gentle', 'standard', 'strong']) },
   theme: { default: 'native', normalize: asEnum(THEME_IDS) },
   l2Position: { default: 'header', normalize: asEnum(L2_POSITION_IDS) },
-  r18Lock: { default: true, normalize: asBool },
-  lockEdgeTease: { default: false, normalize: asBool },
+  // 题材安全锁：总开关 + 可自定义锁单。锁只影响运行时有效权重，绝不改写 blocks。
+  moduleLockEnabled: { default: true, normalize: asBool },
+  lockedModuleIds: { default: [...DEFAULT_LOCKED_MODULE_IDS], normalize: (value, fallback) => normalizeLockedModuleIds(value, fallback) },
   swipePolicy: { default: 'lock', normalize: asEnum(['lock', 'reroll', 'free']) },
   groupFirstOnly: { default: true, normalize: asBool },
   // 兼容抢话 / 小说模式 / 自动推进预设：默认关闭，旧存档行为 100% 不变。
@@ -385,8 +413,6 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   triggerRate: { default: 70, normalize: asInt(0, 100) },
   cooldownOnHighLevel: { default: true, normalize: asBool },
   pityThreshold: { default: 2, normalize: asInt(1, 10) },
-  highHeatAutoRevert: { default: true, normalize: asBool },
-  highHeatRevertTurns: { default: 6, normalize: asInt(0, 30) },
   ammoWeights: {
     default: { card: 65, slot: 20, furnace: 15 },
     normalize: (value, fallback) => ({
@@ -480,6 +506,11 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     default: { ...DEFAULT_DAILY_MODULE_RATES },
     normalize: normalizeDailyModuleRates,
   },
+  // 第 2 层主玩法配比（4 选 1 互斥加权）。旧 dailyModuleRates 的核心 4 项在迁移时一次性换算进来。
+  dailyTrackWeights: {
+    default: { ...DEFAULT_DAILY_TRACK_WEIGHTS },
+    normalize: normalizeDailyTrackWeights,
+  },
   // 已废弃：仅为旧配置向后兼容保留，迁移时一次性并入 dailyModuleRates。
   contrastRate: { default: 0.12, normalize: asClampNum(0, 0.5) },
   negativeConstraintRate: { default: 0.30, normalize: asClampNum(0, 1) },
@@ -516,9 +547,6 @@ export const CHAT_STATE_SCHEMA = {
   version: { default: SCHEMA_VERSION, normalize: () => SCHEMA_VERSION },
   blocks: blocksLeaf(),
   activePresetId: { default: 'daily', normalize: asString },
-  previousCalmBlocks: blocksLeaf(),
-  previousCalmPresetId: { default: 'daily', normalize: asString },
-  highHeatTurnsLeft: { default: 0, normalize: asInt(0, 999) },
   snoozeTurns: { default: 0, normalize: asInt(0, 999) },
   blindMode: { default: false, normalize: asBool },
   dialOverride: { default: 'auto', normalize: asString },
@@ -623,6 +651,36 @@ export function migrateGlobalSettings(raw) {
     if (Number.isFinite(legacyConstraint)) seeded.negativeConstraints = legacyConstraint;
     if (Object.keys(seeded).length > 0) pre.dailyModuleRates = seeded;
   }
+
+  // 题材安全锁：旧 r18Lock / safeLock 迁入总开关；旧锁单/擦边开关迁入锁单。
+  if (pre.moduleLockEnabled === undefined) {
+    const legacyLock = pre.r18Lock ?? pre.safeLock;
+    pre.moduleLockEnabled = typeof legacyLock === 'boolean' ? legacyLock : true;
+  }
+  if (pre.lockedModuleIds === undefined) {
+    pre.lockedModuleIds = [...DEFAULT_LOCKED_MODULE_IDS];
+  }
+  delete pre.r18Lock;
+  delete pre.safeLock;
+  delete pre.lockEdgeTease;
+
+  // 三层漏斗：只有用户真正改过核心 4 项概率时，才把它换算成新的相对权重（否则用新默认值）。
+  if (pre.dailyTrackWeights === undefined) {
+    const legacyRates = asRecord(pre.dailyModuleRates);
+    const customized = DAILY_CORE_TRACK_KEYS.some((key) => {
+      const raw = Number(legacyRates[key]);
+      return Number.isFinite(raw) && Math.abs(raw - Number(DEFAULT_DAILY_MODULE_RATES[key])) > 1e-6;
+    });
+    if (customized) {
+      pre.dailyTrackWeights = Object.fromEntries(DAILY_CORE_TRACK_KEYS.map((key) => {
+        const raw = Number(legacyRates[key]);
+        const base = Number.isFinite(raw) ? raw : Number(DEFAULT_DAILY_MODULE_RATES[key]);
+        return [key, Math.round(Math.max(0, Math.min(1, base)) * 100)];
+      }));
+    }
+  }
+  delete pre.highHeatAutoRevert;
+  delete pre.highHeatRevertTurns;
 
   // 命运骰 2.0：旧 diceEnabled / activeDialId 无损迁入玩家行动骰配置。
   const legacyDice = asRecord(pre.dice);

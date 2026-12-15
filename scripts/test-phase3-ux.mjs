@@ -460,7 +460,11 @@ class FakeElement {
     this.parentNode = null;
     this.children = [];
     this.classList = new FakeClassList();
-    this.style = {};
+    this.style = {
+      setProperty(name, value) { this[String(name)] = String(value); },
+      removeProperty(name) { delete this[String(name)]; },
+      getPropertyValue(name) { return this[String(name)] ?? ''; },
+    };
     this.dataset = {};
     this.attrs = new Map();
     this.listeners = new Map();
@@ -2699,33 +2703,86 @@ test('P4-23 运行态：分段节拍条 + 2 主键 + 次级确认行，无大状
   }
 });
 
-test('P4-24 工作台：日常玩法 6 开关 + 6 独立概率 + 全关温和提示', async () => {
+test('P4-24 工作台：三层漏斗 6 张自包含卡片 + step=1 + 拖动零重绘零落盘', async () => {
   const ui = await bootUiHarness();
   try {
+    let saves = 0;
+    ui.host.saveSettingsDebounced = () => { saves += 1; };
     ui.workbench.open('rules');
     const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
     for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
       assert.ok(backdrop.querySelector(`#fd_daily_sub_${key}`), `缺开关 ${key}`);
-      assert.ok(backdrop.querySelector(`#fd_daily_rate_${key}`), `缺独立概率输入 ${key}`);
+      const range = backdrop.querySelector(`[data-fd-funnel-range="${key}"]`);
+      assert.ok(range, `缺内嵌滑块 ${key}`);
+      assert.equal(range.getAttribute('step'), '1', `${key} 滑块必须是 step=1`);
+      assert.ok(backdrop.querySelector(`[data-fd-funnel-num="${key}"]`), `缺数字框 ${key}`);
     }
-    assert.equal(backdrop.querySelector('#fd_daily_all_off_hint'), null, '默认全开不得提示');
+    assert.equal(backdrop.querySelectorAll('[data-fd-rate-delta]').length, 0, '不得再残留 -5%/+5% 按钮');
+    assert.equal(backdrop.querySelector('[data-fd-notice="heat"]'), null, '不得再残留高热横幅');
+    const trig = backdrop.querySelector('#fd_wb_trig');
+    assert.ok(trig, '日常插话概率必须在日常卡顶部');
+    assert.equal(trig.getAttribute('step'), '1', '总阀滑块必须 step=1');
+    const trigNum = backdrop.querySelector('#fd_wb_trig_num');
 
-    const rate = backdrop.querySelector('#fd_daily_rate_contrast');
-    rate.value = '25';
-    fireEvent(rate, 'input');
-    assert.equal(ui.gs.dailyModuleRates.contrast, 0.25, '气氛反差概率必须落盘');
-    const negRate = backdrop.querySelector('#fd_daily_rate_negativeConstraints');
-    negRate.value = '55';
-    fireEvent(negRate, 'input');
-    assert.equal(ui.gs.dailyModuleRates.negativeConstraints, 0.55, '防套路禁令概率必须落盘');
+    // 第 1 层：输入中只同步数字框，松手才落盘。
+    saves = 0;
+    trig.value = '42';
+    fireEvent(trig, 'input');
+    assert.equal(trigNum.value, '42', '拖动必须实时同步数字框');
+    assert.equal(saves, 0, 'input 期间绝不落盘');
+    assert.equal(ui.gs.triggerRate, 70, 'input 期间绝不写设置');
+    fireEvent(trig, 'change');
+    assert.equal(ui.gs.triggerRate, 42);
+    assert.equal(saves, 1, 'change 才落盘');
 
-    for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
-      const box = backdrop.querySelector(`#fd_daily_sub_${key}`);
-      box.checked = false;
-      fireEvent(box, 'change');
+    // 第 2 层：拖动零重建、零落盘，占比徽章与彩条实时变化。
+    const range = backdrop.querySelector('[data-fd-funnel-range="slots"]');
+    const num = backdrop.querySelector('[data-fd-funnel-num="slots"]');
+    const share = backdrop.querySelector('[data-fd-share="cards"]');
+    const seg = backdrop.querySelector('[data-fd-share-seg="cards"]');
+    const shareBefore = share.textContent;
+    const segBefore = seg.style.width;
+    saves = 0;
+    range.value = '50';
+    fireEvent(range, 'input');
+    assert.equal(num.value, '50');
+    assert.equal(backdrop.querySelector('[data-fd-funnel-range="slots"]'), range, 'input 期间绝不允许重建 DOM');
+    assert.equal(saves, 0, 'input 期间绝不落盘');
+    assert.equal(ui.gs.dailyTrackWeights.slots, 18, 'input 期间绝不写设置');
+    assert.notEqual(share.textContent, shareBefore, '实际占比必须实时更新');
+    assert.notEqual(seg.style.width, segBefore, '比例彩条必须实时更新');
+    fireEvent(range, 'change');
+    assert.equal(ui.gs.dailyTrackWeights.slots, 50);
+    assert.equal(saves, 1);
+
+    // 数字框：直接编辑、失焦提交、越界钳位。
+    num.value = '17';
+    fireEvent(num, 'change');
+    assert.equal(ui.gs.dailyTrackWeights.slots, 17, '输入 17 必须精确保存 17');
+    assert.equal(range.value, '17');
+    num.value = '999';
+    fireEvent(num, 'change');
+    assert.equal(ui.gs.dailyTrackWeights.slots, 100, '越界必须钳位到 100');
+
+    // Toggle：只启停，绝不清空权重；点卡片空白绝不误触。
+    const box = backdrop.querySelector('#fd_daily_sub_slots');
+    box.checked = false;
+    fireEvent(box, 'change');
+    assert.equal(ui.gs.dailySubModules.slots, false);
+    assert.equal(ui.gs.dailyTrackWeights.slots, 100, '关闭绝不清空已设权重');
+    assert.equal(range.disabled, true, '关闭后滑块必须禁用');
+    assert.equal(num.disabled, true, '关闭后数字框必须禁用');
+    dispatchClick(backdrop.querySelector('[data-fd-funnel="cards"]'));
+    assert.equal(ui.gs.dailySubModules.cards, true, '点卡片空白绝不关闭模块');
+
+    // 空态提示：4 项全关。
+    for (const key of ['cards', 'slots', 'furnace', 'contrast']) {
+      const b = backdrop.querySelector(`#fd_daily_sub_${key}`);
+      b.checked = false;
+      fireEvent(b, 'change');
     }
-    assert.ok(backdrop.querySelector('#fd_daily_all_off_hint'), '6 轨全关必须温和提示');
-    assert.match(backdrop.querySelector('#fd_daily_all_off_hint').textContent, /至少开启一项/);
+    assert.equal(backdrop.querySelector('#fd_funnel_empty').hidden, false, '全关必须显示温和提示');
+    assert.match(backdrop.querySelector('#fd_funnel_empty').textContent, /不会产出主事件/);
   } finally {
     ui.dom.restore();
   }
@@ -2746,6 +2803,44 @@ test('P4-24b 工作台：兼容抢话预设开关读写 allowPlayerImpersonation
     fireEvent(box, 'change');
     assert.equal(ui.gs.allowPlayerImpersonation, false, '取消勾选必须写回 false');
   } finally {
+    ui.dom.restore();
+  }
+});
+
+test('P4-24c 题材安全锁：矩阵点击不改权重、锁单可自定义、恢复默认 R18', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const panel = openMicroPanel(ui);
+    const edge = () => panel.querySelector('[data-fd-mod="edge_tease"]');
+    assert.ok(edge().classList.contains('fd-theme-locked'), '默认锁单含擦边：必须灰显');
+    assert.ok(edge().querySelector('.fd-theme-lock'), '被锁格子必须挂小锁角标');
+    const before = ui.cs.blocks.edge_tease;
+    dispatchClick(edge());
+    assert.equal(ui.cs.blocks.edge_tease, before, '被锁格子点击绝不改原权重');
+
+    dispatchClick(panel.querySelector('[data-fd-lock-toggle]'));
+    assert.equal(ui.gs.moduleLockEnabled, false, '点击锁胶囊必须切换总开关');
+    dispatchClick(edge());
+    assert.notEqual(ui.cs.blocks.edge_tease, before, '解锁后点击才生效');
+
+    ui.workbench.open('lock');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop.querySelector('#fd_module_lock_section'), '⚙ 必须直达锁配置区');
+    const chip = backdrop.querySelector('[data-fd-lock-mod="crisis_eerie"]');
+    assert.ok(chip, '24 题材锁单芯片必须齐全');
+    assert.equal(chip.getAttribute('checked'), null, '默认不锁惊悚');
+    chip.checked = true;
+    fireEvent(chip, 'change');
+    assert.ok(ui.gs.lockedModuleIds.includes('crisis_eerie'), '勾选必须写入锁单');
+    assert.match(backdrop.querySelector('#fd_lock_count').textContent, /已锁 3 \/ 24/);
+
+    dispatchClick(backdrop.querySelector('#fd_lock_restore_default'));
+    assert.deepEqual(ui.gs.lockedModuleIds, ['edge_tease', 'nsfw_play'], '恢复默认 R18 必须复位锁单');
+    assert.equal(ui.gs.moduleLockEnabled, true, '恢复默认同时重新开启锁');
+  } finally {
+    ui.microPanel.close();
+    ui.workbench.close();
+    await tick(5);
     ui.dom.restore();
   }
 });
@@ -2826,43 +2921,64 @@ test('P4-27 创意工坊：516 卡全量可浏览，可按第 18 模块筛选', 
 
 // ===================== v1.1.0 增量：日常 5+1 引擎 / 题材池 / 命运骰双轨 =====================
 
-test('P4-28 日常 Tab：6 模块统一卡片、概率胶囊只调不关、底部精调条与全关防呆', async () => {
+test('P4-28 日常 Tab：6 卡自包含（独立 Toggle + step=1 滑块 + 数字框），无共享调参栏', async () => {
   const ui = await bootUiHarness();
   try {
     const panel = openMicroPanel(ui);
     assert.equal(panel.querySelector('.fd-next-preview'), null, '无瞬态标签时状态栏必须整行隐藏');
     const cards = [...panel.querySelectorAll('[data-fd-subengine]')];
     assert.equal(cards.length, 6, '必须是 6 个模块同一套卡片');
-    assert.equal(panel.querySelectorAll('.fd-engine-modifier').length, 0, '不再保留 5+1 割裂分区');
+    assert.equal(panel.querySelector('#fd_rate_focus'), null, '共享底部调参栏必须彻底移除');
+    assert.equal(panel.querySelectorAll('[data-fd-rate-delta]').length, 0, '不得残留 -5%/+5%');
+    assert.equal(panel.querySelectorAll('[data-fd-rate-step]').length, 0, '不得残留点击自增的概率胶囊');
     const text = panel.textContent;
     for (const sub of ['按题材抽一条写好的小事', '现拼「起因→转折→余韵」骨架', '丢两个反差词让 AI 自由发挥', '突然制造画风反差打破平淡', '埋个细节，隔 3~6 轮再接回', '给 AI 立规矩，治说教与圆场']) {
       assert.ok(text.includes(sub), `缺少常驻副标：${sub}`);
     }
-    assert.ok(panel.querySelector('#fd_daily_example').textContent.includes('把对方随口一句故意按字面曲解抬杠'));
+    for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
+      assert.ok(panel.querySelector(`[data-fd-engine-toggle="${key}"]`), `缺独立 Toggle ${key}`);
+      const range = panel.querySelector(`[data-fd-engine-range="${key}"]`);
+      assert.ok(range, `缺内嵌滑块 ${key}`);
+      assert.equal(range.getAttribute('step'), '1', `${key} 必须 step=1`);
+      assert.ok(panel.querySelector(`[data-fd-engine-num="${key}"]`), `缺数字框 ${key}`);
+    }
 
-    // 点右上角概率胶囊：步进概率、聚焦到精调条，但绝不关闭模块。
-    const pill = () => panel.querySelector('[data-fd-rate-step="slots"]');
-    assert.equal(pill().textContent, '30%');
-    dispatchClick(pill());
-    assert.equal(ui.gs.dailySubModules.slots, true, '点胶囊绝不关闭模块');
-    assert.equal(Math.round(ui.gs.dailyModuleRates.slots * 100), 50, '30→50 按常用档位步进');
-    assert.ok(panel.querySelector('#fd_daily_example').textContent.includes('三段拼剧情'), '胶囊点击必须把该模块聚焦到精调条');
-
-    // 精调条 ±5% 直接落到当前焦点模块（此时仍是 slots）。
-    dispatchClick(panel.querySelector('[data-fd-rate-delta="5"]'));
-    assert.equal(Math.round(ui.gs.dailyModuleRates.slots * 100), 55);
-    dispatchClick(panel.querySelector('[data-fd-rate-delta="-5"]'));
-    assert.equal(Math.round(ui.gs.dailyModuleRates.slots * 100), 50);
-
-    // 点卡片主体：切换开关。
+    // 点卡片空白：绝不切换开关。
     dispatchClick(panel.querySelector('[data-fd-subengine="contrast"]'));
-    assert.equal(ui.gs.dailySubModules.contrast, false);
+    assert.equal(ui.gs.dailySubModules.contrast, true, '点卡片空白绝不误触关闭');
 
-    for (const key of ['cards', 'slots', 'furnace', 'foreshadowing', 'negativeConstraints']) {
-      if (ui.gs.dailySubModules[key] !== false) dispatchClick(panel.querySelector(`[data-fd-subengine="${key}"]`));
+    // Toggle 才是唯一启停入口；关闭后禁用本行输入但保留权重。
+    const box = panel.querySelector('[data-fd-engine-toggle="contrast"]');
+    box.checked = false;
+    fireEvent(box, 'change');
+    assert.equal(ui.gs.dailySubModules.contrast, false);
+    const range = panel.querySelector('[data-fd-engine-range="contrast"]');
+    assert.equal(range.disabled, true);
+    box.checked = true;
+    fireEvent(box, 'change');
+    assert.equal(range.disabled, false);
+
+    // 滑块 input 只更新同行数字框，不落盘；change 才提交。
+    let saves = 0;
+    ui.host.saveSettingsDebounced = () => { saves += 1; };
+    const num = panel.querySelector('[data-fd-engine-num="contrast"]');
+    range.value = '42';
+    fireEvent(range, 'input');
+    assert.equal(num.value, '42');
+    assert.equal(saves, 0, 'input 期间绝不落盘');
+    assert.equal(ui.gs.dailyTrackWeights.contrast, 10, 'input 期间绝不写设置');
+    fireEvent(range, 'change');
+    assert.equal(ui.gs.dailyTrackWeights.contrast, 42);
+    assert.equal(saves, 1);
+
+    for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
+      const b = panel.querySelector(`[data-fd-engine-toggle="${key}"]`);
+      if (b.getAttribute('checked') !== null) {
+        b.checked = false;
+        fireEvent(b, 'change');
+      }
     }
     assert.ok(panel.querySelector('#fd_daily_restore_recommended'), '6 模块全关必须给一键恢复');
-    assert.match(panel.querySelector('#fd_daily_example').textContent, /日常模块已全部关闭/);
     dispatchClick(panel.querySelector('#fd_daily_restore_recommended'));
     assert.ok(Object.values(ui.gs.dailySubModules).every(Boolean), '恢复默认必须全开');
   } finally {
@@ -2964,28 +3080,32 @@ test('P4-29b 单击必生效：未按住时的 pointermove 绝不吞掉下一次
   }
 });
 
-test('P4-29c 全随机 = 透明批量赋值：R18 锁开 16 项 ×1、锁关 18 项 ×1', async () => {
+test('P4-29c 全随机 = 透明批量赋值：题材锁开时锁单内原权重不动，锁关后 24 项全 ×1', async () => {
   const ui = await bootUiHarness();
   try {
     const panel = openMicroPanel(ui);
     const states = () => [...panel.querySelectorAll('[data-fd-mod]')].map((c) => [c.getAttribute('data-fd-mod'), c.getAttribute('data-fd-state')]);
-    assert.equal(ui.gs.r18Lock, true);
+    assert.equal(ui.gs.moduleLockEnabled, true);
+    const before = Object.fromEntries(states());
 
     dispatchClick(panel.querySelector('[data-fd-preset="random_all"]'));
     const locked = Object.fromEntries(states());
-    const adult = ['edge_tease', 'nsfw_play'];
     for (const [id, state] of Object.entries(locked)) {
-      assert.equal(state, adult.includes(id) ? 'off' : 'x1', `R18 锁开时 ${id} 必须是 ${adult.includes(id) ? 'off' : 'x1'}`);
+      assert.equal(
+        state,
+        ['edge_tease', 'nsfw_play'].includes(id) ? before[id] : 'x1',
+        `题材锁开时 ${id} 必须保持原权重或置 ×1`,
+      );
     }
-    assert.match(panel.querySelector('.fd-theme-pool-title').textContent, /已启 22\/24/, '摘要必须反映真实开启数');
+    assert.match(panel.querySelector('.fd-theme-pool-title').textContent, /生效 22\/24/, '摘要必须反映真实生效数');
 
-    dispatchClick(panel.querySelector('[data-fd-r18-lock]'));
-    assert.equal(ui.gs.r18Lock, false);
+    dispatchClick(panel.querySelector('[data-fd-lock-toggle]'));
+    assert.equal(ui.gs.moduleLockEnabled, false);
     dispatchClick(panel.querySelector('[data-fd-preset="random_all"]'));
     for (const [id, state] of Object.entries(Object.fromEntries(states()))) {
-      assert.equal(state, 'x1', `R18 锁关时 ${id} 必须 ×1`);
+      assert.equal(state, 'x1', `题材锁关时 ${id} 必须 ×1`);
     }
-    assert.match(panel.querySelector('.fd-theme-pool-title').textContent, /已启 24\/24/);
+    assert.match(panel.querySelector('.fd-theme-pool-title').textContent, /生效 24\/24/);
   } finally {
     ui.microPanel.close();
     await tick(5);

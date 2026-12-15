@@ -5,7 +5,7 @@
  * - chatToken 指纹隔离跨聊天脏写。
  * - 300ms 兜底回收僵尸事务。
  */
-import { createDefaultBlocks, PROMPT_TAG } from '../../constants.js';
+import { PROMPT_TAG } from '../../constants.js';
 import { getChatState, saveChatState, saveGlobalSettings, appendHistory, writeFloorSnapshot } from '../../storage.js';
 import { createStagedRoll, getDiceSettings, rollEvent1d100, rollOnce, stageSwipeReroll } from '../../diceEngine.js';
 import { probeContext } from '../../contextProbe.js';
@@ -532,17 +532,6 @@ export function createTurnTransactionManager({
     if (tx.reserved.usedSkipNextTurn || chatState.skipNextTurn) chatState.skipNextTurn = false;
 
     if (chatState.snoozeTurns > 0) chatState.snoozeTurns = Math.max(0, chatState.snoozeTurns - 1);
-
-    const isHighHeat =
-      (chatState.blocks?.edge_tease && chatState.blocks.edge_tease !== 'off' && chatState.blocks.edge_tease !== 'blocked') ||
-      (chatState.blocks?.nsfw_play && chatState.blocks.nsfw_play !== 'off' && chatState.blocks.nsfw_play !== 'blocked');
-    if (isHighHeat && globalSettings.highHeatAutoRevert && chatState.highHeatTurnsLeft > 0) {
-      chatState.highHeatTurnsLeft -= 1;
-      if (chatState.highHeatTurnsLeft <= 0) {
-        chatState.blocks = chatState.previousCalmBlocks ? { ...chatState.previousCalmBlocks } : createDefaultBlocks();
-        chatState.activePresetId = chatState.previousCalmPresetId || 'daily';
-      }
-    }
 
     // v5.2 分支演化伏笔：只在真正落地且非 Swipe/Regen 时递减（同一楼层重录绝不重复扣减）。
     if (

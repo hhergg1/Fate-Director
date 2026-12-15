@@ -844,6 +844,50 @@
 .fd-section-title::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--fd-border); }
 .fd-section-card > .fd-section-title { margin-bottom: 1px; }
 
+/* ---------- 三层漏斗 / 题材安全锁 ---------- */
+.fd-funnel { display: flex; flex-direction: column; gap: 8px; }
+.fd-funnel-layer { display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--fd-border); border-radius: var(--fd-radius-sm); padding: 7px 8px; background: var(--fd-bg, transparent); }
+.fd-funnel-layer-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--fd-font-sm); font-weight: 700; color: var(--fd-text); }
+.fd-funnel-step { font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 999px; background: var(--fd-accent-soft); color: var(--fd-accent); border: 1px solid var(--fd-border); }
+.fd-funnel-sub { font-size: 10px; font-weight: 400; color: var(--fd-text-muted); }
+.fd-funnel-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fd-funnel-label { flex: 0 0 auto; font-size: 11.5px; font-weight: 600; color: var(--fd-text); }
+.fd-funnel-desc { font-size: 10.5px; color: var(--fd-text-muted); }
+.fd-funnel-note { font-size: 10px; color: var(--fd-text-muted); padding: 3px 6px; border-radius: 5px; background: var(--fd-accent-soft); border: 1px dashed var(--fd-border); }
+.fd-funnel-ratio { display: flex; height: 6px; border-radius: 99px; overflow: hidden; background: var(--fd-border); }
+.fd-funnel-seg { height: 100%; transition: width 60ms linear; }
+.fd-funnel-legend { display: flex; flex-wrap: wrap; gap: 8px; font-size: 10px; color: var(--fd-text-muted); }
+.fd-funnel-legend-item { display: inline-flex; align-items: center; gap: 3px; }
+.fd-funnel-legend-item i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
+.fd-funnel-legend-item b { color: var(--fd-text); font-variant-numeric: tabular-nums; }
+.fd-funnel-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.fd-funnel-card { display: flex; flex-direction: column; gap: 3px; border: 1px solid var(--fd-border); border-radius: 7px; padding: 6px 7px; background: var(--fd-surface); min-width: 0; }
+.fd-funnel-card.fd-off { opacity: 0.62; }
+.fd-funnel-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.fd-funnel-name { flex: 1 1 auto; min-width: 0; font-size: 11.5px; font-weight: 700; color: var(--fd-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-funnel-share { flex: 0 0 auto; font-size: 9px; font-variant-numeric: tabular-nums; color: var(--fd-accent); border: 1px solid var(--fd-border); border-radius: 999px; padding: 1px 4px; white-space: nowrap; }
+.fd-funnel-card-desc { font-size: 9.5px; color: var(--fd-text-muted); line-height: 1.3; }
+.fd-funnel-slider-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.fd-funnel-slider-label { flex: 0 0 auto; font-size: 9.5px; color: var(--fd-text-muted); }
+.fd-funnel-num { flex: 0 0 46px; width: 46px; padding: 1px 3px; font-size: 10px; text-align: center; }
+.fd-funnel-empty { font-size: 10px; color: #fbbf24; padding: 3px 6px; border: 1px dashed rgba(251, 191, 36, 0.45); border-radius: 5px; }
+.fd-funnel-empty[hidden] { display: none; }
+
+.fd-lock-section { display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--fd-border); border-radius: 7px; padding: 7px 8px; background: var(--fd-surface); }
+.fd-lock-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.fd-lock-count { font-size: 10.5px; color: var(--fd-text-muted); font-variant-numeric: tabular-nums; }
+.fd-lock-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.fd-lock-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fd-lock-group-title { font-size: 9.5px; color: var(--fd-text-muted); }
+.fd-lock-chips { display: flex; flex-wrap: wrap; gap: 3px; }
+.fd-lock-chip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--fd-border); border-radius: 999px; padding: 2px 6px; font-size: 10px; color: var(--fd-text-muted); cursor: pointer; user-select: none; }
+.fd-lock-chip input { width: 10px; height: 10px; margin: 0; accent-color: var(--fd-accent); }
+.fd-lock-chip.fd-on { color: var(--fd-text); border-color: var(--fd-accent); background: var(--fd-accent-soft); }
+@media (max-width: 680px) {
+  .fd-funnel-grid { grid-template-columns: 1fr; }
+  .fd-lock-groups { grid-template-columns: 1fr; }
+}
+
 /* ---------- 状态胶囊 / 作用域徽章 ---------- */
 .fd-status-pill {
   display: inline-flex;
@@ -1407,9 +1451,11 @@
 /* ===================== v1.2.0：日常 5+1 引擎 / 题材池 / 命运骰双轨 ===================== */
 .fd-daily-title-row { align-items: flex-start; gap: 6px; }
 .fd-daily-head-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-.fd-r18-pill { border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text-muted); border-radius: 999px; padding: 3px 7px; font-size: 10px; cursor: pointer; white-space: nowrap; }
-.fd-r18-pill.fd-on { color: #fca5a5; border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.1); }
-.fd-preset-chip.fd-r18-locked { opacity: 0.45; border-style: dashed; }
+.fd-lock-pill { border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text-muted); border-radius: 999px; padding: 3px 7px; font-size: 10px; cursor: pointer; white-space: nowrap; }
+.fd-lock-pill.fd-on { color: #fca5a5; border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.1); }
+.fd-lock-gear { border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text-muted); border-radius: 999px; font-size: 10px; line-height: 1; padding: 3px 5px; cursor: pointer; }
+.fd-lock-gear:hover { color: var(--fd-text); border-color: var(--fd-accent); }
+.fd-preset-chip.fd-lock-dim { opacity: 0.45; border-style: dashed; }
 
 .fd-engine-section { display: flex; flex-direction: column; gap: 5px; }
 .fd-engine-section-title { font-size: 10px; letter-spacing: 0.02em; color: var(--fd-text-muted); }
@@ -1420,23 +1466,40 @@
 .fd-engine-card-name { font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fd-engine-card-sub { font-size: 9.5px; line-height: 1.3; color: var(--fd-text-muted); white-space: normal; overflow: visible; text-overflow: clip; }
 .fd-engine-card-check { position: absolute; top: 4px; right: 5px; font-size: 10px; color: var(--fd-accent); }
-.fd-engine-modifier { grid-template-columns: 16px minmax(0, 1fr); }
-.fd-engine-example { border: 1px dashed var(--fd-border); border-radius: 6px; padding: 5px 7px; font-size: 10.5px; line-height: 1.45; color: var(--fd-text-muted); min-height: 28px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.fd-engine-example-danger { border-color: rgba(251, 191, 36, 0.5); background: rgba(251, 191, 36, 0.08); color: #fbbf24; }
-.fd-engine-example-warn { color: #fbbf24; }
-/* 6 模块统一卡片：头部一行（名称 + 概率胶囊）+ 一行白话副标。 */
+/* 6 模块自包含卡片：头部一行（名称 + 实际占比 + Toggle）+ 副标 + 内嵌滑块与数字框。 */
 .fd-engine-card { display: flex; flex-direction: column; gap: 2px; align-items: stretch; }
 .fd-engine-card-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
 .fd-engine-card-head .fd-engine-card-name { flex: 1 1 auto; min-width: 0; }
-.fd-engine-rate-pill { flex: 0 0 auto; border: 1px solid var(--fd-accent); background: var(--fd-accent-soft); color: var(--fd-text); border-radius: 999px; font-size: 9.5px; font-weight: 700; line-height: 1; padding: 3px 5px; cursor: pointer; min-width: 32px; text-align: center; }
-.fd-engine-rate-pill.fd-off { border-color: var(--fd-border); background: transparent; color: var(--fd-text-muted); }
-.fd-engine-card.fd-engine-focused { box-shadow: inset 0 0 0 1px var(--fd-accent), 0 0 0 1px var(--fd-accent); }
-.fd-rate-focus { display: flex; flex-direction: column; gap: 4px; border: 1px dashed var(--fd-border); border-radius: 7px; padding: 5px 7px; }
-.fd-rate-focus-row { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--fd-text-muted); min-height: 20px; }
-.fd-rate-focus-row:first-child { display: block; line-height: 1.45; }
-.fd-rate-focus-label { flex: 0 0 auto; color: var(--fd-text); font-weight: 700; }
-.fd-rate-slider { flex: 1 1 auto; min-width: 40px; accent-color: var(--fd-accent); height: 16px; }
-.fd-rate-value { flex: 0 0 auto; min-width: 32px; text-align: center; font-variant-numeric: tabular-nums; color: var(--fd-text); }
+.fd-engine-card.fd-off { opacity: 0.6; }
+.fd-engine-share { flex: 0 0 auto; font-size: 9px; font-variant-numeric: tabular-nums; color: var(--fd-accent); border: 1px solid var(--fd-border); border-radius: 999px; padding: 1px 4px; white-space: nowrap; }
+.fd-engine-card-slider { display: flex; align-items: center; gap: 4px; margin-top: 2px; min-width: 0; }
+.fd-engine-num { flex: 0 0 46px; width: 46px; padding: 1px 3px; font-size: 10px; text-align: center; }
+.fd-engine-empty { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 10.5px; color: #fbbf24; }
+.fd-engine-empty[hidden] { display: none; }
+
+/* 统一 Toggle 开关 */
+.fd-switch { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; cursor: pointer; }
+.fd-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.fd-switch-track { width: 26px; height: 14px; border-radius: 999px; border: 1px solid var(--fd-border); background: var(--fd-surface); position: relative; transition: background 120ms ease, border-color 120ms ease; }
+.fd-switch-track::after { content: ''; position: absolute; top: 1px; left: 1px; width: 10px; height: 10px; border-radius: 50%; background: var(--fd-text-muted); transition: transform 120ms ease, background 120ms ease; }
+.fd-switch input:checked + .fd-switch-track { background: var(--fd-accent-soft); border-color: var(--fd-accent); }
+.fd-switch input:checked + .fd-switch-track::after { transform: translateX(12px); background: var(--fd-accent); }
+.fd-switch input:focus-visible + .fd-switch-track { outline: 2px solid var(--fd-accent); outline-offset: 1px; }
+
+/* 统一丝滑滑块：step=1，轨道填充用 --fd-fill 变量，拖动期间只改这一条 CSS 变量。 */
+.fd-slider { flex: 1 1 auto; min-width: 40px; height: 18px; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer; accent-color: var(--fd-accent); touch-action: pan-y; }
+.fd-slider::-webkit-slider-runnable-track { height: 6px; border-radius: 99px; background: linear-gradient(to right, var(--fd-accent) 0 var(--fd-fill, 0%), var(--fd-border) var(--fd-fill, 0%) 100%); }
+.fd-slider::-moz-range-track { height: 6px; border-radius: 99px; background: var(--fd-border); }
+.fd-slider::-moz-range-progress { height: 6px; border-radius: 99px; background: var(--fd-accent); }
+.fd-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; border: 2px solid var(--fd-accent); background: var(--fd-bg, #111); }
+.fd-slider::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--fd-accent); background: var(--fd-bg, #111); }
+.fd-slider:disabled { opacity: 0.4; cursor: default; }
+.fd-slider:focus-visible { outline: 1px solid var(--fd-accent); outline-offset: 2px; }
+
+/* 干净数字框：去掉原生上下微调箭头，点击即聚焦编辑。 */
+.fd-funnel-num, .fd-engine-num { -webkit-appearance: none; -moz-appearance: textfield; appearance: textfield; }
+.fd-funnel-num::-webkit-outer-spin-button, .fd-funnel-num::-webkit-inner-spin-button,
+.fd-engine-num::-webkit-outer-spin-button, .fd-engine-num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 /* 多模块齐交火逐条清单：挂起卡 / 本轮生效共用。 */
 .fd-daily-items { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; }
 .fd-daily-item { display: flex; gap: 5px; align-items: baseline; font-size: 10px; line-height: 1.4; }
@@ -1518,6 +1581,10 @@
   .fd-theme-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fd-theme-chip { padding: 2px 6px; }
   .fd-daily-head-actions { gap: 3px; }
+}
+@media (max-width: 420px) {
+  /* 375px：卡片内的滑块 + 数字框必须占满整行，绝不被两列挤扁。 */
+  .fd-engine-grid { grid-template-columns: 1fr; }
 }
 
 /* ===================== v1.2.0：悬浮窗 / 小魔棒入口 / 窄屏楼层头 ===================== */

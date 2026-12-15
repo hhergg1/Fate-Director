@@ -1,4 +1,5 @@
 import { reportError } from './core/diagnostics.js';
+import { isModuleLocked } from './constants.js';
 
 export function probeContext(host, chatSnapshot) {
   const result = {
@@ -81,12 +82,9 @@ export function checkItemEligibility(item, probe, globalSettings) {
     return false;
   }
 
-  if (item.tier === 'nsfw_play' && globalSettings?.r18Lock !== false) {
-    return false;
-  }
-  if (item.tier === 'edge_tease' && globalSettings?.lockEdgeTease === true) {
-    return false;
-  }
+  // 题材安全锁：按锁单逐项判定（默认锁单 = 擦边 + 色色，等价旧 R18 硬锁）。
+  if (item.tier === 'nsfw_play' && isModuleLocked(globalSettings, 'nsfw_play')) return false;
+  if (item.tier === 'edge_tease' && isModuleLocked(globalSettings, 'edge_tease')) return false;
 
   // v5.1 起数据包统一用 camelCase 的 contextReq；旧存档 / 旧自定义卡仍可能带 context_req，二者都要认。
   const reqs = Array.isArray(item.contextReq) ? item.contextReq : Array.isArray(item.context_req) ? item.context_req : null;

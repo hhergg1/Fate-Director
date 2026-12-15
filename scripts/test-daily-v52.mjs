@@ -179,12 +179,11 @@ test('V52-6 6 个子模块逐项开关：关闭即该轨 0 产出', async () => 
     assert.equal(res.kind, 'contrast');
   }
 
-  // 只开 negativeConstraints：允许单独产出（写法硬约束本身就是一层）
+  // 只开 negativeConstraints：禁令是「附带」层，没有主事件/伏笔时绝不单独产出。
   gs.dailySubModules = onlySub('negativeConstraints');
   gs.dailyModuleRates = { ...gs.dailyModuleRates, negativeConstraints: 1 };
   const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(7) });
-  assert.equal(res.triggered, true);
-  assert.equal(res.kind, 'subtraction');
+  assert.equal(res.triggered, false, '没有主事件时禁令不得单独成层');
 });
 
 test('V52-7 6 轨全关：日常安全空跑、不抛错', async () => {
@@ -201,12 +200,12 @@ test('V52-7 6 轨全关：日常安全空跑、不抛错', async () => {
     assert.equal(res.reason, 'daily_all_off');
   }
 
-  // 只留禁令：可以单出，但绝不因为缺少核心轨而抛错。
+  // 只留禁令：没有主事件时安全空跑，绝不因为缺少核心轨而抛错。
   gs.dailySubModules.negativeConstraints = true;
   gs.dailyModuleRates = { ...gs.dailyModuleRates, negativeConstraints: 1 };
   const lone = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(3) });
-  assert.equal(lone.triggered, true);
-  assert.equal(lone.kind, 'subtraction');
+  assert.equal(lone.triggered, false);
+  assert.equal(lone.reason, 'empty_pool');
 });
 
 test('V52-8 Prompt 分层：单层不加融合头，多层按 6 层通告单顺序渲染', async () => {

@@ -11,13 +11,17 @@
  */
 import { askDecisionQuestions, getDecisionConfig, isDecisionAvailable } from '../../decisionGateway.js';
 import { getDecisionProvider } from '../../decisionProviders.js';
-import { resolveActiveDomains } from '../../singleTurnEngine.js';
+import { resolveDomainContext } from '../../singleTurnEngine.js';
 import {
   buildDailyBrainCandidates,
   buildDailyBundle,
   buildSubtractionDecision,
+  CORE_TRACK_KEYS,
+  computeTrackShares,
+  pickCoreTrack,
   resolveDailyModuleRates,
   resolveDailySubModules,
+  resolveDailyTrackWeights,
   toDailyBundleItem,
 } from '../../dailyDiversification.js';
 
@@ -165,14 +169,18 @@ export function buildBrainPlan({
 }) {
   const subs = resolveDailySubModules(globalSettings, runtimeData);
   // 域绑定：本轮可用的语义域，槽位 / 熔炉 / 错频 / 减法全部按它过滤。
-  const domainContext = resolveActiveDomains(chatState?.blocks || {});
+  const domainContext = resolveDomainContext(globalSettings, chatState);
   const cfg = getDecisionConfig(globalSettings);
   const provider = getDecisionProvider(cfg.providerId);
   const cap = Math.max(4, Math.min(BRAIN_MAX_QUESTIONS, Number(provider.maxQuestionsPerBatch) || BRAIN_MAX_QUESTIONS));
 
   const questions = {};
   const rates = resolveDailyModuleRates(globalSettings);
-  const zones = { arc: null, foreshadow: null, diagnosis: null, daily: null, rates };
+  // 第 2 层先按同一套归一化占比选唯一核心轨，A 区只竞标它；核心轨的阈值不再二次惩罚。
+  const { shares } = computeTrackShares(resolveDailyTrackWeights(globalSettings), subs);
+  const brainRates = { ...rates };
+  for (const key of CORE_TRACK_KEYS) brainRates[key] = 1;
+  const zones = { arc: null, foreshadow: null, diagnosis: null, daily: null, rates: brainRates };
   const stateParts = [];
   const context = packBrainContext(host);
   if (context) stateParts.push(`【最近对话】\n${context}`);
@@ -228,12 +236,14 @@ export function buildBrainPlan({
   // ---------- Zone A · 日常跨轨主竞标（剩余额度） ----------
   const canBidDaily = Boolean(dailyActive && !dailyCoreLocked);
   let dailyEntries = [];
+  const coreTrack = canBidDaily ? pickCoreTrack(shares, rng) : null;
   if (canBidDaily) {
     dailyEntries = buildDailyBrainCandidates({
       chatState, globalSettings, runtimeData, probe, rng,
       maxCandidates: cap,
       domainContext,
       contrastBudget: 5,
+      coreTrack,
     });
   }
 
