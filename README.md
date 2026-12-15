@@ -1,4 +1,4 @@
-# Fate & Weave · SillyTavern 扩展 v1.1.0
+# Fate & Weave · SillyTavern 扩展 v1.2.0
 
 **让长篇 RP 告别套路复读。** Fate & Weave 是一个零构建、零外部依赖的 SillyTavern 第三方扩展：它在你写故事时当一层「不抢戏的导演」——不破坏人设和文风，只在合适的时机自然推进事件、骰点与故事线。
 

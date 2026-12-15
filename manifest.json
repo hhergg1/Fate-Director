@@ -7,7 +7,7 @@
   "js": "index.js",
   "css": "style.css",
   "author": "Fate & Weave Team",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "auto_update": true,
   "homePage": "https://github.com/hhergg1/Fate-Director",
   "generate_interceptor": "fateDirectorInterceptor"

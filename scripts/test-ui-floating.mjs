@@ -191,6 +191,6 @@ test('F1-7 manifest：只改展示名，homePage / auto_update / version 原样�
   assert.equal(manifest.author, 'Fate & Weave Team');
   assert.equal(manifest.homePage, 'https://github.com/hhergg1/Fate-Director');
   assert.equal(manifest.auto_update, true);
-  assert.equal(manifest.version, '1.1.0');
+  assert.equal(manifest.version, '1.2.0');
   assert.equal(manifest.generate_interceptor, 'fateDirectorInterceptor');
 });
