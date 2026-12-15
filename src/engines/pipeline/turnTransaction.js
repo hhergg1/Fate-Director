@@ -692,6 +692,8 @@ export function createTurnTransactionManager({
         eventDiceVisibility: decision.eventDiceDecision?.visibility || '',
         eventAnomaly: decision.eventDiceDecision?.anomalyText || decision.eventDiceDecision?.anomaly || '',
         eventDice: diceSnapshotDetail(decision.eventDiceDecision),
+        // 多模块齐交火的身份戳：只存轨名，不占 200 字节摘要预算。
+        dailyTracks: Array.isArray(st?.items) ? st.items.map((item) => item.track) : [],
         arcStep: arcSnapshotStep,
         arcCursor,
         brief: decision.arcDecision

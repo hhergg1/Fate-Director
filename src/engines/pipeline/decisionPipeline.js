@@ -59,6 +59,26 @@ function emptyDecision() {
   return { cueText: '', arcDecision: null, singleDecision: null, diceDecision: null };
 }
 
+/** 齐交火的额外轨数：顶栏 / 摘要显示「领衔项 +N」。 */
+function dailyExtraCount(single) {
+  const n = Array.isArray(single?.items) ? single.items.length : 0;
+  return Math.max(0, n - 1);
+}
+
+/** 报告里的紧凑条目摘要：只留可读标签与短文案，绝不留 60 题原始明细。 */
+function summarizeDailyItems(single) {
+  const items = Array.isArray(single?.items) ? single.items : [];
+  if (items.length === 0) return undefined;
+  return items.map((item) => ({
+    track: item.track || '',
+    icon: item.moduleIcon || '🃏',
+    name: item.trackName || item.moduleName || '',
+    short: item.shortLabel || '',
+    title: item.title || '',
+    text: String(item.text || '').slice(0, 160),
+  }));
+}
+
 function buildArcDecision(chatState) {
   const arc = chatState?.activeArc;
   if (!arc || arc.paused) return null;
@@ -243,6 +263,7 @@ export async function runDecisionPipeline({
     ? {
       triggered: true,
       kind: armedDailyCue.mode || 'card',
+      items: Array.isArray(armedDailyCue.items) ? armedDailyCue.items : [],
       moduleId: armedDailyCue.moduleId || '',
       moduleName: armedDailyCue.moduleName || '',
       moduleIcon: armedDailyCue.moduleIcon || '🃏',
@@ -526,7 +547,7 @@ export async function runDecisionPipeline({
       ? `📖 ${decision.arcDecision.arcTitle || '故事链收束'}`
       : `📖 第${decision.arcDecision.actIndex || 1}幕·第${(decision.arcDecision.nodeIndex ?? 0) + 1}节·${decision.arcDecision.stage || '推进'}`)
     : decision.singleDecision?.triggered
-      ? `${decision.singleDecision.moduleIcon || '🃏'} ${decision.singleDecision.title}`
+      ? `${decision.singleDecision.moduleIcon || '🃏'} ${decision.singleDecision.title}${dailyExtraCount(decision.singleDecision) > 0 ? ` +${dailyExtraCount(decision.singleDecision)}` : ''}`
       : decision.diceDecision ? `🎲 ${decision.diceDecision.roll} · ${decision.diceDecision.tierLabel}` : '✦ 命运微导演';
 
   const d0Cue = injectionMode === 'd0_system' ? String(decision.cueText || '').slice(0, 600) : '';
@@ -564,6 +585,8 @@ export async function runDecisionPipeline({
     // 本轮落地后的可展示细节：正交副透镜与阶段标签（只在提交后才进入 UI）。
     singleLens: decision.singleDecision?.lens || null,
     singlePhase: decision.singleDecision?.phase || null,
+    // 本轮齐交火的全部日常条目（多模块时逐条可读）：低优先级字段，超长时最先被压缩。
+    dailyItems: summarizeDailyItems(decision.singleDecision),
     ...diceReportFields(decision.diceDecision),
     ...eventDiceReportFields(decision.eventDiceDecision),
     reasonText: diceOnly

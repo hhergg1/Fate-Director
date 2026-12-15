@@ -13,7 +13,11 @@ import { askDecisionQuestions, getDecisionConfig, isDecisionAvailable } from '..
 import { getDecisionProvider } from '../../decisionProviders.js';
 import {
   buildDailyBrainCandidates,
+  buildDailyBundle,
+  buildSubtractionDecision,
+  resolveDailyModuleRates,
   resolveDailySubModules,
+  toDailyBundleItem,
 } from '../../dailyDiversification.js';
 
 export const BRAIN_MAX_QUESTIONS = 60;
@@ -22,6 +26,12 @@ export const BRAIN_SILENCE_FLOOR = 0.5;
 export const BRAIN_ARC_ADVANCE_MIN = 0.6;
 export const BRAIN_ARC_WRAP_MIN = 0.7;
 export const BRAIN_MAX_DIAGNOSIS = 10;
+/** 6 轨动态门槛：rate 越高越容易过线（0.90 → 0.45），且永远不破静默参考线。 */
+export const BRAIN_TRACK_BASE = 0.90;
+export const BRAIN_TRACK_SPAN = 0.45;
+/** B 区（防套路禁令）门槛对概率的轻度响应。 */
+export const BRAIN_DIAGNOSIS_BASE = 0.85;
+export const BRAIN_DIAGNOSIS_SPAN = 0.35;
 
 /** B 区永远优先覆盖的 5 条高频病症：心理说明书 / 秒解误会 / 强行升华 / 复读总结 / 抢话接茬。 */
 const HIGH_FREQUENCY_DIAGNOSIS = ['sub_05', 'sub_01', 'sub_15', 'sub_16', 'sub_13'];
@@ -34,6 +44,18 @@ const clamp01 = (value) => {
 };
 
 const round2 = (value) => Math.round(clamp01(value) * 100) / 100;
+
+/** 单轨动态门槛：rate=0 不参选，rate=1 只需 0.45 且仍须赢过静默线。 */
+export function resolveTrackThreshold(silenceScore = 0, rate = 0) {
+  const r = clamp01(rate);
+  const dynamic = Math.max(0, BRAIN_TRACK_BASE - r * BRAIN_TRACK_SPAN);
+  return Math.max(clamp01(silenceScore), Math.round(dynamic * 100) / 100);
+}
+
+/** B 区门槛：rate 越高越宽容；rate=0 直接跳过。 */
+export function resolveDiagnosisThreshold(rate = 0) {
+  return Math.max(0, BRAIN_DIAGNOSIS_BASE - clamp01(rate) * BRAIN_DIAGNOSIS_SPAN);
+}
 
 function trimLabel(text, max = 18) {
   const str = String(text ?? '').trim();
@@ -133,7 +155,8 @@ export function buildBrainPlan({
   const cap = Math.max(4, Math.min(BRAIN_MAX_QUESTIONS, Number(provider.maxQuestionsPerBatch) || BRAIN_MAX_QUESTIONS));
 
   const questions = {};
-  const zones = { arc: null, foreshadow: null, diagnosis: null, daily: null };
+  const rates = resolveDailyModuleRates(globalSettings);
+  const zones = { arc: null, foreshadow: null, diagnosis: null, daily: null, rates };
   const stateParts = [];
   const context = packBrainContext(host);
   if (context) stateParts.push(`【最近对话】\n${context}`);
@@ -198,7 +221,13 @@ export function buildBrainPlan({
 
   // ---------- Zone B · 上一楼病症诊断（0/8–10 题） ----------
   const coreLikely = dailyEntries.length > 0 || Boolean(zones.foreshadow);
-  const canDiagnose = Boolean(subs.negativeConstraints && !dailyCoreLocked && dailyActive && coreLikely);
+  const canDiagnose = Boolean(
+    subs.negativeConstraints
+    && rates.negativeConstraints > 0
+    && !dailyCoreLocked
+    && dailyActive
+    && coreLikely,
+  );
   let diagnosisItems = [];
   if (canDiagnose) {
     const constraints = runtimeData?.singleTurnPool?.negativeConstraints || [];
@@ -230,7 +259,7 @@ export function buildBrainPlan({
     dailyEntries = dailyEntries.slice(0, Math.max(0, realBudget));
     zones.daily = { entries: [], silenceQid: 'silence', noiseQid: 'noise' };
     dailyEntries.forEach((entry, idx) => {
-      const qid = `daily_${idx}`;
+      const qid = `daily_${entry.track}_${idx}`;
       zones.daily.entries.push({ qid, track: entry.track, label: entry.label, decision: entry.decision });
       questions[qid] = {
         type: 'noul',
@@ -284,22 +313,51 @@ export function interpretBrainAnswers({ answers = {}, zones = {}, force = false,
     return { top: scored[0] || null, runner: scored[1] || null };
   };
 
-  // ---- Zone A ----
-  let dailyWinner = null;
-  let dailyRunner = null;
+  // ---- Zone A：每轨独立过线，可同轮并行叠加 ----
+  const rates = zones.rates || {};
   let silenceScore = 0;
-  let intervened = false;
+  const trackResults = [];
+  const hitEntries = [];
+  const CANDIDATE_TRACK_KEY = { card: 'cards', slot: 'slots', furnace: 'furnace', contrast: 'contrast' };
   if (zones.daily) {
     silenceScore = score(zones.daily.silenceQid);
-    const { top, runner } = topTwo(zones.daily.entries);
-    dailyWinner = top;
-    dailyRunner = runner;
-    intervened = Boolean(top) && (force || top.score > silenceScore);
+    const groups = new Map();
+    for (const entry of zones.daily.entries) {
+      const key = CANDIDATE_TRACK_KEY[entry.track] || entry.track;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ ...entry, score: score(entry.qid) });
+    }
+    for (const [track, entries] of groups) {
+      const top = [...entries].sort((a, b) => b.score - a.score)[0] || null;
+      if (!top) continue;
+      const rate = clamp01(rates[track] ?? 1);
+      const threshold = resolveTrackThreshold(silenceScore, rate);
+      const passed = rate > 0 && (force || top.score >= threshold);
+      trackResults.push({
+        track,
+        label: trimLabel(top.label, 16),
+        score: round2(top.score),
+        threshold: round2(threshold),
+        passed,
+      });
+      if (passed) hitEntries.push({ track, decision: top.decision, score: top.score });
+    }
+    // 手抽 / 挂起：一轨都不过线时取全场最高分，保证手抽永远有可见结果。
+    if (force && hitEntries.length === 0) {
+      const best = [...groups.entries()]
+        .map(([track, entries]) => ({ track, top: [...entries].sort((a, b) => b.score - a.score)[0] }))
+        .filter((x) => x.top)
+        .sort((a, b) => b.top.score - a.top.score)[0];
+      if (best) {
+        hitEntries.push({ track: best.track, decision: best.top.decision, score: best.top.score });
+        const row = trackResults.find((r) => r.track === best.track);
+        if (row) row.passed = true;
+      }
+    }
   }
 
-  // ---- Zone C：到期伏笔优先于 A ----
+  // ---- Zone C：到期伏笔三分支回收（独立并行，绝不与 A 区互斥） ----
   let foreshadowResult = null;
-  let singleDecision = null;
   if (zones.foreshadow) {
     const branchItems = Object.entries(zones.foreshadow.branches).map(([branch, info]) => ({ branch, ...info }));
     const { top, runner } = topTwo(branchItems);
@@ -307,39 +365,42 @@ export function interpretBrainAnswers({ answers = {}, zones = {}, force = false,
     if (top && top.score >= threshold) {
       const seed = (runtimeData?.singleTurnPool?.delayedSeeds || []).find((s) => s.id === zones.foreshadow.seedId);
       if (seed) {
-        singleDecision = branchDecision(seed, top.branch, top.text);
+        hitEntries.push({ track: 'foreshadowing', decision: branchDecision(seed, top.branch, top.text), score: top.score });
         foreshadowResult = { branch: top.branch, score: round2(top.score), runnerScore: round2(runner?.score || 0) };
       }
     }
   }
 
-  let winner = null;
-  let runnerUp = null;
-  if (singleDecision) {
-    winner = { track: 'foreshadow', label: trimLabel(`🔮 ${BRANCH_LABELS[foreshadowResult.branch]}`), score: foreshadowResult.score };
-  } else if (intervened && dailyWinner) {
-    singleDecision = dailyWinner.decision;
-    winner = { track: dailyWinner.track, label: trimLabel(dailyWinner.label), score: round2(dailyWinner.score) };
-    runnerUp = dailyRunner ? { track: dailyRunner.track, label: trimLabel(dailyRunner.label), score: round2(dailyRunner.score) } : null;
-  }
-
-  // ---- Zone B：只在已有核心产出时挂件 ----
+  // ---- Zone B：上一楼病症诊断 → 防套路禁令（门槛轻度响应独立概率） ----
   let diagnosis = null;
-  if (zones.diagnosis && singleDecision) {
+  const coreEntries = hitEntries.filter((e) => e.track !== 'negativeConstraints');
+  if (zones.diagnosis && coreEntries.length > 0) {
     const { top } = topTwo(zones.diagnosis.items);
-    if (top && top.score >= BRAIN_DIAGNOSIS_MIN_SCORE) {
+    const rate = clamp01(rates.negativeConstraints ?? 0);
+    const threshold = resolveDiagnosisThreshold(rate);
+    if (top && rate > 0 && top.score >= threshold) {
       const constraint = (runtimeData?.singleTurnPool?.negativeConstraints || []).find((c) => c.id === top.constraintId);
-      const conflicts = constraint?.excludeModules?.includes(singleDecision.moduleId);
+      const conflicts = constraint?.excludeModules?.includes(coreEntries[0].decision.moduleId);
       if (constraint && !conflicts) {
-        singleDecision.subtraction = { id: constraint.id, label: constraint.label, text: constraint.constraintText };
-        diagnosis = { label: trimLabel(constraint.label), score: round2(top.score), applied: true };
+        hitEntries.push({ track: 'negativeConstraints', decision: buildSubtractionDecision(constraint), score: top.score });
+        diagnosis = { label: trimLabel(constraint.label), score: round2(top.score), applied: true, threshold: round2(threshold) };
       } else {
-        diagnosis = { label: trimLabel(constraint?.label || top.label), score: round2(top.score), applied: false };
+        diagnosis = { label: trimLabel(constraint?.label || top.label), score: round2(top.score), applied: false, threshold: round2(threshold) };
       }
     } else if (top) {
-      diagnosis = { label: trimLabel(top.label), score: round2(top.score), applied: false };
+      diagnosis = { label: trimLabel(top.label), score: round2(top.score), applied: false, threshold: round2(threshold) };
     }
   }
+
+  const bundleItems = hitEntries.map((e) => toDailyBundleItem(e.track, e.decision)).filter(Boolean);
+  const singleDecision = bundleItems.length > 0 ? buildDailyBundle(bundleItems) : null;
+  const winner = hitEntries[0]
+    ? {
+      track: hitEntries[0].track,
+      label: trimLabel(toDailyBundleItem(hitEntries[0].track, hitEntries[0].decision)?.trackName || hitEntries[0].track),
+      score: round2(hitEntries[0].score),
+    }
+    : null;
 
   // ---- Zone D：与现有裁判相同的滞回 ----
   let arcJudge = null;
@@ -364,12 +425,13 @@ export function interpretBrainAnswers({ answers = {}, zones = {}, force = false,
   const xray = {
     mode: '4-in-1',
     intervention: {
-      topScore: dailyWinner ? round2(dailyWinner.score) : 0,
+      topScore: trackResults.length ? round2(Math.max(...trackResults.map((r) => r.score))) : 0,
       silenceScore: round2(silenceScore),
       intervened: Boolean(singleDecision),
+      fired: bundleItems.length,
     },
+    tracks: trackResults,
     winner,
-    runnerUp,
     diagnosis,
     foreshadowBranch: foreshadowResult ? { branch: foreshadowResult.branch, score: foreshadowResult.score } : null,
     arcJudge: arcJudge ? { score: arcJudge.score, advanced: arcJudge.advanced } : null,

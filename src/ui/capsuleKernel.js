@@ -16,6 +16,27 @@ function clampText(value, max) {
   return `${chars.slice(0, max).join('')}…`;
 }
 
+/**
+ * 多模块齐交火的胶囊文案：领衔项短名 + 「+N」。
+ * 单模块退化为只显示短名，严格保持 375px 零溢出的长度预算。
+ */
+function formatDailyBundleText(items, prefix = '🃏') {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  if (list.length === 0) return null;
+  const lead = list[0];
+  const name = clampText(lead.short || lead.name || lead.title || '日常', 5);
+  const extra = list.length - 1;
+  return `${prefix} ${name}${extra > 0 ? ` +${extra}` : ''}`;
+}
+
+/** 胶囊 tooltip：逐条列出本轮命中的全部模块，所见即所得。 */
+function formatDailyBundleTitle(items, head = '') {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  if (list.length === 0) return '';
+  const lines = list.map((item) => `${item.icon || '🃏'} ${item.name || ''}${item.title ? ` · ${item.title}` : ''}`);
+  return `${head}${head ? '\n' : ''}${lines.join('\n')}`;
+}
+
 function resolveDailyModeLabel(chatState, runtimeData) {
   const blocks = chatState?.blocks || {};
   const activeEntries = MODULE_ORDER.filter((m) => ['x1', 'x2', 'x3'].includes(blocks[m.id]));
@@ -333,8 +354,8 @@ export function createCapsuleKernel(callbacks = {}) {
       text = armedDaily ? '🃏 演算中·用挂起' : '🃏 演算中';
       title = armedDaily ? `本轮演算中 · 使用已挂起：${armedDaily.title || ''}` : '本轮演算中：回复落地后揭晓';
     } else if (armedDaily) {
-      text = `🃏 下轮·${clampText(armedDaily.title || '已挂起', 6)}`;
-      title = `下轮已挂起：${armedDaily.title || ''}（${armedDaily.moduleName || ''}）${armedDaily.lens?.name ? ` · 副透镜 ${armedDaily.lens.name}` : ''}`;
+      text = formatDailyBundleText(armedDaily.items, '🃏 下轮·') || `🃏 下轮·${clampText(armedDaily.title || '已挂起', 6)}`;
+      title = `下轮已挂起：${armedDaily.title || ''}（${armedDaily.moduleName || ''}）${armedDaily.lens?.name ? ` · 副透镜 ${armedDaily.lens.name}` : ''}${formatDailyBundleTitle(armedDaily.items) ? `\n${formatDailyBundleTitle(armedDaily.items)}` : ''}`;
     } else if (Number(chatState.snoozeTurns) > 0) {
       text = `💤 休眠 ${Number(chatState.snoozeTurns)}`;
       title = `日常与故事链休眠中（还剩 ${Number(chatState.snoozeTurns)} 轮）· 点左段开关立即唤醒`;
@@ -350,8 +371,8 @@ export function createCapsuleKernel(callbacks = {}) {
     } else if (enabled) {
       if (lastReport && lastReport.status !== 'never') {
         if (lastReport.status === 'injected') {
-          text = `🃏 ${clampText(lastReport.summaryTitle || '本轮生效', 6)}`;
-          title = `本轮生效：${lastReport.summaryTitle || '已注入'}`;
+          text = formatDailyBundleText(lastReport.dailyItems) || `🃏 ${clampText(lastReport.summaryTitle || '本轮生效', 6)}`;
+          title = `本轮生效：${lastReport.summaryTitle || '已注入'}${formatDailyBundleTitle(lastReport.dailyItems) ? `\n${formatDailyBundleTitle(lastReport.dailyItems)}` : ''}`;
         } else if (lastReport.dailyDecisionMeta?.silence) {
           text = '🃏 本轮静默';
           title = '本轮判断为不宜插话（自然推进）';

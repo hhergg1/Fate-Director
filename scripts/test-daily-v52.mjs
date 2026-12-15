@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MODULE_ORDER, MAX_SUBTRACTION_CHARS } from '../src/constants.js';
+import { MODULE_ORDER, MAX_CUE_CHARS, MAX_SUBTRACTION_CHARS } from '../src/constants.js';
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
 import { getGlobalSettings, getChatState } from '../src/storage.js';
 import { createLifecycleController } from '../src/lifecycle.js';
@@ -166,67 +166,89 @@ test('V52-6 6 个子模块逐项开关：关闭即该轨 0 产出', async () => 
     const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 1) });
     if (!res.triggered) continue;
     assert.ok(['card'].includes(res.kind), `cards-only 抽到 ${res.kind}`);
-    assert.equal(res.contrast, undefined);
-    assert.equal(res.foreshadow, undefined);
+    assert.ok(!res.contrast);
+    assert.ok(!res.foreshadow);
   }
 
   // 只开 contrast：必定是错频
   gs.dailySubModules = onlySub('contrast');
-  gs.contrastRate = 0.5;
+  gs.dailyModuleRates = { ...gs.dailyModuleRates, contrast: 1 };
   for (let i = 0; i < 50; i += 1) {
     const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 100) });
     assert.equal(res.triggered, true);
     assert.equal(res.kind, 'contrast');
   }
 
-  // 只开 negativeConstraints：修饰层绝不单独产出
+  // 只开 negativeConstraints：允许单独产出（写法硬约束本身就是一层）
   gs.dailySubModules = onlySub('negativeConstraints');
-  gs.negativeConstraintRate = 1;
+  gs.dailyModuleRates = { ...gs.dailyModuleRates, negativeConstraints: 1 };
   const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(7) });
-  assert.equal(res.triggered, false);
+  assert.equal(res.triggered, true);
+  assert.equal(res.kind, 'subtraction');
 });
 
-test('V52-7 5 条核心轨全关：日常安全空跑、不抛错', async () => {
+test('V52-7 6 轨全关：日常安全空跑、不抛错', async () => {
   const base = await loadBaseData();
   const gs = settings();
   const runtime = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
   gs.dailySubModules = {
-    cards: false, slots: false, furnace: false, contrast: false, foreshadowing: false, negativeConstraints: true,
+    cards: false, slots: false, furnace: false, contrast: false, foreshadowing: false, negativeConstraints: false,
   };
   for (let i = 0; i < 20; i += 1) {
     const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 1) });
     assert.equal(res.triggered, false);
     assert.equal(res.reason, 'daily_all_off');
   }
+
+  // 只留禁令：可以单出，但绝不因为缺少核心轨而抛错。
+  gs.dailySubModules.negativeConstraints = true;
+  gs.dailyModuleRates = { ...gs.dailyModuleRates, negativeConstraints: 1 };
+  const lone = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(3) });
+  assert.equal(lone.triggered, true);
+  assert.equal(lone.kind, 'subtraction');
 });
 
-test('V52-8 Prompt 预算铁律：恒为 1 个核心产出 + ≤1 条减法禁令', async () => {
+test('V52-8 Prompt 分层：单层不加融合头，多层按 6 层通告单顺序渲染', async () => {
   const base = await loadBaseData();
-  const gs = settings({ negativeConstraintRate: 1 });
+  const gs = settings();
+  gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 1, negativeConstraints: 1 };
   const runtime = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
-  let cores = 0;
-  let subtracts = 0;
-  for (let i = 0; i < 200; i += 1) {
+  const LAYER_ORDER = ['主事件', '节奏参考', '气氛反差', '灵感佐料', '伏笔暗线', '写法硬约束'];
+  let singles = 0;
+  let multis = 0;
+  for (let i = 0; i < 120; i += 1) {
     const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 1) });
     if (!res.triggered) continue;
     const cue = composeCuePrompt({ singleDecision: res, directiveStrength: 'standard' });
-    assert.ok(cue.length <= 260, `cue 超预算：${cue.length}`);
-    const coreMarkers = (cue.match(/具体演出要求/g) || []).length;
-    assert.equal(coreMarkers, 1, `必须恰好 1 个核心产出：${cue}`);
-    const subMarkers = (cue.match(/导演减法/g) || []).length;
-    assert.ok(subMarkers <= 1, `减法禁令最多 1 条：${cue}`);
-    cores += 1;
-    subtracts += subMarkers;
+    assert.ok(cue.length <= MAX_CUE_CHARS, `cue 超预算：${cue.length}`);
+    assert.ok(!cue.includes('[玩家行动判定]'), '日常块绝不可混入命运骰');
+    assert.ok((res.items || []).length >= 2, '全开时必须多轨齐交火');
+    multis += 1;
+    assert.ok(cue.includes('[日常编排 · 融合指引]'), `多层必须带融合头：${cue}`);
+    const positions = LAYER_ORDER.map((label) => cue.indexOf(`- ${label}：`)).filter((idx) => idx >= 0);
+    assert.deepEqual(positions, [...positions].sort((a, b) => a - b), `6 层顺序错乱：${cue}`);
   }
-  assert.ok(cores > 100);
-  assert.ok(subtracts > 0, '减法概率 100% 时至少应挂上一次');
+  assert.ok(multis > 0, '必须覆盖多层齐交火路径');
+
+  // 单层路径：只留事件卡，绝不出现融合头。
+  gs.dailyModuleRates = { cards: 1, slots: 0, furnace: 0, contrast: 0, foreshadowing: 0, negativeConstraints: 0 };
+  for (let i = 0; i < 60; i += 1) {
+    const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 500) });
+    if (!res.triggered) continue;
+    const cue = composeCuePrompt({ singleDecision: res, directiveStrength: 'standard' });
+    assert.equal((res.items || []).length, 1, '只开一轨时只能单层');
+    assert.ok(!cue.includes('[日常编排 · 融合指引]'), `单层不得带融合头：${cue}`);
+    singles += 1;
+  }
+  assert.ok(singles > 0, '必须覆盖单层路径');
 });
 
 test('V52-9 错频本地按概率老实触发：高危/深色氛围下绝不自动静默', async () => {
   const base = await loadBaseData();
-  const gs = settings({ contrastRate: 0.5 });
+  const gs = settings();
+  gs.dailyModuleRates = { ...gs.dailyModuleRates, contrast: 1 };
   const runtime = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
   gs.dailySubModules = onlySub('contrast');
@@ -243,7 +265,8 @@ test('V52-9 错频本地按概率老实触发：高危/深色氛围下绝不自�
 
 test('V52-10 命运骰 100% 解耦：骰点变化不影响核心产出与伏笔分支', async () => {
   const base = await loadBaseData();
-  const gs = settings({ contrastRate: 0.5 });
+  const gs = settings();
+  gs.dailyModuleRates = { ...gs.dailyModuleRates, contrast: 0.5 };
   const runtime = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
   gs.dailySubModules = onlySub('contrast');
@@ -335,7 +358,7 @@ test('V52-14 挂起预览 = 实际注入：错频/减法/伏笔字段原样透�
   const host = createMockHost({ chat: [{ is_user: true, mes: '继续。' }] });
   const gs = getGlobalSettings(host);
   gs.triggerRate = 100;
-  gs.negativeConstraintRate = 1;
+  gs.dailyModuleRates = { ...gs.dailyModuleRates, negativeConstraints: 1 };
   gs.dailySubModules = { cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true };
   const lifecycle = createLifecycleController({
     host,

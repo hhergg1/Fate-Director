@@ -1,14 +1,14 @@
 /**
  * 日常多元化纯函数库（v1.1.0 / 词库 v5.2）。
  *
- * 单一职责：把「日常这一轮到底产出什么」拆成可独立开关的轨道——
- *   核心轨（互斥择一）：主题卡 / 槽位 / 熔炉 / 错频对撞 / 伏笔埋笔或回收
- *   修饰层（至多一条）：导演减法禁令
+ * 单一职责：把「日常这一轮到底产出什么」拆成 6 条可独立开关、独立概率、并行齐交火的轨道——
+ *   现成事件卡 / 三段拼剧情 / 双词给灵感 / 气氛反差 / 跨轮伏笔 / 防套路禁令
+ * 每轮每条轨各自掷点，命中即叠加，产出统一收进组合包（items[]）。
  *
  * 全部函数不读写外部状态、不访问 DOM、不依赖 SillyTavern，且一律支持注入 rng，
  * 因此本地模式与决策模型模式可以复用同一套候选生成逻辑。
  */
-import { MODULE_ORDER } from './constants.js';
+import { DAILY_TRACKS, DAILY_TRACK_BY_KEY, MODULE_ORDER } from './constants.js';
 import { checkItemEligibility } from './contextProbe.js';
 import {
   RECENT_CARD_WINDOW,
@@ -96,24 +96,9 @@ export function getEffectiveModuleWeights(chatState, globalSettings, runtimeData
       explicitActive.push({ mod, weight: (st === 'x3' ? 3 : st === 'x2' ? 2 : 1) * moduleRoutingMultiplier(mod, probe) });
     }
   }
-
-  if (explicitActive.length > 0) return explicitActive;
-
-  const safePool = new Set(
-    Array.isArray(globalSettings?.safeRandomPool) && globalSettings.safeRandomPool.length > 0
-      ? globalSettings.safeRandomPool
-      : MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id)
-  );
-
-  const fallback = [];
-  for (const mod of modules) {
-    const st = blocks[mod.id] || 'off';
-    if (st === 'blocked') continue;
-    if (!safePool.has(mod.id)) continue;
-    if (!checkItemEligibility(mod, probe, globalSettings)) continue;
-    fallback.push({ mod, weight: moduleRoutingMultiplier(mod, probe) });
-  }
-  return fallback;
+  // 透明原则：用户权重是唯一事实来源。全部关闭就是全部关闭，
+  // 绝不再偷偷换成「安全随机池」黑盒继续抽卡。
+  return explicitActive;
 }
 
 export function drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, excludeSet, rng = Math.random, sched = null, gate = null) {
@@ -389,12 +374,14 @@ export function maturedForeshadow({ chatState, runtimeData }) {
   };
 }
 
-/** 埋设新伏笔：已有活动伏笔时绝不叠加（并发上限 1）。 */
-export function plantForeshadow({ chatState, runtimeData, probe, rng = Math.random }) {
+/** 埋设新伏笔：已有活动伏笔时绝不叠加（并发上限 1）。rate 由 6 轨概率表提供。 */
+export function plantForeshadow({ chatState, runtimeData, probe, rng = Math.random, rate = FORESHADOW_PLANT_RATE }) {
   if (chatState?.activeForeshadowing) return null;
   const seeds = runtimeData?.singleTurnPool?.delayedSeeds || [];
   if (seeds.length === 0) return null;
-  if (rng() >= FORESHADOW_PLANT_RATE) return null;
+  const chance = Math.max(0, Math.min(1, Number(rate) || 0));
+  if (chance <= 0) return null;
+  if (chance < 1 && rng() >= chance) return null;
   const seed = seeds[Math.floor(rng() * seeds.length)];
   const minDelay = Math.max(1, Number(seed.minDelay) || 1);
   const maxDelay = Math.max(minDelay, Number(seed.maxDelay) || minDelay);
@@ -419,80 +406,212 @@ export function plantForeshadow({ chatState, runtimeData, probe, rng = Math.rand
   };
 }
 
-// ---------------------------------------------------------------- 核心轨分配
+// ---------------------------------------------------------------- 6 轨独立并行
 
-function tryModuleTrack(kind, { chatState, globalSettings, runtimeData, probe, rng, excludeSet, forceL1Only, sched, gate, focus, subs }) {
-  const eligibleMods = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe);
-  if (eligibleMods.length === 0) return null;
-  const mod = pickWeighted(eligibleMods, (e) => e.weight, rng)?.mod;
-  if (!mod) return null;
+/** 短名：顶栏 / 悬浮条胶囊在多模块齐交火时用它拼「领衔项 +N」。 */
+const TRACK_SHORT_LABELS = Object.freeze({
+  cards: '事件卡',
+  slots: '三段',
+  furnace: '双词',
+  contrast: '反差',
+  foreshadowing: '伏笔',
+  negativeConstraints: '禁令',
+});
 
-  if (kind === 'slot') {
-    const slot = fillSlotTemplate(mod, runtimeData, rng);
-    if (slot) return buildSlotDecision({ mod, slot, focus });
-    if (subs?.furnace === false) {
-      const draw = drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, excludeSet, rng, sched, gate);
-      return draw?.card ? buildCardDecision({ mod, card: draw.card, focus, lens: resolveLens(mod.id, runtimeData, rng) }) : null;
-    }
+/** 读出 6 轨独立概率：缺键回落默认，永远钳位 0..1。 */
+export function resolveDailyModuleRates(globalSettings) {
+  const src = globalSettings?.dailyModuleRates || {};
+  const out = {};
+  for (const track of DAILY_TRACKS) {
+    const n = Number(src[track.key]);
+    out[track.key] = Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : track.rate;
   }
-  if (kind === 'furnace') {
-    const sparks = drawFurnaceSparks(mod, runtimeData, rng);
-    if (sparks) return buildFurnaceDecision({ mod, sparks, focus });
-  }
-  const draw = drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, excludeSet, rng, sched, gate);
-  if (draw?.card) {
-    return buildCardDecision({ mod, card: draw.card, focus, lens: resolveLens(mod.id, runtimeData, rng) });
-  }
-  if (kind !== 'furnace' && subs?.furnace !== false) {
-    const sparks = drawFurnaceSparks(mod, runtimeData, rng);
-    if (sparks) return buildFurnaceDecision({ mod, sparks, focus });
-  }
-  return null;
+  return out;
+}
+
+/** 单轨是否命中：rate<=0 必不中，rate>=1 必中（不消耗 rng），其余 rng()<rate。 */
+export function rollTrackRate(rate, rng = Math.random) {
+  const r = Math.max(0, Math.min(1, Number(rate) || 0));
+  if (r <= 0) return false;
+  if (r >= 1) return true;
+  return rng() < r;
+}
+
+/** 把既有 decision 基元统一包装成「组合包条目」。 */
+function toItem(track, decision) {
+  if (!decision) return null;
+  const meta = DAILY_TRACK_BY_KEY[track] || {};
+  const moduleShort = MODULE_ORDER.find((m) => m.id === decision.moduleId)?.short || '';
+  return {
+    ...decision,
+    track,
+    id: decision.cardId || track,
+    text: decision.cueText || '',
+    trackName: meta.name || track,
+    trackIcon: meta.icon || '🃏',
+    moduleIcon: decision.moduleIcon || meta.icon || '🃏',
+    moduleName: decision.moduleName || meta.name || track,
+    shortLabel: track === 'cards' ? (moduleShort || TRACK_SHORT_LABELS.cards) : (TRACK_SHORT_LABELS[track] || track),
+  };
+}
+
+/** 对外暴露的条目包装：决策模型侧的胜出项也要走同一套字段。 */
+export function toDailyBundleItem(track, decision) {
+  return toItem(track, decision);
+}
+
+/** 防套路禁令基元：本地轨与四合一 B 区共用，保证两边字段完全一致。 */
+export function buildSubtractionDecision(constraint) {
+  if (!constraint) return null;
+  return {
+    triggered: true,
+    kind: 'subtraction',
+    moduleId: 'negativeConstraints',
+    moduleName: DAILY_TRACK_BY_KEY.negativeConstraints.name,
+    moduleIcon: DAILY_TRACK_BY_KEY.negativeConstraints.icon,
+    cardId: `sub:${constraint.id}`,
+    title: constraint.label,
+    level: 'L1',
+    focus: '',
+    cueText: constraint.constraintText || constraint.text || '',
+    subtraction: {
+      id: constraint.id,
+      label: constraint.label,
+      text: constraint.constraintText || constraint.text || '',
+    },
+  };
+}
+
+/** 轨序 = 导演通告单渲染优先级（主事件 → … → 写法硬约束）。 */
+function trackRank(track) {
+  const idx = DAILY_TRACKS.findIndex((t) => t.key === track);
+  return idx < 0 ? DAILY_TRACKS.length : idx;
 }
 
 /**
- * 本地核心轨分配：伏笔到期优先；否则按 卡/槽/炉/错频 的权重抽一条可行轨。
- * 任何一条轨抽空都会自动换轨重试，全不可行时返回 null（调用方安全空跑）。
+ * 组合包：单轮可携带多项并行结果。
+ * 兼容字段（kind / cardId / title / cueText …）一律取优先级最高的领衔项，
+ * 顶栏、挂起卡、旧测试可无缝衔接；完整内容永远在 items 里。
  */
-export function pickCoreTrack({ chatState, globalSettings, runtimeData, probe, rng = Math.random, excludeSet = null, forceL1Only = false, excludeContrastId = null }) {
-  const subs = resolveDailySubModules(globalSettings, runtimeData);
-  const ammoW = globalSettings?.ammoWeights || { card: 65, slot: 20, furnace: 15 };
-  const contrastRate = Math.max(0, Math.min(0.5, Number(globalSettings?.contrastRate ?? 0.12)));
-  const formulas = runtimeData?.singleTurnPool?.contrastFormulas || [];
+export function buildDailyBundle(items = []) {
+  const list = items.filter(Boolean).sort((a, b) => trackRank(a.track) - trackRank(b.track));
+  if (list.length === 0) return null;
+  const lead = list[0];
+  const subtractionItem = list.find((i) => i.track === 'negativeConstraints');
+  return {
+    triggered: true,
+    items: list,
+    kind: lead.kind || lead.track,
+    moduleId: lead.moduleId || '',
+    moduleName: lead.moduleName || '',
+    moduleIcon: lead.moduleIcon || '🃏',
+    cardId: lead.cardId || lead.id || '',
+    title: lead.title || '',
+    level: lead.level || 'L1',
+    mood: lead.mood || '',
+    focus: lead.focus || '',
+    motifs: Array.isArray(lead.motifs) ? lead.motifs : [],
+    phase: lead.phase || null,
+    lens: lead.lens || null,
+    contrast: lead.contrast || null,
+    subtraction: subtractionItem
+      ? { id: subtractionItem.id, label: subtractionItem.title, text: subtractionItem.text }
+      : (lead.subtraction || null),
+    foreshadow: lead.foreshadow || null,
+    foreshadowPlanted: lead.foreshadowPlanted || null,
+    foreshadowConsumedId: lead.foreshadowConsumedId || null,
+    shuffleUpdate: list.find((i) => i.shuffleUpdate)?.shuffleUpdate || null,
+    cueText: list.map((i) => i.text).filter(Boolean).join('；'),
+  };
+}
 
-  const tracks = [];
-  if (subs.cards) tracks.push({ kind: 'card', w: Number(ammoW.card ?? 65) });
-  if (subs.slots) tracks.push({ kind: 'slot', w: Number(ammoW.slot ?? 20) });
-  if (subs.furnace) tracks.push({ kind: 'furnace', w: Number(ammoW.furnace ?? 15) });
-  if (subs.contrast && formulas.length) tracks.push({ kind: 'contrast', w: Math.max(1, contrastRate * 100) });
+/** 每轨的抽签动作：全部返回条目或 null，绝不互相吞并。 */
+const TRACK_ATTEMPTS = {
+  cards(ctx) {
+    const mod = pickModuleForTrack(ctx);
+    if (!mod) return null;
+    const gate = ctx.gateFor(mod);
+    const draw = drawFromShuffleBag(mod, ctx.chatState, ctx.globalSettings, ctx.probe, ctx.forceL1Only, ctx.excludeSet, ctx.rng, ctx.sched, gate);
+    if (!draw?.card) return null;
+    return toItem('cards', buildCardDecision({ mod, card: draw.card, focus: ctx.focus, lens: resolveLens(mod.id, ctx.runtimeData, ctx.rng) }));
+  },
+  slots(ctx) {
+    const mod = pickModuleForTrack(ctx);
+    if (!mod) return null;
+    const slot = fillSlotTemplate(mod, ctx.runtimeData, ctx.rng);
+    return slot ? toItem('slots', buildSlotDecision({ mod, slot, focus: ctx.focus })) : null;
+  },
+  furnace(ctx) {
+    const mod = pickModuleForTrack(ctx);
+    if (!mod) return null;
+    const sparks = drawFurnaceSparks(mod, ctx.runtimeData, ctx.rng);
+    return sparks ? toItem('furnace', buildFurnaceDecision({ mod, sparks, focus: ctx.focus })) : null;
+  },
+  contrast(ctx) {
+    const formulas = ctx.runtimeData?.singleTurnPool?.contrastFormulas || [];
+    const recipe = pickContrastRecipe({ formulas, chatState: ctx.chatState, rng: ctx.rng, excludeId: ctx.excludeContrastId });
+    return recipe ? toItem('contrast', buildContrastDecision(recipe, ctx.focus)) : null;
+  },
+  foreshadowing(ctx) {
+    const planted = plantForeshadow({
+      chatState: ctx.chatState,
+      runtimeData: ctx.runtimeData,
+      probe: ctx.probe,
+      rng: ctx.rng,
+      rate: ctx.rates.foreshadowing,
+    });
+    return planted ? toItem('foreshadowing', planted) : null;
+  },
+  negativeConstraints(ctx) {
+    const picked = pickNegativeConstraint({
+      constraints: ctx.runtimeData?.singleTurnPool?.negativeConstraints || [],
+      primaryModuleId: ctx.primaryModuleId || '',
+      allowPlayerImpersonation: ctx.globalSettings?.allowPlayerImpersonation === true,
+      rng: ctx.rng,
+    });
+    if (!picked) return null;
+    return toItem('negativeConstraints', buildSubtractionDecision(picked));
+  },
+};
 
-  const sched = buildSchedulingContext(chatState);
-  const gate = phaseGate({ moduleId: null, cursor: 0, contextSignal: detectContextSignal(probe) });
-  const focus = pickGravityFocus(runtimeData, probe, rng);
+function pickModuleForTrack(ctx) {
+  const eligibleMods = getEffectiveModuleWeights(ctx.chatState, ctx.globalSettings, ctx.runtimeData, ctx.probe);
+  if (eligibleMods.length === 0) return null;
+  return pickWeighted(eligibleMods, (e) => e.weight, ctx.rng)?.mod || null;
+}
 
-  const pool = tracks.filter((t) => t.w > 0);
+/** 该轨此刻是否真的可以参选（词库存在、状态允许）。 */
+function isTrackAvailable(key, ctx) {
+  if (key === 'foreshadowing') {
+    if (ctx.noSeeds || ctx.chatState?.activeForeshadowing) return false;
+    return (ctx.runtimeData?.singleTurnPool?.delayedSeeds || []).length > 0;
+  }
+  if (key === 'contrast') return (ctx.runtimeData?.singleTurnPool?.contrastFormulas || []).length > 0;
+  if (key === 'negativeConstraints') return (ctx.runtimeData?.singleTurnPool?.negativeConstraints || []).length > 0;
+  if (key === 'slots') return (ctx.runtimeData?.furnaceAndSlots?.slotTemplates || []).length > 0;
+  if (key === 'furnace') return Boolean(ctx.runtimeData?.furnaceAndSlots?.furnace);
+  return true;
+}
+
+/**
+ * 手抽保底：6 轨全未中时，按各开启轨的 dailyModuleRates 加权必抽中 1 轨。
+ * 概率全为 0 时退化为等权，保证手抽永远有可见结果。
+ */
+function guaranteeOneTrack(ctx, enabledKeys) {
+  const pool = enabledKeys.filter((key) => isTrackAvailable(key, ctx));
   while (pool.length > 0) {
-    const picked = pickWeighted(pool, (t) => t.w, rng);
+    const picked = pickWeighted(pool, (key) => ctx.rates[key], ctx.rng) || pool[0];
     const idx = pool.indexOf(picked);
     if (idx >= 0) pool.splice(idx, 1);
-    if (!picked) break;
-    if (picked.kind === 'contrast') {
-      const recipe = pickContrastRecipe({ formulas, chatState, rng, excludeId: excludeContrastId });
-      if (recipe) return buildContrastDecision(recipe, focus);
-      continue;
-    }
-    const res = tryModuleTrack(
-      picked.kind === 'card' ? 'card' : picked.kind,
-      { chatState, globalSettings, runtimeData, probe, rng, excludeSet, forceL1Only, sched, gate, focus, subs },
-    );
-    if (res) return res;
+    const item = TRACK_ATTEMPTS[picked]?.(ctx);
+    if (item) return item;
   }
   return null;
 }
 
 /**
- * 完整本地日常流程：休眠 → 到期伏笔 → 冷却 → 触发率 → 埋笔 → 核心轨 → 减法层。
- * 返回值与旧 planSingleTurn 完全兼容，额外携带 contrast / subtraction / foreshadow 字段。
+ * 完整本地日常流程：休眠 → 到期伏笔 → 冷却 → 触发率 → 6 轨独立并行 → 组合包。
+ * 返回值保留旧 planSingleTurn 的全部兼容字段，并额外携带 items[]（本轮齐交火的全部条目）。
  */
 export function planDailyLocal({
   chatState,
@@ -506,16 +625,18 @@ export function planDailyLocal({
   noSeeds = false,
   l1Only = false,
   excludeContrastId = null,
+  guarantee = false,
 } = {}) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   if (chatState?.snoozeTurns > 0) return { triggered: false, reason: 'snoozed' };
 
   const subs = resolveDailySubModules(globalSettings, runtimeData);
+  const rates = resolveDailyModuleRates(globalSettings);
 
   // 到期伏笔优先于触发率与冷却：这是上一轮埋下的债，必须兑现。
   if (subs.foreshadowing && !noSeeds) {
     const matured = maturedForeshadow({ chatState, runtimeData });
-    if (matured) return matured;
+    if (matured) return buildDailyBundle([toItem('foreshadowing', matured)]);
   }
 
   if (!forceTrigger && chatState?.cooldownTurns > 0) return { triggered: false, reason: 'cooldown' };
@@ -525,31 +646,48 @@ export function planDailyLocal({
   else if ((chatState?.emptyStreak || 0) >= Number(globalSettings?.pityThreshold ?? 2)) rate = 95;
   if (!forceTrigger && rng() * 100 >= rate) return { triggered: false, reason: 'rolled_empty' };
 
-  // 轻量埋笔：与其它核心轨互斥，成功即本轮主产出。
-  if (subs.foreshadowing && !noSeeds) {
-    const planted = plantForeshadow({ chatState, runtimeData, probe, rng });
-    if (planted) return planted;
+  const ctx = {
+    chatState,
+    globalSettings,
+    runtimeData,
+    probe,
+    rng,
+    rates,
+    noSeeds,
+    excludeSet,
+    forceL1Only: l1Only || arcSqueeze,
+    excludeContrastId,
+    sched: buildSchedulingContext(chatState),
+    focus: pickGravityFocus(runtimeData, probe, rng),
+    primaryModuleId: '',
+    gateFor: (mod) => phaseGate({
+      moduleId: mod?.id || null,
+      cursor: 0,
+      contextSignal: detectContextSignal(probe),
+    }),
+  };
+
+  // 6 轨各自独立掷点：同轮可多轨叠加，互不毙掉。
+  const enabledKeys = DAILY_TRACKS.map((t) => t.key).filter((key) => subs[key]);
+  const items = [];
+  for (const key of enabledKeys) {
+    if (!rollTrackRate(rates[key], rng)) continue;
+    if (!isTrackAvailable(key, ctx)) continue;
+    const item = TRACK_ATTEMPTS[key]?.(ctx);
+    if (item) items.push(item);
   }
 
-  const core = pickCoreTrack({
-    chatState, globalSettings, runtimeData, probe, rng, excludeSet,
-    forceL1Only: l1Only || arcSqueeze, excludeContrastId,
-  });
-  if (!core) {
-    const noCore = !CORE_TRACK_KEYS.some((key) => subs[key]);
-    return { triggered: false, reason: noCore ? 'daily_all_off' : 'empty_pool' };
+  if (items.length === 0) {
+    if (guarantee && enabledKeys.length > 0) {
+      const forced = guaranteeOneTrack(ctx, enabledKeys);
+      if (forced) items.push(forced);
+    }
+    if (items.length === 0) {
+      const noCore = !CORE_TRACK_KEYS.some((key) => subs[key]);
+      return { triggered: false, reason: noCore ? 'daily_all_off' : 'empty_pool' };
+    }
   }
-
-  if (subs.negativeConstraints && rng() < Number(globalSettings?.negativeConstraintRate ?? 0.30)) {
-    const subtraction = pickNegativeConstraint({
-      constraints: runtimeData?.singleTurnPool?.negativeConstraints || [],
-      primaryModuleId: core.moduleId,
-      allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
-      rng,
-    });
-    if (subtraction) core.subtraction = subtraction;
-  }
-  return core;
+  return buildDailyBundle(items);
 }
 
 // ---------------------------------------------------------------- 决策模型 A 区候选

@@ -14,7 +14,7 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **228 / 228 全部通过**
+- `node --test scripts/test-*.mjs` → **238 / 238 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **43 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
@@ -37,7 +37,7 @@ Fate & Weave/
 │   ├── test-engines.mjs          # 引擎基线测试（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/5+1 引擎、双骰 UI、AI 楼层限定/悬浮窗/小魔棒/品牌标题/形态原子切换与双端拖拽（74）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/6 模块统一卡片、双骰 UI、AI 楼层限定/悬浮窗/小魔棒/品牌标题/形态原子切换与双端拖拽、单击必生效/透明全随机（76）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
@@ -45,8 +45,9 @@ Fate & Weave/
 │   ├── test-anti-spoiler.mjs      # 全链路防剧透：静态文案扫描、生成期零泄露、落地揭晓、取消/待命/删楼（6）
 │   ├── test-armed-roll.mjs        # 主动挂起手掷：中断保活/落地核销、切刻度联动、生效豁免与互斥、切聊清零、删楼保活、内联优先（6）
 │   ├── test-arc-daily-armed.mjs   # 日常挂起闭环、重编本节已移除、归一化节数伸缩、宽容补齐、裁判 O(1)、幕间休整、元数据优先级（15）
-│   ├── test-daily-v52.mjs         # v5.2 词库完整性、6 子模块开关、1 核心 + ≤1 减法预算、错频老实触发、命运骰解耦、伏笔单槽/冻结/Swipe 幂等、挂起预览一致（14）
-│   ├── test-director-brain.mjs    # 四合一单次 HTTP、≤60 题、四区独立结算、挂起路径、渠道容量、失败降级、精简 X-Ray（10）
+│   ├── test-daily-v52.mjs         # v5.2 词库完整性、6 子模块开关、6 层通告单渲染、错频老实触发、命运骰解耦、伏笔单槽/冻结/Swipe 幂等、挂起预览一致（14）
+│   ├── test-daily-parallel.mjs    # 6 轨并行齐交火、概率全 0 安全、手抽加权保底、透明全随机与旧档迁移、6 层通告单顺序、预算降级保硬约束、Swipe 组合包 lock/reroll（6）
+│   ├── test-director-brain.mjs    # 四合一单次 HTTP、≤60 题、四区独立结算、6 轨并行过线、动态门槛、挂起路径、渠道容量、失败降级、精简 X-Ray（12）
 │   ├── test-dice-v2.mjs           # 4 级难度区间、双轨独立难度、事件骰恒定通用、旧档迁移、挂起生命周期、4KB 保护、swipePolicy（7）
 │   └── test-ui-floating.mjs       # 界面三形态 Schema/迁移、导入导出文件名、悬浮几何钳位、手势阈值、小魔棒状态、fixed 红线、manifest 品牌兼容（9）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
@@ -62,9 +63,9 @@ Fate & Weave/
     ├── contextProbe.js           # 只读 Fail-Open 环境探针与 minTurn/r18Lock 门控
     ├── inlineRollParser.js       # 行首/行尾 [r]/【r】/优劣势/修正值解析与剥离
     ├── diceEngine.js             # 1d100 + 优劣势 + %11 双数异变熔炉
-    ├── dailyDiversification.js   # v5.2 多元化纯函数：模块权重、抽卡/槽位/熔炉、错频、减法、伏笔、核心轨分配、A 区候选
+├── dailyDiversification.js   # 6 轨并行纯函数：模块权重、抽卡/槽位/熔炉、错频、减法、伏笔、独立概率、组合包、A 区候选
     ├── singleTurnEngine.js       # 日常入口（委托多元化库）+ 决策智选池/静默闸门
-    ├── promptComposer.js         # 统一导演简报（骰 > 链 > 日常优先级）与 260/320 字硬截断
+├── promptComposer.js         # 统一导演简报（骰 > 链 > 日常优先级）、6 层职责正交通告单与 420/500 字硬截断
     ├── storyArcContext.js        # 0~80 层上下文清洗器（剥离 <think>/<details> 等）与人设锚点读取
     ├── storyArcEngine.js         # 兼容门面：重导出 engines/arc 四模块
     ├── lifecycle.js              # 精简编排器：回合事务委托、待命/跳过/Swipe、时间线漂移
@@ -141,7 +142,7 @@ Fate & Weave/
 # 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（228/228）
+# 2. 运行全部单元测试（238/238）
 node --test scripts/test-*.mjs
 
 # 3. 动态导入自检（index.js + src/**/*.js，共 43 个运行时模块）
@@ -333,3 +334,14 @@ node scripts/check-imports.mjs
 - **Pointer 拖拽**：fixed 根容器统一 `left/top` + `right/bottom:auto` + `transform:none`；pointerdown 记录起点并 `setPointerCapture`，位移 >5px 才进入拖拽；松手桌面保存 `{ xRatio, yRatio }`，手机按最近边缘磁吸保存 `{ edge, yRatio }`；拖拽后的合成 click 被捕获阶段吞掉。
 - **UI 细节**：L1 标题栏新增常驻 `✕`；日常 5 张玩法引擎卡固定 2 列且副标自动换行零截断；日常总开关改为圆点状态药丸，删除 `[x] 开` / `[ ] 关` 的 ASCII 方括号。
 - **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**228/228**）、`git diff --check` 干净。无头 Chrome 真实输入 E2E：1280×800 鼠标在 `⋮⋮` 上拖拽实测 `(180, 120)px`、迷你条高度 36px、拖拽不误弹 L1、L1 `✕` 关闭后迷你条仍在、`📌` 切回后悬浮根为 null 且楼层胶囊恢复、日常 5 卡 2 列副标 overflow 全为 0；375×667 触摸拖拽跨中线 `edge right → left`、40×40 浮球、轻控条 336×89 完整在视口内、点文字开 L1 后关闭回球；所有 fixed 元素无 `bottom:0` / `inset:0`。探针测完已删除。
+
+### 7.19 v1.1.0 增量：日常 6 模块并行齐交火 + 题材池单击必生效
+- **首击失灵根因（已在真实浏览器复现）**：题材标签同时绑 `pointerdown` 与 `touchstart`，而 `pointerdown` 对鼠标直接 `return`，导致 `moved` / `longPressed` 在鼠标路径上永不复位；`pointermove` 却对所有指针类型生效，位移 >8px 就 `moved = true`，随后的 `click` 守卫把**第一次点击吞掉**并复位标志，于是「第二次才生效」。这与预设无关，故表现为「所有预设下首击失灵」。次因：400ms 长按兜底在慢点时先触发屏蔽并吞掉 click；两类事件双绑导致计时器重复。
+- **修复**：统一只走一套指针事件（有 `PointerEvent` 时不再叠加 `touch*`）；所有指针类型都在按下时复位标志；`pointermove` 仅在真正按住时参与判定；长按计时只给触屏类指针开。长按触发后额外用 `suppressClickUntil` 时间窗兜底——长按会重渲染，旧节点已脱链，闭包标志拦不住落在新节点上的 click。
+- **题材池**：默认常开，任何预设（含全随机）之后都不再自动折叠；折叠头文案与真实开合状态严格同步（`展开微调 ▾` / `收起 ▴`）；头部新增 `全开×1`（尊重 R18 锁）与 `全清`，均 `preventDefault + stopPropagation`。
+- **透明全随机**：删除 `getEffectiveModuleWeights` 里「权重全空就改用安全随机池」的黑盒分支；`全随机` 预设改为批量赋值（R18 锁开 → 16 项 ×1、擦边/色色为 0；锁关 → 18 项全 ×1），摘要如实显示 `已启 N/18`。安全随机池与弹药权重的旧 UI 一并下线（schema 字段保留以兼容旧存档）。
+- **6 轨并行**：`DAILY_TRACKS` 成为唯一真源（大白话名 / 副标 / 默认概率 / 样例），`globalSettings.dailyModuleRates` 存 6 个独立概率（`0..1` 钳位），旧 `contrastRate` / `negativeConstraintRate` 迁移时无损并入。`planDailyLocal` 不再「5 选 1」：到期伏笔必还 → 全局触发率 → 6 轨各自独立掷点 → 组合包 `items[]`；禁令可单出；手抽 `previewNextDailyCue` 在 6 轨全未中时按概率加权保底抽中 1 轨。
+- **四合一大脑**：Zone A 按轨分组、每轨独立过动态门槛 `max(静默线, 0.90 - rate * 0.45)`，多轨可同轮叠加；Zone B 门槛 `0.85 - rate * 0.35`，`rate = 0` 跳过；Zone C/D 照常独立结算。仍是**单次 HTTP、≤60 题**。
+- **通告单**：单层保持极简单段（不加融合头）；≥2 层渲染 `[日常编排 · 融合指引]` + 固定顺序 `主事件 → 节奏参考 → 气氛反差 → 灵感佐料 → 伏笔暗线 → 写法硬约束（置底）`；命运骰与故事链区块完全独立。单块上限放宽到 420/500 字以完整容纳 6 层；预算吃紧时**先整层丢弱层**（佐料 → 反差 → 节奏），绝不腰斩置底的硬约束与伏笔。
+- **UI**：6 卡统一 2×3 网格（点卡片切开关并聚焦、点右上概率胶囊只调概率不关闭，关闭态点它=开启并跳默认值）；底部两行「真实样例 + 精调条」（`-5% / 滑块 / +5%`，伏笔标注「埋笔概率」）；顶栏 / 悬浮条胶囊显示领衔项短名 + `+N`；挂起卡与「本轮生效」逐条列出命中模块与文案；楼层快照额外记录轨名以支持多模块角标。
+- **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**238/238**）、词库零漂移、`git diff --check` 干净。无头 Chrome（真实 CDP 鼠标序列 `pointermove → pointerdown → pointerup → click`）在 1280×800 与 375×667 实测 **10/10**：全随机后单击题材标签一次即 `×1 → ×2`、切日常预设后单击一次即生效、折叠头文案同步、全清 / 全开×1 生效且不误触折叠、概率胶囊只调不关并聚焦精调条、`±5%` 与滑块实时落盘、6 卡副标零截断、375×667 日常 Tab 可滚到底、胶囊 `+5` 文案且 375px 零溢出、浅色主题同样零溢出零截断。探针与临时 E2E 脚本测完已删除。

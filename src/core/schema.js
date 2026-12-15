@@ -5,6 +5,8 @@
  * 每个叶子声明 { default, normalize?, sensitive? }；迁移按 version 驱动且严格幂等。
  */
 import {
+  DAILY_TRACKS,
+  DEFAULT_DAILY_MODULE_RATES,
   DEFAULT_SAFE_RANDOM_POOL,
   L2_POSITIONS,
   MODULE_ORDER,
@@ -57,6 +59,23 @@ function normalizeDailySubModules(value, fallback) {
   const out = { ...fallback };
   for (const key of Object.keys(fallback)) {
     if (typeof src[key] === 'boolean') out[key] = src[key];
+  }
+  return out;
+}
+
+/**
+ * 6 轨独立概率：每个值钳位 0..1，缺键回落到默认值。
+ * 旧存档的 contrastRate / negativeConstraintRate 在 migrateGlobalSettings 里一次性迁入。
+ */
+export function normalizeDailyModuleRates(value, fallback = DEFAULT_DAILY_MODULE_RATES) {
+  const src = asObjectOrNull(value) || {};
+  const out = {};
+  for (const track of DAILY_TRACKS) {
+    const raw = Number(src[track.key]);
+    const base = Number(fallback?.[track.key]);
+    out[track.key] = Number.isFinite(raw)
+      ? Math.max(0, Math.min(1, raw))
+      : (Number.isFinite(base) ? Math.max(0, Math.min(1, base)) : track.rate);
   }
   return out;
 }
@@ -456,6 +475,12 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     },
     normalize: normalizeDailySubModules,
   },
+  // v1.1.0：6 轨独立概率（并行齐交火的唯一概率源）。
+  dailyModuleRates: {
+    default: { ...DEFAULT_DAILY_MODULE_RATES },
+    normalize: normalizeDailyModuleRates,
+  },
+  // 已废弃：仅为旧配置向后兼容保留，迁移时一次性并入 dailyModuleRates。
   contrastRate: { default: 0.12, normalize: asClampNum(0, 0.5) },
   negativeConstraintRate: { default: 0.30, normalize: asClampNum(0, 1) },
   decisionControlsTrigger: { default: true, normalize: asBool },
@@ -588,6 +613,16 @@ export function migrateGlobalSettings(raw) {
     pre.safeRandomPool = pool;
   }
   pre.safeRandomPoolV51 = true;
+
+  // v1.1.0：旧的两条独立概率（错频 / 减法）无损并入 6 轨概率表；已有新表时绝不覆盖。
+  if (pre.dailyModuleRates === undefined || pre.dailyModuleRates === null) {
+    const seeded = {};
+    const legacyContrast = Number(pre.contrastRate);
+    const legacyConstraint = Number(pre.negativeConstraintRate);
+    if (Number.isFinite(legacyContrast)) seeded.contrast = legacyContrast;
+    if (Number.isFinite(legacyConstraint)) seeded.negativeConstraints = legacyConstraint;
+    if (Object.keys(seeded).length > 0) pre.dailyModuleRates = seeded;
+  }
 
   // 命运骰 2.0：旧 diceEnabled / activeDialId 无损迁入玩家行动骰配置。
   const legacyDice = asRecord(pre.dice);

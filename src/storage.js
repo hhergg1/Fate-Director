@@ -139,6 +139,10 @@ export function writeFloorSnapshot(msg, snapshot) {
   if (snapshot?.arcCursor && typeof snapshot.arcCursor === 'object') {
     msg.extra[EXT_KEY].arcCursor = { ...snapshot.arcCursor };
   }
+  // 6 轨齐交火的身份戳：只存轨名数组，同样不挤占摘要预算。
+  if (Array.isArray(snapshot?.dailyTracks) && snapshot.dailyTracks.length > 0) {
+    msg.extra[EXT_KEY].dailyTracks = snapshot.dailyTracks.slice(0, 6).map((track) => String(track).slice(0, 24));
+  }
   return compact;
 }
 

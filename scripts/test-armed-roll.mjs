@@ -137,7 +137,7 @@ test('B4 切聊清零：切换聊天后挂起槽不得串台', async () => {
 
 test('B5 删楼保活：删楼只回退「本轮生效」，绝不清空已挂起的下轮手掷', async () => {
   const { host, lifecycle } = await setup();
-  chatBlocksAll(host);
+  isolateCardTrack(host);
 
   await lifecycle.handleGenerateInterceptor(host.chat, 0, () => {}, 'normal');
   host.chat.push({ is_user: false, mes: '第一轮回复' });
@@ -169,7 +169,14 @@ test('B6 内联掷骰优先当次发送，且不残留/不核销挂起槽', asyn
   assert.equal(lifecycle.getArmedRoll()?.roll, armed.roll, '内联骰不得顺手核销挂起槽');
 });
 
-function chatBlocksAll(host) {
+/**
+ * 只留一个题材 + 事件卡 100%：让「本轮生效」稳定出现。
+ * 6 轨改为独立并行后，全关并不等于必定有产出，会让本用例变成偶发空抽。
+ */
+function isolateCardTrack(host) {
   const chatState = getChatState(host);
   chatState.blocks = Object.fromEntries(MODULE_ORDER.map((m) => [m.id, 'off']));
+  chatState.blocks.banter_turn = 'x1';
+  const gs = getGlobalSettings(host);
+  gs.dailyModuleRates = { ...gs.dailyModuleRates, cards: 1 };
 }

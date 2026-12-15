@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
 import { createDefaultChatState, createDefaultGlobalSettings, capMetadataObject } from '../src/core/schema.js';
-import { buildBrainPlan, interpretBrainAnswers, runDirectorBrain, BRAIN_MAX_QUESTIONS } from '../src/engines/pipeline/directorBrain.js';
+import { buildBrainPlan, interpretBrainAnswers, runDirectorBrain, resolveTrackThreshold, BRAIN_MAX_QUESTIONS } from '../src/engines/pipeline/directorBrain.js';
 import { runDecisionPipeline } from '../src/engines/pipeline/decisionPipeline.js';
 import { clearDecisionFailureCooldown } from '../src/decisionGateway.js';
 
@@ -130,22 +130,24 @@ test('B-3 Zone B 独立门槛：A 未出手时绝不挂减法', async () => {
   assert.equal(res.xray.diagnosis, null, '没有核心产出时不得有病症挂件');
 });
 
-test('B-4 Zone C 到期回收：三分支择优且优先于 A，不跨区串分', async () => {
+test('B-4 Zone C 到期回收：三分支择优，并与 A 区同轮并行（不跨区串分）', async () => {
   const { gs, cs, runtimeData } = await setup();
   const { fetchImpl } = mockDecision((qid) => {
     if (qid === 'foreshadow_warm') return 0.9;
     if (qid === 'foreshadow_comedic') return 0.2;
     if (qid === 'foreshadow_suspense') return 0.3;
-    if (qid === 'daily_0') return 0.99;
+    if (qid.startsWith('daily_')) return 0.99;
     if (qid === 'silence') return 0.1;
     return 0.1;
   });
   const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
-  assert.equal(res.singleDecision.kind, 'seed_branch');
-  assert.equal(res.singleDecision.foreshadow.branch, 'warm');
+  const items = res.singleDecision.items;
+  assert.ok(items.some((i) => i.track === 'cards'), 'A 区照常出手，不再被 C 区毙掉');
+  const fs = items.find((i) => i.track === 'foreshadowing');
+  assert.ok(fs, 'C 区回收与 A 并行');
+  assert.equal(fs.foreshadow.branch, 'warm');
+  assert.equal(fs.foreshadowConsumedId, 'seed_01');
   assert.equal(res.xray.foreshadowBranch.branch, 'warm');
-  assert.equal(res.xray.winner.track, 'foreshadow', 'C 回收优先于 A');
-  assert.equal(res.singleDecision.foreshadowConsumedId, 'seed_01');
 });
 
 test('B-5 Zone D：故事链运行中达到阈值即推进 / 收束', async () => {
@@ -193,18 +195,22 @@ test('B-8 请求失败：无感降级本地，绝不抛错阻断发送', async (
   assert.ok(res.error);
 });
 
-test('B-9 精简 X-Ray：字段齐全、≤350B，且 lastTurnReport < 4096B', async () => {
+test('B-9 精简 X-Ray：每轨仅留短摘要与得分，且 lastTurnReport < 4096B', async () => {
   const { gs, cs, runtimeData } = await setup();
   const { fetchImpl } = mockDecision((qid) => (qid === 'silence' ? 0.1 : qid === 'diag_sub_05' ? 0.9 : 0.8));
   const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
   const xray = res.xray;
   assert.equal(xray.mode, '4-in-1');
-  for (const key of ['intervention', 'winner', 'runnerUp', 'diagnosis', 'foreshadowBranch', 'arcJudge']) {
+  for (const key of ['intervention', 'tracks', 'winner', 'diagnosis', 'foreshadowBranch', 'arcJudge']) {
     assert.ok(key in xray, `X-Ray 缺字段 ${key}`);
   }
-  assert.deepEqual(Object.keys(xray.intervention).sort(), ['intervened', 'silenceScore', 'topScore']);
+  assert.deepEqual(Object.keys(xray.intervention).sort(), ['fired', 'intervened', 'silenceScore', 'topScore']);
+  for (const row of xray.tracks) {
+    assert.deepEqual(Object.keys(row).sort(), ['label', 'passed', 'score', 'threshold', 'track'], '每轨只留短摘要与得分');
+  }
   const xrayBytes = new TextEncoder().encode(JSON.stringify(xray)).length;
-  assert.ok(xrayBytes <= 350, `X-Ray 超体积：${xrayBytes}B`);
+  // 6 轨各 1 行短摘要（不含任何 60 题原始明细）是上限；真正的硬红线是下方报告 < 4096B。
+  assert.ok(xrayBytes <= 1024, `X-Ray 超体积：${xrayBytes}B`);
 
   const report = {
     status: 'injected',
@@ -255,4 +261,80 @@ test('B-10 decisionControlsTrigger=false：先掷本地概率，未命中则零�
   });
   assert.equal(second.calls.length, 1, '命中后交给 A 区拍板');
   assert.equal(res2.cueText, '', '静默线胜出时不注入');
+});
+
+test('B-11 6 轨并行过线：同轮齐发、仍只 1 次 HTTP / ≤60 题，报告 < 4096B', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 1, negativeConstraints: 1 };
+  const { fetchImpl, calls } = mockDecision((qid) => {
+    if (qid === 'silence') return 0.2;
+    if (qid === 'noise') return 0.05;
+    if (qid.startsWith('arc_')) return 0.1;
+    if (qid.startsWith('diag_')) return 0.95;
+    if (qid.startsWith('foreshadow_')) return qid === 'foreshadow_warm' ? 0.9 : 0.2;
+    return 0.9;
+  });
+  const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+
+  assert.equal(calls.length, 1, '多轨齐发也绝不能发第二次 HTTP');
+  const ids = Object.keys(calls[0].body.questions);
+  assert.ok(ids.length <= BRAIN_MAX_QUESTIONS, `题数超限：${ids.length}`);
+  assert.ok(ids.every((id) => calls[0].body.questions[id].type === 'noul'), '全部仍是 noul 题');
+
+  const tracks = new Set((res.singleDecision?.items || []).map((item) => item.track));
+  for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
+    assert.ok(tracks.has(key), `6 轨应同时命中，缺 ${key}（实际 ${[...tracks].join(',')}）`);
+  }
+  // X-Ray 只留短摘要：绝不保存 60 题原始明细。
+  const xrayJson = JSON.stringify(res.xray);
+  assert.ok(!xrayJson.includes('instructions'), 'X-Ray 不得内嵌题干');
+  assert.ok(res.xray.tracks.length >= 4, '每轨都应有一行摘要');
+
+  const report = {
+    status: 'injected',
+    timestamp: Date.now(),
+    turnIndex: 12,
+    summaryTitle: '6 轨齐发测试摘要',
+    charCount: 420,
+    arcDailyMode: 'coexist_full',
+    singleLens: { id: 'F01', name: '柔和视线' },
+    singlePhase: 'foreplay',
+    dailyItems: (res.singleDecision?.items || []).map((item) => ({ track: item.track, icon: item.moduleIcon, name: item.trackName, short: item.shortLabel, title: item.title, text: String(item.text || '').slice(0, 160) })),
+    diceRoll: 88,
+    diceTier: '命运高光',
+    diceTierShort: '高光',
+    diceTierColor: '#fff',
+    diceVisibility: 'visible',
+    diceDirective: '顺势推进。',
+    eventDiceRoll: 12,
+    eventDiceTier: '微生波折',
+    eventDiceTierShort: '波折',
+    eventDiceTierColor: '#d97706',
+    eventDiceVisibility: 'visible',
+    eventDiceDirective: '外界生变。',
+    dailyDecisionMeta: res.meta,
+    decisionXray: res.xray,
+    rawCue: 'x'.repeat(420),
+    deliveryCheck: { attached: true, channel: 'user_tail', appendedTail: 'y'.repeat(600), charCount: 600, estTokens: 400, tailPreview: 'z'.repeat(220) },
+  };
+  const capped = capMetadataObject(report);
+  const bytes = new TextEncoder().encode(JSON.stringify(capped)).length;
+  assert.ok(bytes < 4096, `6 轨 + 双骰 + 故事链 + X-Ray 全开时 lastTurnReport 必须 < 4096B：${bytes}B`);
+});
+
+test('B-12 动态门槛单调：概率越高越容易过线，rate=0 永不参选', async () => {
+  assert.ok(resolveTrackThreshold(0, 0.15) > resolveTrackThreshold(0, 1), '概率越高门槛越低');
+  for (const rate of [0, 0.15, 0.3, 0.5, 1]) {
+    assert.ok(resolveTrackThreshold(0.7, rate) >= 0.7, `静默线必须是下限（rate=${rate}）`);
+  }
+  assert.equal(resolveTrackThreshold(0, 1), 0.45);
+  assert.equal(resolveTrackThreshold(0, 0.15), 0.83);
+  assert.equal(resolveTrackThreshold(0.9, 1), 0.9, '静默线更高时必须用静默线');
+
+  const { gs, cs, runtimeData } = await setup();
+  gs.dailyModuleRates = { cards: 0, slots: 0, furnace: 0, contrast: 0, foreshadowing: 0, negativeConstraints: 0 };
+  cs.activeForeshadowing = null; // 到期伏笔是必还的债，与本条无关，先清掉
+  const { fetchImpl } = mockDecision((qid) => (qid.startsWith('daily_') ? 0.99 : 0.1));
+  const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  assert.equal(res.singleDecision, null, '概率全为 0 时绝不因模型高分而出手');
 });

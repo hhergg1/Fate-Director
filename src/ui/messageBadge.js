@@ -1,7 +1,7 @@
 import { readFloorSnapshot, saveChatState, saveGlobalSettings } from '../storage.js';
 import { stageSwipeReroll } from '../diceEngine.js';
 import { escapeHtml, findChatMessageById, findLatestChatMessage } from './dom.js';
-import { APP_DISPLAY_NAME } from '../constants.js';
+import { APP_DISPLAY_NAME, DAILY_TRACK_BY_KEY } from '../constants.js';
 
 let singletonPopover = null;
 let popoverAnchorEl = null;
@@ -182,6 +182,11 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
   const arcInfo = snapshot.arcStep
     ? `<div><strong>故事链节点：</strong>${escapeHtml(snapshot.arcStep)}</div>`
     : '';
+  const dailyTrackNames = (Array.isArray(snapshot.dailyTracks) ? snapshot.dailyTracks : [])
+    .map((track) => DAILY_TRACK_BY_KEY[track]?.name || track);
+  const dailyInfo = dailyTrackNames.length > 1
+    ? `<div><strong>日常叠加（${dailyTrackNames.length} 项）：</strong>${escapeHtml(dailyTrackNames.join(' · '))}</div>`
+    : '';
 
   pop.innerHTML = `
     <div class="fd-l2-pop-head">
@@ -192,6 +197,7 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
       ${snapshot.mode === 'dice' ? '<div class="fd-muted-note">🎲 独立掷骰（随消息尾部附着，不受总开关/故事链影响）</div>' : ''}
       ${snapshot.focus ? `<div><strong>引力维度：</strong>${escapeHtml(snapshot.focus)}</div>` : ''}
       ${snapshot.deck ? `<div><strong>来源：</strong>${escapeHtml(snapshot.deck)}</div>` : ''}
+      ${dailyInfo}
       ${arcInfo}
       ${rollInfo}
       ${eventRollInfo}
@@ -352,7 +358,8 @@ export function renderBadgeForMessageId(msgId, { host, globalSettings, chatState
       const pieces = [];
       if (snap.arcStep) pieces.push(snap.arcStep);
       if (snap.title) pieces.push(snap.title);
-      badge.textContent = pieces.join(' · ') || '命运';
+      const extra = Array.isArray(snap.dailyTracks) ? Math.max(0, snap.dailyTracks.length - 1) : 0;
+      badge.textContent = `${pieces.join(' · ') || '命运'}${extra > 0 ? ` +${extra}` : ''}`;
       badge.title = `点击查看本轮 ${APP_DISPLAY_NAME} 详情`;
     }
   }

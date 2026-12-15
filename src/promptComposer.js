@@ -95,37 +95,128 @@ function buildArcBlock(arc) {
   return { kind: 'arc', priority: 2, core: core.join('\n'), meta };
 }
 
+/** 6 层职责正交：每层在通告单里的固定称谓（顺序即渲染优先级）。 */
+const DAILY_LAYER_LABELS = {
+  cards: '主事件',
+  slots: '节奏参考',
+  contrast: '气氛反差',
+  furnace: '灵感佐料',
+  foreshadowing: '伏笔暗线（轻埋/回收）',
+  negativeConstraints: '写法硬约束',
+};
+
+/** 通告单渲染顺序（与 DAILY_TRACKS 的界面网格顺序解耦：这里只关心注意力权重）。 */
+const DAILY_LAYER_ORDER = ['cards', 'slots', 'contrast', 'furnace', 'foreshadowing', 'negativeConstraints'];
+
+const DAILY_FUSION_HEADER = '[日常编排 · 融合指引]';
+const DAILY_FUSION_GUIDE = '本轮触发多项编排要素，请将它们自然融合成同一场连贯戏份，切勿生硬拆成多段无关事件；若细节有轻微冲突，以「主事件」与「写法硬约束」优先。';
+
+/** 旧报告 / 挂起卡没有 items[]：按老字段还原成等价条目，行为 100% 不变。 */
+function legacyDailyItems(single) {
+  const items = [];
+  if (single.contrast) {
+    items.push({
+      track: 'contrast',
+      text: `外壳：${single.contrast.container || ''}｜内核：${single.contrast.payload || ''}；${single.cueText || ''}`,
+      contrast: single.contrast,
+    });
+  } else if (single.foreshadow) {
+    items.push({ track: 'foreshadowing', text: single.cueText || '', foreshadow: single.foreshadow });
+  } else {
+    items.push({ track: 'cards', text: single.cueText || '', title: single.title, focus: single.focus });
+  }
+  if (single.subtraction?.text) {
+    items.push({ track: 'negativeConstraints', text: single.subtraction.text, title: single.subtraction.label });
+  }
+  return items;
+}
+
+/** 单层内容：灵感佐料只准进神态措辞，硬约束永远置底。 */
+function dailyItemContent(item) {
+  const text = String(item.text || '').trim();
+  if (item.track === 'furnace') return `${text}（仅融入神态或措辞细节）`;
+  if (item.track === 'negativeConstraints') return `${text}（始终置底，吃满近因注意力）`;
+  if (item.track === 'contrast' && item.contrast) {
+    return `外壳「${item.contrast.container || ''}」× 内核「${item.contrast.payload || ''}」：${text}`;
+  }
+  return text;
+}
+
+/**
+ * 日常块：
+ * - 仅 1 层命中 → 沿用极简精炼单段（45–80 字，不加融合头）；
+ * - ≥ 2 层命中 → 导演通告单分层模板，按 主事件 → 节奏参考 → 气氛反差 → 灵感佐料 → 伏笔暗线 → 写法硬约束 渲染。
+ */
 function buildDailyBlock(single, strength, arcPresent) {
   const focusName = single.focus || single.moduleName || '角色当下反应';
   const title = single.title || '微导演调度';
   const header = arcPresent ? '[本轮日常微火花 · 与宏观局势并行叠加]' : '[本轮导演指令 · 请自然融入本回合剧情]';
+  const items = [...(Array.isArray(single.items) && single.items.length > 0 ? single.items : legacyDailyItems(single))]
+    .filter((item) => item && String(item.text || '').trim())
+    .sort((a, b) => DAILY_LAYER_ORDER.indexOf(a.track) - DAILY_LAYER_ORDER.indexOf(b.track));
   const meta = [STRENGTH_TAILS[strength].single];
-  // 减法禁令是唯一修饰层：排在力度尾巴之后、副透镜之前，预算吃紧时先丢透镜再丢它。
-  if (single.subtraction?.text) meta.push(`✂️ 导演减法（本轮唯一轻修饰）：${single.subtraction.text}`);
+  const hasConstraintItem = items.some((item) => item.track === 'negativeConstraints');
+  // 减法禁令若未作为独立层出现，仍作为修饰尾巴保留（旧路径）。
+  if (!hasConstraintItem && single.subtraction?.text) meta.push(`✂️ 导演减法（本轮唯一轻修饰）：${single.subtraction.text}`);
   // 副透镜只做演出切角的半句微调：永远排在 meta 末尾，预算吃紧时第一个被裁掉。
   if (single.lens?.name) meta.push(`演出切入：${single.lens.name}`);
 
-  let core;
-  if (single.contrast) {
-    core = [
-      `[本轮错频对撞 · ${single.contrast.title || '反差破功'}]`,
-      `外壳：${single.contrast.container || ''}｜内核：${single.contrast.payload || ''}`,
-      `具体演出要求：${single.cueText || ''}`,
+  const renderCore = (list) => {
+    if (list.length >= 2) {
+      return [
+        DAILY_FUSION_HEADER,
+        DAILY_FUSION_GUIDE,
+        ...list.map((item) => `- ${DAILY_LAYER_LABELS[item.track] || '补充要素'}：${dailyItemContent(item)}`),
+      ].join('\n');
+    }
+    const only = list[0] || null;
+    if (only?.track === 'negativeConstraints') {
+      return [`[本轮导演减法 · ${only.title || '轻修饰'}]`, `具体演出要求：${only.text || ''}`].join('\n');
+    }
+    if (only?.track === 'contrast' && only.contrast) {
+      return [
+        `[本轮错频对撞 · ${only.contrast.title || '反差破功'}]`,
+        `外壳：${only.contrast.container || ''}｜内核：${only.contrast.payload || ''}`,
+        `具体演出要求：${only.text || ''}`,
+      ].join('\n');
+    }
+    if (only?.track === 'foreshadowing') {
+      return [
+        `[本轮伏笔${only.foreshadow?.branch ? '回收' : '埋笔'} · ${only.foreshadow?.id || ''}]`,
+        `具体演出要求：${only.text || ''}`,
+      ].join('\n');
+    }
+    return [
+      header,
+      `切入维度：${only?.focus || focusName}｜方向：${only?.title || title}`,
+      `具体演出要求：${only?.text || ''}`,
     ].join('\n');
-  } else if (single.foreshadow) {
-    core = [
-      `[本轮伏笔${single.foreshadow.branch ? '回收' : '埋笔'} · ${single.foreshadow.id || ''}]`,
-      `具体演出要求：${single.cueText || ''}`,
-    ].join('\n');
-  } else {
-    core = [header, `切入维度：${focusName}｜方向：${title}`, `具体演出要求：${single.cueText || ''}`].join('\n');
-  }
-  return {
+  };
+
+  const dropped = new Set();
+  const block = {
     kind: 'daily',
     priority: 1,
-    core,
+    core: renderCore(items),
     meta,
+    /**
+     * 预算吃紧时的降级：整层丢弃弱层，绝不让置底的硬约束 / 伏笔被腰斩。
+     * 返回 true 表示已丢一层，调用方应重新评估预算。
+     */
+    dropLayer() {
+      const remaining = items.filter((item) => !dropped.has(item.track));
+      if (remaining.length <= 1) return false;
+      for (const key of ['furnace', 'contrast', 'slots']) {
+        if (dropped.has(key)) continue;
+        if (!remaining.some((item) => item.track === key)) continue;
+        dropped.add(key);
+        block.core = renderCore(items.filter((item) => !dropped.has(item.track)));
+        return true;
+      }
+      return false;
+    },
   };
+  return block;
 }
 
 function blockText(block, allowPlayerImpersonation = false) {
@@ -198,6 +289,8 @@ export function composeCuePrompt({
     });
     const target = ordered[0];
     if (!target) break;
+    // 日常多层：先整层丢弱层（保留置底的硬约束 / 伏笔），再考虑硬截断。
+    if (target.kind === 'daily' && typeof target.dropLayer === 'function' && target.dropLayer()) continue;
     const current = blockText(target, allowImpersonation);
     const next = trimChinese(current, Math.max(60, current.length - 60));
     if (next.length >= current.length) break;

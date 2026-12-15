@@ -1,11 +1,12 @@
 import {
   APP_DISPLAY_NAME,
-  DEFAULT_SAFE_RANDOM_POOL,
+  DAILY_TRACKS,
   EXT_KEY,
   L2_POSITIONS,
   MODULE_ORDER,
   THEMES,
 } from '../constants.js';
+import { resolveDailyModuleRates } from '../dailyDiversification.js';
 import {
   buildExportFilename,
   estimateGlobalSizeBytes,
@@ -277,14 +278,6 @@ function currentRunTier(gs) {
   return '';
 }
 
-// ammoWeights 实际以弹药类型为键（卡牌 / 槽位 / 熔炉），与 schema 默认值保持一致。
-const AMMO_WEIGHT_FIELDS = [
-  { key: 'card', label: '卡牌 card', icon: '🃏' },
-  { key: 'slot', label: '槽位 slot（向量模板）', icon: '🧩' },
-  { key: 'furnace', label: '熔炉 furnace（火花锻造）', icon: '🔥' },
-];
-const AMMO_WEIGHT_DEFAULTS = { card: 65, slot: 20, furnace: 15 };
-
 const HUBS = [
   { id: 'rules', label: '导演规则' },
   { id: 'models', label: '模型通道' },
@@ -455,10 +448,6 @@ export function createWorkbenchModal({
   }
 
   function renderRulesHub(gs, cs) {
-    const safeSet = new Set(gs.safeRandomPool || DEFAULT_SAFE_RANDOM_POOL);
-    const ammo = gs.ammoWeights || {};
-    const readAmmo = ({ key }) => clampInt(ammo[key], 0, 100, AMMO_WEIGHT_DEFAULTS[key]);
-    const totalAmmo = AMMO_WEIGHT_FIELDS.reduce((sum, field) => sum + readAmmo(field), 0);
     const triggerRate = clampInt(gs.triggerRate, 0, 100, 70);
 
     const injectionSeg = segmented({
@@ -578,29 +567,17 @@ export function createWorkbenchModal({
       </section>
 
       <section class="fd-section-card">
-        <div class="fd-section-title">🧩 日常多元化模块</div>
-        <div class="fd-muted-note">每一轨都可独立关闭；无论开多少，单轮永远只产出「1 个核心 + 至多 1 条减法」。</div>
-        ${[
-          ['cards', '🃏 主题事件', '按题材抽具体方向：18 个模块的纯方向卡，按权重抽一张。'],
-          ['slots', '🧩 要素拼装', '抽象要素混搭不重样：把小波折、情绪转折与余韵拼成新片段。'],
-          ['furnace', '🔥 双词脑洞', '两词跨界撞出火花：两个不相关的方向词碰撞出意外展开。'],
-          ['contrast', '⚡ 意外反差', '故意打破当下画风：暧昧拉满时突遇接地气小插曲。'],
-          ['foreshadowing', '🔮 跨轮伏笔', '先埋钩子隔轮回收：本轮留个无害悬念，几轮后接回剧情。'],
-          ['negativeConstraints', '✂️ 导演禁令', '治 AI 说教与秒解误会：每轮最多一条 ≤18 字短禁令。'],
-        ].map(([key, title, desc]) => settingRow({
-          title,
-          desc,
-          controlHtml: `<input type="checkbox" id="fd_daily_sub_${key}" ${gs.dailySubModules?.[key] !== false ? 'checked' : ''}>`,
+        <div class="fd-section-title">🧩 日常玩法模块（支持叠加）</div>
+        <div class="fd-muted-note">每一轨独立开关、独立概率，同一轮可多轨同时命中；与命运骰、故事链完全解耦。</div>
+        ${DAILY_TRACKS.map((track) => settingRow({
+          title: `${track.icon} ${track.name}`,
+          desc: track.sub,
+          controlHtml: `<span class="fd-row" style="gap:4px;align-items:center;">
+            <input type="checkbox" id="fd_daily_sub_${track.key}" ${gs.dailySubModules?.[track.key] !== false ? 'checked' : ''}>
+            <input type="number" class="fd-input" id="fd_daily_rate_${track.key}" min="0" max="100" step="5" style="width:62px;" value="${Math.round((Number(gs.dailyModuleRates?.[track.key] ?? track.rate)) * 100)}"> %
+          </span>`,
         })).join('')}
-        <div class="fd-grid-2">
-          <label class="fd-muted-note">⚡ 错频对撞概率（本地模式）
-            <input type="number" class="fd-input" id="fd_contrast_rate" min="0" max="50" value="${Math.round((Number(gs.contrastRate ?? 0.12)) * 100)}"> %
-          </label>
-          <label class="fd-muted-note">✂️ 减法禁令概率（本地模式）
-            <input type="number" class="fd-input" id="fd_negative_rate" min="0" max="100" value="${Math.round((Number(gs.negativeConstraintRate ?? 0.3)) * 100)}"> %
-          </label>
-        </div>
-        ${!['cards', 'slots', 'furnace', 'contrast', 'foreshadowing'].some((key) => gs.dailySubModules?.[key] !== false)
+        ${!DAILY_TRACKS.some((track) => gs.dailySubModules?.[track.key] !== false)
           ? '<div class="fd-muted-note" id="fd_daily_all_off_hint">⚠️ 至少开启一项日常产出模块，否则日常会安全空跑（不注入、不报错）。</div>'
           : ''}
       </section>
@@ -688,27 +665,10 @@ export function createWorkbenchModal({
           desc: '开启后顶栏只显示进度 X/Y，不暴露具体节拍名。',
           controlHtml: `<input type="checkbox" id="fd_arc_fog_capsule" ${gs.arcFogCapsule ? 'checked' : ''}>`,
         })}
-        <div class="fd-setting-title">🎲 本地随机池（${MODULE_ORDER.length} 模块）</div>
-        <div class="fd-chip-wrap">
-          ${MODULE_ORDER.map((m) => `
-            <label class="fd-muted-note fd-check-chip">
-              <input type="checkbox" data-fd-safe-mod="${m.id}" ${safeSet.has(m.id) ? 'checked' : ''}> ${escapeHtml(`${m.icon}${m.short}`)}
-            </label>
-          `).join('')}
-        </div>
-
         ${settingRow({ title: '故事链单轮触发率', desc: '故事链运行时每轮的触发概率（0~100）。', controlHtml: `<input type="number" class="fd-input" id="fd_adv_arc_freq" min="0" max="100" value="${clampInt(gs.arcSingleTurnFreq, 0, 100, 35)}">` })}
         ${settingRow({ title: '故事链混入调剂模块', desc: '偶尔换一种风味，增加反差。', controlHtml: arcSpiceSeg })}
         ${settingRow({ title: '剧本大纲战争迷雾', desc: '未揭晓的节点只显示模糊提示。', controlHtml: `<input type="checkbox" id="fd_adv_arc_fog" ${gs.arcFogOfWar !== false ? 'checked' : ''}>` })}
 
-        <div class="fd-muted-note" style="margin-top:6px;">抽卡权重（合计 ${totalAmmo}；三项相对比例决定卡牌 / 槽位 / 熔炉的抽取概率）</div>
-        <div class="fd-grid-2">
-          ${AMMO_WEIGHT_FIELDS.map(({ key, label, icon }) => `
-            <label class="fd-muted-note">${icon} ${escapeHtml(label)}
-              <input type="number" class="fd-input" min="0" max="100" data-fd-ammo-weight="${key}" value="${readAmmo({ key })}">
-            </label>
-          `).join('')}
-        </div>
       </details>
     `;
   }
@@ -1847,17 +1807,6 @@ export function createWorkbenchModal({
       saveGlobalSettings(host);
       onStateChanged?.();
     });
-    for (const cb of backdrop.querySelectorAll('[data-fd-safe-mod]')) {
-      cb.addEventListener('change', () => {
-        const id = cb.getAttribute('data-fd-safe-mod');
-        const set = new Set(gs.safeRandomPool || DEFAULT_SAFE_RANDOM_POOL);
-        if (cb.checked) set.add(id);
-        else set.delete(id);
-        gs.safeRandomPool = Array.from(set);
-        saveGlobalSettings(host);
-        onStateChanged?.();
-      });
-    }
     for (const btn of backdrop.querySelectorAll('[data-fd-run-tier]')) {
       btn.addEventListener('click', () => {
         const preset = RUN_TIER_PRESETS[btn.getAttribute('data-fd-run-tier')];
@@ -1869,16 +1818,6 @@ export function createWorkbenchModal({
         saveGlobalSettings(host);
         onStateChanged?.();
         render();
-      });
-    }
-    for (const inp of backdrop.querySelectorAll('[data-fd-ammo-weight]')) {
-      inp.addEventListener('change', () => {
-        const key = inp.getAttribute('data-fd-ammo-weight');
-        if (!AMMO_WEIGHT_FIELDS.some((field) => field.key === key)) return;
-        gs.ammoWeights = gs.ammoWeights || {};
-        gs.ammoWeights[key] = clampInt(inp.value, 0, 100, AMMO_WEIGHT_DEFAULTS[key] ?? 0);
-        inp.value = String(gs.ammoWeights[key]);
-        saveGlobalSettings(host);
       });
     }
     backdrop.querySelector('#fd_adv_arc_freq')?.addEventListener('change', (e) => {
@@ -2856,22 +2795,23 @@ export function createWorkbenchModal({
       saveGlobalSettings(host);
       onStateChanged?.();
     });
-    for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
-      backdrop.querySelector(`#fd_daily_sub_${key}`)?.addEventListener('change', (e) => {
-        gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: Boolean(e.target.checked) };
+    for (const track of DAILY_TRACKS) {
+      backdrop.querySelector(`#fd_daily_sub_${track.key}`)?.addEventListener('change', (e) => {
+        gs.dailySubModules = { ...(gs.dailySubModules || {}), [track.key]: Boolean(e.target.checked) };
         saveGlobalSettings(host);
         onStateChanged?.();
         render();
       });
+      // 与微面板共用同一份 dailyModuleRates：两端改的是同一个字段，实时同步。
+      backdrop.querySelector(`#fd_daily_rate_${track.key}`)?.addEventListener('input', (e) => {
+        gs.dailyModuleRates = {
+          ...resolveDailyModuleRates(gs),
+          [track.key]: Math.max(0, Math.min(1, (Number(e.target.value) || 0) / 100)),
+        };
+        saveGlobalSettings(host);
+        onStateChanged?.();
+      });
     }
-    backdrop.querySelector('#fd_contrast_rate')?.addEventListener('change', (e) => {
-      gs.contrastRate = Math.max(0, Math.min(0.5, (Number(e.target.value) || 0) / 100));
-      saveGlobalSettings(host);
-    });
-    backdrop.querySelector('#fd_negative_rate')?.addEventListener('change', (e) => {
-      gs.negativeConstraintRate = Math.max(0, Math.min(1, (Number(e.target.value) || 0) / 100));
-      saveGlobalSettings(host);
-    });
     backdrop.querySelector('#fd_hotkeys')?.addEventListener('change', (e) => {
       gs.hotkeysEnabled = e.target.checked;
       saveGlobalSettings(host);

@@ -9,8 +9,10 @@ export const APP_DISPLAY_NAME = 'Fate & Weave';
 /** 新导出文件的默认前缀；旧 fate-director-* schema 文件仍保持可导入。 */
 export const EXPORT_FILE_PREFIX = 'fate-weave';
 
-export const MAX_CUE_CHARS = 260;
-export const MAX_CUE_WITH_DICE_CHARS = 320;
+// 6 层通告单齐交火时单块可达 ~360 字：上限放宽到能完整容纳全部层，
+// 预算裁剪仍按优先级执行，普通单层轮次长度不变（上限只封顶不撑长）。
+export const MAX_CUE_CHARS = 420;
+export const MAX_CUE_WITH_DICE_CHARS = 500;
 export const MAX_HISTORY_ITEMS = 30;
 /** 分支演化伏笔同一时间只允许 1 条处于活动状态。 */
 export const MAX_ACTIVE_FORESHADOWING = 1;
@@ -58,6 +60,82 @@ export const MODULE_ORDER = [
 ];
 
 export const DEFAULT_SAFE_RANDOM_POOL = MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id);
+
+/**
+ * 日常玩法 6 轨元数据（唯一真源）：面板、工作台、顶栏、悬浮条、X-Ray 全部读它。
+ * rate 为默认独立概率（0..1），rateLabel 决定精调条上的文案。
+ * 顺序即「导演通告单」的渲染优先级：主事件 → 节奏参考 → 气氛反差 → 灵感佐料 → 伏笔暗线 → 写法硬约束。
+ */
+export const DAILY_TRACKS = Object.freeze([
+  {
+    key: 'cards',
+    icon: '🃏',
+    name: '现成事件卡',
+    sub: '按题材抽一条写好的小事',
+    rate: 1,
+    rateLabel: '独立概率',
+    sample: '示例：把对方随口一句故意按字面曲解抬杠',
+  },
+  {
+    key: 'slots',
+    icon: '🧩',
+    name: '三段拼剧情',
+    sub: '现拼「起因→转折→余韵」骨架',
+    rate: 0.30,
+    rateLabel: '独立概率',
+    sample: '示例：提起旧事 → 语气突然卡壳 → 顺手岔开话题',
+  },
+  {
+    key: 'furnace',
+    icon: '🔥',
+    name: '双词给灵感',
+    sub: '丢两个反差词让 AI 自由发挥',
+    rate: 0.35,
+    rateLabel: '独立概率',
+    sample: '示例：一本正经 × 莫名心虚（融入神态或措辞）',
+  },
+  {
+    key: 'contrast',
+    icon: '⚡',
+    name: '气氛反差',
+    sub: '突然制造画风反差打破平淡',
+    rate: 0.15,
+    rateLabel: '独立概率',
+    sample: '示例：用极严肃的架势，较真一件极幼稚的小事',
+  },
+  {
+    key: 'foreshadowing',
+    icon: '🔮',
+    name: '跨轮伏笔',
+    sub: '埋个细节，隔 3~6 轮再接回',
+    rate: 0.25,
+    rateLabel: '埋笔概率',
+    sample: '示例：轻埋「视线多停半秒」→ 4轮后揭晓早注意到了',
+  },
+  {
+    key: 'negativeConstraints',
+    icon: '✂️',
+    name: '防套路禁令',
+    sub: '给 AI 立规矩，治说教与圆场',
+    rate: 0.30,
+    rateLabel: '独立概率',
+    sample: '示例：本轮禁止用旁白解释心理，只靠动作透出',
+  },
+]);
+
+export const DAILY_TRACK_KEYS = Object.freeze(DAILY_TRACKS.map((t) => t.key));
+
+export const DAILY_TRACK_BY_KEY = Object.freeze(
+  Object.fromEntries(DAILY_TRACKS.map((t) => [t.key, t])),
+);
+
+/** 6 轨默认独立概率表。 */
+export const DEFAULT_DAILY_MODULE_RATES = Object.freeze(
+  Object.fromEntries(DAILY_TRACKS.map((t) => [t.key, t.rate])),
+);
+
+/** 概率胶囊一键步进的常用档位。 */
+export const DAILY_RATE_STEPS = Object.freeze([0.15, 0.30, 0.50, 0.75, 1]);
 
 export const THEMES = [
   { id: 'native', name: '原生融合', desc: '100% 继承 SillyTavern 当前主题配色' },

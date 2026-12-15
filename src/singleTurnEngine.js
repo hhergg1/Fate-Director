@@ -45,6 +45,8 @@ export function previewNextDailyCue(chatState, globalSettings, runtimeData, opti
     arcActive: Boolean(options.arcActive),
     excludeCardIds: options.excludeCardId ? [options.excludeCardId] : null,
     excludeContrastId: options.excludeContrastId || null,
+    // 手抽永远要有可见结果：6 轨全未中时按概率加权保底抽中 1 轨。
+    guarantee: true,
   });
   if (!decision?.triggered) return null;
   return {
@@ -54,6 +56,8 @@ export function previewNextDailyCue(chatState, globalSettings, runtimeData, opti
     moduleName: decision.moduleName || '',
     moduleIcon: decision.moduleIcon || '🃏',
     cue: decision.cueText || '',
+    cueText: decision.cueText || '',
+    items: Array.isArray(decision.items) ? decision.items : [],
     intensity: decision.level || 'L1',
     mood: decision.mood || '',
     lens: decision.lens || null,
@@ -83,6 +87,7 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
     noSeeds: Boolean(options.noSeeds),
     l1Only: arcSqueeze,
     excludeContrastId: options.excludeContrastId || null,
+    guarantee: Boolean(options.guarantee),
   });
 }
 // ===================== 🧠 决策智选（System One） =====================

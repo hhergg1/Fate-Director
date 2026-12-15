@@ -1,4 +1,4 @@
-import { APP_DISPLAY_NAME, DEFAULT_SAFE_RANDOM_POOL, MODULE_ORDER } from '../constants.js';
+import { APP_DISPLAY_NAME, DAILY_RATE_STEPS, DAILY_TRACK_BY_KEY, DAILY_TRACKS, DEFAULT_DAILY_MODULE_RATES, MODULE_ORDER } from '../constants.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
 import { getEphemeralState, setEphemeralState } from '../core/store.js';
 import {
@@ -19,6 +19,7 @@ import {
   resolveActNodeCount,
 } from '../storyArcEngine.js';
 import { isDecisionAvailable } from '../decisionGateway.js';
+import { resolveDailyModuleRates } from '../dailyDiversification.js';
 import { t } from '../core/i18n.js';
 import { recordDiagnostic, reportError } from '../core/diagnostics.js';
 import { escapeHtml, renderSegmented, renderSettingRow, showToastMessage, withButtonLock } from './dom.js';
@@ -79,6 +80,10 @@ export function renderDecisionXray(decisionMeta, { open = false } = {}) {
     } else {
       const iv = decisionMeta.intervention || {};
       lines.push(`介入判定 ${fmt(iv.topScore)} ${iv.intervened ? '>' : '≤'} 静默线 ${fmt(iv.silenceScore)} · ${iv.intervened ? '已介入' : '保持静默'}`);
+      for (const row of decisionMeta.tracks || []) {
+        const name = DAILY_TRACK_BY_KEY[row.track]?.name || row.track;
+        lines.push(`${row.passed ? '✅' : '·'} ${name} ${fmt(row.score)} / 门槛 ${fmt(row.threshold)}`);
+      }
       if (decisionMeta.winner) {
         lines.push(`跨轨胜出：${decisionMeta.winner.label} ${fmt(decisionMeta.winner.score)}${decisionMeta.runnerUp ? ` > ${decisionMeta.runnerUp.label} ${fmt(decisionMeta.runnerUp.score)}` : ''}`);
       }
@@ -190,7 +195,7 @@ export function createMicroPanel({
   let launcherCustomBeat = 6;
   let cancelArcConfirm = false;
   let reweaveConfirm = false;
-  // 题材权重池折叠状态：null = 跟随预设（全随机收起、自定义展开）；用户手动点过后记住选择。
+  // 题材权重池折叠状态：null / true = 展开（默认常开，任何预设都不再自动折叠）；false = 用户手动收起。
   let themePoolOpen = null;
   // 最近点过的多元引擎：白话举例条实时展示它，解决手机端无 hover。
   let lastToggledEngine = 'cards';
@@ -201,6 +206,9 @@ export function createMicroPanel({
   let xrayOpen = false;
   let lastAnchorEl = null;
   let documentListenersBound = false;
+  // 长按屏蔽的时间兜底：长按会触发重渲染，旧按钮节点已脱链，
+  // 光靠闭包里的 longPressed 拦不住落在新节点上的那次 click。
+  let suppressClickUntil = 0;
   let progressTimer = null;
   let panelResizeObserver = null;
   let windowResizeHandler = null;
@@ -437,10 +445,21 @@ export function createMicroPanel({
     for (const m of MODULE_ORDER) {
       chatState.blocks[m.id] = 'off';
     }
-    for (const [id, w] of Object.entries(preset.weights || {})) {
-      if (w >= 3) chatState.blocks[id] = 'x3';
-      else if (w >= 2) chatState.blocks[id] = 'x2';
-      else if (w >= 1) chatState.blocks[id] = 'x1';
+    if (preset.isFullRandom) {
+      // 全随机 = 透明批量赋值：绝不忽略用户权重去走黑盒安全池。
+      // R18 锁开：16 个非成人题材置 ×1（擦边 / 色色保持 0）；锁关：18 个全部 ×1。
+      const r18Locked = globalSettings.r18Lock !== false;
+      for (const m of MODULE_ORDER) {
+        const adult = m.id === 'edge_tease' || m.id === 'nsfw_play';
+        if (adult && r18Locked) continue;
+        chatState.blocks[m.id] = 'x1';
+      }
+    } else {
+      for (const [id, w] of Object.entries(preset.weights || {})) {
+        if (w >= 3) chatState.blocks[id] = 'x3';
+        else if (w >= 2) chatState.blocks[id] = 'x2';
+        else if (w >= 1) chatState.blocks[id] = 'x1';
+      }
     }
     chatState.activePresetId = preset.id || preset.name;
     // 一键定调只联动玩家骰风味，绝不覆盖用户已选好的难度。
@@ -693,11 +712,29 @@ export function createMicroPanel({
   /** 挂起日常的多元附加信息：与真正注入的内容一一对应，绝不偷偷追加。 */
   function armedDailyExtraHtml(armedDaily) {
     const parts = [];
+    const items = Array.isArray(armedDaily.items) ? armedDaily.items.filter(Boolean) : [];
+    if (items.length > 1) {
+      parts.push(items.map((i) => `${i.trackIcon || i.moduleIcon || '•'} ${escapeHtml(i.trackName || i.moduleName || '')}`).join(' · '));
+    }
     if (armedDaily.contrast?.title) parts.push(`⚡ 错频·${escapeHtml(armedDaily.contrast.title)}`);
     if (armedDaily.subtraction?.label) parts.push(`✂️ 减法·${escapeHtml(armedDaily.subtraction.label)}`);
     if (armedDaily.foreshadow?.id) parts.push(`🔮 伏笔 ${escapeHtml(armedDaily.foreshadow.id)}`);
     if (armedDaily.activeForeshadowing) parts.push(`⏳ 伏笔倒计时 ${Number(armedDaily.activeForeshadowing.turnsLeft) || 0} 轮`);
     return parts.length ? `<div class="fd-armed-preview-lens">${parts.join(' · ')}</div>` : '';
+  }
+
+  /**
+   * 多模块齐交火的逐条清单：挂起卡与「本轮生效」共用。
+   * 同时兼容决策条目（trackIcon / trackName）与报告摘要（icon / name）。
+   */
+  function dailyItemsListHtml(items, { compact = false } = {}) {
+    const list = Array.isArray(items) ? items.filter((i) => i && (i.text || i.title)) : [];
+    if (list.length <= 1) return '';
+    return `<div class="fd-daily-items">${list.map((i) => `
+      <div class="fd-daily-item">
+        <span class="fd-daily-item-tag">${escapeHtml(i.trackIcon || i.icon || '•')} ${escapeHtml(i.trackName || i.name || '')}</span>
+        <span class="fd-daily-item-text">${escapeHtml(compact ? (i.title || i.text || '') : (i.text || i.title || ''))}</span>
+      </div>`).join('')}</div>`;
   }
 
   function buildArmedPreviewHtml({ armedDaily, armedInfo, armedEventInfo, inFlight }) {
@@ -710,7 +747,7 @@ export function createMicroPanel({
       ? `
         <div class="fd-armed-preview" data-fd-armed-kind="daily">
           <div class="fd-armed-preview-head">
-            <span class="fd-armed-preview-title">🎴 下轮日常 · <strong>${escapeHtml(armedDaily.title || '已挂起')}</strong></span>
+            <span class="fd-armed-preview-title">🎴 下轮日常 · <strong>${escapeHtml(armedDaily.title || '已挂起')}${Array.isArray(armedDaily.items) && armedDaily.items.length > 1 ? ` +${armedDaily.items.length - 1}` : ''}</strong></span>
             <span class="fd-armed-preview-tag">${escapeHtml(armedDaily.moduleIcon || '🃏')} ${escapeHtml(armedDaily.moduleName || '')}${armedDaily.intensity ? ` · ${escapeHtml(armedDaily.intensity)}` : ''}</span>
             <span class="fd-armed-preview-actions">
               <button type="button" class="fd-btn fd-mini-chip" id="fd_preview_daily_reroll">🔄 重抽</button>
@@ -718,6 +755,7 @@ export function createMicroPanel({
             </span>
           </div>
           <div class="fd-armed-preview-cue">${escapeHtml(armedDaily.cue || '')}</div>
+          ${dailyItemsListHtml(armedDaily.items)}
           ${armedDailyExtraHtml(armedDaily)}
           ${armedDaily.lens?.name ? `<div class="fd-armed-preview-lens">🎯 副透镜 · ${escapeHtml(armedDaily.lens.name)}${armedDaily.lens.guide ? `：${escapeHtml(armedDaily.lens.guide)}` : ''}</div>` : ''}
         </div>`
@@ -822,8 +860,6 @@ export function createMicroPanel({
     const dailyOn = chatState.dailyEnabled !== false;
     const r18Locked = globalSettings.r18Lock !== false;
     const subs = globalSettings.dailySubModules || {};
-    const allCoreOff = ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing'].every((key) => subs[key] === false);
-
     const strengthSeg = renderSegmented({
       name: 'strength',
       value: globalSettings.directiveStrength || 'standard',
@@ -854,29 +890,38 @@ export function createMicroPanel({
       ],
     }) : '';
 
-    const engines = [
-      { key: 'cards', icon: '🃏', name: '主题事件', sub: '按题材抽具体方向', example: '依据已选 18 题材权重，抽一张零道具纯方向导演卡。' },
-      { key: 'slots', icon: '🧩', name: '要素拼装', sub: '抽象要素混搭不重样', example: '随机把小波折、情绪转折与余韵拼成全新日常片段。' },
-      { key: 'furnace', icon: '🔥', name: '双词脑洞', sub: '两词跨界撞出火花', example: '用两个不相关的方向词碰撞出意料之外的轻小说展开。' },
-      { key: 'contrast', icon: '⚡', name: '意外反差', sub: '故意打破当下画风', example: '暧昧拉满时突遇接地气小插曲，或严肃对峙里突然破功。' },
-      { key: 'foreshadowing', icon: '🔮', name: '跨轮伏笔', sub: '先埋钩子隔轮回收', example: '本轮悄悄留个无害小悬念，3–6 轮后动态接回剧情。' },
-    ];
-    const modifier = { key: 'negativeConstraints', icon: '✂️', name: '导演禁令', sub: '治AI说教与秒解误会', example: '额外附一句短禁令，如「禁止用旁白解释角色心理」。' };
+    const rates = resolveDailyModuleRates(globalSettings);
+    // 统一 2 列 × 3 行：6 个模块同一套卡片，不再有 5+1 割裂分区。
+    const trackCardsHtml = DAILY_TRACKS.map((track) => {
+      const on = subs[track.key] !== false;
+      const pct = Math.round((rates[track.key] ?? track.rate) * 100);
+      const focused = lastToggledEngine === track.key;
+      return `<div class="fd-engine-card${on ? ' fd-on' : ''}${focused ? ' fd-engine-focused' : ''}" data-fd-subengine="${track.key}" role="switch" aria-checked="${on ? 'true' : 'false'}" tabindex="0">
+        <span class="fd-engine-card-head">
+          <span class="fd-engine-card-name">${track.icon} ${track.name}</span>
+          <button type="button" class="fd-engine-rate-pill${on ? '' : ' fd-off'}" data-fd-rate-step="${track.key}" title="点一下循环常用档位（15/30/50/75/100%），不会关闭模块">${on ? `${pct}%` : '关'}</button>
+        </span>
+        <span class="fd-engine-card-sub">${track.sub}</span>
+      </div>`;
+    }).join('');
 
-    const engineCard = (engine, isModifier = false) => {
-      const on = subs[engine.key] !== false;
-      return `<button type="button" class="fd-engine-card${on ? ' fd-on' : ''}${isModifier ? ' fd-engine-modifier' : ''}" data-fd-subengine="${engine.key}" role="switch" aria-checked="${on ? 'true' : 'false'}">
-        <span class="fd-engine-card-icon">${engine.icon}</span>
-        <span class="fd-engine-card-name">${engine.name}</span>
-        <span class="fd-engine-card-sub">${engine.sub}</span>
-        <span class="fd-engine-card-check">${on ? '✓' : ''}</span>
-      </button>`;
-    };
-
-    const activeEngine = engines.find((e) => e.key === lastToggledEngine) || engines[0];
-    const exampleHtml = allCoreOff
-      ? '<span class="fd-engine-example-warn">⚠️ 至少开启 1 项产出引擎日常才会生效</span><button type="button" class="fd-btn fd-mini-chip" id="fd_daily_restore_recommended">恢复推荐组合</button>'
-      : `💬 ${escapeHtml(activeEngine.example)}`;
+    const focusedTrack = DAILY_TRACKS.find((track) => track.key === lastToggledEngine) || DAILY_TRACKS[0];
+    const focusedRate = rates[focusedTrack.key] ?? focusedTrack.rate;
+    const allTracksOff = DAILY_TRACKS.every((track) => subs[track.key] === false);
+    const exampleHtml = allTracksOff
+      ? '<span class="fd-engine-example-warn">⚠️ 日常模块已全部关闭</span><button type="button" class="fd-btn fd-mini-chip" id="fd_daily_restore_recommended">恢复默认</button>'
+      : `💬 ${escapeHtml(focusedTrack.name)} · ${escapeHtml(focusedTrack.sample)}`;
+    const rateFocusHtml = `
+      <div class="fd-rate-focus" id="fd_rate_focus">
+        <div class="fd-rate-focus-row" id="fd_daily_example">${exampleHtml}</div>
+        <div class="fd-rate-focus-row">
+          <span class="fd-rate-focus-label" id="fd_rate_label">${focusedTrack.rateLabel}</span>
+          <button type="button" class="fd-btn fd-mini-chip" data-fd-rate-delta="-5" aria-label="降低 5%">-5%</button>
+          <input type="range" class="fd-rate-slider" id="fd_rate_slider" min="0" max="100" step="5" value="${Math.round(focusedRate * 100)}" data-fd-rate-slider="${focusedTrack.key}" aria-label="${focusedTrack.name} ${focusedTrack.rateLabel}">
+          <span class="fd-rate-value" id="fd_rate_value">${Math.round(focusedRate * 100)}%</span>
+          <button type="button" class="fd-btn fd-mini-chip" data-fd-rate-delta="5" aria-label="提高 5%">+5%</button>
+        </div>
+      </div>`;
 
     return `
       <div class="fd-tab-pane" data-fd-pane="vibe">
@@ -893,12 +938,10 @@ export function createMicroPanel({
         ${presetsHtml ? `<div class="fd-presets-row" id="fd_presets_row">${presetsHtml}</div>` : ''}
 
         <div class="fd-engine-section">
-          <div class="fd-engine-section-title">玩法引擎 · 核心产出（每轮只出 1 项）</div>
-          <div class="fd-engine-grid">${engines.map((e) => engineCard(e)).join('')}</div>
-          <div class="fd-engine-section-title">文风修饰（每轮最多 1 条）</div>
-          ${engineCard(modifier, true)}
+          <div class="fd-engine-section-title">日常玩法模块（支持叠加）</div>
+          <div class="fd-engine-grid">${trackCardsHtml}</div>
         </div>
-        <div class="fd-engine-example${allCoreOff ? ' fd-engine-example-danger' : ''}" id="fd_daily_example">${exampleHtml}</div>
+        ${rateFocusHtml}
 
         ${cellsHtml}
 
@@ -906,9 +949,10 @@ export function createMicroPanel({
         <div class="fd-armed-card${inFlight ? ' fd-armed-card-busy' : ''}">
           <div class="fd-armed-card-head">
             <span>${inFlight ? '⏳ 命运演算中 · 使用已挂起' : '🎴 下轮已挂起日常'}</span>
-            <span class="fd-armed-card-tier" style="color:var(--fd-accent);">${escapeHtml(armedDaily.moduleIcon || '🃏')} ${escapeHtml(armedDaily.moduleName || '')}</span>
+            <span class="fd-armed-card-tier" style="color:var(--fd-accent);">${escapeHtml(armedDaily.moduleIcon || '🃏')} ${escapeHtml(armedDaily.moduleName || '')}${Array.isArray(armedDaily.items) && armedDaily.items.length > 1 ? ` +${armedDaily.items.length - 1}` : ''}</span>
           </div>
           <div class="fd-armed-card-cue"><strong>${escapeHtml(armedDaily.title || '')}</strong></div>
+          ${dailyItemsListHtml(armedDaily.items)}
           ${armedDailyExtraHtml(armedDaily)}
           ${armedDaily.lens?.name ? `<div class="fd-muted-note">🎯 ${t('l1.daily.lens', { name: escapeHtml(armedDaily.lens.name) })}</div>` : ''}
           <div class="fd-armed-card-cue">${escapeHtml(armedDaily.cue || '')}</div>
@@ -1506,6 +1550,7 @@ export function createMicroPanel({
           </details>
         ` : `<div class="fd-muted-note">${t('common.empty')}</div>`}
         ${deliveryHtml}
+        ${dailyItemsListHtml(report?.dailyItems)}
         <div class="fd-row" style="justify-content:flex-start;">
           ${report?.status === 'injected' ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_swipe_reroll">${t('l1.report.swipe')}</button>` : ''}
           ${report?.diceRoll != null ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_reroll_last_dice">${t('l1.report.rerollDice')}</button>` : ''}
@@ -1550,7 +1595,6 @@ export function createMicroPanel({
     })).filter((x) => x.weight > 0);
     const totalWeight = activeEntries.reduce((sum, x) => sum + x.weight, 0);
     const isRandomMode = activeEntries.length === 0;
-    const randomPool = new Set(globalSettings.safeRandomPool || DEFAULT_SAFE_RANDOM_POOL);
 
     const presets = [...(runtimeData?.diceAndPresets?.presets || [])];
     const presetsHtml = presets
@@ -1568,7 +1612,7 @@ export function createMicroPanel({
         const pct = Math.round((weight / totalWeight) * 100);
         return `<div class="fd-ratio-seg" style="width:${(weight / totalWeight) * 100}%;background:${mod.color};" title="${escapeHtml(mod.name)} ${pct}%"></div>`;
       }).join('')
-      : `<div class="fd-ratio-seg" style="width:100%;background:var(--fd-accent);opacity:0.45;" title="安全全随机底池（${randomPool.size} 模块）"></div>`;
+      : `<div class="fd-ratio-seg" style="width:100%;background:var(--fd-border);opacity:0.45;" title="尚无启用题材：点任一题材标签即刻开始"></div>`;
 
     // 18 题材按 4 个语义分组；三态一眼可读（关 / ×1 / ×2·×3），不再使用神秘小圆点。
     const themeGroups = [
@@ -1597,12 +1641,20 @@ export function createMicroPanel({
         <div class="fd-theme-chips">${group.ids.map(chipFor).join('')}</div>
       </div>`).join('');
     const summaryText = activeEntries.length === 0
-      ? `安全随机 ${randomPool.size}/18`
-      : `已启 ${activeEntries.length} 项 · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
-    const poolOpen = themePoolOpen === null ? !isRandomMode : themePoolOpen;
+      ? '已启 0/18 · 点题材标签开始'
+      : `已启 ${activeEntries.length}/18 · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
+    // 默认常开：任何预设（含全随机）之后题材标签都必须保持可点，绝不因预设而折叠。
+    const poolOpen = themePoolOpen !== false;
     const cellsHtml = `
       <details class="fd-theme-pool" id="fd_theme_pool" ${poolOpen ? 'open' : ''}>
-        <summary class="fd-theme-pool-head"><span class="fd-theme-pool-title">题材权重池 · ${escapeHtml(summaryText)}</span><span class="fd-theme-pool-hint">展开微调 ▾</span></summary>
+        <summary class="fd-theme-pool-head">
+          <span class="fd-theme-pool-title">题材权重池 · ${escapeHtml(summaryText)}</span>
+          <span class="fd-theme-pool-actions">
+            <button type="button" class="fd-theme-mini" data-fd-pool-fill="1" title="把可用题材全部设为 ×1（尊重 R18 锁）">全开×1</button>
+            <button type="button" class="fd-theme-mini" data-fd-pool-clear="1" title="把全部题材清零">全清</button>
+            <span class="fd-theme-pool-hint">${poolOpen ? '收起 ▴' : '展开微调 ▾'}</span>
+          </span>
+        </summary>
         <div class="fd-theme-groups">${themeGroupsHtml}</div>
         <div class="fd-ratio-bar">${ratioHtml}</div>
         <div class="fd-muted-note">左键 关→×1→×2→×3 · 右键/长按 屏蔽</div>
@@ -1861,6 +1913,7 @@ export function createMicroPanel({
       let pressTimer = null;
       let longPressed = false;
       let moved = false;
+      let pressing = false;
       let startX = 0;
       let startY = 0;
 
@@ -1871,21 +1924,31 @@ export function createMicroPanel({
         }
       };
       const pointOf = (e) => e?.touches?.[0] || e?.changedTouches?.[0] || e;
-      // 绝不 preventDefault：竖向滑动必须 100% 交还浏览器原生滚动。
+      /**
+       * 绝不 preventDefault：竖向滑动必须 100% 交还浏览器原生滚动。
+       * 关键：无论鼠标还是触屏都必须复位标志位；长按计时只给触屏类指针开。
+       * 旧实现里鼠标 pointerdown 直接 return，导致 moved 被上一次 pointermove 置脏后，
+       * 下一次普通点击被 click 守卫吞掉 —— 这就是「题材标签要点两下」的根因。
+       */
       const onPressStart = (e) => {
+        pressing = true;
         longPressed = false;
         moved = false;
         const point = pointOf(e);
         startX = Number(point?.clientX) || 0;
         startY = Number(point?.clientY) || 0;
         clearPress();
+        const isMouse = e?.pointerType === 'mouse' || (e?.type === 'mousedown');
+        if (isMouse) return; // 鼠标没有长按屏蔽，只保留位移判定
         pressTimer = setTimeout(() => {
           pressTimer = null;
           longPressed = true;
+          suppressClickUntil = Date.now() + 600;
           toggleBlockBlacklist(modId);
         }, 400);
       };
       const onPressMove = (e) => {
+        if (!pressing) return; // 没按住时的移动绝不允许污染下一次点击
         const point = pointOf(e);
         const dx = (Number(point?.clientX) || 0) - startX;
         const dy = (Number(point?.clientY) || 0) - startY;
@@ -1894,9 +1957,13 @@ export function createMicroPanel({
           clearPress(); // 位移超过阈值 = 滑动意图，立即取消长按
         }
       };
-      const onPressEnd = () => clearPress();
+      const onPressEnd = () => {
+        pressing = false;
+        clearPress();
+      };
 
       cell.addEventListener('click', (e) => {
+        if (Date.now() < suppressClickUntil) return;
         if (longPressed || moved) {
           longPressed = false;
           moved = false;
@@ -1914,17 +1981,23 @@ export function createMicroPanel({
         toggleBlockBlacklist(modId);
       });
 
-      for (const type of ['touchstart', 'pointerdown']) {
-        cell.addEventListener(type, (e) => {
-          if (e?.pointerType === 'mouse') return; // 鼠标长按不是触屏兜底
-          onPressStart(e);
-        }, { passive: true });
-      }
-      for (const type of ['touchmove', 'pointermove']) {
-        cell.addEventListener(type, onPressMove, { passive: true });
-      }
-      for (const type of ['touchend', 'touchcancel', 'pointerup', 'pointercancel']) {
-        cell.addEventListener(type, onPressEnd, { passive: true });
+      // 只用一套指针事件：PointerEvent 可用时不再叠加 touch* 造成双份计时器。
+      if (typeof window !== 'undefined' && window.PointerEvent) {
+        cell.addEventListener('pointerdown', onPressStart, { passive: true });
+        cell.addEventListener('pointermove', onPressMove, { passive: true });
+        for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+          cell.addEventListener(type, onPressEnd, { passive: true });
+        }
+      } else {
+        for (const type of ['touchstart', 'mousedown']) {
+          cell.addEventListener(type, onPressStart, { passive: true });
+        }
+        for (const type of ['touchmove', 'mousemove']) {
+          cell.addEventListener(type, onPressMove, { passive: true });
+        }
+        for (const type of ['touchend', 'touchcancel', 'mouseup', 'mouseleave']) {
+          cell.addEventListener(type, onPressEnd, { passive: true });
+        }
       }
     }
 
@@ -1955,10 +2028,10 @@ export function createMicroPanel({
       render();
     });
 
-    // 5+1 多元引擎微卡片：点一下切换开关，并用白话举例条即时解释刚点的这一项。
-    for (const btn of el.querySelectorAll('[data-fd-subengine]')) {
-      btn.addEventListener('click', () => {
-        const key = btn.getAttribute('data-fd-subengine');
+    // 6 卡：点主体切开关并聚焦；点右上角概率胶囊只调概率、绝不关闭模块。
+    for (const card of el.querySelectorAll('[data-fd-subengine]')) {
+      const key = card.getAttribute('data-fd-subengine');
+      const toggle = () => {
         const gs = getGlobalSettings();
         gs.dailySubModules = { ...(gs.dailySubModules || {}) };
         gs.dailySubModules[key] = gs.dailySubModules[key] === false;
@@ -1966,14 +2039,80 @@ export function createMicroPanel({
         saveGlobalSettings(host);
         onStateChanged?.();
         render();
+      };
+      card.addEventListener('click', (e) => {
+        if (e.target.closest?.('[data-fd-rate-step]')) return;
+        toggle();
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        toggle();
       });
     }
+
+    for (const pill of el.querySelectorAll('[data-fd-rate-step]')) {
+      pill.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const key = pill.getAttribute('data-fd-rate-step');
+        const gs = getGlobalSettings();
+        const rates = { ...resolveDailyModuleRates(gs) };
+        const wasOff = (gs.dailySubModules || {})[key] === false;
+        if (wasOff) {
+          // 原本关闭：点胶囊 = 开启并跳到该模块默认值（不是循环）。
+          rates[key] = DAILY_TRACK_BY_KEY[key]?.rate ?? 0.3;
+        } else {
+          const cur = Math.round(rates[key] * 100);
+          const steps = DAILY_RATE_STEPS.map((v) => Math.round(v * 100));
+          rates[key] = (steps.find((v) => v > cur) ?? steps[0]) / 100;
+        }
+        gs.dailyModuleRates = rates;
+        if (wasOff) {
+          gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: true };
+        }
+        lastToggledEngine = key;
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+
+    const nudgeDailyRate = (delta) => {
+      const gs = getGlobalSettings();
+      const rates = { ...resolveDailyModuleRates(gs) };
+      const key = lastToggledEngine;
+      rates[key] = Math.max(0, Math.min(100, Math.round(rates[key] * 100) + delta)) / 100;
+      gs.dailyModuleRates = rates;
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    };
+    for (const btn of el.querySelectorAll('[data-fd-rate-delta]')) {
+      btn.addEventListener('click', () => nudgeDailyRate(Number(btn.getAttribute('data-fd-rate-delta')) || 0));
+    }
+    const rateSlider = el.querySelector('[data-fd-rate-slider]');
+    rateSlider?.addEventListener('input', (e) => {
+      const key = e.target.getAttribute('data-fd-rate-slider');
+      const gs = getGlobalSettings();
+      const rates = { ...resolveDailyModuleRates(gs) };
+      rates[key] = Math.max(0, Math.min(100, Number(e.target.value) || 0)) / 100;
+      gs.dailyModuleRates = rates;
+      saveGlobalSettings(host);
+      // 拖动中只做局部更新：整块重绘会销毁滑块、直接打断拖动。
+      const valueEl = el.querySelector('#fd_rate_value');
+      if (valueEl) valueEl.textContent = `${Math.round(rates[key] * 100)}%`;
+      const pill = el.querySelector(`[data-fd-rate-step="${key}"]`);
+      if (pill) pill.textContent = `${Math.round(rates[key] * 100)}%`;
+      onStateChanged?.();
+    });
+    rateSlider?.addEventListener('change', () => render());
 
     el.querySelector('#fd_daily_restore_recommended')?.addEventListener('click', () => {
       const gs = getGlobalSettings();
       gs.dailySubModules = {
         cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true,
       };
+      gs.dailyModuleRates = { ...DEFAULT_DAILY_MODULE_RATES };
       saveGlobalSettings(host);
       onStateChanged?.();
       render();
@@ -1981,6 +2120,37 @@ export function createMicroPanel({
 
     el.querySelector('#fd_theme_pool')?.addEventListener('toggle', (e) => {
       themePoolOpen = Boolean(e.target.open);
+      // 折叠头文案必须与真实开合状态严格同步（旧的静态「展开微调 ▾」永远不更新）。
+      const hint = e.target.querySelector('.fd-theme-pool-hint');
+      if (hint) hint.textContent = themePoolOpen ? '收起 ▴' : '展开微调 ▾';
+    });
+
+    // 题材池快捷钮：全开×1 尊重 R18 锁；全清一律清零；都必须阻止冒泡以免误触折叠。
+    el.querySelector('[data-fd-pool-fill]')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const cs = getChatState();
+      const gs = getGlobalSettings();
+      const r18Locked = gs.r18Lock !== false;
+      for (const m of MODULE_ORDER) {
+        if (cs.blocks[m.id] === 'blocked') continue;
+        const adult = m.id === 'edge_tease' || m.id === 'nsfw_play';
+        cs.blocks[m.id] = adult && r18Locked ? 'off' : 'x1';
+      }
+      cs.activePresetId = '';
+      saveChatState(host);
+      onStateChanged?.();
+      render();
+    });
+    el.querySelector('[data-fd-pool-clear]')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const cs = getChatState();
+      for (const m of MODULE_ORDER) cs.blocks[m.id] = 'off';
+      cs.activePresetId = '';
+      saveChatState(host);
+      onStateChanged?.();
+      render();
     });
 
     el.querySelector('#fd_open_rules')?.addEventListener('click', () => {
