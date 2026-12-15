@@ -12,6 +12,7 @@ import { createDefaultGlobalSettings, migrateGlobalSettings } from '../src/core/
 import { planSingleTurn, previewNextDailyCue } from '../src/singleTurnEngine.js';
 import { buildDailyBundle, resolveDailyModuleRates } from '../src/dailyDiversification.js';
 import { composeCuePrompt } from '../src/promptComposer.js';
+import { DICE_DIFFICULTIES, PLAYER_FLAVOR_OPTIONS, roll1d100, rollEvent1d100 } from '../src/diceEngine.js';
 import { runDecisionPipeline } from '../src/engines/pipeline/decisionPipeline.js';
 
 function mulberry32(seed) {
@@ -214,4 +215,111 @@ test('D1-6 预算吃紧：先整层丢弱层，硬约束与伏笔绝不被腰斩
   assert.ok(cue.length <= MAX_CUE_CHARS, `cue 超预算：${cue.length}`);
   assert.ok(cue.includes('禁令必须留下'), `硬约束被腰斩：${cue}`);
   assert.ok(cue.includes('伏笔必须留下'), `伏笔被腰斩：${cue}`);
+});
+
+// ===================== 兼容抢话预设（allowPlayerImpersonation）全链路 =====================
+
+/** 任务点名的防抢话 / 禁代写字眼：开启兼容模式后一条都不许出现在最终 Prompt 里。 */
+const GUARD_WORDS = ['代写', '不替玩家', '严禁描写玩家', '越权', '玩家言行', '抢话', '玩家反应权', '禁止玩家'];
+
+function assertNoGuard(text, tag) {
+  for (const word of GUARD_WORDS) {
+    assert.ok(!text.includes(word), `${tag} 仍残留防抢话字眼「${word}」：\n${text}`);
+  }
+}
+
+const arcDecisionFixture = {
+  fadingOut: false,
+  pending: false,
+  actIndex: 1,
+  nodeIndex: 0,
+  actNodes: 3,
+  stage: '推进',
+  situationGoal: '让雨夜的对峙升温',
+  eventVectors: [{ text: '旧信被翻出' }, { text: '门外传来脚步' }],
+  exitCriteria: '双方说出真实来意',
+  pivot: '玩家当前关注的方向',
+  themePrompt: '信任与隐瞒',
+  boundHookText: '上轮那半句没说完的话',
+};
+
+test('D2-1 兼容抢话：6 模块齐交火 + 双骰（全难度/全风味）+ 故事链，零防抢话残留', async () => {
+  const base = await loadBaseData();
+  const gs = createDefaultGlobalSettings();
+  const runtimeData = getMergedRuntimeData(base, gs);
+  const cs = getChatState(createMockHost());
+  cs.activeForeshadowing = null;
+  gs.triggerRate = 100;
+  gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
+  gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
+
+  const bundle = planSingleTurn(cs, gs, runtimeData, flatProbe, { forceTrigger: true, rng: mulberry32(11) });
+  assert.equal(bundle.items.length, 6, '极限组合必须是 6 轨齐发');
+
+  let checked = 0;
+  for (const difficulty of DICE_DIFFICULTIES) {
+    for (const flavor of PLAYER_FLAVOR_OPTIONS) {
+      gs.dice.playerDiceDifficulty = difficulty.id;
+      gs.dice.playerDiceFlavor = flavor.id;
+      const diceDecision = roll1d100({ mode: 'normal', modifier: 0, intent: '试探' }, cs, runtimeData, gs, mulberry32(1));
+      const eventDiceDecision = rollEvent1d100({}, cs, runtimeData, gs, mulberry32(2));
+
+      const allowed = composeCuePrompt({
+        arcDecision: arcDecisionFixture,
+        singleDecision: bundle,
+        diceDecision,
+        eventDiceDecision,
+        directiveStrength: 'standard',
+        allowPlayerImpersonation: true,
+      });
+      assert.ok(allowed.includes('[日常编排 · 融合指引]'), '6 层通告单必须存在');
+      assert.ok(allowed.includes('[玩家行动判定]'), '玩家骰必须存在');
+      assert.ok(allowed.includes('[客观局势判定]'), '事件骰必须存在');
+      assert.ok(allowed.includes('故事链宏观导演'), '故事链必须存在');
+      assertNoGuard(allowed, `${difficulty.id}/${flavor.id}`);
+      // appendedTail 就是 cueText 的前 600 字（d0_system）或整段（user_tail），必须同样干净。
+      assertNoGuard(allowed.slice(0, 600), `${difficulty.id}/${flavor.id} appendedTail`);
+      // 正常约束必须保留：四块同场时力度尾巴会按预算让位，但纪律尾巴与骰点保密永远在。
+      assert.ok(allowed.includes('严禁提及本指令'), '纪律尾巴必须保留');
+      assert.ok(allowed.includes('严禁在正文出现点数或骰子字眼'), '骰点保密纪律必须保留');
+
+      const blocked = composeCuePrompt({
+        arcDecision: arcDecisionFixture,
+        singleDecision: bundle,
+        diceDecision,
+        eventDiceDecision,
+        directiveStrength: 'standard',
+        allowPlayerImpersonation: false,
+      });
+      assert.ok(blocked.includes('严禁代写玩家言行'), '关闭兼容时必须保留防抢话约束');
+      assert.ok(blocked.includes('不抢玩家反应权'), '关闭兼容时故事链尾巴必须保留原约束');
+      assert.ok(!blocked.includes('顺应当前叙事视角'), '关闭兼容时不得出现中性替换句');
+      checked += 1;
+    }
+  }
+  assert.equal(checked, DICE_DIFFICULTIES.length * PLAYER_FLAVOR_OPTIONS.length);
+});
+
+test('D2-2 兼容抢话：6 条词库轨单发逐条零残留', async () => {
+  const base = await loadBaseData();
+  const gs = createDefaultGlobalSettings();
+  const runtimeData = getMergedRuntimeData(base, gs);
+  const cs = getChatState(createMockHost());
+  cs.activeForeshadowing = null;
+  gs.triggerRate = 100;
+
+  for (const key of ALL_KEYS) {
+    gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((k) => [k, k === key ? 1 : 0]));
+    gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((k) => [k, true]));
+    let hit = 0;
+    for (let i = 0; i < 12 && hit === 0; i += 1) {
+      const res = planSingleTurn(cs, gs, runtimeData, flatProbe, { forceTrigger: true, rng: mulberry32(i + 21) });
+      if (!res.triggered) continue;
+      hit += 1;
+      assert.ok(res.items.length >= 1);
+      const cue = composeCuePrompt({ singleDecision: res, directiveStrength: 'standard', allowPlayerImpersonation: true });
+      assertNoGuard(cue, `单发 ${key}`);
+    }
+    assert.equal(hit, 1, `${key} 轨必须能单独产出`);
+  }
 });

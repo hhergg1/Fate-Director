@@ -14,7 +14,7 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-- `node --test scripts/test-*.mjs` → **238 / 238 全部通过**
+- `node --test scripts/test-*.mjs` → **241 / 241 全部通过**
   - 动态导入检查 `node scripts/check-imports.mjs` → **43 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
@@ -37,7 +37,7 @@ Fate & Weave/
 │   ├── test-engines.mjs          # 引擎基线测试（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/6 模块统一卡片、双骰 UI、AI 楼层限定/悬浮窗/小魔棒/品牌标题/形态原子切换与双端拖拽、单击必生效/透明全随机（76）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/6 模块统一卡片、双骰 UI、AI 楼层限定/悬浮窗/小魔棒/品牌标题/形态原子切换与双端拖拽、单击必生效/透明全随机/抢话开关读写（77）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
@@ -46,7 +46,7 @@ Fate & Weave/
 │   ├── test-armed-roll.mjs        # 主动挂起手掷：中断保活/落地核销、切刻度联动、生效豁免与互斥、切聊清零、删楼保活、内联优先（6）
 │   ├── test-arc-daily-armed.mjs   # 日常挂起闭环、重编本节已移除、归一化节数伸缩、宽容补齐、裁判 O(1)、幕间休整、元数据优先级（15）
 │   ├── test-daily-v52.mjs         # v5.2 词库完整性、6 子模块开关、6 层通告单渲染、错频老实触发、命运骰解耦、伏笔单槽/冻结/Swipe 幂等、挂起预览一致（14）
-│   ├── test-daily-parallel.mjs    # 6 轨并行齐交火、概率全 0 安全、手抽加权保底、透明全随机与旧档迁移、6 层通告单顺序、预算降级保硬约束、Swipe 组合包 lock/reroll（6）
+│   ├── test-daily-parallel.mjs    # 6 轨并行齐交火、概率全 0 安全、手抽加权保底、透明全随机与旧档迁移、6 层通告单顺序、预算降级保硬约束、Swipe 组合包 lock/reroll、抢话模式全链路零残留（8）
 │   ├── test-director-brain.mjs    # 四合一单次 HTTP、≤60 题、四区独立结算、6 轨并行过线、动态门槛、挂起路径、渠道容量、失败降级、精简 X-Ray（12）
 │   ├── test-dice-v2.mjs           # 4 级难度区间、双轨独立难度、事件骰恒定通用、旧档迁移、挂起生命周期、4KB 保护、swipePolicy（7）
 │   └── test-ui-floating.mjs       # 界面三形态 Schema/迁移、导入导出文件名、悬浮几何钳位、手势阈值、小魔棒状态、fixed 红线、manifest 品牌兼容（9）
@@ -142,7 +142,7 @@ Fate & Weave/
 # 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（238/238）
+# 2. 运行全部单元测试（241/241）
 node --test scripts/test-*.mjs
 
 # 3. 动态导入自检（index.js + src/**/*.js，共 43 个运行时模块）
@@ -344,4 +344,5 @@ node scripts/check-imports.mjs
 - **四合一大脑**：Zone A 按轨分组、每轨独立过动态门槛 `max(静默线, 0.90 - rate * 0.45)`，多轨可同轮叠加；Zone B 门槛 `0.85 - rate * 0.35`，`rate = 0` 跳过；Zone C/D 照常独立结算。仍是**单次 HTTP、≤60 题**。
 - **通告单**：单层保持极简单段（不加融合头）；≥2 层渲染 `[日常编排 · 融合指引]` + 固定顺序 `主事件 → 节奏参考 → 气氛反差 → 灵感佐料 → 伏笔暗线 → 写法硬约束（置底）`；命运骰与故事链区块完全独立。单块上限放宽到 420/500 字以完整容纳 6 层；预算吃紧时**先整层丢弱层**（佐料 → 反差 → 节奏），绝不腰斩置底的硬约束与伏笔。
 - **UI**：6 卡统一 2×3 网格（点卡片切开关并聚焦、点右上概率胶囊只调概率不关闭，关闭态点它=开启并跳默认值）；底部两行「真实样例 + 精调条」（`-5% / 滑块 / +5%`，伏笔标注「埋笔概率」）；顶栏 / 悬浮条胶囊显示领衔项短名 + `+N`；挂起卡与「本轮生效」逐条列出命中模块与文案；楼层快照额外记录轨名以支持多模块角标。
-- **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**238/238**）、词库零漂移、`git diff --check` 干净。无头 Chrome（真实 CDP 鼠标序列 `pointermove → pointerdown → pointerup → click`）在 1280×800 与 375×667 实测 **10/10**：全随机后单击题材标签一次即 `×1 → ×2`、切日常预设后单击一次即生效、折叠头文案同步、全清 / 全开×1 生效且不误触折叠、概率胶囊只调不关并聚焦精调条、`±5%` 与滑块实时落盘、6 卡副标零截断、375×667 日常 Tab 可滚到底、胶囊 `+5` 文案且 375px 零溢出、浅色主题同样零溢出零截断。探针与临时 E2E 脚本测完已删除。
+- **兼容抢话预设回归**：`allowPlayerImpersonation` 全链路复查通过——工作台「导演规则」第一屏的 `#fd_allow_impersonation` 仍直读写 `globalSettings.allowPlayerImpersonation`；`promptComposer` 只在开启时把故事链尾巴的「不抢玩家反应权」换成中性句、并去掉纪律里的「严禁代写玩家言行」；词库侧无任何防抢话条款（`banned` 扫描 5 份 data 全零命中），24 条减法禁令不含玩家视角条款，`pickNegativeConstraint` 的抢话过滤继续保留。新增极限组合单测：6 模块齐交火 + 玩家骰（4 难度 × 5 风味）+ 客观事件骰 + 故事链，开启时零残留、关闭时约束完整。
+- **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**241/241**）、词库零漂移、`git diff --check` 干净。无头 Chrome（真实 CDP 鼠标序列 `pointermove → pointerdown → pointerup → click`）在 1280×800 与 375×667 实测 **10/10**：全随机后单击题材标签一次即 `×1 → ×2`、切日常预设后单击一次即生效、折叠头文案同步、全清 / 全开×1 生效且不误触折叠、概率胶囊只调不关并聚焦精调条、`±5%` 与滑块实时落盘、6 卡副标零截断、375×667 日常 Tab 可滚到底、胶囊 `+5` 文案且 375px 零溢出、浅色主题同样零溢出零截断。探针与临时 E2E 脚本测完已删除。

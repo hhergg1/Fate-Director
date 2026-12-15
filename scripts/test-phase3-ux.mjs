@@ -2731,6 +2731,25 @@ test('P4-24 工作台：日常玩法 6 开关 + 6 独立概率 + 全关温和提
   }
 });
 
+test('P4-24b 工作台：兼容抢话预设开关读写 allowPlayerImpersonation', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.workbench.open('rules');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    const box = backdrop.querySelector('#fd_allow_impersonation');
+    assert.ok(box, '导演规则第一屏必须保留「兼容抢话预设」开关');
+    assert.ok(!box.checked, '默认关闭，旧存档行为不变');
+    box.checked = true;
+    fireEvent(box, 'change');
+    assert.equal(ui.gs.allowPlayerImpersonation, true, '勾选必须写入 allowPlayerImpersonation');
+    box.checked = false;
+    fireEvent(box, 'change');
+    assert.equal(ui.gs.allowPlayerImpersonation, false, '取消勾选必须写回 false');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
 test('P4-25 工作台：故事链区无重复节数项，保留幕间与迷雾；决策模型提供时机接管开关', async () => {
   const ui = await bootUiHarness();
   try {
