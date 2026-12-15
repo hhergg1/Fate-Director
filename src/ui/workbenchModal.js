@@ -37,7 +37,7 @@ import {
   withButtonLock,
 } from './dom.js';
 import { clearDiagnostics, getDiagnostics, reportError } from '../core/diagnostics.js';
-import { createDefaultGlobalSettings } from '../core/schema.js';
+import { createDefaultGlobalSettings, enforceUiDisplayInvariants } from '../core/schema.js';
 import { fetchModelList } from '../core/modelFetcher.js';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
@@ -286,6 +286,7 @@ export function createWorkbenchModal({
   getRuntimeData,
   rebuildRuntimeData,
   onStateChanged,
+  onOverlayVisibilityChanged,
 }) {
   let backdrop = null;
   let activeHub = 'rules';
@@ -353,6 +354,7 @@ export function createWorkbenchModal({
     escapeUnsubscribe = null;
     backdrop?.remove();
     backdrop = null;
+    onOverlayVisibilityChanged?.();
   }
 
   // ---------- 状态胶囊：模型通道实时状态 ----------
@@ -487,6 +489,17 @@ export function createWorkbenchModal({
         { value: 'bold', label: '大胆' },
       ],
     });
+    const displayModeSeg = segmented({
+      name: 'display-mode',
+      value: gs.uiDisplayMode || 'floor',
+      attrName: 'data-fd-display-mode',
+      size: 'sm',
+      options: [
+        { value: 'floor', label: '📌 楼层胶囊' },
+        { value: 'floating', label: '🫧 悬浮窗' },
+        { value: 'wand_only', label: '🪄 仅小魔棒' },
+      ],
+    });
 
     return `
       <div class="fd-hub-head">
@@ -495,6 +508,23 @@ export function createWorkbenchModal({
       </div>
 
       ${renderRunTierCard(gs)}
+
+      <section class="fd-section-card" id="fd_ui_entry_section">
+        <div class="fd-section-title">🖥️ 界面与入口</div>
+        <div class="fd-muted-note" style="margin-bottom:4px;">决定 Fate Director 平时以什么形态出现在聊天界面；随时可一键互切。</div>
+        ${settingRow({
+          title: '显示形态',
+          desc: '楼层胶囊跟随最新 AI 楼层；悬浮窗可自由拖动贴边；仅小魔棒只保留扩展菜单入口。',
+          controlHtml: displayModeSeg,
+        })}
+        ${settingRow({
+          title: '🪄 在小魔棒菜单显示入口',
+          desc: (gs.uiDisplayMode || 'floor') === 'wand_only'
+            ? '仅小魔棒形态必须保留入口，否则将无法再打开面板（已自动锁定）。'
+            : '关闭后扩展菜单里不再出现「命运导演」一行。',
+          controlHtml: `<input type="checkbox" id="fd_show_wand_entry" ${gs.showWandEntry !== false || (gs.uiDisplayMode || 'floor') === 'wand_only' ? 'checked' : ''} ${(gs.uiDisplayMode || 'floor') === 'wand_only' ? 'disabled' : ''}>`,
+        })}
+      </section>
 
       <section class="fd-section-card">
         <div class="fd-section-title">🎯 常用设置</div>
@@ -2715,6 +2745,20 @@ export function createWorkbenchModal({
     });
 
     // ---------- 导演规则中心：外观 ----------
+    bindSegmented('data-fd-display-mode', (value) => {
+      gs.uiDisplayMode = ['floor', 'floating', 'wand_only'].includes(value) ? value : 'floor';
+      enforceUiDisplayInvariants(gs);
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
+    backdrop.querySelector('#fd_show_wand_entry')?.addEventListener('change', (e) => {
+      gs.showWandEntry = Boolean(e.target.checked);
+      enforceUiDisplayInvariants(gs);
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
     for (const btn of backdrop.querySelectorAll('[data-fd-theme-pick]')) {
       btn.addEventListener('click', () => {
         gs.theme = applyTheme(btn.getAttribute('data-fd-theme-pick'));
@@ -2795,6 +2839,7 @@ export function createWorkbenchModal({
       backdrop.querySelector(focusCard === 'writer' ? '#fd_writer_card' : '#fd_decision_card')
         ?.scrollIntoView?.({ block: 'nearest' });
     }
+    onOverlayVisibilityChanged?.();
   }
 
   return { open, close, render };

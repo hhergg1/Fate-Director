@@ -25,6 +25,8 @@ import { createSettingsDrawer, deriveRunMode } from '../src/st/drawerSettings.js
 import { requestLlmBypass, TransportError } from '../src/core/transport.js';
 import { detectExternalEndpointChanges, buildDiagnosticsReport, resolveWorkbenchTarget } from '../src/ui/workbenchModal.js';
 import { createStatusBadge } from '../src/ui/statusBadge.js';
+import { createFloatingDock } from '../src/ui/floatingDock.js';
+import { createWandMenuEntry } from '../src/ui/wandMenuEntry.js';
 import { computePanelGeometry, createMicroPanel, renderDecisionXray } from '../src/ui/microPanel.js';
 import { setEphemeralState } from '../src/core/store.js';
 import { createWorkbenchModal } from '../src/ui/workbenchModal.js';
@@ -693,6 +695,24 @@ function dispatchClick(target) {
   return event;
 }
 
+function dispatchPointer(target, type, { clientX = 0, clientY = 0, pointerId = 1, button = 0 } = {}) {
+  const event = {
+    type,
+    target,
+    currentTarget: target,
+    pointerId,
+    button,
+    clientX,
+    clientY,
+    prevented: 0,
+    stopped: 0,
+    preventDefault() { this.prevented += 1; },
+    stopPropagation() { this.stopped += 1; },
+  };
+  for (const fn of target.listeners?.get(type) || []) fn(event);
+  return event;
+}
+
 function dispatchInput(target, value) {
   if (target) target.value = value;
   const event = { type: 'input', target, preventDefault() {}, stopPropagation() {} };
@@ -719,10 +739,13 @@ function dispatchKeydown(key = 'Escape') {
   return event;
 }
 
-function createMesElement(mesId) {
+function createMesElement(mesId, { isUser = false, isSystem = false, hidden = false } = {}) {
   const mes = new FakeElement('div');
   mes.className = 'mes';
   mes.setAttribute('mesid', String(mesId));
+  mes.setAttribute('is_user', isUser ? 'true' : 'false');
+  if (isSystem) mes.setAttribute('is_system', 'true');
+  if (hidden) mes.setAttribute('style', 'display:none;');
   const block = new FakeElement('div');
   block.className = 'mes_block';
   const chName = new FakeElement('div');
@@ -749,9 +772,14 @@ async function bootUiHarness({ withArc = false, initialMessages = 1 } = {}) {
   const chatEl = new FakeElement('div');
   chatEl.id = 'chat';
   dom.body.appendChild(chatEl);
+  const extensionsMenu = new FakeElement('div');
+  extensionsMenu.id = 'extensionsMenu';
+  extensionsMenu.className = 'options-content';
+  dom.body.appendChild(extensionsMenu);
   for (let i = 0; i < initialMessages; i += 1) chatEl.appendChild(createMesElement(i));
   dom.chatEl = chatEl;
   dom.template = template;
+  dom.extensionsMenu = extensionsMenu;
   const host = createMockHost({ chat: [{ is_user: false, mes: '第一句' }, { is_user: true, mes: '用户发言' }] });
   const gs = getGlobalSettings(host);
   const cs = getChatState(host);
@@ -815,23 +843,49 @@ async function bootUiHarness({ withArc = false, initialMessages = 1 } = {}) {
     onSetArcDailyMode: (mode) => { lifecycle.setArcDailyMode(mode); },
   });
 
-  const refresh = () => statusBadge.update({
-    globalSettings: getGlobalSettings(host),
-    chatState: getChatState(host),
-    armedRoll: lifecycle.getArmedRoll(),
+  const floatingDock = createFloatingDock({
+    kernel: statusBadge.kernel,
+    host,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    onOpenPanel: () => microPanel.open(null, 'vibe'),
+    onModeChanged: () => refresh(),
+    isOverlayOpen: () => microPanel.isOpen() || Boolean(dom.document.querySelector('.fd-modal-backdrop')),
+  });
+  const wandMenuEntry = createWandMenuEntry({
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getArmedState: () => ({
+      armedDailyCue: lifecycle.getArmedDailyCue(),
+      armedRoll: lifecycle.getArmedRoll(),
+      armedEventRoll: lifecycle.getArmedEventRoll(),
+    }),
+    onOpenPanel: () => microPanel.open(null, 'vibe'),
+  });
+  wandMenuEntry.ensureMounted();
+
+  const refresh = () => {
+    const args = {
+      globalSettings: getGlobalSettings(host),
+      chatState: getChatState(host),
+      armedRoll: lifecycle.getArmedRoll(),
     armedEventRoll: lifecycle.getArmedEventRoll(),
     armedDailyCue: lifecycle.getArmedDailyCue(),
     liveInlineRoll: null,
-    runtimeData,
-    lastReport: lifecycle.getLastTurnReport(),
-    inFlight: lifecycle.getInFlightTurn(),
-  });
+      runtimeData,
+      lastReport: lifecycle.getLastTurnReport(),
+      inFlight: lifecycle.getInFlightTurn(),
+    };
+    statusBadge.update(args);
+    floatingDock.update(args);
+    wandMenuEntry.update();
+  };
   statusBadge.ensureMounted();
   refresh();
   // 等待 microPanel / messageBadge 的「外部点击监听」延迟挂载完成，避免跨测试的异步残留。
   await tick(5);
 
-  return { dom, host, gs, cs, lifecycle, workbench, arcReview, microPanel, statusBadge, refresh };
+  return { dom, host, gs, cs, lifecycle, workbench, arcReview, microPanel, statusBadge, floatingDock, wandMenuEntry, refresh };
 }
 
 test('E2E-1 顶栏挂载：三引擎胶囊各自就近承载重抽 / 取消，无孤立全局按钮', async () => {
@@ -2846,6 +2900,235 @@ test('P4-32 顶栏骰子双轨：玩家 / 事件各自独立启停，关闭轨�
     ui.refresh();
     assert.ok(diceGroup.querySelectorAll('.fd-mes-view')[1].textContent.includes('🌍'));
   } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+// ===================== v1.2.0：AI 楼层限定 / 悬浮窗 / 小魔棒入口 =====================
+
+test('E2E-9 楼层胶囊只挂最新可见 AI 楼层：User / 系统 / 隐藏楼层 0 残留', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.dom.chatEl.appendChild(createMesElement(1, { isUser: true }));
+    ui.dom.chatEl.appendChild(createMesElement(2, { isSystem: true }));
+    ui.dom.chatEl.appendChild(createMesElement(3, { hidden: true }));
+    ui.refresh();
+
+    assert.equal(ui.dom.document.querySelectorAll('.fd-mes-controls').length, 1, '只允许一条楼层控制条');
+    const aiFloor = ui.dom.chatEl.querySelectorAll('.mes')[0];
+    assert.equal(aiFloor.querySelectorAll('.fd-mes-controls').length, 1, '必须挂在最新可见 AI 楼层');
+    for (const id of [1, 2, 3]) {
+      const floor = ui.dom.chatEl.querySelectorAll('.mes').find((m) => m.getAttribute('mesid') === String(id));
+      assert.equal(floor.querySelectorAll('.fd-mes-controls').length, 0, `楼层 ${id} 不得残留控制条`);
+    }
+
+    // 只剩 User 楼层：绝不下沉挂载，由小魔棒 / 悬浮窗承接。
+    for (const mes of ui.dom.chatEl.querySelectorAll('.mes')) mes.remove();
+    ui.dom.chatEl.appendChild(createMesElement(4, { isUser: true }));
+    ui.refresh();
+    assert.equal(ui.dom.document.querySelectorAll('.fd-mes-controls').length, 0, '0 条 AI 楼层时必须完全不挂');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+test('FLOAT-1 三形态互斥：floor ↔ floating ↔ wand_only，且 wand_only 防自锁', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.gs.uiDisplayMode = 'floating';
+    ui.refresh();
+    const orb = ui.dom.document.querySelector('#fd-floating-orb');
+    const dock = ui.dom.document.querySelector('#fd-floating-dock');
+    assert.ok(orb && dock, '悬浮球与悬浮条必须已创建');
+    assert.notEqual(orb.style.display, 'none', 'floating 形态必须显示贴边球');
+    assert.equal(ui.dom.document.querySelectorAll('.fd-mes-controls').length, 0, 'floating 形态 #chat 内不得保留楼层胶囊');
+
+    dispatchClick(orb);
+    assert.equal(ui.floatingDock.isExpanded(), true, '点球必须展开悬浮快捷条');
+    assert.notEqual(dock.style.display, 'none');
+    assert.equal(dock.querySelectorAll('.fd-mes-group').length, 3, '悬浮条必须复刻三组核心胶囊');
+
+    dispatchClick(dock.querySelector('#fd-floating-pin'));
+    assert.equal(ui.gs.uiDisplayMode, 'floor', '「贴回楼层」必须切回 floor');
+    assert.equal(ui.dom.document.querySelectorAll('.fd-mes-controls').length, 1, 'floor 形态必须恢复楼层胶囊');
+
+    ui.gs.uiDisplayMode = 'wand_only';
+    ui.gs.showWandEntry = false;
+    ui.refresh();
+    assert.equal(orb.style.display, 'none');
+    assert.equal(dock.style.display, 'none');
+    assert.equal(ui.dom.document.querySelectorAll('.fd-mes-controls').length, 0);
+    assert.equal(ui.dom.extensionsMenu.querySelectorAll('#fd-wand-entry').length, 1, 'wand_only 必须强制保留小魔棒入口');
+    ui.wandMenuEntry.ensureMounted();
+    ui.wandMenuEntry.ensureMounted();
+    assert.equal(ui.dom.extensionsMenu.querySelectorAll('#fd-wand-entry').length, 1, '重复触发绝不重复插入');
+  } finally {
+    ui.floatingDock.destroy();
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('FLOAT-2 悬浮条连点：手抽 / 取消后保持展开，状态与楼层胶囊同源', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.gs.uiDisplayMode = 'floating';
+    ui.refresh();
+    const orb = ui.dom.document.querySelector('#fd-floating-orb');
+    const dock = ui.dom.document.querySelector('#fd-floating-dock');
+    dispatchClick(orb);
+
+    const diceGroup = dock.querySelector('.fd-mes-dice');
+    dispatchClick(diceGroup.querySelector('.fd-mes-roll'));
+    await tick(20);
+    assert.ok(ui.lifecycle.getArmedRoll(), '悬浮条手抽必须真实写入挂起槽');
+    assert.equal(ui.floatingDock.isExpanded(), true, '连点手抽后必须保持展开');
+    assert.notEqual(diceGroup.querySelector('.fd-mes-cancel').style.display, 'none', '挂起后取消键必须出现');
+
+    dispatchClick(diceGroup.querySelector('.fd-mes-cancel'));
+    await tick(20);
+    assert.equal(ui.lifecycle.getArmedRoll(), null, '悬浮条取消必须清空挂起槽');
+    assert.equal(ui.floatingDock.isExpanded(), true, '取消后仍保持展开，方便继续操作');
+
+    assert.equal(dock.querySelector('.fd-mes-daily .fd-mes-roll') !== null, true, '日常胶囊必须复刻重抽键');
+    assert.equal(dock.querySelector('.fd-mes-arc .fd-mes-view') !== null, true, '故事链胶囊必须复刻查看键');
+  } finally {
+    ui.floatingDock.destroy();
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('FLOAT-3 拖拽判定：<=6px 展开；>6px 磁吸左边缘并持久化，不误触展开', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.gs.uiDisplayMode = 'floating';
+    ui.refresh();
+    const orb = ui.dom.document.querySelector('#fd-floating-orb');
+
+    dispatchPointer(orb, 'pointerdown', { clientX: 100, clientY: 100 });
+    dispatchPointer(orb, 'pointermove', { clientX: 103, clientY: 102 });
+    dispatchPointer(orb, 'pointerup', { clientX: 103, clientY: 102 });
+    assert.equal(ui.floatingDock.isExpanded(), true, '位移 <= 6px 必须视为点击展开');
+
+    ui.floatingDock.collapse();
+    dispatchPointer(orb, 'pointerdown', { clientX: 300, clientY: 200 });
+    dispatchPointer(orb, 'pointermove', { clientX: -700, clientY: 260 });
+    dispatchPointer(orb, 'pointerup', { clientX: -700, clientY: 260 });
+    assert.equal(ui.gs.floatingPos.edge, 'left', '大幅拖拽后必须磁吸最近边缘');
+    assert.ok(ui.gs.floatingPos.yRatio >= 0.08 && ui.gs.floatingPos.yRatio <= 0.88, 'yRatio 必须钳位');
+    assert.equal(orb.style.left, '8px', '磁吸左边缘必须落在安全边距');
+    assert.equal(ui.floatingDock.isExpanded(), false, '拖拽松手不得误触展开');
+    dispatchClick(orb);
+    assert.equal(ui.floatingDock.isExpanded(), false, '拖拽后的合成 click 必须被抑制');
+  } finally {
+    ui.floatingDock.destroy();
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('WAND-1 小魔棒入口：状态实时同步，点击关闭菜单并打开 L1', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.gs.uiDisplayMode = 'wand_only';
+    ui.gs.showWandEntry = true;
+    ui.refresh();
+    const entry = ui.dom.extensionsMenu.querySelector('#fd-wand-entry');
+    assert.ok(entry);
+    assert.match(entry.textContent, /运行中/);
+
+    await ui.lifecycle.stageDiceRoll({});
+    ui.refresh();
+    assert.match(entry.textContent, /已挂起/, '有挂起项时状态标必须实时变为已挂起');
+
+    dispatchClick(entry);
+    assert.equal(ui.dom.extensionsMenu.style.display, 'none', '点击后必须关闭扩展菜单');
+    assert.equal(ui.microPanel.isOpen(), true, '点击后必须打开 L1 微面板');
+  } finally {
+    ui.floatingDock.destroy();
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('PANEL-1 无锚点定位：水平居中、顶部安全区且 maxHeight 收敛到底边内', async () => {
+  const ui = await bootUiHarness();
+  try {
+    globalThis.window.innerWidth = 375;
+    globalThis.window.innerHeight = 667;
+    ui.microPanel.open(null, 'vibe');
+    const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.equal(panel.style.top, '8px', '无锚点必须贴顶部安全区');
+    assert.equal(panel.style.bottom, 'auto', '绝不写 bottom');
+    assert.equal(panel.style.maxHeight, '647px', 'maxHeight 必须收敛到视口内');
+    assert.ok(Number.parseInt(panel.style.left, 10) > 0, '必须写入水平居中 left');
+  } finally {
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('TIP-1 手机轻提示：<=640px + floor 才出现，一键切换后永久隐藏', async () => {
+  const ui = await bootUiHarness();
+  try {
+    globalThis.window.innerWidth = 375;
+    ui.gs.uiDisplayMode = 'floor';
+    ui.gs.mobileFloatTipDismissed = false;
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'vibe');
+    let panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    let tip = panel.querySelector('#fd_mobile_float_tip');
+    assert.ok(tip, '手机窄屏 + floor 必须出现一次性提示');
+    assert.match(tip.textContent, /悬浮窗/);
+
+    dispatchClick(tip.querySelector('#fd_mobile_float_tip_switch'));
+    assert.equal(ui.gs.uiDisplayMode, 'floating');
+    assert.equal(ui.gs.mobileFloatTipDismissed, true, '一键切换必须持久关闭提示');
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.equal(panel.querySelector('#fd_mobile_float_tip'), null, '切换后立即消失');
+
+    ui.microPanel.close();
+    ui.gs.uiDisplayMode = 'floor';
+    ui.gs.mobileFloatTipDismissed = false;
+    globalThis.window.innerWidth = 1280;
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'vibe');
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.equal(panel.querySelector('#fd_mobile_float_tip'), null, '桌面端绝不渲染手机提示');
+  } finally {
+    ui.microPanel.close();
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('WB-UI-1 工作台「界面与入口」：三形态选择器 + 小魔棒开关，wand_only 自动锁定', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.workbench.open('rules');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    const section = backdrop.querySelector('#fd_ui_entry_section');
+    assert.ok(section, '导演规则第一屏必须有「界面与入口」');
+    assert.equal(section.querySelectorAll('[data-fd-display-mode]').length, 3, '必须提供 floor / floating / wand_only 三态');
+
+    dispatchClick(section.querySelector('[data-fd-display-mode="floating"]'));
+    assert.equal(ui.gs.uiDisplayMode, 'floating');
+    assert.equal(ui.gs.showWandEntry, true, '悬浮窗形态不强制关闭小魔棒');
+
+    const next = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    dispatchClick(next.querySelector('[data-fd-display-mode="wand_only"]'));
+    assert.equal(ui.gs.uiDisplayMode, 'wand_only');
+    assert.equal(ui.gs.showWandEntry, true, 'wand_only 必须自动勾选入口');
+    const checkbox = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0].querySelector('#fd_show_wand_entry');
+    assert.notEqual(checkbox.getAttribute('checked'), null, '入口开关必须显示为已勾选');
+    assert.notEqual(checkbox.getAttribute('disabled'), null, '仅小魔棒形态必须锁定入口开关');
+  } finally {
+    ui.workbench.close();
     await tick(5);
     ui.dom.restore();
   }

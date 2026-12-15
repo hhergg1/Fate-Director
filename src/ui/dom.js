@@ -72,6 +72,47 @@ export function findLatestChatMessage() {
 }
 
 /**
+ * 楼层是否处于可见状态：只做零副作用的轻量判断，绝不触发重排。
+ * 兼容酒馆常用的 hidden 属性、行内 display:none 与 displayNone 类。
+ *
+ * @param {Element} el
+ * @returns {boolean}
+ */
+export function isVisibleChatMessage(el) {
+  if (!el) return false;
+  if (el.hidden === true) return false;
+  if (el.classList?.contains?.('displayNone')) return false;
+  const style = String(el.getAttribute?.('style') || '');
+  if (/(?:^|;)\s*display\s*:\s*none\b/i.test(style)) return false;
+  return true;
+}
+
+/**
+ * 定位最新一条「可见 AI 楼层」：严格排除 is_user="true" 与 is_system="true"。
+ *
+ * 这是楼层胶囊唯一合法的挂载目标。用户刚发送消息或中途停止生成时，
+ * #chat 末尾可能是 User / 系统楼层，此时必须停留在上一条 AI 楼层，
+ * 绝不允许把交互条迁移到 User 消息上。
+ *
+ * @returns {{ el: Element, id: number } | null}
+ */
+export function findLatestAiMessageEl() {
+  if (!getDoc()) return null;
+  const chatEl = getChatContainer();
+  if (!chatEl) return null;
+  for (let node = chatEl.lastElementChild; node; node = node.previousElementSibling) {
+    if (!node.classList?.contains('mes')) continue;
+    const id = parseMesId(node);
+    if (id < 0) continue;
+    if (node.getAttribute?.('is_user') !== 'false') continue;
+    if (node.getAttribute?.('is_system') === 'true') continue;
+    if (!isVisibleChatMessage(node)) continue;
+    return { el: node, id };
+  }
+  return null;
+}
+
+/**
  * 按楼层号查找真实消息节点：优先 #chat，且显式拒绝 #message_template 内节点。
  *
  * @param {number|string} msgId
@@ -105,6 +146,27 @@ export function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/**
+ * 显示一条轻量 Toast：fixed 定位只用 top，绝不写 bottom / inset。
+ * 同一时间只保留一条，旧节点立即移除。
+ *
+ * @param {unknown} text
+ * @param {{ duration?: number }} [opts]
+ * @returns {Element | null}
+ */
+export function showToastMessage(text, { duration = 2000 } = {}) {
+  const doc = getDoc();
+  if (!doc?.body || !text) return null;
+  doc.querySelectorAll?.('.fd-toast')?.forEach?.((node) => node.remove());
+  const node = doc.createElement('div');
+  node.className = 'fd-toast';
+  node.setAttribute('role', 'status');
+  node.textContent = String(text);
+  doc.body.appendChild(node);
+  setTimeout(() => node.remove?.(), Math.max(400, Number(duration) || 2000));
+  return node;
 }
 
 /**

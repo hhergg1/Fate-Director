@@ -14,8 +14,8 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **208 / 208 全部通过**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **40 个运行时模块全部通过**
+  - `node --test scripts/test-*.mjs` → **223 / 223 全部通过**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **43 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
@@ -37,7 +37,7 @@ Fate Director/
 │   ├── test-engines.mjs          # 引擎基线测试（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/5+1 引擎与双骰 UI（63）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/5+1 引擎、双骰 UI、AI 楼层限定/悬浮窗/小魔棒（71）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
@@ -47,7 +47,8 @@ Fate Director/
 │   ├── test-arc-daily-armed.mjs   # 日常挂起闭环、重编本节已移除、归一化节数伸缩、宽容补齐、裁判 O(1)、幕间休整、元数据优先级（15）
 │   ├── test-daily-v52.mjs         # v5.2 词库完整性、6 子模块开关、1 核心 + ≤1 减法预算、错频老实触发、命运骰解耦、伏笔单槽/冻结/Swipe 幂等、挂起预览一致（14）
 │   ├── test-director-brain.mjs    # 四合一单次 HTTP、≤60 题、四区独立结算、挂起路径、渠道容量、失败降级、精简 X-Ray（10）
-│   └── test-dice-v2.mjs           # 4 级难度区间、双轨独立难度、事件骰恒定通用、旧档迁移、挂起生命周期、4KB 保护、swipePolicy（7）
+│   ├── test-dice-v2.mjs           # 4 级难度区间、双轨独立难度、事件骰恒定通用、旧档迁移、挂起生命周期、4KB 保护、swipePolicy（7）
+│   └── test-ui-floating.mjs       # 界面三形态 Schema/迁移、导入导出、悬浮几何钳位、手势阈值、小魔棒状态、fixed 红线（7）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
 │   ├── single_turn_pool.json     # 12 引力维度 + 18 模块 392 卡（含 phase / motifs / contextReq）+ 16 套三分支伏笔 + 8 错频 + 24 减法禁令
 │   ├── furnace_and_slots.json    # 14 槽位模板 + 8 组词库 + 四轨 9,300 熔炉（左右词表带 group）
@@ -75,7 +76,8 @@ Fate Director/
     │   ├── arc/                  # arcPrompts / arcParser / arcStateMachine（并发锁）/ arcPlanner
     │   └── pipeline/             # decisionPipeline（纯决策）/ turnTransaction（回合状态机）/ directorBrain（四合一）
     ├── st/                       # drawerSettings（原生扩展抽屉）/ slashCommands（/fd 指令）
-    └── ui/                       # dom / themeManager / statusBadge / microPanel /
+    └── ui/                       # dom / themeManager / capsuleKernel / statusBadge /
+                                  # floatingDock / wandMenuEntry / microPanel /
                                   # messageBadge / arcReviewModal / workbenchModal
 ```
 
@@ -135,10 +137,10 @@ Fate Director/
 # 1. 重新清洗并生成 data/*.json（校验 3585 故事链词、31 模块、28 骨架 + 10 突变器、368 单轮卡、14 槽位、4 轨 9300 熔炉等）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（166/166）
+# 2. 运行全部单元测试（223/223）
 node --test scripts/test-*.mjs
 
-# 3. 动态导入自检（index.js + src/**/*.js，共 38 个运行时模块）
+# 3. 动态导入自检（index.js + src/**/*.js，共 43 个运行时模块）
 node scripts/check-imports.mjs
 ```
 
@@ -295,3 +297,15 @@ node scripts/check-imports.mjs
 - **UI**：命运骰 Tab 重写为双卡片（玩家：难度 4 格 + 风味胶囊 + DIY；事件：仅难度 4 格），动态局势摘要、按需折叠的优劣势/修正/意图抽屉；顶栏升级双轨胶囊（独立 [x]、关闭轨收窄、双轨并行显示）；跨 Tab 挂起卡与底部「本轮生效」同时展示双骰。
 - **生命周期**：`armedEventRoll` 与玩家骰平级（set/get/clear、STOP 保活、commit 核销、切聊清空、与跳过互斥）；`swipePolicy lock/reroll/free` 同时覆盖双骰；`isSwipeOrRegen` 不重复推进调度；楼层快照与 messageBadge 记录/回显双骰；`eventDice*` 进入 `capMetadataObject` 核心白名单。
 - **验证**：`node scripts/check-imports.mjs`（40 模块）、`node --test scripts/test-*.mjs`（**208/208**）、词库连续重建 5/5 字节一致、`git diff --check` 干净；无头 Chrome（真实 CDP 触摸/滚轮）在 1280×800 暗/浅、375×812、375×667 共 **29/29** 项通过：顶栏「玩家骰 + 事件骰 + 日常卡 + 故事链」极限态零溢出零热区重叠、日常 Tab 6 微卡片 / 4 分组 18 标签 / 可滚到底、命运骰双卡片 4 难度等宽（68–74px 全等）/ 风味零裁断 / 事件骰零风味、浅色主题关键文字对比度 ≥3:1、零运行时错误；探针测完已删除。
+
+### 7.16 v1.1.0 增量：AI 楼层限定 + 双态悬浮窗 + 顶栏互切 + 小魔棒入口
+- **错挂根治**：`src/ui/dom.js` 新增纯查找 `findLatestAiMessageEl()`：只认 `#chat` 内 `is_user="false"`、非 `is_system="true"`、未隐藏（hidden / display:none / displayNone）的 `.mes`，倒序取最后一条。`statusBadge` 挂载前清理所有非目标 `.fd-mes-controls`；用户刚发送（新增 `MESSAGE_SENT` 下一拍同步）或中途停止时，胶囊停留在上一条 AI 楼层；0 条 AI 楼层时绝不挂到 User，由小魔棒 / 悬浮窗承接。
+- **窄屏角色名**：挂载楼层加 `.fd-mes-active`，`@media (max-width:640px)` 下 `.ch_name` 允许换行，控制条 `order:99; flex:1 0 100%` 落到角色名下方；`.name_text` 省略号收敛，`.ch_name` 零横向溢出。
+- **共享胶囊内核**：新增 `src/ui/capsuleKernel.js`，把双轨骰子 / 日常 / 故事链的 DOM 构建、状态解析、事件绑定与忙锁从 `statusBadge.js` 抽出。楼层条与悬浮条复用**同一个内核实例**，不存在第二套失步状态。
+- **双态悬浮窗**：新增 `src/ui/floatingDock.js`。收起态 `#fd-floating-orb` 为 42px 贴边球（运行主题色环 / 休眠蓝紫环 + 💤 / 总开关灰暗环 / 任意挂起项 ⏳ 角标，3 秒无交互淡至 0.48）；Pointer Events + `setPointerCapture`，位移 ≤6px 视为点击展开，>6px 拖拽，松手按球心最近边缘磁吸并持久化 `{ edge, yRatio }`。展开态 `#fd-floating-dock` 复用三组胶囊，尾组含 `⚙️ 面板` / `↩ 贴回楼层` / `›`；条内连点 🔄 / ✕ 保持展开，点条外收起。`window.resize` 与 `visualViewport.resize` 只重算 `left/top` 并临时钳位，绝不覆写已存 `yRatio`。
+- **fixed 红线**：悬浮球 / 悬浮条 / L1 面板全部只写 `left/top`，并显式 `right:auto; bottom:auto`；无任何 `bottom:0` / `inset:0`。悬浮条手机端 `box-sizing:border-box`，`max-width: min(336px, calc(100vw - 16px))`。
+- **互切与提示**：微面板标题栏新增 `🫧 / 📌` 一键互切；工作台「导演规则 → 🖥️ 界面与入口」新增三形态选择器（📌 楼层胶囊 / 🫧 悬浮窗 / 🪄 仅小魔棒）+ 小魔棒入口开关，`wand_only` 自动勾选并锁定入口。手机 ≤640px 且 floor 时出现一次性轻提示（一键切换 / 以后再说，二者都持久关闭）。
+- **小魔棒入口**：新增 `src/ui/wandMenuEntry.js`，在 `#extensionsMenu` 内幂等挂载唯一 `#fd-wand-entry`（原生 `.list-group-item.flex-container`），右侧实时状态（⏳ 已挂起 / 💤 休眠 / 运行中 / 已停用）；点击关闭菜单并打开 L1。菜单延迟渲染时用最多 40×500ms 的轻量重试补挂，不使用全局 MutationObserver。
+- **无锚点定位**：`microPanel` 显式 `open(null)` 时清空旧锚点；无锚点分支改为水平居中、`top:8px` 安全区，`maxHeight = Math.max(220, vh - top - 12)`，绝不写 `bottom`。
+- **Schema**：`uiDisplayMode`（floor / floating / wand_only，默认 floor）、`showWandEntry`（默认 true）、`floatingPos { edge, yRatio }`（默认 right / 0.35，比例 0.08~0.88）、`mobileFloatTipDismissed`（默认 false）。导入统一走 `migrateGlobalSettings` 归一化，`wand_only` 强制 `showWandEntry=true`。
+- **验证**：`node scripts/check-imports.mjs`（43 模块）、`node --test scripts/test-*.mjs`（**223/223**）、词库连续重建 5/5 字节一致、`git diff --check` 干净；无头 Chrome（CDP）在 **1280×800 暗 / 1280×800 浅 / 375×812 / 375×667** 四场景全部通过：User 为最新楼层时仅 AI 楼层 1 条胶囊、User/系统 0 残留、`.ch_name` `scrollWidth == clientWidth`（375 下 341/341）、角色名宽 32px；floating 后 `#chat` 胶囊清零，悬浮条 336×63（375）/ 514×39（桌面）、零横向溢出、三组胶囊、双骰与日常手抽/取消成功且保持展开、「贴回楼层」恢复 floor；L1 无锚点场景面板底边 `655/667`、`800/812`，居中且 `.fd-l1-body` 可滚到底；所有 fixed 元素无 `bottom:0` / `inset:0`。探针与临时文件已删除。

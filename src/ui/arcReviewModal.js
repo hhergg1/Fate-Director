@@ -44,6 +44,7 @@ export function createArcReviewModal({
   getProbe,
   onOpenWriterConfig,
   onStateChanged,
+  onOverlayVisibilityChanged,
 }) {
   let backdrop = null;
   let busyMessage = '';
@@ -90,6 +91,7 @@ export function createArcReviewModal({
     discardConfirm = false;
     backdrop?.remove();
     backdrop = null;
+    onOverlayVisibilityChanged?.();
   }
 
   /** 关闭入口统一走这里：有未保存修改时先展开内联确认，无修改一秒即关。 */
@@ -790,6 +792,7 @@ export function createArcReviewModal({
     revealedNodes = new Set();
     isDirty = false;
     discardConfirm = false;
+    onOverlayVisibilityChanged?.();
     render();
     const pane = backdrop?.querySelector('.fd-modal-pane');
     if (pane) pane.scrollTop = 0;

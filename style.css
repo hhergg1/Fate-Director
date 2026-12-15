@@ -1455,3 +1455,216 @@
   .fd-theme-chip { padding: 2px 6px; }
   .fd-daily-head-actions { gap: 3px; }
 }
+
+/* ===================== v1.2.0：悬浮窗 / 小魔棒入口 / 窄屏楼层头 ===================== */
+
+/*
+ * 手机窄屏：控制条必须换行落到角色名下方。
+ * 只在挂了控制条的楼层上生效，绝不全局改写酒馆的 .ch_name。
+ */
+@media (max-width: 640px) {
+  .fd-mes-active .ch_name {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: clip;
+    row-gap: 2px;
+  }
+  .fd-mes-active .ch_name > .fd-mes-controls {
+    order: 99;
+    flex: 1 0 100%;
+    width: 100%;
+    max-width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+  .fd-mes-active .ch_name .name_text {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* ---------- 贴边智能球 ---------- */
+.fd-floating-orb,
+.fd-floating-dock,
+.fd-floating-dock * { box-sizing: border-box; }
+
+.fd-floating-orb {
+  position: fixed;
+  left: 8px;
+  top: 35vh;
+  right: auto;
+  bottom: auto;
+  z-index: calc(var(--fd-z-panel) - 1);
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--fd-ctrl-border, rgba(255, 255, 255, 0.18));
+  border-radius: 50%;
+  background: var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92));
+  background: color-mix(in srgb, var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92)) 86%, transparent);
+  color: var(--fd-ctrl-text, #eceef4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.38);
+  opacity: 1;
+  transition: opacity 260ms ease, box-shadow 180ms ease, border-color 180ms ease, transform 120ms ease;
+}
+.fd-floating-orb.fd-orb-idle { opacity: 0.48; }
+.fd-floating-orb.fd-orb-running {
+  border-color: var(--fd-accent);
+  box-shadow: 0 0 0 2px var(--fd-accent-soft), 0 3px 14px rgba(0, 0, 0, 0.42);
+}
+.fd-floating-orb.fd-orb-sleep {
+  border-color: #8b7cff;
+  box-shadow: 0 0 0 2px rgba(139, 124, 255, 0.42), 0 3px 14px rgba(0, 0, 0, 0.42);
+}
+.fd-floating-orb.fd-orb-off {
+  border-color: rgba(160, 160, 160, 0.38);
+  filter: grayscale(1);
+  opacity: 0.58;
+}
+.fd-floating-orb.fd-orb-dragging { cursor: grabbing; transition: opacity 260ms ease, box-shadow 180ms ease; }
+.fd-floating-orb.fd-orb-snap { transition: left 180ms ease, top 180ms ease, opacity 260ms ease, box-shadow 180ms ease; }
+.fd-floating-orb-icon { font-size: 17px; line-height: 1; pointer-events: none; }
+.fd-floating-orb-armed {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #201305;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.fd-floating-orb.fd-orb-armed .fd-floating-orb-armed { display: inline-flex; }
+.fd-floating-orb-sleep {
+  position: absolute;
+  top: 25px;
+  right: -2px;
+  display: none;
+  font-size: 10px;
+  line-height: 1;
+  pointer-events: none;
+}
+.fd-floating-orb.fd-orb-sleep .fd-floating-orb-sleep { display: inline; }
+
+/* ---------- 展开态：悬浮快捷顶栏 ---------- */
+.fd-floating-dock {
+  position: fixed;
+  left: 8px;
+  top: 35vh;
+  right: auto;
+  bottom: auto;
+  z-index: calc(var(--fd-z-panel) - 1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: min(336px, calc(100vw - 16px));
+  padding: 6px;
+  border: 1px solid var(--fd-border);
+  border-radius: 10px;
+  background-color: var(--fd-bg-base, #181a20);
+  background-image: linear-gradient(var(--fd-bg, rgba(24, 26, 32, 0.98)), var(--fd-bg, rgba(24, 26, 32, 0.98)));
+  color: var(--fd-text);
+  font-size: 11.5px;
+  backdrop-filter: blur(10px);
+  box-shadow: var(--fd-shadow, 0 8px 24px rgba(0, 0, 0, 0.42));
+  animation: fd-dock-in 140ms ease-out 1;
+}
+@keyframes fd-dock-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.fd-floating-capsules { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.fd-floating-tail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 0 1 auto; }
+.fd-floating-tail-btn {
+  appearance: none;
+  border: 1px solid var(--fd-border);
+  border-radius: 999px;
+  background: var(--fd-surface);
+  color: var(--fd-text);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 5px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fd-floating-tail-btn:hover { background: var(--fd-surface-hover); }
+.fd-floating-collapse { min-width: 24px; padding: 5px 6px; font-size: 13px; }
+
+/* ---------- 小魔棒菜单入口 ---------- */
+.fd-wand-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.fd-wand-entry:hover { background: var(--fd-surface-hover); }
+.fd-wand-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-wand-status {
+  flex: 0 0 auto;
+  border: 1px solid var(--fd-border);
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 9.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--fd-text-muted);
+  background: var(--fd-surface);
+}
+.fd-wand-status-armed { color: #fbbf24; border-color: rgba(251, 191, 36, 0.5); background: rgba(251, 191, 36, 0.1); }
+.fd-wand-status-sleep { color: #a5b4fc; border-color: rgba(165, 180, 252, 0.45); background: rgba(165, 180, 252, 0.1); }
+.fd-wand-status-running { color: #86efac; border-color: rgba(134, 239, 172, 0.4); background: rgba(134, 239, 172, 0.08); }
+.fd-wand-status-off { opacity: 0.65; }
+
+/* ---------- 手机端一次性轻提示 ---------- */
+.fd-mobile-float-tip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 3px 0;
+  padding: 4px 6px;
+  border: 1px dashed var(--fd-border);
+  border-radius: 6px;
+  background: var(--fd-surface);
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--fd-text-muted);
+}
+.fd-mobile-float-tip-text { min-width: 0; flex: 1 1 150px; }
+.fd-mobile-float-tip-actions { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+
+@media (max-width: 640px) {
+  .fd-floating-dock { gap: 3px; padding: 5px; }
+  .fd-floating-capsules { gap: 3px; }
+  .fd-floating-tail { flex: 1 0 100%; justify-content: space-between; }
+  .fd-floating-tail-btn { flex: 1 1 auto; }
+  .fd-floating-tail .fd-floating-collapse { flex: 0 0 26px; }
+}

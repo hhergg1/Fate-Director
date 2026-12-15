@@ -8,6 +8,8 @@ import { abortArcTasks, advanceArcNode } from './src/storyArcEngine.js';
 import { clearDecisionPoolCache } from './src/singleTurnEngine.js';
 import { applyTheme } from './src/ui/themeManager.js';
 import { createStatusBadge } from './src/ui/statusBadge.js';
+import { createFloatingDock } from './src/ui/floatingDock.js';
+import { createWandMenuEntry } from './src/ui/wandMenuEntry.js';
 import {
   clearAllUndoTimers,
   closeMessageBadgePopover,
@@ -65,6 +67,8 @@ function rebuildRuntimeData() {
 }
 
 let statusBadge = null;
+let floatingDock = null;
+let wandMenuEntry = null;
 let microPanel = null;
 let workbenchModal = null;
 let arcReviewModal = null;
@@ -72,11 +76,10 @@ let settingsDrawer = null;
 
 let lastL2Position = null;
 
-function refreshUI() {
+function buildControlArgs() {
   const gs = getGlobalSettings(host);
   const cs = getChatState(host);
-  applyTheme(gs.theme);
-  statusBadge?.update({
+  return {
     globalSettings: gs,
     chatState: cs,
     armedRoll: lifecycle.getArmedRoll(),
@@ -86,7 +89,24 @@ function refreshUI() {
     runtimeData,
     lastReport: lifecycle.getLastTurnReport(),
     inFlight: lifecycle.getInFlightTurn(),
-  });
+  };
+}
+
+/** L1 微面板 / 工作台 / 审稿室任一打开时，悬浮球与悬浮条都必须临时让位。 */
+function isAnyOverlayOpen() {
+  if (microPanel?.isOpen?.()) return true;
+  if (typeof document !== 'undefined' && document.querySelector?.('.fd-modal-backdrop')) return true;
+  return false;
+}
+
+function refreshUI() {
+  const gs = getGlobalSettings(host);
+  const cs = getChatState(host);
+  applyTheme(gs.theme);
+  const controlArgs = buildControlArgs();
+  statusBadge?.update(controlArgs);
+  floatingDock?.update(controlArgs);
+  wandMenuEntry?.update();
   microPanel?.render();
   arcReviewModal?.render();
   // 楼层角标只在 l2Position 档位真正变化时全量重建（其余高频事件走 O(1) 单楼更新）。
@@ -195,6 +215,7 @@ async function initFateDirector() {
         onRefresh: refreshUI,
       });
     },
+    onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
   });
 
   arcReviewModal = createArcReviewModal({
@@ -205,6 +226,7 @@ async function initFateDirector() {
     getProbe: () => probeContext(host),
     onOpenWriterConfig: () => workbenchModal?.open('arc'),
     onStateChanged: refreshUI,
+    onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
   });
 
   microPanel = createMicroPanel({
@@ -217,6 +239,7 @@ async function initFateDirector() {
     onStateChanged: refreshUI,
     onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'rules'),
     onOpenArcReview: () => arcReviewModal?.open(),
+    onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
   });
 
   statusBadge = createStatusBadge({
@@ -278,6 +301,29 @@ async function initFateDirector() {
       refreshUI();
     },
   });
+
+  floatingDock = createFloatingDock({
+    kernel: statusBadge.kernel,
+    host,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    // 悬浮窗/小魔棒都不是楼层锚点：显式传 null，让 L1 居中贴顶安全展开。
+    onOpenPanel: () => microPanel?.open(null, 'vibe'),
+    onModeChanged: refreshUI,
+    isOverlayOpen: isAnyOverlayOpen,
+  });
+
+  wandMenuEntry = createWandMenuEntry({
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getArmedState: () => ({
+      armedDailyCue: lifecycle.getArmedDailyCue(),
+      armedRoll: lifecycle.getArmedRoll(),
+      armedEventRoll: lifecycle.getArmedEventRoll(),
+    }),
+    onOpenPanel: () => microPanel?.open(null, 'vibe'),
+  });
+  wandMenuEntry.ensureMounted();
 
   settingsDrawer = createSettingsDrawer({
     host,
@@ -366,6 +412,16 @@ async function initFateDirector() {
         } finally {
           refreshUI();
         }
+      });
+    }
+
+    if (event_types.MESSAGE_SENT) {
+      eventSource.on(event_types.MESSAGE_SENT, () => {
+        // 发送后 #chat 末尾变成 User 楼层：下一拍同步，胶囊必须停留在上一条 AI 楼层。
+        setTimeout(() => {
+          statusBadge?.ensureMounted();
+          refreshUI();
+        }, 0);
       });
     }
 

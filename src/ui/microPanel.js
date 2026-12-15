@@ -21,7 +21,7 @@ import {
 import { isDecisionAvailable } from '../decisionGateway.js';
 import { t } from '../core/i18n.js';
 import { recordDiagnostic, reportError } from '../core/diagnostics.js';
-import { escapeHtml, renderSegmented, renderSettingRow, withButtonLock } from './dom.js';
+import { escapeHtml, renderSegmented, renderSettingRow, showToastMessage, withButtonLock } from './dom.js';
 
 /**
  * 移动端 L1 面板几何：钳位 top 并收敛 maxHeight，保证
@@ -170,6 +170,7 @@ export function createMicroPanel({
   onStateChanged,
   onOpenWorkbench,
   onOpenArcReview,
+  onOverlayVisibilityChanged,
 }) {
   let panelEl = null;
   let isOpen = false;
@@ -239,6 +240,7 @@ export function createMicroPanel({
     clearProgressTimer();
     detachPositionObservers();
     if (panelEl) panelEl.style.display = 'none';
+    onOverlayVisibilityChanged?.();
   }
 
   function requestReposition() {
@@ -276,10 +278,9 @@ export function createMicroPanel({
    */
   function positionPanel(anchorEl) {
     if (!panelEl) return;
-    const fallbackAnchor = document.querySelector('#send_form');
     const anchor = (anchorEl && anchorEl.isConnected !== false)
       ? anchorEl
-      : (lastAnchorEl && lastAnchorEl.isConnected !== false ? lastAnchorEl : fallbackAnchor);
+      : (lastAnchorEl && lastAnchorEl.isConnected !== false ? lastAnchorEl : null);
 
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
     const vw = Math.max(240, Number(vv?.width) || window.innerWidth || document.documentElement.clientWidth || 1024);
@@ -303,10 +304,10 @@ export function createMicroPanel({
     let top;
     let maxH;
     if (!anchorUsable) {
-      // 锚点不可用：水平居中、垂直靠下的可见位置。
-      maxH = Math.max(220, vh - 16);
-      const effH = Math.min(measuredH || maxH, maxH);
-      top = Math.max(margin, vh - effH - 16);
+      // 无锚点（悬浮窗 / 小魔棒打开）：水平居中，贴顶部安全区展开。
+      // 只算 top 与 maxHeight，绝不写 bottom / inset。
+      top = margin;
+      maxH = Math.max(220, vh - top - 12);
       panelEl.style.left = `${Math.round(Math.max(margin, (vw - panelWidth) / 2))}px`;
     } else if (anchorRect.top < vh * 0.55) {
       // 锚点在视口上半区：向下展开。
@@ -586,6 +587,11 @@ export function createMicroPanel({
 
   function buildHeaderHtml({ globalSettings, chatState }) {
     const snoozeLabel = Number(chatState.snoozeTurns) > 0 ? String(chatState.snoozeTurns) : '💤';
+    const displayMode = globalSettings.uiDisplayMode || 'floor';
+    const displayIcon = displayMode === 'floating' ? '📌' : '🫧';
+    const displayTitle = displayMode === 'floating'
+      ? '切回楼层胶囊模式'
+      : '切到悬浮窗模式（手机/美化推荐）';
     return `
       <div class="fd-l1-header">
         <div class="fd-l1-title-group">
@@ -596,6 +602,7 @@ export function createMicroPanel({
           <button type="button" class="fd-switch" id="fd_main_switch" role="switch" aria-checked="${globalSettings.enabled ? 'true' : 'false'}" title="Fate Director 总开关"></button>
           <button type="button" class="fd-btn fd-icon-btn${chatState.snoozeTurns > 0 ? ' fd-active' : ''}" id="fd_btn_snooze" title="休眠倒计时">${snoozeLabel}</button>
           <button type="button" class="fd-btn fd-icon-btn${chatState.blindMode ? ' fd-active' : ''}" id="fd_btn_blind" title="${chatState.blindMode ? '盲抽模式已开启（防剧透）' : '盲抽模式已关闭'}">${chatState.blindMode ? '🙈' : '👁️'}</button>
+          <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_display_mode" title="${displayTitle}" aria-label="${displayTitle}">${displayIcon}</button>
           <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_workbench" title="打开工作台（设置 / API / 试抽）">⚙️</button>
         </div>
       </div>
@@ -654,6 +661,25 @@ export function createMicroPanel({
     // 没有任何瞬态标签时整行不渲染，绝不留空框占首屏高度。
     if (chips.length === 0) return '';
     return `<div class="fd-next-preview" title="${t('l1.preview.clickHint')}"><span class="fd-next-preview-label">${t('l1.preview.label')}</span>${chips.join('')}</div>`;
+  }
+
+  /**
+   * 手机端一次性轻提示：仅在窄屏 + 楼层模式 + 未关闭时出现。
+   * 两个按钮都会写入 mobileFloatTipDismissed，保证永不再打扰。
+   */
+  function buildMobileFloatTipHtml(globalSettings) {
+    const isMobile = typeof window !== 'undefined' && Number(window.innerWidth) <= 640;
+    if (!isMobile) return '';
+    if ((globalSettings.uiDisplayMode || 'floor') !== 'floor') return '';
+    if (globalSettings.mobileFloatTipDismissed) return '';
+    return `
+      <div class="fd-mobile-float-tip" id="fd_mobile_float_tip">
+        <span class="fd-mobile-float-tip-text">📱 手机端易被主题挤压，试试悬浮窗？</span>
+        <span class="fd-mobile-float-tip-actions">
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_mobile_float_tip_switch">一键切换</button>
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_mobile_float_tip_dismiss">以后再说</button>
+        </span>
+      </div>`;
   }
 
   /**
@@ -1650,6 +1676,7 @@ export function createMicroPanel({
     el.innerHTML = `
       <div class="fd-l1-top">
         ${buildHeaderHtml({ globalSettings, chatState })}
+        ${buildMobileFloatTipHtml(globalSettings)}
         ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedEventInfo, armedDaily })}
         ${buildArmedPreviewHtml({ armedDaily, armedInfo, armedEventInfo, inFlight })}
         ${buildNoticesHtml({ globalSettings, chatState, drift, heatActive })}
@@ -1705,6 +1732,34 @@ export function createMicroPanel({
       cs.blindMode = !cs.blindMode;
       saveChatState(host);
       onStateChanged?.();
+      render();
+    });
+
+    el.querySelector('#fd_btn_display_mode')?.addEventListener('click', () => {
+      const gs = getGlobalSettings();
+      const current = gs.uiDisplayMode || 'floor';
+      const next = current === 'floating' ? 'floor' : 'floating';
+      gs.uiDisplayMode = next;
+      saveGlobalSettings(host);
+      showToastMessage(next === 'floating' ? '🫧 已切换为悬浮窗模式，可自由拖动贴边' : '📌 已切回楼层胶囊模式');
+      onStateChanged?.();
+      render();
+    });
+
+    el.querySelector('#fd_mobile_float_tip_switch')?.addEventListener('click', () => {
+      const gs = getGlobalSettings();
+      gs.uiDisplayMode = 'floating';
+      gs.mobileFloatTipDismissed = true;
+      saveGlobalSettings(host);
+      showToastMessage('🫧 已切换为悬浮窗模式，可自由拖动贴边');
+      onStateChanged?.();
+      render();
+    });
+
+    el.querySelector('#fd_mobile_float_tip_dismiss')?.addEventListener('click', () => {
+      const gs = getGlobalSettings();
+      gs.mobileFloatTipDismissed = true;
+      saveGlobalSettings(host);
       render();
     });
 
@@ -2507,7 +2562,8 @@ export function createMicroPanel({
   }
 
   function toggle(anchorEl, tab) {
-    lastAnchorEl = anchorEl || lastAnchorEl;
+    // 显式传 null 表示「本次没有锚点」，必须清掉旧锚点；undefined 才保留上次。
+    if (anchorEl !== undefined) lastAnchorEl = anchorEl;
     if (isOpen) {
       close();
       return;
@@ -2518,16 +2574,18 @@ export function createMicroPanel({
     attachPositionObservers();
     render();
     positionPanel(lastAnchorEl);
+    onOverlayVisibilityChanged?.();
   }
 
   function open(anchorEl, tab) {
-    lastAnchorEl = anchorEl || lastAnchorEl;
+    if (anchorEl !== undefined) lastAnchorEl = anchorEl;
     if (normalizeTab(tab)) rememberedTab = normalizeTab(tab);
     isOpen = true;
     ensureEl();
     attachPositionObservers();
     render();
     positionPanel(lastAnchorEl);
+    onOverlayVisibilityChanged?.();
   }
 
   function openLauncher(anchorEl) {

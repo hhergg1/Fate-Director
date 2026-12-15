@@ -3,7 +3,7 @@
  * 新代码请直接使用 src/core/*。
  */
 import { EXT_KEY, MAX_HISTORY_ITEMS, MAX_SNAPSHOT_BYTES } from './constants.js';
-import { createDefaultGlobalSettings, sanitizeGlobalSettingsForExport } from './core/schema.js';
+import { createDefaultGlobalSettings, migrateGlobalSettings, sanitizeGlobalSettingsForExport } from './core/schema.js';
 import {
   getChatState,
   getGlobalSettings,
@@ -230,7 +230,8 @@ export function validateAndImportConfig(rawText, globalSettings) {
   next.decision.apiKeysByProvider = importedProviderKeys;
   next.decision.detectedProtocol = globalSettings?.decision?.detectedProtocol || null;
   next.decision.detectedProtocolBaseUrl = globalSettings?.decision?.detectedProtocolBaseUrl || '';
-  return { ok: true, merged: next };
+  // 统一走 schema 归一化：导入的 floatingPos / uiDisplayMode 与旧档迁移享受同一套钳位和防自锁。
+  return { ok: true, merged: migrateGlobalSettings(next) };
 }
 
 export function validateAndImportPack(rawText, globalSettings) {

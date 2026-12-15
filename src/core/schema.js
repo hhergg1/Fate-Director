@@ -76,6 +76,27 @@ const L2_POSITION_IDS = L2_POSITIONS.map((p) => p.id);
 const MODULE_IDS = MODULE_ORDER.map((m) => m.id);
 const DICE_DIFFICULTY_IDS = ['easy', 'standard', 'hard', 'brutal'];
 
+/** 界面形态：楼层胶囊 / 悬浮窗 / 仅小魔棒。 */
+export const UI_DISPLAY_MODES = ['floor', 'floating', 'wand_only'];
+
+/**
+ * 悬浮球持久化位置：边缘只允许左右，纵向比例钳位在 0.08~0.88，
+ * 保证任何视口比例下球体都完整落在可视安全区。
+ */
+export function normalizeFloatingPos(value, fallback = { edge: 'right', yRatio: 0.35 }) {
+  const src = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return {
+    edge: src.edge === 'left' || src.edge === 'right' ? src.edge : fallback.edge,
+    yRatio: Math.max(0.08, Math.min(0.88, Number.isFinite(Number(src.yRatio)) ? Number(src.yRatio) : fallback.yRatio)),
+  };
+}
+
+/** 防自锁不变量：仅小魔棒形态必须强制保留小魔棒入口。 */
+export function enforceUiDisplayInvariants(settings) {
+  if (settings && settings.uiDisplayMode === 'wand_only') settings.showWandEntry = true;
+  return settings;
+}
+
 // ---------- Schema 遍历 ----------
 function isLeaf(node) {
   return Boolean(node) && typeof node === 'object' && ('default' in node || 'normalize' in node || 'sensitive' in node);
@@ -408,6 +429,14 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     eventDiceDifficulty: { default: 'standard', normalize: asEnum(DICE_DIFFICULTY_IDS) },
   },
   showInputTopbar: { default: true, normalize: asBool },
+  // 界面形态：默认继续使用楼层胶囊，老用户升级后行为不变。
+  uiDisplayMode: { default: 'floor', normalize: asEnum(UI_DISPLAY_MODES) },
+  showWandEntry: { default: true, normalize: asBool },
+  floatingPos: {
+    edge: { default: 'right', normalize: asEnum(['left', 'right']) },
+    yRatio: { default: 0.35, normalize: asClampNum(0.08, 0.88) },
+  },
+  mobileFloatTipDismissed: { default: false, normalize: asBool },
   // v5.1 一次性迁移标记：老配置的安全随机池补入新模块后置 true，之后用户的手动移除不再被覆盖。
   safeRandomPoolV51: { default: false, normalize: asBool },
   // 已废弃：仅为旧配置向后兼容保留，顶栏不再有胶囊/完整两种模式（统一为三引擎直控顶栏）。
@@ -576,7 +605,7 @@ export function migrateGlobalSettings(raw) {
 
   const result = normalizeNode(pre, GLOBAL_SETTINGS_SCHEMA);
   result.version = SCHEMA_VERSION;
-  return result;
+  return enforceUiDisplayInvariants(result);
 }
 
 /**
