@@ -947,7 +947,7 @@ test('E2E-4 微面板 ⚙️ 真实打开工作台，并依次切换全部 4 大
   }
 });
 
-test('E2E-5 故事链审稿室：微面板 👁️ 真实打开，activeArc 渲染，Escape 正确关闭', async () => {
+test('E2E-5 剧本大纲：微面板 📜 真实打开，activeArc 渲染，Escape 正确关闭', async () => {
   const ui = await bootUiHarness({ withArc: true });
   try {
     clearDiagnostics();
@@ -967,9 +967,9 @@ test('E2E-5 故事链审稿室：微面板 👁️ 真实打开，activeArc 渲�
 
     const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
     assert.ok(backdrop, '审稿室模态必须真实挂载');
-    assert.ok(backdrop.innerHTML.includes('审稿') || backdrop.innerHTML.includes('导演'), '审稿室应有真实内容');
+    assert.ok(backdrop.innerHTML.includes('剧本大纲') || backdrop.innerHTML.includes('导演'), '剧本大纲应有真实内容');
     dispatchKeydown('Escape');
-    assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 0, 'Escape 必须关闭审稿室');
+    assert.equal(ui.dom.document.querySelectorAll('.fd-modal-backdrop').length, 0, 'Escape 必须关闭剧本大纲');
     assert.equal(problemDiagnostics().length, 0);
   } finally {
     await tick(5);
@@ -1259,13 +1259,26 @@ test('P4-2 状态芯片精准切 Tab，且三段骨架外框不随 Tab 重建', 
     clearDiagnostics();
     const panel = openMicroPanel(ui);
 
-    dispatchClick(panel.querySelector('[data-fd-goto="dice"]'));
-    assert.ok(panel.querySelector('[data-fd-tab="dice"]').classList.contains('fd-active'), '点预告芯片必须切到命运骰');
-    assert.ok(panel.querySelector('[data-fd-pane="dice"]'), '命运骰面板必须渲染');
-    assert.ok(panel.querySelector('[data-fd-dice-hero]'), '必须有大号待命点数卡');
+    // 常态复读已移除：默认不渲染「日常开 / 骰子自动 / 第 N 幕 x/y 节」静态芯片。
+    assert.equal(panel.querySelectorAll('[data-fd-goto="vibe"]').length, 0, '日常开启是常态，不占胶囊位');
+    assert.equal(panel.querySelectorAll('[data-fd-goto="dice"]').length, 0, '不得再复读骰子常态');
+    assert.equal(panel.querySelectorAll('[data-fd-goto="arc"]').length, 0, '不得再复读故事链进度');
 
-    dispatchClick(panel.querySelector('[data-fd-goto="arc"]'));
-    assert.ok(panel.querySelector('[data-fd-tab="arc"]').classList.contains('fd-active'), '点预告芯片必须切到故事链');
+    // 真正需要留意的瞬态干预仍保留可点击芯片：总开关关闭时一键回到氛围页。
+    ui.gs.enabled = false;
+    ui.microPanel.render();
+    assert.ok(panel.querySelector('[data-fd-goto="vibe"]'), '总开关关闭时必须出现提示芯片');
+    dispatchClick(panel.querySelector('[data-fd-tab="arc"]'));
+    dispatchClick(panel.querySelector('[data-fd-goto="vibe"]'));
+    assert.ok(panel.querySelector('[data-fd-tab="vibe"]').classList.contains('fd-active'), '点提示芯片必须切回氛围');
+    ui.gs.enabled = true;
+    ui.microPanel.render();
+
+    // 三 Tab 仍可直接切换。
+    dispatchClick(panel.querySelector('[data-fd-tab="dice"]'));
+    assert.ok(panel.querySelector('[data-fd-tab="dice"]').classList.contains('fd-active'), '必须能切到命运骰');
+    assert.ok(panel.querySelector('[data-fd-dice-hero]'), '必须有大号待命点数卡');
+    dispatchClick(panel.querySelector('[data-fd-tab="arc"]'));
     assert.ok(panel.querySelector('[data-fd-pane="arc"]'), '故事链面板必须渲染');
     assert.ok(panel.querySelector('#fd_arc_pitch'), '未开链时必须渲染开拍卡片');
 
@@ -1459,12 +1472,17 @@ test('P4-6 审稿室分镜时间轴：节点状态 / 目标与里程碑编辑 / 
   }
 });
 
-test('P4-10 起链卡片：节点数选择器实时联动摘要，所选节数严格生效且 🎬 只出现一次', async () => {
+test('P4-10 起链卡片：单行 4 档节奏实时联动摘要，所选节数严格生效且 🎬 只出现一次', async () => {
   const ui = await bootUiHarness();
   try {
     clearDiagnostics();
     const anchor = ui.statusBadge.getAnchorElement();
-    for (const beats of [3, 5, 8, 10]) {
+    for (const { tier, beats } of [
+      { tier: 'short', beats: 3 },
+      { tier: 'medium', beats: 4 },
+      { tier: 'long', beats: 6 },
+      { tier: 'custom', beats: 10 },
+    ]) {
       if (ui.cs.activeArc) cancelActiveArc(ui.cs);
       ui.cs.activeArc = null;
       ui.arcReview.close();
@@ -1474,14 +1492,13 @@ test('P4-10 起链卡片：节点数选择器实时联动摘要，所选节数�
       assert.ok(startBtn, '起链按钮必须存在');
       assert.equal((startBtn.textContent.match(/🎬/g) || []).length, 1, '开始执导只允许一个 🎬');
 
-      const key = beats === 10 ? 'custom' : String(beats);
-      dispatchClick(panel.querySelector(`[data-fd-launch-beats="${key}"]`));
+      dispatchClick(panel.querySelector(`[data-fd-launch-pacing="${tier}"]`));
       panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
-      if (beats === 10) {
+      if (tier === 'custom') {
         dispatchInput(panel.querySelector('#fd_arc_custom_beat'), '10');
         panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
       }
-      const summary = panel.querySelector('#fd_arc_beat_summary')?.textContent || '';
+      const summary = panel.querySelector('#fd_arc_pacing_summary')?.textContent || '';
       assert.ok(summary.includes(`共 ${beats} 节`), `摘要必须实时显示 ${beats} 节：${summary}`);
 
       dispatchClick(panel.querySelector('#fd_arc_start'));
@@ -2256,7 +2273,7 @@ test('P4-14 起链草稿：关闭重开自动恢复，点「清空」后复位',
     ui.microPanel.open(anchor, 'arc');
     let panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
     dispatchInput(panel.querySelector('#fd_arc_pitch'), '雨夜追凶草稿');
-    dispatchClick(panel.querySelector('[data-fd-launch-beats="custom"]'));
+    dispatchClick(panel.querySelector('[data-fd-launch-pacing="custom"]'));
     panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
     dispatchInput(panel.querySelector('#fd_arc_custom_beat'), '7');
 
@@ -2521,6 +2538,154 @@ test('P4-21 模块格子长按：竖向滑动不劫持手势，静置长按仍�
     fireTouch(cell, 'touchstart', 200, 200);
     await tick(450);
     assert.equal(ui.cs.blocks[modId], 'blocked', '静置长按必须触发屏蔽');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+// ===================== v1.1.0：故事链瘦身 / 日常多元化 / 剧本大纲 =====================
+
+test('P4-22 未开链态：单行 4 档节奏，仅「自定义」展开轮数与节数', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'arc');
+    let panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    const tiers = [...panel.querySelectorAll('[data-fd-launch-pacing]')];
+    assert.deepEqual(tiers.map((b) => b.getAttribute('data-fd-launch-pacing')), ['short', 'medium', 'long', 'custom']);
+    assert.equal(panel.querySelector('#fd_arc_custom_turns'), null, '默认档不得展开自定义输入');
+    assert.equal(panel.querySelector('#fd_arc_custom_beat'), null, '默认档不得展开自定义输入');
+    assert.ok(panel.querySelector('#fd_arc_pacing_summary').textContent.includes('节'), '摘要必须实时渲染');
+
+    dispatchClick(tiers[3]);
+    panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    assert.ok(panel.querySelector('#fd_arc_custom_turns'), '自定义必须展开总轮数');
+    assert.ok(panel.querySelector('#fd_arc_custom_beat'), '自定义必须展开节数');
+    assert.ok(panel.querySelector('#fd_arc_custom_inf'), '必须提供 ∞ 连载');
+    assert.ok(panel.querySelector('#fd_arc_start').textContent.includes('🎬'), '主按钮必须有且仅有一个图标');
+    assert.equal((panel.querySelector('#fd_arc_start').textContent.match(/🎬/g) || []).length, 1);
+    assert.ok(panel.querySelector('.fd-expert-link'), '高级选项必须降级为轻文字链');
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-23 运行态：分段节拍条 + 2 主键 + 次级确认行，无大状态药丸与 2×2 大按钮', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    ui.microPanel.open(ui.statusBadge.getAnchorElement(), 'arc');
+    const panel = ui.dom.document.querySelectorAll('.fd-l1-panel')[0];
+    const card = panel.querySelector('.fd-arc-card');
+    assert.ok(card, '运行态卡片必须渲染');
+    assert.equal(card.querySelectorAll('.fd-arc-beat').length, ui.cs.activeArc.nodes.length, '每节一段进度块');
+    assert.equal(card.querySelector('.fd-arc-beat[data-state="current"]')?.getAttribute('data-state'), 'current');
+    assert.ok(card.querySelector('#fd_arc_next'), '主键 1：下一节');
+    assert.ok(card.querySelector('#fd_arc_review'), '主键 2：剧本大纲');
+    assert.equal(card.querySelectorAll('.fd-arc-main-actions .fd-action-btn').length, 2, '主行只允许 2 个键');
+    assert.equal(card.querySelectorAll('.fd-action-grid').length, 0, '旧 2×2 大按钮必须移除');
+    assert.equal(card.querySelectorAll('.fd-status-pill').length, 0, '不得再有大状态药丸');
+    assert.ok(card.querySelector('.fd-arc-headline'), '标题必须单行化');
+    assert.ok(card.querySelector('.fd-arc-secondary-actions'), '低频操作必须收进次级文字行');
+
+    dispatchClick(card.querySelector('#fd_arc_cancel_btn'));
+    assert.ok(panel.querySelector('#fd_arc_cancel_yes'), '结束必须行内确认');
+    dispatchClick(panel.querySelector('#fd_arc_cancel_no'));
+    ui.cs.activeArc.totalTurnsSpent = 5;
+    dispatchClick(panel.querySelector('#fd_arc_reweave'));
+    assert.ok(panel.querySelector('#fd_arc_reweave_yes'), '换新幕必须行内确认');
+  } finally {
+    await tick(5);
+    ui.dom.restore();
+  }
+});
+
+test('P4-24 工作台：日常多元化 6 开关 + 2 概率 + 核心全关温和提示', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.workbench.open('rules');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
+      assert.ok(backdrop.querySelector(`#fd_daily_sub_${key}`), `缺开关 ${key}`);
+    }
+    assert.equal(backdrop.querySelector('#fd_daily_all_off_hint'), null, '默认全开不得提示');
+
+    const rate = backdrop.querySelector('#fd_contrast_rate');
+    rate.value = '25';
+    fireEvent(rate, 'change');
+    assert.equal(ui.gs.contrastRate, 0.25, '错频概率必须落盘');
+    const negRate = backdrop.querySelector('#fd_negative_rate');
+    negRate.value = '55';
+    fireEvent(negRate, 'change');
+    assert.equal(ui.gs.negativeConstraintRate, 0.55, '减法概率必须落盘');
+
+    for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing']) {
+      const box = backdrop.querySelector(`#fd_daily_sub_${key}`);
+      box.checked = false;
+      fireEvent(box, 'change');
+    }
+    assert.ok(backdrop.querySelector('#fd_daily_all_off_hint'), '5 条核心轨全关必须温和提示');
+    assert.match(backdrop.querySelector('#fd_daily_all_off_hint').textContent, /至少开启一项/);
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+test('P4-25 工作台：故事链区无重复节数项，保留幕间与迷雾；决策模型提供时机接管开关', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.workbench.open('rules');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.equal(backdrop.querySelector('#fd_arc_beat_count'), null, '节数只在起链卡自定义里选');
+    assert.equal(backdrop.querySelector('[data-fd-beat-quick]'), null);
+    assert.ok(backdrop.querySelector('#fd_arc_intermission'), '必须保留幕间休整');
+    assert.ok(backdrop.querySelector('#fd_arc_fog_capsule'), '必须保留顶栏迷雾');
+
+    ui.workbench.open('decision');
+    const enable = backdrop.querySelector('#fd_enable_decision');
+    if (enable) dispatchClick(enable);
+    assert.ok(backdrop.querySelector('#fd_decision_controls_trigger'), '必须有「由决策模型判断插话时机」');
+    assert.notEqual(backdrop.querySelector('#fd_decision_controls_trigger').getAttribute('checked'), null, '默认开启');
+    const box = backdrop.querySelector('#fd_decision_controls_trigger');
+    box.checked = false;
+    fireEvent(box, 'change');
+    assert.equal(ui.gs.decisionControlsTrigger, false, '关闭必须落盘');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+test('P4-26 剧本大纲：标题更名、时间轴待演节点击展开、添加一节入口', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    ui.arcReview.open();
+    let backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop.innerHTML.includes('剧本大纲'), '标题必须更名为剧本大纲');
+    assert.ok(!backdrop.innerHTML.includes('审稿室'), '不得残留审稿室字样');
+    assert.ok(backdrop.querySelector('#fd_add_beat').textContent.includes('添加一节'));
+    assert.ok(backdrop.querySelector('#fd_review_normalize'), '保存校准必须保留');
+
+    dispatchClick(backdrop.querySelector('[data-fd-reveal-node="1"]'));
+    backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.ok(backdrop.querySelector('[data-fd-edit-goal="1"]'), '揭开后必须自动展开可编辑');
+    assert.ok(backdrop.querySelector('[data-fd-ai-node="1"]'), '待演节必须有单节生成图标');
+    assert.ok(backdrop.querySelector('[data-fd-delete-node="1"]'), '待演节必须有删除图标');
+  } finally {
+    ui.dom.restore();
+  }
+});
+
+test('P4-27 创意工坊：392 卡全量可浏览，可按第 18 模块筛选', async () => {
+  const ui = await bootUiHarness();
+  try {
+    ui.workbench.open('cards');
+    const backdrop = ui.dom.document.querySelectorAll('.fd-modal-backdrop')[0];
+    assert.equal(backdrop.querySelectorAll('[data-fd-card-row]').length, 392, '18 模块 392 卡必须全量渲染');
+    const filter = backdrop.querySelector('#fd_card_filter');
+    const options = [...filter.querySelectorAll('option')].map((o) => o.getAttribute('value'));
+    assert.ok(options.includes('banter_turn'), '模块筛选必须包含纯对话拐点');
+    filter.value = 'banter_turn';
+    fireEvent(filter, 'change');
+    assert.equal(backdrop.querySelectorAll('[data-fd-card-row]').length, 24, '筛选后只剩 24 张纯对话卡');
   } finally {
     ui.dom.restore();
   }

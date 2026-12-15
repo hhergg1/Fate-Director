@@ -4,7 +4,10 @@ export const PROMPT_TAG = 'fate_director_live_cue';
 export const MAX_CUE_CHARS = 260;
 export const MAX_CUE_WITH_DICE_CHARS = 320;
 export const MAX_HISTORY_ITEMS = 30;
-export const MAX_ACTIVE_SEEDS = 2;
+/** 分支演化伏笔同一时间只允许 1 条处于活动状态。 */
+export const MAX_ACTIVE_FORESHADOWING = 1;
+/** 导演减法禁令的单条硬上限（短句，绝不限制篇幅）。 */
+export const MAX_SUBTRACTION_CHARS = 18;
 export const MAX_SNAPSHOT_BYTES = 200;
 
 export const ALLOWED_GENERATION_TYPES = new Set([undefined, '', 'normal', 'swipe', 'regenerate']);
@@ -43,6 +46,7 @@ export const MODULE_ORDER = [
   { id: 'combat_tactic', num: '⑮', name: '战术交锋与危机博弈', short: '战术', icon: '⚔️', color: '#5b7fa8', safeRandom: false },
   { id: 'stranger_clash', num: '⑯', name: '初遇试探与立场摩擦', short: '初遇', icon: '🤝', color: '#8a8f98', safeRandom: false, context_req: ['stranger_low'] },
   { id: 'solo_ambient', num: '⑰', name: '单人独处与独行留白', short: '独处', icon: '🌙', color: '#7d8fa8', safeRandom: true, context_req: ['solo_only'] },
+  { id: 'banter_turn', num: '⑱', name: '纯对话与闲扯拐点', short: '纯对话', icon: '💬', color: '#c9a227', safeRandom: true },
 ];
 
 export const DEFAULT_SAFE_RANDOM_POOL = MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id);

@@ -1,21 +1,21 @@
 # Fate Director（命运导演）项目交接文档
 
-> 最后更新：2026-12-14  
-> 公开发布版本：**v1.0.2**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）
-> 工作区：`d:\工作区\Fate Director`  
+> 最后更新：2026-12-15
+> 公开发布版本：**v1.1.0**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）
+> 工作区：`d:\工作区\Fate Director`
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
 ---
 
 ## 1. 项目概览与当前状态
 
-**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.0.2`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate Director** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.1.0`），采用**「战略层：两阶段 AI / 机械故事链」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-  - `node --test scripts/test-*.mjs` → **166 / 166 全部通过**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **38 个运行时模块全部通过**
+  - `node --test scripts/test-*.mjs` → **196 / 196 全部通过**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **40 个运行时模块全部通过**
 - **待用户实机最终确认的事项**：
   - 用户需将最新的 `d:\工作区\Fate Director` **覆盖复制**到 SillyTavern 第三方扩展目录（如 `public/scripts/extensions/third-party/FateDirector/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
@@ -26,27 +26,29 @@
 
 ```text
 Fate Director/
-├── manifest.json                 # ST 扩展清单（version 1.0.2，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.1.0，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
 ├── HANDOFF.md                    # 本文档
 ├── scripts/
-│   ├── build-lexicons.mjs        # 3 份 .md 词库清洗/校验/打包脚本 -> 生成 data/*.json
+│   ├── build-lexicons.mjs        # 4 份 .md 词库（含 v5.2 日常多元化补充包）清洗/校验/打包 -> 生成 data/*.json
 │   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js）
 │   ├── test-engines.mjs          # 引擎基线测试（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
 │   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、审稿室时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动（52）
+│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化（58）
 │   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
 │   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
 │   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
 │   ├── test-model-fetcher.mjs    # 模型列表拉取：端点推导、多格式解析、鉴权头、Ollama 回退、错误分类（10）
 │   ├── test-anti-spoiler.mjs      # 全链路防剧透：静态文案扫描、生成期零泄露、落地揭晓、取消/待命/删楼（6）
 │   ├── test-armed-roll.mjs        # 主动挂起手掷：中断保活/落地核销、切刻度联动、生效豁免与互斥、切聊清零、删楼保活、内联优先（6）
-│   └── test-arc-daily-armed.mjs   # 日常挂起闭环、重编本节已移除、归一化节数伸缩、宽容补齐、裁判 O(1)、幕间休整、元数据优先级（15）
+│   ├── test-arc-daily-armed.mjs   # 日常挂起闭环、重编本节已移除、归一化节数伸缩、宽容补齐、裁判 O(1)、幕间休整、元数据优先级（15）
+│   ├── test-daily-v52.mjs         # v5.2 词库完整性、6 子模块开关、1 核心 + ≤1 减法预算、错频老实触发、命运骰解耦、伏笔单槽/冻结/Swipe 幂等、挂起预览一致（14）
+│   └── test-director-brain.mjs    # 四合一单次 HTTP、≤60 题、四区独立结算、挂起路径、渠道容量、失败降级、精简 X-Ray（10）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
-│   ├── single_turn_pool.json     # 12 引力维度 + 17 模块 368 卡（含 phase / motifs / contextReq）+ 16 双阶段延迟伏笔
+│   ├── single_turn_pool.json     # 12 引力维度 + 18 模块 392 卡（含 phase / motifs / contextReq）+ 16 套三分支伏笔 + 8 错频 + 24 减法禁令
 │   ├── furnace_and_slots.json    # 14 槽位模板 + 8 组词库 + 四轨 9,300 熔炉（左右词表带 group）
 │   ├── dice_and_presets.json     # 5 套 1d100 刻度盘 + 8 档快捷预设 + 14→28 映射表
 │   ├── story_arc_vectors.json    # V01–V12 (1,200) + M01–M31 (2,385) = 3,585 词 + 节拍亲和 / 混血矩阵
@@ -58,7 +60,8 @@ Fate Director/
     ├── contextProbe.js           # 只读 Fail-Open 环境探针与 minTurn/r18Lock 门控
     ├── inlineRollParser.js       # 行首/行尾 [r]/【r】/优劣势/修正值解析与剥离
     ├── diceEngine.js             # 1d100 + 优劣势 + %11 双数异变熔炉
-    ├── singleTurnEngine.js       # 洗牌袋、冷却、软保底、延迟伏笔、槽位路由 + 决策闸门
+    ├── dailyDiversification.js   # v5.2 多元化纯函数：模块权重、抽卡/槽位/熔炉、错频、减法、伏笔、核心轨分配、A 区候选
+    ├── singleTurnEngine.js       # 日常入口（委托多元化库）+ 决策智选池/静默闸门
     ├── promptComposer.js         # 统一导演简报（骰 > 链 > 日常优先级）与 260/320 字硬截断
     ├── storyArcContext.js        # 0~80 层上下文清洗器（剥离 <think>/<details> 等）与人设锚点读取
     ├── storyArcEngine.js         # 兼容门面：重导出 engines/arc 四模块
@@ -69,7 +72,7 @@ Fate Director/
     ├── core/                     # schema（v3 配置/迁移）/ store / transport / diagnostics / i18n
     ├── engines/
     │   ├── arc/                  # arcPrompts / arcParser / arcStateMachine（并发锁）/ arcPlanner
-    │   └── pipeline/             # decisionPipeline（纯决策）/ turnTransaction（回合状态机）
+    │   └── pipeline/             # decisionPipeline（纯决策）/ turnTransaction（回合状态机）/ directorBrain（四合一）
     ├── st/                       # drawerSettings（原生扩展抽屉）/ slashCommands（/fd 指令）
     └── ui/                       # dom / themeManager / statusBadge / microPanel /
                                   # messageBadge / arcReviewModal / workbenchModal
@@ -273,3 +276,13 @@ node scripts/check-imports.mjs
 - **根因 3（工作台）**：移动端 `.fd-modal` 仍以 `100vh` 计算高度，地址栏存在时大于可视高度；`.fd-modal-body` 缺 `overscroll-behavior / touch-action`，嵌套滚动容易卡死。
 - **修复**：新增纯函数 `computePanelGeometry()`（窄屏 top 钳位 ≤ `vh-320`，`maxHeight = max(220, vh-top-12)`），`positionPanel()` 在 ≤640px 时同时写 top / max-height，并监听 `visualViewport.resize`；移动端 CSS 取消 top / max-height 的 `!important` 覆盖，`.fd-l1-body` 改为 `min-height:0`、`touch-action:pan-y`、`overscroll-behavior:contain`、底部 16px 安全内距，顶部 / 底部固定区各自限高可滚；模块格子长按改为 8px 位移阈值 + pointer/touch 双通道状态机，全程不 `preventDefault`；工作台 `.fd-modal` 增加 `100dvh` 兜底与滚动链属性。
 - **验证**：`node --test scripts/test-*.mjs`（**166/166**，新增 P4-20/P4-21）；无头 Chrome 在 **375×667** 与 **375×812** 下用真实触摸手势实测：面板底边 `655 / 800 ≤ 视口`，`.fd-l1-body` `clientHeight 194 / 292 ≥ 180` 且 `scrollHeight > clientHeight`，第 17 个模块与底部操作按钮均可划到，工作台可滚到底部、零横向溢出，顶栏 `maxChildRight=322.5 < 375`、零溢出零热区重叠；探针测完已删除。
+
+### 7.14 v1.1.0 日常多元化 + 四合一决策 + 故事链 UI 瘦身
+- **词库 v5.2**：`build-lexicons.mjs` 直接读取根目录 `Fate Director 日常多元化词库 v5.2 升级补充包.md`（与其余词库源一样不纳入 git，只提交生成物）。新增第 18 模块 `banter_turn` 24 卡，单轮池 **18 模块 / 392 卡**；`contrastFormulas` 8 套、`negativeConstraints` 24 条（≤18 字，无字数/篇幅/玩家视角条款）、`delayedSeeds` 16 套升级为 `branches.{warm,comedic,suspense}`；8 套快捷预设补 `banter_turn` 权重。
+- **Schema**：`dailySubModules`（6 开关，默认全开）、`contrastRate`（0.12）、`negativeConstraintRate`（0.30）、`decisionControlsTrigger`（true）；聊天级 `activeForeshadowing` 单槽（约 60B），旧 `activeSeeds` 迁移时只保留最近到期的一条后退休。
+- **日常引擎**：`src/dailyDiversification.js` 统一核心轨分配（卡 / 槽 / 炉 / 错频 / 伏笔互斥择一）+ 唯一修饰层减法禁令；单轮 Prompt 恒为 **1 核心 + ≤1 条 ≤18 字禁令**；核心全关安全空跑；错频在本地绝不按上下文自动静默；伏笔单槽、关开关冻结、Swipe/Regen 不扣减、分支只读 `lastMood` 不读骰点；`previewNextDailyCue` 与真正注入完全一致。
+- **四合一大脑**：`src/engines/pipeline/directorBrain.js` 把 A 日常竞标 / B 上一楼病症 / C 伏笔三分支 / D 故事链场记合并进一次 `askDecisionQuestions`（`decisionGateway` 单次调用、绝不分批）。题数上限 `min(60, 渠道单批上限)`；A 静默线、B 0.72 独立门槛、C 优先于 A、D 沿用滞回；`armedDailyCue` / 预抽卡只跳过 A/B/C、保留 D；失败无感降级本地。`decisionControlsTrigger=false` 时先掷本地概率。
+- **X-Ray**：`lastTurnReport.decisionXray` 只存精简归因（mode / intervention / winner / runnerUp / diagnosis / foreshadowBranch / arcJudge，≤350B），微面板用 3 行大白话展示；`lastTurnReport` 压测 < 4096B。
+- **故事链 UI**：未开链态单行 4 档节奏（仅自定义展开轮数 / 节数 / ∞），主键 `🎬 开始执导`，高级选项降级为文字链；运行态单行标题 + 分段节拍条 + `⏭️ 下一节` / `📜 剧本大纲` 2 主键，暂停 / 换幕 / 结束收进次级文字行并保留行内确认；工作台删除重复节数设置，只留幕间与顶栏迷雾；「审稿室」全面更名「剧本大纲」，时间轴待演节点击展开，保留 `AbortController`、按 `node.id` 回写与脏态确认。
+- **版本**：`manifest.json`（`homePage` / `auto_update` 原样保留）、`EXTENSION_VERSION`、抽屉副标题、README、HANDOFF 全部对齐 `1.1.0`。
+- **验证**：`node scripts/check-imports.mjs`（40 模块）、`node --test scripts/test-*.mjs`（**196/196**）、词库连续重建 5/5 字节一致、`git diff --check` / `git status` 干净；无头 Chrome（真实 CDP 触摸与滚轮手势）在 1280×800 暗 / 浅、375×812、375×667 共 **32/32** 项通过：顶栏双挂起零溢出、日常 Tab 20 格可滚到底（clientHeight 208–306 < scrollHeight 656–845）、故事链运行态 4 段节拍条 + 2 主键、工作台 6 开关 / 无重复节数、创意工坊 392 卡、剧本大纲 4 节点、零运行时错误；探针与临时文件已删除。

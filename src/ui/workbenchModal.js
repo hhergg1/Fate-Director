@@ -41,7 +41,7 @@ import { createDefaultGlobalSettings } from '../core/schema.js';
 import { fetchModelList } from '../core/modelFetcher.js';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
-const EXTENSION_VERSION = '1.0.2';
+const EXTENSION_VERSION = '1.1.0';
 
 // ---------- 纯函数工具（可导出复用，不在顶层触碰 DOM / 全局设置） ----------
 
@@ -419,23 +419,6 @@ export function createWorkbenchModal({
     `;
   }
 
-  /** 节数实时摘要：手动节数 + 当前幕参考轮数。 */
-  function beatCountSummary(gs, cs) {
-    const raw = gs?.arcBeatCount;
-    const planned = Math.max(0, Number(cs?.activeArc?.plannedTurns) || 0);
-    const manual = raw !== 'auto' && raw != null && raw !== '' && Number.isFinite(Number(raw))
-      ? Math.max(1, Math.min(20, Math.floor(Number(raw))))
-      : null;
-    if (manual) {
-      return planned > 0
-        ? `共 ${manual} 节 · 约 ${planned} 轮（均 ${(planned / manual).toFixed(1)} 轮/节）`
-        : `共 ${manual} 节 · 开链后按总轮数自动分配`;
-    }
-    return planned > 0
-      ? `自动：约 ${Math.max(2, Math.min(8, Math.round(planned / 6) || 4))} 节 · 共 ${planned} 轮`
-      : '自动：按总轮数伸缩（约 1 节 / 6 轮）';
-  }
-
   function renderRulesHub(gs, cs) {
     const safeSet = new Set(gs.safeRandomPool || DEFAULT_SAFE_RANDOM_POOL);
     const ammo = gs.ammoWeights || {};
@@ -532,6 +515,34 @@ export function createWorkbenchModal({
       </section>
 
       <section class="fd-section-card">
+        <div class="fd-section-title">🧩 日常多元化模块</div>
+        <div class="fd-muted-note">每一轨都可独立关闭；无论开多少，单轮永远只产出「1 个核心 + 至多 1 条减法」。</div>
+        ${[
+          ['cards', '🃏 主题方向卡', '18 个模块的纯方向卡，按权重抽一张。'],
+          ['slots', '🧩 纯方向槽位模板', '把卡池拆成结构化槽位，现拼现用。'],
+          ['furnace', '🔥 四轨灵感熔炉', '双词异组碰撞，长出更野的细节火花。'],
+          ['contrast', '⚡ 错频对撞反差', '正经外壳 × 离谱内核，制造不降智的反差。'],
+          ['foreshadowing', '🔮 分支演化伏笔', '先轻埋前兆，几轮后按氛围回收。'],
+          ['negativeConstraints', '✂️ 导演减法禁令', '每轮最多一条短禁令，治客服味与戏太满。'],
+        ].map(([key, title, desc]) => settingRow({
+          title,
+          desc,
+          controlHtml: `<input type="checkbox" id="fd_daily_sub_${key}" ${gs.dailySubModules?.[key] !== false ? 'checked' : ''}>`,
+        })).join('')}
+        <div class="fd-grid-2">
+          <label class="fd-muted-note">⚡ 错频对撞概率（本地模式）
+            <input type="number" class="fd-input" id="fd_contrast_rate" min="0" max="50" value="${Math.round((Number(gs.contrastRate ?? 0.12)) * 100)}"> %
+          </label>
+          <label class="fd-muted-note">✂️ 减法禁令概率（本地模式）
+            <input type="number" class="fd-input" id="fd_negative_rate" min="0" max="100" value="${Math.round((Number(gs.negativeConstraintRate ?? 0.3)) * 100)}"> %
+          </label>
+        </div>
+        ${!['cards', 'slots', 'furnace', 'contrast', 'foreshadowing'].some((key) => gs.dailySubModules?.[key] !== false)
+          ? '<div class="fd-muted-note" id="fd_daily_all_off_hint">⚠️ 至少开启一项日常产出模块，否则日常会安全空跑（不注入、不报错）。</div>'
+          : ''}
+      </section>
+
+      <section class="fd-section-card">
         <div class="fd-section-title">🛡️ 安全与外观</div>
         ${settingRow({
           title: 'R18 内容锁',
@@ -605,15 +616,6 @@ export function createWorkbenchModal({
         })}
 
         ${settingRow({
-          title: '故事链每幕节数',
-          desc: '自动 = 按总轮数伸缩；手动可填 1~20 节（工程护栏，绝不锁死在 2–8）。',
-          controlHtml: `<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
-            <input type="number" class="fd-input" min="1" max="20" id="fd_arc_beat_count" value="${gs.arcBeatCount === 'auto' || gs.arcBeatCount == null ? '' : clampInt(gs.arcBeatCount, 1, 20, 5)}" placeholder="自动" style="width:72px;">
-            ${['auto', 3, 5, 8].map((v) => `<button type="button" class="fd-btn fd-mini-chip${String(gs.arcBeatCount) === String(v) ? ' fd-btn-primary' : ''}" data-fd-beat-quick="${v}">${v === 'auto' ? '自动' : v}</button>`).join('')}
-          </div>
-          <div class="fd-muted-note" id="fd_arc_beat_summary" style="margin-top:4px;">${beatCountSummary(gs, cs)}</div>`,
-        })}
-        ${settingRow({
           title: '幕间休整轮数',
           desc: '一幕收束后先休整 N 轮再自动起新幕；0 = 立即续幕。',
           controlHtml: `<input type="number" class="fd-input" min="0" max="10" id="fd_arc_intermission" value="${clampInt(gs.arcIntermissionTurns, 0, 10, 2)}">`,
@@ -634,7 +636,7 @@ export function createWorkbenchModal({
 
         ${settingRow({ title: '故事链单轮触发率', desc: '故事链运行时每轮的触发概率（0~100）。', controlHtml: `<input type="number" class="fd-input" id="fd_adv_arc_freq" min="0" max="100" value="${clampInt(gs.arcSingleTurnFreq, 0, 100, 35)}">` })}
         ${settingRow({ title: '故事链混入调剂模块', desc: '偶尔换一种风味，增加反差。', controlHtml: arcSpiceSeg })}
-        ${settingRow({ title: '审稿室战争迷雾', desc: '未揭晓的节点只显示模糊提示。', controlHtml: `<input type="checkbox" id="fd_adv_arc_fog" ${gs.arcFogOfWar !== false ? 'checked' : ''}>` })}
+        ${settingRow({ title: '剧本大纲战争迷雾', desc: '未揭晓的节点只显示模糊提示。', controlHtml: `<input type="checkbox" id="fd_adv_arc_fog" ${gs.arcFogOfWar !== false ? 'checked' : ''}>` })}
 
         <div class="fd-muted-note" style="margin-top:6px;">抽卡权重（合计 ${totalAmmo}；三项相对比例决定卡牌 / 槽位 / 熔炉的抽取概率）</div>
         <div class="fd-grid-2">
@@ -1070,6 +1072,11 @@ export function createWorkbenchModal({
             controlHtml: `<input type="checkbox" id="fd_decision_silence" ${d.smartSilence !== false ? 'checked' : ''}>`,
           })}
           ${settingRow({ title: '日常选择器', desc: '本地随机，或让 AI 按剧情挑。', controlHtml: dailySeg })}
+          ${settingRow({
+            title: '由决策模型判断插话时机',
+            desc: '开启后由 AI 与静默线竞标决定本轮是否插话；关闭则先按触发概率抛硬币，更省请求次数。',
+            controlHtml: `<input type="checkbox" id="fd_decision_controls_trigger" ${gs.decisionControlsTrigger !== false ? 'checked' : ''}>`,
+          })}
         </details>
       </section>
     `;
@@ -1764,26 +1771,6 @@ export function createWorkbenchModal({
       gs.arcNodeMaxTurns = Math.max(0, Math.min(30, Number(e.target.value) || 0));
       saveGlobalSettings(host);
     });
-    const syncBeatSummary = () => {
-      const node = backdrop.querySelector('#fd_arc_beat_summary');
-      if (node) node.textContent = beatCountSummary(gs, getChatState());
-    };
-    backdrop.querySelector('#fd_arc_beat_count')?.addEventListener('change', (e) => {
-      const raw = String(e.target.value || '').trim();
-      gs.arcBeatCount = raw === '' ? 'auto' : Math.max(1, Math.min(20, Math.floor(Number(raw)) || 1));
-      saveGlobalSettings(host);
-      onStateChanged?.();
-      syncBeatSummary();
-    });
-    for (const btn of backdrop.querySelectorAll('[data-fd-beat-quick]')) {
-      btn.addEventListener('click', () => {
-        const raw = btn.getAttribute('data-fd-beat-quick');
-        gs.arcBeatCount = raw === 'auto' ? 'auto' : Math.max(1, Math.min(20, Number(raw) || 1));
-        saveGlobalSettings(host);
-        onStateChanged?.();
-        syncBeatSummary();
-      });
-    }
     backdrop.querySelector('#fd_arc_intermission')?.addEventListener('change', (e) => {
       gs.arcIntermissionTurns = Math.max(0, Math.min(10, Number(e.target.value) || 0));
       saveGlobalSettings(host);
@@ -2521,6 +2508,10 @@ export function createWorkbenchModal({
     });
     backdrop.querySelector('#fd_decision_temp')?.addEventListener('change', (e) => saveDecisionField('temperature', Number(e.target.value) || 0.85));
     backdrop.querySelector('#fd_decision_silence')?.addEventListener('change', (e) => saveDecisionField('smartSilence', e.target.checked));
+    backdrop.querySelector('#fd_decision_controls_trigger')?.addEventListener('change', (e) => {
+      gs.decisionControlsTrigger = Boolean(e.target.checked);
+      saveGlobalSettings(host);
+    });
     bindSegmented('data-fd-daily-selector', (value) => {
       gs.dailySelectorMode = value === 'decision' ? 'decision' : 'random';
       saveGlobalSettings(host);
@@ -2746,6 +2737,22 @@ export function createWorkbenchModal({
       gs.allowPlayerImpersonation = e.target.checked;
       saveGlobalSettings(host);
       onStateChanged?.();
+    });
+    for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
+      backdrop.querySelector(`#fd_daily_sub_${key}`)?.addEventListener('change', (e) => {
+        gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: Boolean(e.target.checked) };
+        saveGlobalSettings(host);
+        onStateChanged?.();
+        render();
+      });
+    }
+    backdrop.querySelector('#fd_contrast_rate')?.addEventListener('change', (e) => {
+      gs.contrastRate = Math.max(0, Math.min(0.5, (Number(e.target.value) || 0) / 100));
+      saveGlobalSettings(host);
+    });
+    backdrop.querySelector('#fd_negative_rate')?.addEventListener('change', (e) => {
+      gs.negativeConstraintRate = Math.max(0, Math.min(1, (Number(e.target.value) || 0) / 100));
+      saveGlobalSettings(host);
     });
     backdrop.querySelector('#fd_hotkeys')?.addEventListener('change', (e) => {
       gs.hotkeysEnabled = e.target.checked;

@@ -1,0 +1,258 @@
+/**
+ * v1.1.0 四合一导演大脑回归：
+ * 单次 HTTP、≤60 题、四区独立结算、挂起路径、渠道容量、失败降级、精简 X-Ray。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
+import { createDefaultChatState, createDefaultGlobalSettings, capMetadataObject } from '../src/core/schema.js';
+import { buildBrainPlan, interpretBrainAnswers, runDirectorBrain, BRAIN_MAX_QUESTIONS } from '../src/engines/pipeline/directorBrain.js';
+import { runDecisionPipeline } from '../src/engines/pipeline/decisionPipeline.js';
+import { clearDecisionFailureCooldown } from '../src/decisionGateway.js';
+
+const probe = {
+  turnCount: 12,
+  isGroup: false,
+  npcCount: null,
+  presentNames: null,
+  soloScene: false,
+  affinityTier: null,
+  lastUserIndex: 0,
+  lastUserText: '雨还在下，我们谈谈吧。',
+  lastUserHash: 'h1',
+};
+
+const host = {
+  chat: [
+    { is_user: true, mes: '雨还在下，我们谈谈吧。' },
+    { is_user: false, name: 'Alice', mes: '她把伞收好，靠在门边看你。' },
+  ],
+};
+
+function makeSettings(overrides = {}) {
+  const gs = createDefaultGlobalSettings();
+  gs.enabled = true;
+  gs.triggerRate = 100;
+  gs.dailySelectorMode = 'decision';
+  gs.dailySubModules = { cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true };
+  gs.decision = {
+    ...gs.decision,
+    enabled: true,
+    providerId: 'subq',
+    apiKey: 'test-key',
+    model: 'subq-snap-1.3',
+  };
+  Object.assign(gs, overrides);
+  return gs;
+}
+
+function makeChatState({ withArc = true } = {}) {
+  const cs = createDefaultChatState();
+  cs.blocks.life_friction = 'x1';
+  cs.blocks.human_quirk = 'x1';
+  cs.blocks.banter_turn = 'x1';
+  cs.lastMood = '温情';
+  cs.activeForeshadowing = { id: 'seed_01', turnsLeft: 0, plantedTurn: 1 };
+  if (withArc) {
+    cs.activeArc = {
+      arcId: 'arc-test',
+      actIndex: 1,
+      currentNodeIndex: 0,
+      paused: false,
+      isFadingOut: false,
+      bgStatus: 'idle',
+      pacingMode: 'decision_judge',
+      nodes: [
+        { index: 1, stage: '起势', status: 'ready', turnsSpent: 1, situationGoal: '让雨夜的对峙升温', exitCriteria: '双方说出真实来意', eventVectors: [] },
+        { index: 2, stage: '转折', status: 'ready', turnsSpent: 0, situationGoal: '揭开旧信', exitCriteria: '旧信被打开', eventVectors: [] },
+      ],
+    };
+  }
+  return cs;
+}
+
+/** 记录请求并按 qid 给分：永远只返回一次成功响应。 */
+function mockDecision(scoreFn) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url: String(url), body });
+    const answers = {};
+    for (const qid of Object.keys(body.questions || {})) answers[qid] = { noul: scoreFn(qid) };
+    return { ok: true, status: 200, json: async () => ({ answers }) };
+  };
+  return { fetchImpl, calls };
+}
+
+async function setup() {
+  clearDecisionFailureCooldown();
+  const base = await loadBaseData();
+  const gs = makeSettings();
+  return { gs, cs: makeChatState(), runtimeData: getMergedRuntimeData(base, gs) };
+}
+
+test('B-1 四区全开：严格 1 次 HTTP，noul 题数 ≤ 60', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  const { fetchImpl, calls } = mockDecision(() => 0.2);
+  const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  assert.equal(calls.length, 1, '四合一必须只发一次 HTTP');
+  const questions = calls[0].body.questions;
+  const ids = Object.keys(questions);
+  assert.ok(ids.length <= BRAIN_MAX_QUESTIONS, `题数超限：${ids.length}`);
+  assert.ok(ids.every((id) => questions[id].type === 'noul'), '四区全部使用 noul 题');
+  for (const prefix of ['arc_advance', 'arc_wrap', 'foreshadow_warm', 'diag_']) {
+    assert.ok(ids.some((id) => id.startsWith(prefix)), `缺少 ${prefix} 区题目`);
+  }
+  assert.ok(ids.includes('silence') && ids.includes('noise'));
+  assert.equal(res.meta.mode, '4-in-1');
+  assert.equal(res.meta.questionCount, ids.length);
+});
+
+test('B-2 Zone A 静默线胜出：本轮不插话', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  const { fetchImpl } = mockDecision((qid) => (qid === 'silence' ? 0.92 : qid.startsWith('daily_') ? 0.3 : 0.1));
+  const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  assert.equal(res.singleDecision, null);
+  assert.equal(res.xray.intervention.intervened, false);
+  assert.equal(res.xray.intervention.silenceScore, 0.92);
+});
+
+test('B-3 Zone B 独立门槛：A 未出手时绝不挂减法', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  const { fetchImpl } = mockDecision((qid) => {
+    if (qid === 'silence') return 0.95;
+    if (qid === 'diag_sub_05') return 0.99;
+    return 0.1;
+  });
+  const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  assert.equal(res.singleDecision, null);
+  assert.equal(res.xray.diagnosis, null, '没有核心产出时不得有病症挂件');
+});
+
+test('B-4 Zone C 到期回收：三分支择优且优先于 A，不跨区串分', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  const { fetchImpl } = mockDecision((qid) => {
+    if (qid === 'foreshadow_warm') return 0.9;
+    if (qid === 'foreshadow_comedic') return 0.2;
+    if (qid === 'foreshadow_suspense') return 0.3;
+    if (qid === 'daily_0') return 0.99;
+    if (qid === 'silence') return 0.1;
+    return 0.1;
+  });
+  const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  assert.equal(res.singleDecision.kind, 'seed_branch');
+  assert.equal(res.singleDecision.foreshadow.branch, 'warm');
+  assert.equal(res.xray.foreshadowBranch.branch, 'warm');
+  assert.equal(res.xray.winner.track, 'foreshadow', 'C 回收优先于 A');
+  assert.equal(res.singleDecision.foreshadowConsumedId, 'seed_01');
+});
+
+test('B-5 Zone D：故事链运行中达到阈值即推进 / 收束', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  const advance = mockDecision((qid) => (qid === 'arc_advance' ? 0.9 : qid === 'arc_wrap' ? 0.1 : 0.1));
+  const a = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl: advance.fetchImpl, rng: () => 0.5 });
+  assert.equal(a.arcJudge.advanced, true);
+  assert.equal(a.arcJudge.decision, 'ADVANCE');
+  assert.equal(a.xray.arcJudge.advanced, true);
+
+  const wrap = mockDecision((qid) => (qid === 'arc_wrap' ? 0.95 : qid === 'arc_advance' ? 0.1 : 0.1));
+  const b = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl: wrap.fetchImpl, rng: () => 0.5 });
+  assert.equal(b.arcJudge.wrapped, true);
+  assert.equal(b.arcJudge.decision, 'WRAP');
+});
+
+test('B-6 armedDailyCue：跳过 A/B/C，但仍保留 Zone D', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  const plan = buildBrainPlan({
+    host, chatState: cs, globalSettings: gs, runtimeData, probe,
+    dailyCoreLocked: true, dailyActive: false, arc: cs.activeArc, rng: () => 0.5,
+  });
+  const ids = Object.keys(plan.questions);
+  assert.ok(ids.includes('arc_advance') && ids.includes('arc_wrap'), '故事链运行中仍允许仅跑 D');
+  assert.ok(!ids.some((id) => id.startsWith('daily_')), '不得再跑 A');
+  assert.ok(!ids.some((id) => id.startsWith('diag_')), '不得再跑 B');
+  assert.ok(!ids.some((id) => id.startsWith('foreshadow_')), '不得再跑 C');
+  assert.equal(plan.zones.daily, null);
+});
+
+test('B-7 渠道容量：Ollama 32 题上限下仍只发一次 HTTP', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  gs.decision = { ...gs.decision, providerId: 'ollama', apiKey: '' };
+  const { fetchImpl, calls } = mockDecision(() => 0.2);
+  await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  assert.equal(calls.length, 1);
+  assert.ok(Object.keys(calls[0].body.questions).length <= 32, '必须压到渠道单批上限');
+});
+
+test('B-8 请求失败：无感降级本地，绝不抛错阻断发送', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  const fetchImpl = async () => { throw new TypeError('Failed to fetch'); };
+  const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  assert.equal(res.fallbackLocal, true);
+  assert.ok(res.error);
+});
+
+test('B-9 精简 X-Ray：字段齐全、≤350B，且 lastTurnReport < 4096B', async () => {
+  const { gs, cs, runtimeData } = await setup();
+  const { fetchImpl } = mockDecision((qid) => (qid === 'silence' ? 0.1 : qid === 'diag_sub_05' ? 0.9 : 0.8));
+  const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  const xray = res.xray;
+  assert.equal(xray.mode, '4-in-1');
+  for (const key of ['intervention', 'winner', 'runnerUp', 'diagnosis', 'foreshadowBranch', 'arcJudge']) {
+    assert.ok(key in xray, `X-Ray 缺字段 ${key}`);
+  }
+  assert.deepEqual(Object.keys(xray.intervention).sort(), ['intervened', 'silenceScore', 'topScore']);
+  const xrayBytes = new TextEncoder().encode(JSON.stringify(xray)).length;
+  assert.ok(xrayBytes <= 350, `X-Ray 超体积：${xrayBytes}B`);
+
+  const report = {
+    status: 'injected',
+    timestamp: Date.now(),
+    turnIndex: 12,
+    summaryTitle: '测试摘要',
+    charCount: 260,
+    arcDailyMode: 'coexist_full',
+    singleLens: { id: 'F01', name: '柔和视线' },
+    singlePhase: 'foreplay',
+    diceRoll: 88,
+    diceTier: '命运高光',
+    diceTierShort: '高光',
+    diceTierColor: '#fff',
+    diceVisibility: 'visible',
+    diceDirective: '顺势推进。',
+    diceAnomaly: '',
+    reasonMode: 'user_tail',
+    dailyDecisionMeta: { source: 'decision', topCandidates: [{ id: 'a', title: '候选 A', score: 0.8 }] },
+    decisionXray: xray,
+    rawCue: 'x'.repeat(260),
+    deliveryCheck: { attached: true, channel: 'user_tail', appendedTail: 'y'.repeat(600), charCount: 600, estTokens: 400, tailPreview: 'z'.repeat(220) },
+  };
+  const capped = capMetadataObject(report);
+  const bytes = new TextEncoder().encode(JSON.stringify(capped)).length;
+  assert.ok(bytes < 4096, `lastTurnReport 超 4KB：${bytes}B`);
+});
+
+test('B-10 decisionControlsTrigger=false：先掷本地概率，未命中则零请求且不插话', async () => {
+  clearDecisionFailureCooldown();
+  const base = await loadBaseData();
+  const gs = makeSettings({ triggerRate: 0, decisionControlsTrigger: false });
+  const cs = makeChatState({ withArc: false });
+  cs.activeForeshadowing = null;
+  const runtimeData = getMergedRuntimeData(base, gs);
+  const { fetchImpl, calls } = mockDecision(() => 0.9);
+  const res = await runDecisionPipeline({
+    host, chatState: cs, globalSettings: gs, runtimeData, probe, type: 'normal', rng: () => 0.99, fetchImpl,
+  });
+  assert.equal(calls.length, 0, '本地掷骰未命中时绝不再发决策请求');
+  assert.equal(res.cueText, '');
+
+  gs.triggerRate = 100;
+  clearDecisionFailureCooldown();
+  const second = mockDecision((qid) => (qid === 'silence' ? 0.99 : 0.2));
+  const res2 = await runDecisionPipeline({
+    host, chatState: cs, globalSettings: gs, runtimeData, probe, type: 'normal', rng: () => 0.01, fetchImpl: second.fetchImpl,
+  });
+  assert.equal(second.calls.length, 1, '命中后交给 A 区拍板');
+  assert.equal(res2.cueText, '', '静默线胜出时不注入');
+});

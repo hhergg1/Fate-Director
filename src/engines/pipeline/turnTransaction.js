@@ -515,8 +515,17 @@ export function createTurnTransactionManager({
       }
     }
 
-    if (Array.isArray(chatState.activeSeeds) && chatState.activeSeeds.length > 0) {
-      chatState.activeSeeds = chatState.activeSeeds.map((s) => ({ ...s, turnsLeft: s.turnsLeft - 1 }));
+    // v5.2 分支演化伏笔：只在真正落地且非 Swipe/Regen 时递减（同一楼层重录绝不重复扣减）。
+    if (
+      !tx.isSwipeOrRegen
+      && tx.dailyActive !== false
+      && globalSettings.dailySubModules?.foreshadowing !== false
+      && chatState.activeForeshadowing
+    ) {
+      chatState.activeForeshadowing = {
+        ...chatState.activeForeshadowing,
+        turnsLeft: Math.max(0, (Number(chatState.activeForeshadowing.turnsLeft) || 0) - 1),
+      };
     }
 
     const st = decision?.singleDecision;
@@ -530,8 +539,16 @@ export function createTurnTransactionManager({
           if (!Array.isArray(chatState.shuffleBags[moduleId])) chatState.shuffleBags[moduleId] = [];
           if (!chatState.shuffleBags[moduleId].includes(cardId)) chatState.shuffleBags[moduleId].push(cardId);
         }
-        if (st.consumedSeedId) chatState.activeSeeds = (chatState.activeSeeds || []).filter((s) => s.id !== st.consumedSeedId);
-        if (st.plantedSeed) chatState.activeSeeds = [...(chatState.activeSeeds || []), st.plantedSeed];
+        if (st.foreshadowConsumedId && chatState.activeForeshadowing?.id === st.foreshadowConsumedId) {
+          chatState.activeForeshadowing = null;
+        }
+        if (st.foreshadowPlanted) {
+          chatState.activeForeshadowing = {
+            id: st.foreshadowPlanted.id,
+            turnsLeft: Math.max(0, Number(st.foreshadowPlanted.turnsLeft) || 0),
+            plantedTurn: Math.max(0, Number(st.foreshadowPlanted.plantedTurn) || 0),
+          };
+        }
         if (globalSettings.cooldownOnHighLevel && (st.level === 'L2' || st.level === 'L3')) chatState.cooldownTurns = 1;
       } else {
         if (chatState.cooldownTurns > 0) chatState.cooldownTurns = Math.max(0, chatState.cooldownTurns - 1);
@@ -596,7 +613,21 @@ export function createTurnTransactionManager({
           const suggestedNums = String(node.suggestedTurns || '1-2').match(/\d+/g);
           const suggestedMax = suggestedNums && suggestedNums.length ? Number(suggestedNums[suggestedNums.length - 1]) : 2;
           const pacingMode = arc.pacingMode || 'fixed_turns';
-          if (pacingMode === 'fixed_turns') {
+          const brainJudge = decision?.arcJudge;
+          // 四合一大脑已经在同一次请求里完成场记裁判：此处只落地结果，绝不再发第二次决策请求。
+          if (brainJudge && Number.isInteger(brainJudge.nodeIndex) && brainJudge.nodeIndex === arc.currentNodeIndex) {
+            mutateArc(arc, (a) => {
+              const n = a.nodes?.[a.currentNodeIndex];
+              if (!n) return;
+              n.lastJudge = {
+                decision: brainJudge.decision,
+                reason: `四合一 D ${Number(brainJudge.score || 0).toFixed(2)}`,
+                turn: n.turnsSpent || 0,
+              };
+              if (brainJudge.wrapped) a.isFadingOut = true;
+            });
+            if (brainJudge.advanced) runArcTask(advanceArcNode(arc, arcCtx));
+          } else if (pacingMode === 'fixed_turns') {
             if (node.turnsSpent >= suggestedMax) runArcTask(advanceArcNode(arc, arcCtx));
           } else if (pacingMode === 'ai_judge' || pacingMode === 'decision_judge') {
             if (!arc.bgStatus || arc.bgStatus === ARC_BG_STATUS.IDLE) runArcTask(judgePacingAsync(arc, arcCtx));
@@ -641,6 +672,9 @@ export function createTurnTransactionManager({
         rawCue: decision.cueText,
         deliveryCheck: report?.deliveryCheck || null,
         ...compact,
+        // 错频/伏笔的轻量身份戳：供下一轮防连抽冷却，不占楼层快照预算。
+        ...(st?.contrast?.id ? { contrastId: st.contrast.id } : {}),
+        ...(st?.foreshadow?.id ? { seedId: st.foreshadow.id } : {}),
       });
     } else {
       appendHistory(chatState, {

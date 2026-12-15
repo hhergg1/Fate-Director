@@ -284,6 +284,23 @@ async function requestProtocol(protocol, { texts, state, instructions, cfg, time
   return scores;
 }
 
+/** 当前渠道的适配器请求配置：旧路径与四合一大脑共用同一套解析。 */
+function buildProviderRequestConfig(cfg, provider, timeoutMs) {
+  return {
+    providerId: provider.id,
+    apiKey: resolveProviderKey(cfg, provider.id),
+    model: String(cfg?.modelsByProvider?.[provider.id] || cfg?.model || provider.defaultModel || ''),
+    endpoint: String(
+      cfg?.customEndpointsByProvider?.[provider.id]
+      || (provider.id === 'custom' ? cfg?.baseUrl : '')
+      || '',
+    ),
+    customProtocol: cfg?.customProtocol || 'auto',
+    minIntervalMs: Number(cfg?.minIntervalMs) || 0,
+    timeoutMs,
+  };
+}
+
 async function negotiateProtocol({ texts, state, instructions, cfg, timeoutMs, fetchImpl, host = null, signal = null, budget = null }) {
   const byUrl = /\/rerank/i.test(cfg.baseUrl) ? 'rerank' : null;
   if (byUrl) return { protocol: byUrl };
@@ -366,19 +383,7 @@ export async function scoreCandidatesViaAdapter({
   budget = null,
 }) {
   const startedAt = Date.now();
-  const providerConfig = {
-    providerId: provider.id,
-    apiKey: resolveProviderKey(cfg, provider.id),
-    model: String(cfg?.modelsByProvider?.[provider.id] || cfg?.model || provider.defaultModel || ''),
-    endpoint: String(
-      cfg?.customEndpointsByProvider?.[provider.id]
-      || (provider.id === 'custom' ? cfg?.baseUrl : '')
-      || '',
-    ),
-    customProtocol: cfg?.customProtocol || 'auto',
-    minIntervalMs: Number(cfg?.minIntervalMs) || 0,
-    timeoutMs,
-  };
+  const providerConfig = buildProviderRequestConfig(cfg, provider, timeoutMs);
   const batchSize = Math.max(1, Number(provider.maxQuestionsPerBatch) || 50);
   const scores = new Array(texts.length).fill(0);
   let protocolUsed = provider.protocol === 'auto' ? 'auto' : provider.protocol;
@@ -418,6 +423,51 @@ export async function scoreCandidatesViaAdapter({
   }
 
   return { scores, durationMs: Date.now() - startedAt, protocolUsed, supportsSilenceGate: true };
+}
+
+/**
+ * 单次问题集调用：四合一大脑专用入口，**绝不分批**。
+ * 一次逻辑调用 = 一次 HTTP 请求（底层仅在 429/5xx 时按既有策略重试）。
+ *
+ * @param {{ state?: string|object, questions?: object, globalSettings: object, timeoutMs?: number|null,
+ *   fetchImpl?: Function|null, signal?: AbortSignal|null }} opts
+ * @returns {Promise<{ answers: object, protocol: string, usage: object, latencyMs: number, model: string }>}
+ */
+export async function askDecisionQuestions({
+  state = '',
+  questions = {},
+  globalSettings,
+  timeoutMs = null,
+  fetchImpl = null,
+  signal = null,
+} = {}) {
+  const cfg = getDecisionConfig(globalSettings);
+  const provider = getDecisionProvider(cfg.providerId);
+  const endpoint = resolveDecisionEndpoint(cfg);
+  if (!endpoint) throw new Error('决策模型未配置 Base URL');
+  if (provider.requiresKey && !resolveProviderKey(cfg, provider.id)) {
+    throw new Error(`渠道「${provider.name}」需要 API Key`);
+  }
+  if (isDecisionFailureCooldownActive(provider.id, endpoint)) {
+    throw new Error('决策模型近期连续失败，已进入 60 秒冷却');
+  }
+  const effectiveTimeout = clampInt(timeoutMs ?? cfg.timeoutMs, 300, 120000, cfg.timeoutMs);
+  try {
+    const res = await callDecisionModel({
+      providerConfig: buildProviderRequestConfig(cfg, provider, effectiveTimeout),
+      state,
+      questions,
+      signal,
+      timeoutMs: effectiveTimeout,
+      fetchImpl,
+    });
+    clearDecisionFailureCooldown(provider.id, endpoint);
+    return res;
+  } catch (err) {
+    // 用户主动取消不计入失败冷却；超时/网络/鉴权失败才冷却。
+    if (!signal?.aborted) markDecisionFailure(provider.id, endpoint);
+    throw err;
+  }
 }
 
 /**

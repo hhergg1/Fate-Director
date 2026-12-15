@@ -5999,6 +5999,382 @@
           ]
         }
       ]
+    },
+    {
+      "id": "banter_turn",
+      "num": "⑱",
+      "name": "纯对话与闲扯拐点",
+      "icon": "💬",
+      "color": "#c9a227",
+      "category": "daily",
+      "safeRandom": true,
+      "contextReq": [],
+      "cards": [
+        {
+          "id": "banter_turn_01",
+          "index": 1,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "quirk"
+          ],
+          "title": "突如其来的无厘头二选一",
+          "text": "角色在闲聊间隙冷不丁抛出一个毫无实际意义却让人忍不住认真思考的荒诞二选一假设，静等对方站队。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_02",
+          "index": 2,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "搞怪",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "故意按字面意思曲解玩笑",
+          "text": "听出了对方话里的客套或比喻，却偏偏一脸正经地按字面意思往下接茬，把对话拐进滑稽方向。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_03",
+          "index": 3,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "quirk"
+          ],
+          "title": "毫无铺垫的脑洞“如果论”",
+          "text": "顺着眼前一个不起眼的词，角色突然发散出一个天马行空的“如果明天世界变成……”式奇思妙想。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_04",
+          "index": 4,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "搞怪",
+          "subtags": [],
+          "motifs": [
+            "tsundere"
+          ],
+          "title": "隔了两拍才想起反驳刚才的梗",
+          "text": "话题明明已经翻篇，角色却突然慢半拍反应过来刚才被占了便宜，气鼓鼓地把话头硬拽回来补刀。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_05",
+          "index": 5,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "quirk"
+          ],
+          "title": "自言自语不小心飘进耳朵",
+          "text": "角色本以为自己在小声嘀咕心里的小算盘，却恰好漏出几个关键音节被听见，略显窘迫地试图装作没说过。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_06",
+          "index": 6,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "搞怪",
+          "subtags": [],
+          "motifs": [
+            "bet"
+          ],
+          "title": "围绕冷门常识的认真抬杠",
+          "text": "两人对一件完全无关紧要的小事各执一词，谁也不肯先让步，展开一场毫无火药味的高水平拌嘴。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_07",
+          "index": 7,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "sensory"
+          ],
+          "title": "借一个奇怪比喻点评当下",
+          "text": "角色突然用一个极贴合自身阅历或怪癖的奇葩比喻来形容此刻的氛围或某件事，莫名精准又好笑。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_08",
+          "index": 8,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "memory"
+          ],
+          "title": "省略主语的老熟人暗号接梗",
+          "text": "用极其简短、外人听不懂的内部缩写或旧梗轻巧带过当前话题，自然透出无需多言的熟稔。",
+          "contextReq": [],
+          "minTurn": 6
+        },
+        {
+          "id": "banter_turn_09",
+          "index": 9,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "搞怪",
+          "subtags": [],
+          "motifs": [
+            "quirk"
+          ],
+          "title": "顺着对方的胡说八道疯狂捧哏",
+          "text": "面对一句随口开的玩笑，角色不仅不拆台，反而极其配合地一本正经顺着往下编，越扯越像真的。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_10",
+          "index": 10,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "抓小放大揪着一个无关词较真",
+          "text": "故意跳过对方整段话的重点，只精准揪住里面某个极其不起眼的用词或语气词反复打趣。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_11",
+          "index": 11,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "温情",
+          "subtags": [],
+          "motifs": [
+            "care"
+          ],
+          "title": "把正经关心包装成随口吐槽",
+          "text": "心里明明在惦记对方，出口却换成了一句轻飘飘的嫌弃或调侃，把温度藏在话尾的软化里。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_12",
+          "index": 12,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tempo"
+          ],
+          "title": "答非所问的跳跃式换频道",
+          "text": "没有顺着上一句的逻辑往下接，而是毫无征兆地抛出一个自己刚才一直在琢磨的无关小问题。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_13",
+          "index": 13,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "搞怪",
+          "subtags": [],
+          "motifs": [
+            "tsundere"
+          ],
+          "title": "试图讲大道理却把自己绕晕",
+          "text": "兴致勃勃端出前辈或专家架势准备科普一番，说到一半发现逻辑自相矛盾，干脆利落选择装傻翻篇。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_14",
+          "index": 14,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "quirk"
+          ],
+          "title": "替眼前某件无名小事起个怪代号",
+          "text": "顺口给某个常提起的人、地点或习惯安了个极其清奇的私下外号，并理直气壮地开始沿用。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_15",
+          "index": 15,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "暧昧",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "借评价第三方暗中试探眼前人",
+          "text": "表面在随口闲聊某个场外熟人或传闻的八卦，字里行间却藏着向你打听态度与偏好的隐蔽试探。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_16",
+          "index": 16,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tempo"
+          ],
+          "title": "话说到一半突然嫌麻烦摆烂",
+          "text": "原本打算长篇大论解释一件事，刚起个头突然觉得好累，直接摊手用一句“反正你懂的”草率收尾。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_17",
+          "index": 17,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "搞怪",
+          "subtags": [],
+          "motifs": [
+            "power"
+          ],
+          "title": "故意唱反调看对方认真辩解",
+          "text": "心里其实完全认同对方的看法，却偏要带着一点恶趣味故意抬一句杠，只为了看对方认真较真的模样。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_18",
+          "index": 18,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "温情",
+          "subtags": [
+            "memory"
+          ],
+          "motifs": [
+            "memory"
+          ],
+          "title": "突然复述对方曾随口说过的一句话",
+          "text": "在极其平常的聊天里自然引用了前文真实出现过的一句闲话，透出“原来一直记在心上”的微暖。",
+          "contextReq": [],
+          "minTurn": 6
+        },
+        {
+          "id": "banter_turn_19",
+          "index": 19,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "quirk"
+          ],
+          "title": "莫名其妙开启文字接龙或押韵",
+          "text": "聊天时不小心说出个谐音或顺口溜，角色兴致来了顺势跟着玩了两句幼稚的语言游戏。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_20",
+          "index": 20,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "搞怪",
+          "subtags": [],
+          "motifs": [
+            "info"
+          ],
+          "title": "用极其客气的敬语说着最不客气的吐槽",
+          "text": "突然切换成极其礼貌文雅的书面措辞，慢悠悠吐出一句杀伤力拉满的精准调侃。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_21",
+          "index": 21,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tempo"
+          ],
+          "title": "互相打断又默契接回的快节奏闲扯",
+          "text": "话头来回抛接得飞快，哪怕偏题十万八千里，最后又能神来一笔绕回最初的笑点。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_22",
+          "index": 22,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "温情",
+          "subtags": [],
+          "motifs": [
+            "sensory"
+          ],
+          "title": "毫无功利目的的“今天见闻”分享",
+          "text": "像老友一样随口分享一件刚才路过或最近听说、毫无营养但挺有意思的鸡毛蒜皮小事。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_23",
+          "index": 23,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "搞怪",
+          "subtags": [],
+          "motifs": [
+            "tsundere"
+          ],
+          "title": "听出被夸后毫不谦虚地顺杆爬",
+          "text": "面对一句客套夸奖完全不按常理谦虚推辞，反而一脸笃定地全盘收下，甚至反过来继续讨夸。",
+          "contextReq": []
+        },
+        {
+          "id": "banter_turn_24",
+          "index": 24,
+          "moduleId": "banter_turn",
+          "level": "L1",
+          "intensity": 1,
+          "mood": "轻松",
+          "subtags": [],
+          "motifs": [
+            "tempo"
+          ],
+          "title": "聊完大笑后自然跌入两秒舒服的安静",
+          "text": "一阵轻快互损之后谁也没急着找新话题，任由笑意在松弛的空气里自然沉淀。",
+          "contextReq": []
+        }
+      ]
     }
   ],
   "delayedSeeds": [
@@ -6008,7 +6384,12 @@
       "minDelay": 3,
       "maxDelay": 5,
       "stage1": "外部环境出现即将变天或时段切换的极微弱征兆，一笔带过",
-      "stage2": "气候或光线变化正式落地，自然改变空间氛围或出行节奏"
+      "stage2": "气候或光线变化正式落地，自然改变空间氛围或出行节奏",
+      "branches": {
+        "warm": "气候变化柔和落地，恰到好处烘托出安稳舒适的独处氛围",
+        "comedic": "变天比预想来得措手不及，引发一小段手忙脚乱的可爱狼狈",
+        "suspense": "气候骤变夹杂着一丝违背常理的异样感，隐约透出外界动向"
+      }
     },
     {
       "id": "seed_02",
@@ -6016,7 +6397,12 @@
       "minDelay": 3,
       "maxDelay": 4,
       "stage1": "随口提及有一样正在准备、加热或等待完成的事物",
-      "stage2": "该事物恰好在此时迎来完成节点，角色自然起身取来分享"
+      "stage2": "该事物恰好在此时迎来完成节点，角色自然起身取来分享",
+      "branches": {
+        "warm": "成品恰好在最合拍的时刻完成，角色自然取来分享带来确幸",
+        "comedic": "聊得太投入差点错过火候或节点，端出来时带着一点好笑的小瑕疵",
+        "suspense": "取来时意外发现旁边多了一处先前没注意到的细微异常痕迹"
+      }
     },
     {
       "id": "seed_03",
@@ -6024,7 +6410,12 @@
       "minDelay": 4,
       "maxDelay": 6,
       "stage1": "提起此前发出的一份联络、托付或期待中的消息尚无回音",
-      "stage2": "那份迟到的消息或转交之物恰好在此时送达，带来新谈资"
+      "stage2": "那份迟到的消息或转交之物恰好在此时送达，带来新谈资",
+      "branches": {
+        "warm": "迟到的回音顺利送达，带来令人安心的进展或温暖的熟人问候",
+        "comedic": "捎来的消息经过转述变得驴唇不对马嘴，槽点拉满让人哭笑不得",
+        "suspense": "送达的讯息表面寻常，其中半句措辞却暗藏令人在意的违和感"
+      }
     },
     {
       "id": "seed_04",
@@ -6032,7 +6423,12 @@
       "minDelay": 4,
       "maxDelay": 6,
       "stage1": "角色短暂藏起某样东西或神神秘秘留下一句“稍后给你看”",
-      "stage2": "气氛正好的此刻，角色自然拿出之前悄悄备好的心意或巧思"
+      "stage2": "气氛正好的此刻，角色自然拿出之前悄悄备好的心意或巧思",
+      "branches": {
+        "warm": "气氛正好时角色自然亮出巧思与心意，精准戳中偏好",
+        "comedic": "原本想耍帅保密，却因一个小破绽提前穿帮，引发可爱破功",
+        "suspense": "拿出之物虽满怀心意，却意外牵出一段关于其来历的神秘小问号"
+      }
     },
     {
       "id": "seed_05",
@@ -6040,7 +6436,12 @@
       "minDelay": 3,
       "maxDelay": 5,
       "stage1": "随口提到某位未在场的熟人今天正好在附近活动",
-      "stage2": "该熟人果然顺道在门口打个招呼或捎来一句趣闻，不强行抢戏"
+      "stage2": "该熟人果然顺道在门口打个招呼或捎来一句趣闻，不强行抢戏",
+      "branches": {
+        "warm": "熟人顺道露面寒暄两句，留下轻松暖意后极其识趣地离开",
+        "comedic": "熟人恰好在最微妙或最滑稽的瞬间探头撞见，留下一句精准调侃",
+        "suspense": "熟人顺口带过的一句外界见闻，隐约透出某处正在酝酿的新变数"
+      }
     },
     {
       "id": "seed_06",
@@ -6048,7 +6449,12 @@
       "minDelay": 3,
       "maxDelay": 6,
       "stage1": "闲聊中兴起定下一个无伤大雅的小赌注或小约定",
-      "stage2": "赌约的结果在此时自然揭晓，赢家笑眯眯讨要约好的小奖励"
+      "stage2": "赌约的结果在此时自然揭晓，赢家笑眯眯讨要约好的小奖励",
+      "branches": {
+        "warm": "赌约结果自然揭晓，赢家笑着讨要一个满载偏心的小奖励",
+        "comedic": "双方谁也没算准，结果以极其荒诞的方式双双翻车打成平手",
+        "suspense": "兑现赌约的瞬间，角色顺势提出了一个意味深长的隐蔽试探条件"
+      }
     },
     {
       "id": "seed_07",
@@ -6056,7 +6462,12 @@
       "minDelay": 2,
       "maxDelay": 4,
       "stage1": "角色摄入了带点后劲之物或连续忙碌后略感微倦，当时尚无异样",
-      "stage2": "后劲悄悄上来，角色平日端着的防线松动三分，变得直率或黏人"
+      "stage2": "后劲悄悄上来，角色平日端着的防线松动三分，变得直率或黏人",
+      "branches": {
+        "warm": "后劲温柔上来，角色平日端着的防线松动三分，变得柔软直率",
+        "comedic": "后劲上来得猝不及防，角色突然冒出极其迷糊反差的蠢萌言行",
+        "suspense": "防线松动间，角色无意中漏出了半句平时绝不示人的隐秘心事"
+      }
     },
     {
       "id": "seed_08",
@@ -6064,7 +6475,12 @@
       "minDelay": 3,
       "maxDelay": 5,
       "stage1": "此前某个不起眼的随身小物被无意放偏或遗落",
-      "stage2": "角色忽然翻出或归还了那件小物，自然勾起一段带温度的闲聊"
+      "stage2": "角色忽然翻出或归还了那件小物，自然勾起一段带温度的闲聊",
+      "branches": {
+        "warm": "角色忽然翻出并自然归还那件小物，勾起一段带温度的默契闲聊",
+        "comedic": "翻找半天发现它藏在最离谱的灯下黑角落，两人相视笑场",
+        "suspense": "找回小物时，发现它不知何时被人动过或沾上了一丝陌生痕迹"
+      }
     },
     {
       "id": "seed_09",
@@ -6072,7 +6488,12 @@
       "minDelay": 4,
       "maxDelay": 6,
       "stage1": "隐约听说附近稍晚会有某种热闹活动或聚会",
-      "stage2": "远处隐约传来热闹的声响或光影，成了随时可以起身赴约的背景"
+      "stage2": "远处隐约传来热闹的声响或光影，成了随时可以起身赴约的背景",
+      "branches": {
+        "warm": "远方飘来柔和的热闹声响与光影，成了随时可以起身同去的浪漫选项",
+        "comedic": "外头的热闹阴差阳错闹出离谱动静，成了两人隔岸观火的现成乐子",
+        "suspense": "喧嚣的掩护之下，远处隐约透出一丝与热闹格格不入的异常动向"
+      }
     },
     {
       "id": "seed_10",
@@ -6080,7 +6501,12 @@
       "minDelay": 3,
       "maxDelay": 5,
       "stage1": "某人为了面子顺口圆了一个无伤大雅的小借口",
-      "stage2": "一个不起眼的巧合细节恰好把那个借口轻轻戳穿，引发可爱破功"
+      "stage2": "一个不起眼的巧合细节恰好把那个借口轻轻戳穿，引发可爱破功",
+      "branches": {
+        "warm": "借口被轻轻戳穿，背后藏着的其实是一份笨拙又动人的体贴",
+        "comedic": "穿帮瞬间角色急中生智疯狂找补，结果越描越黑笑果拉满",
+        "suspense": "小谎穿帮的同时，意外牵扯出另一处原本被刻意掩盖的真隐情"
+      }
     },
     {
       "id": "seed_11",
@@ -6088,7 +6514,12 @@
       "minDelay": 4,
       "maxDelay": 6,
       "stage1": "角色敏锐留意到玩家对某样事物流露出的细微喜恶",
-      "stage2": "角色不动声色地把这份偏好兑现在眼前的细节里，毫不邀功"
+      "stage2": "角色不动声色地把这份偏好兑现在眼前的细节里，毫不邀功",
+      "branches": {
+        "warm": "角色不动声色地把这份偏好兑现在眼前细节里，毫不邀功却格外暖心",
+        "comedic": "角色记岔了一丁点细节，热心兑现时闹出让人忍俊不禁的可爱乌龙",
+        "suspense": "角色展现出的了解程度微妙超出了寻常范畴，留下一丝耐人寻味的留白"
+      }
     },
     {
       "id": "seed_12",
@@ -6096,7 +6527,12 @@
       "minDelay": 3,
       "maxDelay": 5,
       "stage1": "听到一点关于附近某件小事的模糊风声",
-      "stage2": "传闻发酵一轮传回来，已经演变成极其离谱的喜剧版本"
+      "stage2": "传闻发酵一轮传回来，已经演变成极其离谱的喜剧版本",
+      "branches": {
+        "warm": "传闻传回来后演变成一段温暖善意的小佳话，听着让人会心一笑",
+        "comedic": "传闻发酵后彻底面目全非，演变成极其离谱的喜剧版本让人喷饭",
+        "suspense": "剥开离谱传闻的外壳，里面竟意外藏着一条指向真实的隐蔽线索"
+      }
     },
     {
       "id": "seed_13",
@@ -6104,7 +6540,12 @@
       "minDelay": 4,
       "maxDelay": 6,
       "stage1": "角色手里正在修补、调试或制作一件不起眼的小玩意",
-      "stage2": "那件小玩意终于完工，角色随手拿出来展示或直接塞给玩家"
+      "stage2": "那件小玩意终于完工，角色随手拿出来展示或直接塞给玩家",
+      "branches": {
+        "warm": "小玩意顺利完工，角色带着藏不住的小得意随手塞给对方",
+        "comedic": "成品最终效果与设想大相径庭，造型或功能清奇得令人沉默三秒",
+        "suspense": "调试收尾时意外发现这件旧物内部藏着一处原本未知的暗巧或旧记"
+      }
     },
     {
       "id": "seed_14",
@@ -6112,7 +6553,12 @@
       "minDelay": 3,
       "maxDelay": 5,
       "stage1": "一只不怕人的小生灵短暂探头看了一眼便溜走了",
-      "stage2": "那小家伙又悄悄溜了回来，甚至带着点滑稽举动赖在附近"
+      "stage2": "那小家伙又悄悄溜了回来，甚至带着点滑稽举动赖在附近",
+      "branches": {
+        "warm": "小家伙又悄悄溜了回来温顺讨好，瞬间把空气烘得柔软治愈",
+        "comedic": "小家伙带着极其滑稽的执念赖着不走或顺走小东西，引发一阵轻闹",
+        "suspense": "小家伙不知从何处叼来或引向了一处带着微弱违和感的新线索"
+      }
     },
     {
       "id": "seed_15",
@@ -6120,7 +6566,12 @@
       "minDelay": 4,
       "maxDelay": 6,
       "stage1": "对话或环境里闪过一处被轻易带过的极细微违和感",
-      "stage2": "另一处新细节恰好与刚才的违和感呼应，让好奇心再次被勾起"
+      "stage2": "另一处新细节恰好与刚才的违和感呼应，让好奇心再次被勾起",
+      "branches": {
+        "warm": "违和感意外迎来了极其朴素温暖的合理解释，虚惊一场后更添笑意",
+        "comedic": "追根溯源发现刚才疑神疑鬼半天，背后竟是个极其蠢萌的生活乌龙",
+        "suspense": "另一处新细节恰好与刚才的违和感严丝合缝咬合，好奇心瞬间拉满"
+      }
     },
     {
       "id": "seed_16",
@@ -6128,7 +6579,309 @@
       "minDelay": 3,
       "maxDelay": 5,
       "stage1": "角色之前话说到一半被自然打断，当时没有继续",
-      "stage2": "在安静下来的此刻，角色突然顺口把之前没说完的那半句补齐"
+      "stage2": "在安静下来的此刻，角色突然顺口把之前没说完的那半句补齐",
+      "branches": {
+        "warm": "安静下来的此刻角色顺口补齐那半句，原来藏着一份温柔偏爱",
+        "comedic": "绞尽脑汁把那半句想起来并补完，发现根本是句无关紧要的冷笑话",
+        "suspense": "补齐的那半句轻描淡写，却意外抛出一枚意味深长的新伏笔钩子"
+      }
+    }
+  ],
+  "contrastFormulas": [
+    {
+      "id": "dis_01",
+      "title": "庄谐对撞",
+      "container": "严肃、专业、威严的架势与措辞",
+      "payload": "极其幼稚或无聊的生活小执念",
+      "cue": "让角色用极其一本正经、讲究原则的口吻，认真对待一件其实毫无意义的蠢萌小事，制造不降智的冷幽默反差。",
+      "tags": [
+        "bond_depth",
+        "nsfw_play",
+        "combat_tactic"
+      ]
+    },
+    {
+      "id": "dis_02",
+      "title": "热冷对撞",
+      "container": "已拉到极近的暧昧或拉扯氛围",
+      "payload": "突如其来的接地气实务或生活小插曲",
+      "cue": "在气氛微微发烫的节骨眼，自然切入一处极接地气的现实小打岔，让角色瞬间破功又不失熟稔甜味。",
+      "tags": [
+        "bond_depth",
+        "nsfw_play",
+        "combat_tactic"
+      ]
+    },
+    {
+      "id": "dis_03",
+      "title": "险松对撞",
+      "container": "紧绷的博弈、潜行或对峙间隙",
+      "payload": "极度松弛、不合时宜的闲聊或吐槽",
+      "cue": "在高度紧张的局势缝隙里，角色冷不丁冒出一句极松弛的日常吐槽或闲话，拉出顶级的张弛反差。",
+      "tags": [
+        "nsfw_play",
+        "romance_sweet"
+      ]
+    },
+    {
+      "id": "dis_04",
+      "title": "礼锋对撞",
+      "container": "极度客气、滴水不漏的社交礼仪",
+      "payload": "寸步不让的潜台词交锋或试探",
+      "cue": "表面维持着无可挑剔的微笑与礼貌措辞，字里行间却藏着清晰的敲打、较劲或边界试探。",
+      "tags": [
+        "nsfw_play",
+        "slice_vibe"
+      ]
+    },
+    {
+      "id": "dis_05",
+      "title": "雅俗对撞",
+      "container": "诗意、克制或优雅的环境与人设",
+      "payload": "毫无包袱的接地气本能反应",
+      "cue": "在极具仪式感或优雅氛围的瞬间，角色流露出一处极朴素、带烟火气的真实本能反应，瞬间拉近活人距离。",
+      "tags": [
+        "bond_depth",
+        "nsfw_play"
+      ]
+    },
+    {
+      "id": "dis_06",
+      "title": "急缓对撞",
+      "container": "急促慌乱或看似紧迫的突发状况",
+      "payload": "慢半拍的淡定反应与荒诞松弛",
+      "cue": "面对看似火烧眉毛的小状况，角色却给出了极其缓慢、淡定甚至跑偏的反应，用节奏错位戳出笑点。",
+      "tags": [
+        "combat_tactic",
+        "bond_depth"
+      ]
+    },
+    {
+      "id": "dis_07",
+      "title": "宏微对撞",
+      "container": "宏大严肃的格局、理念或远方动向",
+      "payload": "落到眼下一处微不足道的贴身细节",
+      "cue": "正聊着高远宏大的话题，角色注意力却突然拐到眼前一处极细微的日常细节上，顺手把镜头拉回人间。",
+      "tags": [
+        "combat_tactic",
+        "nsfw_play"
+      ]
+    },
+    {
+      "id": "dis_08",
+      "title": "疏密对撞",
+      "container": "嘴上刻意划清界限的疏离态度",
+      "payload": "身体或行动上习以为常的亲密照应",
+      "cue": "角色言辞上试图维持客套与距离感，手头的细节动作却极其熟稔自然地流露出藏不住的偏心与习惯。",
+      "tags": [
+        "combat_tactic",
+        "solo_ambient"
+      ]
+    }
+  ],
+  "negativeConstraints": [
+    {
+      "id": "sub_01",
+      "label": "秒解冲突",
+      "symptomPrompt": "把当前误会或小别扭一次性彻底解开了。",
+      "constraintText": "禁止彻底解开当前误会，留到下一拍。",
+      "excludeModules": [
+        "bond_depth",
+        "nsfw_play"
+      ]
+    },
+    {
+      "id": "sub_02",
+      "label": "秒解冲突",
+      "symptomPrompt": "急着道歉圆场，抹平了本该保留的小固执。",
+      "constraintText": "不急着道歉圆场，允许保留小固执。",
+      "excludeModules": [
+        "caretaking_vuln",
+        "nsfw_play"
+      ]
+    },
+    {
+      "id": "sub_03",
+      "label": "秒解冲突",
+      "symptomPrompt": "悬念或好奇钩子被急于揭底，未尽感消失。",
+      "constraintText": "悬念钩子不急于揭底，保留未尽感。",
+      "excludeModules": [
+        "nsfw_play"
+      ]
+    },
+    {
+      "id": "sub_04",
+      "label": "秒解冲突",
+      "symptomPrompt": "双方被写成完全一致，没有保留半步分歧。",
+      "constraintText": "不强行达成共识，允许保留半步分歧。",
+      "excludeModules": [
+        "romance_sweet",
+        "nsfw_play"
+      ]
+    },
+    {
+      "id": "sub_05",
+      "label": "心理说明书",
+      "symptomPrompt": "旁白直接解释了角色的动机或情绪。",
+      "constraintText": "禁止旁白解释动机，情绪只借动作透出。",
+      "excludeModules": [
+        "bond_depth"
+      ]
+    },
+    {
+      "id": "sub_06",
+      "label": "心理说明书",
+      "symptomPrompt": "内心独白过多，挤掉了外部细节与对话。",
+      "constraintText": "少写内心独白，多留外部细节与对话。",
+      "excludeModules": [
+        "bond_depth",
+        "solo_ambient"
+      ]
+    },
+    {
+      "id": "sub_07",
+      "label": "心理说明书",
+      "symptomPrompt": "旁白直接点破角色正在害羞、吃醋或紧张。",
+      "constraintText": "禁止点破角色在害羞、吃醋或紧张。",
+      "excludeModules": [
+        "bond_depth"
+      ]
+    },
+    {
+      "id": "sub_08",
+      "label": "心理说明书",
+      "symptomPrompt": "给角色行为贴了性格标签，而非让反应自己说话。",
+      "constraintText": "不给行为贴性格标签，让反应自己说话。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_09",
+      "label": "心理说明书",
+      "symptomPrompt": "用一句情绪总结收尾，而非停顿或视线变化。",
+      "constraintText": "用极小的停顿或视线变化代替情绪总结。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_10",
+      "label": "客服顺从",
+      "symptomPrompt": "角色急着顺从配合，没有先按自己的念头回应。",
+      "constraintText": "不必急着顺从配合，先按自己念头回应。",
+      "excludeModules": [
+        "caretaking_vuln",
+        "nsfw_play"
+      ]
+    },
+    {
+      "id": "sub_11",
+      "label": "客服顺从",
+      "symptomPrompt": "角色对无关话题也全力接话，毫无敷衍或慢半拍。",
+      "constraintText": "允许对无关话题敷衍或慢半拍接话。",
+      "excludeModules": [
+        "combat_tactic",
+        "bond_depth"
+      ]
+    },
+    {
+      "id": "sub_12",
+      "label": "客服顺从",
+      "symptomPrompt": "角色像客服一样列举选项供人挑选。",
+      "constraintText": "禁止像客服一样列举选项供挑选。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_13",
+      "label": "客服顺从",
+      "symptomPrompt": "角色丢掉自身节奏，立刻接住了所有话茬。",
+      "constraintText": "保持自身节奏，不必立刻接住所有话茬。",
+      "excludeModules": [
+        "combat_tactic"
+      ]
+    },
+    {
+      "id": "sub_14",
+      "label": "客服顺从",
+      "symptomPrompt": "角色过于无害完美，没有一点私心或小脾气。",
+      "constraintText": "允许带一点无伤大雅的小私心或小脾气。",
+      "excludeModules": [
+        "stranger_clash"
+      ]
+    },
+    {
+      "id": "sub_15",
+      "label": "强行升华",
+      "symptomPrompt": "收尾总结了人生道理或强行抒情升华。",
+      "constraintText": "收尾禁止总结人生道理或强行抒情升华。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_16",
+      "label": "强行升华",
+      "symptomPrompt": "收尾落在抽象感慨，而非具体动作或半句话。",
+      "constraintText": "收尾停在具体日常动作或半句话上。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_17",
+      "label": "强行升华",
+      "symptomPrompt": "用空洞华丽的排比堆砌氛围。",
+      "constraintText": "禁止空洞华丽排比堆砌氛围，保持克制。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_18",
+      "label": "强行升华",
+      "symptomPrompt": "出现“一切都很美好”式的空泛感叹。",
+      "constraintText": "删掉“一切美好”感叹只留真实细节。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_19",
+      "label": "强行升华",
+      "symptomPrompt": "把小插曲强行拔高成深刻意义。",
+      "constraintText": "不强行拔高小插曲的深意，点到即止。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_20",
+      "label": "回复过满",
+      "symptomPrompt": "台词写得太满，没有留白或安静。",
+      "constraintText": "台词留出呼吸感，允许几秒舒服的安静。",
+      "excludeModules": [
+        "comedy_chaos"
+      ]
+    },
+    {
+      "id": "sub_21",
+      "label": "回复过满",
+      "symptomPrompt": "节外生枝，没有聚焦眼下这一处微互动。",
+      "constraintText": "只聚焦眼下微互动，不额外节外生枝。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_22",
+      "label": "回复过满",
+      "symptomPrompt": "推进过快，急着替场景切换下一阶段。",
+      "constraintText": "放慢推进速度，不急着切下一阶段。",
+      "excludeModules": [
+        "combat_tactic"
+      ]
+    },
+    {
+      "id": "sub_23",
+      "label": "回复过满",
+      "symptomPrompt": "把话说完说尽，没给下一轮留接球空间。",
+      "constraintText": "话留三分，把解读空间留给下一轮。",
+      "excludeModules": []
+    },
+    {
+      "id": "sub_24",
+      "label": "回复过满",
+      "symptomPrompt": "戏剧夸张度太高，口吻不够平淡接地气。",
+      "constraintText": "压低夸张度，用平淡接地气的口吻演。",
+      "excludeModules": [
+        "combat_tactic",
+        "comedy_chaos"
+      ]
     }
   ]
 }

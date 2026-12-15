@@ -422,7 +422,7 @@ export function createStatusBadge({
     });
 
     if (hasArc) {
-      groupTitle('arc', `第${arc.actIndex || 1}幕 · 第${idx}/${nodes}节 · ${node?.stage || '推进'}\n目标：${node?.situationGoal || '推进当前局势'}\n点击中段打开审稿室${blocked && !paused ? '（当前受总开关/休眠拦截）' : ''}`);
+      groupTitle('arc', `第${arc.actIndex || 1}幕 · 第${idx}/${nodes}节 · ${node?.stage || '推进'}\n目标：${node?.situationGoal || '推进当前局势'}\n点击中段打开剧本大纲${blocked && !paused ? '（当前受总开关/休眠拦截）' : ''}`);
     } else {
       groupTitle('arc', '当前无活跃故事链，点击中段打开起链面板');
     }

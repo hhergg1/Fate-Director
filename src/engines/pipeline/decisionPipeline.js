@@ -6,6 +6,8 @@ import { ALLOWED_GENERATION_TYPES } from '../../constants.js';
 import { planSingleTurnSmart } from '../../singleTurnEngine.js';
 import { getDiceSettings, roll1d100, stagedRollToDecision } from '../../diceEngine.js';
 import { composeCuePrompt } from '../../promptComposer.js';
+import { isDecisionAvailable } from '../../decisionGateway.js';
+import { runDirectorBrain } from './directorBrain.js';
 
 export const SKIP_REASON_TEXT = {
   skipped_prob: '概率空抽',
@@ -139,6 +141,7 @@ export async function runDecisionPipeline({
   turnHistory = null,
   rng = Math.random,
   signal = null,
+  fetchImpl = null,
 }) {
   const injectionMode = globalSettings?.injectionMode || 'user_tail';
   const stripInlineFromUserTail = Boolean(inlineSpec);
@@ -227,7 +230,12 @@ export async function runDecisionPipeline({
       motifs: Array.isArray(armedDailyCue.motifs) ? armedDailyCue.motifs : [],
       phase: armedDailyCue.phase || null,
       lens: armedDailyCue.lens || null,
-      shuffleUpdate: { moduleId: armedDailyCue.moduleId || '', cardId: armedDailyCue.cardId || '', reset: false },
+      contrast: armedDailyCue.contrast || null,
+      subtraction: armedDailyCue.subtraction || null,
+      foreshadow: armedDailyCue.foreshadow || null,
+      shuffleUpdate: armedDailyCue.moduleId && armedDailyCue.moduleId !== 'contrast'
+        ? { moduleId: armedDailyCue.moduleId, cardId: armedDailyCue.cardId || '', reset: false }
+        : null,
       armedDaily: true,
     }
     : null;
@@ -315,6 +323,7 @@ export async function runDecisionPipeline({
 
   let decision = null;
   const usedForce = Boolean(forceNextTrigger);
+  const forceDaily = usedForce || swipeRerollActive || Boolean(swipeStagedCue?.manualStaged);
   const reuseLock = Boolean(
     !swipeStagedCue
     && !swipeRerollActive
@@ -334,20 +343,70 @@ export async function runDecisionPipeline({
     decision = chatState.lastTurnLock.decision;
   } else {
     const arcDecision = arcActive ? buildArcDecision(chatState) : null;
-    const singleDecision = armedDailyDecision || (dailyActive
-      ? (swipeStagedCue?.singleDecision
-        ? swipeStagedCue.singleDecision
-        : await planSingleTurnSmart(chatState, globalSettings, runtimeData, probe, {
-          arcActive: Boolean(arcDecision),
-          forceTrigger: usedForce,
-          excludeCardIds: swipeStagedCue ? [] : null,
-          rng,
-          dailyFull,
-          host,
-          force: swipeRerollActive || Boolean(swipeStagedCue?.manualStaged),
-          signal,
-        }))
-      : null);
+    let singleDecision = armedDailyDecision || swipeStagedCue?.singleDecision || null;
+    const coreLocked = Boolean(singleDecision);
+    let arcJudge = null;
+    let decisionXray = null;
+    let brainMeta = null;
+    let brainHandled = false;
+    let localRateBlocked = false;
+
+    // 「开启决策模型」时由四合一大脑接管本轮：A 竞标 / B 诊断 / C 伏笔 / D 场记同批完成。
+    const decisionOn = globalSettings?.dailySelectorMode === 'decision' && isDecisionAvailable(globalSettings);
+    if (decisionOn && (arcActive || (dailyActive && !coreLocked))) {
+      let localRatePass = coreLocked || forceDaily;
+      if (!localRatePass && globalSettings?.decisionControlsTrigger === false) {
+        let rate = Number(globalSettings?.triggerRate ?? 70);
+        if ((chatState?.emptyStreak || 0) >= Number(globalSettings?.pityThreshold ?? 2)) rate = 95;
+        localRatePass = rng() * 100 < rate;
+        localRateBlocked = !localRatePass;
+      } else if (!localRatePass) {
+        localRatePass = true;
+      }
+      const brain = await runDirectorBrain({
+        host,
+        chatState,
+        globalSettings,
+        runtimeData,
+        probe,
+        dailyCoreLocked: coreLocked,
+        dailyActive: Boolean(dailyActive && localRatePass),
+        force: forceDaily,
+        rng,
+        fetchImpl,
+        signal,
+      });
+      if (!brain.fallbackLocal && !brain.skipped) {
+        brainHandled = true;
+        if (!coreLocked && brain.singleDecision) singleDecision = brain.singleDecision;
+        arcJudge = brain.arcJudge || null;
+        decisionXray = brain.xray || null;
+        brainMeta = brain.meta
+          ? {
+            source: 'decision',
+            mode: brain.meta.mode,
+            durationMs: brain.meta.durationMs,
+            protocolUsed: brain.meta.protocolUsed,
+            questionCount: brain.meta.questionCount,
+          }
+          : null;
+      }
+    }
+
+    // 请求已被取消时绝不回退到本地决策网络路径：旧传输层对「已 aborted 的 signal」
+    // 不会再发中止事件，贸然请求会留下永远不 resolve 的挂起 fetch。
+    if (!brainHandled && !coreLocked && dailyActive && !localRateBlocked && !signal?.aborted) {
+      singleDecision = await planSingleTurnSmart(chatState, globalSettings, runtimeData, probe, {
+        arcActive: Boolean(arcDecision),
+        forceTrigger: usedForce,
+        excludeCardIds: swipeStagedCue ? [] : null,
+        rng,
+        dailyFull,
+        host,
+        force: forceDaily,
+        signal,
+      });
+    }
 
     let diceDecision = swipePreRolledDice || (swipeRollSpec
       ? roll1d100(swipeRollSpec, chatState, runtimeData, globalSettings, rng)
@@ -363,7 +422,7 @@ export async function runDecisionPipeline({
       directiveStrength: globalSettings?.directiveStrength || 'standard',
       allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
     });
-    decision = { cueText, arcDecision, singleDecision, diceDecision };
+    decision = { cueText, arcDecision, singleDecision, diceDecision, arcJudge, decisionXray, brainMeta };
   }
 
   const reservePlan = baseReserve(chatState, {
@@ -400,7 +459,8 @@ export async function runDecisionPipeline({
         charCount: 0,
         rawCue: '',
         deliveryCheck: null,
-        dailyDecisionMeta: decision.singleDecision?.decisionMeta || null,
+        dailyDecisionMeta: decision.singleDecision?.decisionMeta || decision.brainMeta || null,
+        decisionXray: decision.decisionXray || null,
       },
       reservePlan,
       usedForce,
@@ -458,7 +518,8 @@ export async function runDecisionPipeline({
     reasonText: diceOnly
       ? (globalSettings?.enabled === false ? '独立掷骰（总开关暂停）' : '独立掷骰（日常/故事链未参与）')
       : (decision.diceDecision ? '独立掷骰（随消息尾部附着）' : (swipeStagedCue ? '已采用预抽待命卡' : `模式：${injectionMode}`)),
-    dailyDecisionMeta: decision.singleDecision?.decisionMeta || null,
+    dailyDecisionMeta: decision.singleDecision?.decisionMeta || decision.brainMeta || null,
+    decisionXray: decision.decisionXray || null,
     rawCue: decision.cueText,
     deliveryCheck,
   };

@@ -492,6 +492,7 @@
         "human_quirk": 1,
         "world_alive": 1,
         "slice_vibe": 1,
+        "banter_turn": 2,
         "combat_tactic": 0,
         "stranger_clash": 0
       }
@@ -506,6 +507,7 @@
         "slice_vibe": 1,
         "human_quirk": 1,
         "caretaking_vuln": 1,
+        "banter_turn": 2,
         "combat_tactic": 0,
         "stranger_clash": 1
       }
@@ -518,6 +520,7 @@
       "weights": {
         "edge_tease": 2,
         "romance_sweet": 1,
+        "banter_turn": 1,
         "combat_tactic": 0,
         "stranger_clash": 1
       }
@@ -530,6 +533,7 @@
       "weights": {
         "nsfw_play": 2,
         "edge_tease": 1,
+        "banter_turn": 0,
         "combat_tactic": 0,
         "stranger_clash": 0
       }
@@ -544,6 +548,7 @@
         "comedy_chaos": 1,
         "world_alive": 1,
         "jealousy_arena": 1,
+        "banter_turn": 1,
         "combat_tactic": 1,
         "stranger_clash": 2
       }
@@ -557,6 +562,7 @@
         "comedy_chaos": 2,
         "human_quirk": 1,
         "life_friction": 1,
+        "banter_turn": 2,
         "combat_tactic": 0,
         "stranger_clash": 1
       }
@@ -571,6 +577,7 @@
         "dilemma_bargain": 1,
         "bond_depth": 1,
         "world_alive": 1,
+        "banter_turn": 1,
         "combat_tactic": 3,
         "stranger_clash": 2
       }
@@ -665,6 +672,7 @@
     "slice_vibe",
     "comedy_chaos",
     "caretaking_vuln",
-    "solo_ambient"
+    "solo_ambient",
+    "banter_turn"
   ]
 }

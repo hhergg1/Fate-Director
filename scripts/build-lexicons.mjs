@@ -10,6 +10,8 @@ const DATA_DIR = path.join(ROOT, 'data');
 const FILE_STORY_1 = path.join(ROOT, 'Fate Director 全量纯方向叙事向量词库 (v5.0 3360+完整版).md');
 const FILE_STORY_2 = path.join(ROOT, 'Fate Director 全量纯方向叙事向量词库补全篇 (M14补全-M28 + 24套纯方向骨架.md');
 const FILE_SINGLE = path.join(ROOT, 'Fate Director 单轮全模块纯方向叙事向量词库 (v5.0 重构版).md');
+// v5.2 日常多元化补充包：第 18 模块 / 减法禁令 / 错频对撞 / 伏笔三分支。
+const FILE_DAILY_V52 = path.join(ROOT, 'Fate Director 日常多元化词库 v5.2 升级补充包.md');
 
 const META_SLOGAN_REWRITES = {
   'V05#100': '防御微松的瞬间，角色展露出超越表面设定的鲜活本真',
@@ -125,6 +127,7 @@ const SINGLE_MODULE_ORDER = [
   { id: 'combat_tactic', num: '⑮', name: '战术交锋与危机博弈', icon: '⚔️', color: '#5b7fa8', safeRandom: false, category: 'drama' },
   { id: 'stranger_clash', num: '⑯', name: '初遇试探与立场摩擦', icon: '🤝', color: '#8a8f98', safeRandom: false, category: 'drama', contextReq: ['stranger_low'] },
   { id: 'solo_ambient', num: '⑰', name: '单人独处与独行留白', icon: '🌙', color: '#7d8fa8', safeRandom: true, category: 'daily', contextReq: ['solo_only'] },
+  { id: 'banter_turn', num: '⑱', name: '纯对话与闲扯拐点', icon: '💬', color: '#c9a227', safeRandom: true, category: 'daily' },
 ];
 
 function parseNumberedStream(text) {
@@ -354,6 +357,77 @@ function applySingleTurnReplacements(str) {
   return out;
 }
 
+const MEMORY_DETECT_RE = /(前文|旧事|旧约|陈年|兑现|黑历史|后台伏笔|之前托人)/;
+
+/**
+ * 解析一条单轮卡（主词库与 v5.2 补充包共用同一套结构）：
+ * `N. **`[L1·氛围][motif:x]` 标题**（`minTurn: 6`）：正文`
+ */
+function parseSingleTurnCard(cardMatch, currentMod, currentSubsection, singleRewriteLog) {
+  const idx = Number(cardMatch[1]);
+  const bracketRaw = cardMatch[2];
+  let title = cardMatch[3].trim();
+  // 标题后的可选注解既可能是 `minTurn: 6`，也可能是 `context_req: multi_npc`。
+  const annotation = cardMatch[4] || '';
+  const minTurnMatch = annotation.match(/minTurn:\s*(\d+)/);
+  const explicitMinTurn = minTurnMatch ? Number(minTurnMatch[1]) : null;
+  let body = cardMatch[5].trim();
+  const origCombined = `${title}：${body}`;
+  title = applySingleTurnReplacements(title);
+  body = applySingleTurnReplacements(body);
+
+  const inlineReq = [...`${annotation} ${body}`.matchAll(/context_req:\s*([a-z_,\s]+)/g)]
+    .flatMap((m) => m[1].split(/[,，\s]+/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (inlineReq.length > 0) {
+    body = body.replace(/（`context_req:[^`]*`）/g, '').replace(/\s{2,}/g, ' ').trim();
+  }
+
+  if (`${title}：${body}` !== origCombined) {
+    singleRewriteLog.push({ key: `${currentMod.id}#${idx}`, from: origCombined, to: `${title}：${body}` });
+  }
+
+  const tags = [...bracketRaw.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]);
+  const primaryParts = tags[0].split('·');
+  const level = primaryParts[0];
+  const mood = primaryParts[1] || '轻松';
+  const subtags = [];
+  const inlineMotifs = [];
+  let phase = null;
+  for (const tag of tags.slice(1)) {
+    if (tag.startsWith('phase:')) phase = tag.slice(6).trim();
+    else if (tag.startsWith('motif:')) inlineMotifs.push(tag.slice(6).trim());
+    else subtags.push(tag);
+  }
+  if (!phase) phase = PHASE_BY_SUBSECTION[currentMod.id]?.[currentSubsection] || null;
+
+  const needsMemory = subtags.includes('memory') || MEMORY_DETECT_RE.test(title) || MEMORY_DETECT_RE.test(body);
+  if (needsMemory && !subtags.includes('memory')) subtags.push('memory');
+
+  const motifs = [...new Set(inlineMotifs.map((m) => m.toLowerCase()).filter(Boolean))].slice(0, 2);
+  if (motifs.length === 0) motifs.push(...deriveMotifs(`${title}${body}`));
+
+  const card = {
+    id: `${currentMod.id}_${String(idx).padStart(2, '0')}`,
+    index: idx,
+    moduleId: currentMod.id,
+    level,
+    intensity: Number(String(level).replace(/\D/g, '')) || 1,
+    mood,
+    subtags,
+    motifs,
+    title,
+    text: body,
+    contextReq: [...new Set([...currentMod.contextReq, ...inlineReq])],
+  };
+  if (phase) card.phase = phase;
+  if (explicitMinTurn !== null) card.minTurn = explicitMinTurn;
+  else if (needsMemory) card.minTurn = 6;
+  if (currentMod.tier) card.tier = currentMod.tier;
+  return card;
+}
+
 // ---------- 单轮词库解析（v5.1：17 模块 / 阶段标签 / 母题 / 14 槽位 / 4 轨分组熔炉） ----------
 const PHASE_BY_SUBSECTION = {
   nsfw_play: { A: 'foreplay', B: 'sensory', C: 'tempo', D: 'reversal', E: 'aftercare' },
@@ -449,8 +523,6 @@ function buildSingleTurnAssets(singleRewriteLog) {
   let currentMod = null;
   let currentSubsection = '';
   let furnaceTrack = '';
-  const memDetectRe = /(前文|旧事|旧约|陈年|兑现|黑历史|后台伏笔|之前托人)/;
-
   for (const line of lines) {
     if (/^##\s+一、/.test(line)) { section = 'gravity'; continue; }
     if (/^##\s+二、/.test(line)) { section = 'modules'; continue; }
@@ -464,7 +536,7 @@ function buildSingleTurnAssets(singleRewriteLog) {
       if (gm) {
         const guide = gm[4].trim();
         const item = { id: gm[1], name: gm[2].trim(), weight: Number(gm[3].replace('%', '')), guide };
-        if (guide.includes('minTurn: 6') || memDetectRe.test(guide)) item.minTurn = 6;
+        if (guide.includes('minTurn: 6') || MEMORY_DETECT_RE.test(guide)) item.minTurn = 6;
         gravityDimensions.push(item);
       }
     } else if (section === 'modules') {
@@ -488,68 +560,7 @@ function buildSingleTurnAssets(singleRewriteLog) {
         if (subHead) { currentSubsection = subHead[1]; continue; }
         const cardMatch = line.match(/^(\d+)\.\s+\*\*`([^`]+)`\s*(.+?)\*\*(?:（`([^`]+)`）)?：(.+)$/);
         if (cardMatch) {
-          const idx = Number(cardMatch[1]);
-          const bracketRaw = cardMatch[2];
-          let title = cardMatch[3].trim();
-          // 标题后的可选注解既可能是 `minTurn: 6`，也可能是 `context_req: multi_npc`（v5.1 新增）。
-          const annotation = cardMatch[4] || '';
-          const minTurnMatch = annotation.match(/minTurn:\s*(\d+)/);
-          const explicitMinTurn = minTurnMatch ? Number(minTurnMatch[1]) : null;
-          let body = cardMatch[5].trim();
-          const origCombined = `${title}：${body}`;
-          title = applySingleTurnReplacements(title);
-          body = applySingleTurnReplacements(body);
-
-          const inlineReq = [...`${annotation} ${body}`.matchAll(/context_req:\s*([a-z_,\s]+)/g)]
-            .flatMap((m) => m[1].split(/[,，\s]+/))
-            .map((s) => s.trim())
-            .filter(Boolean);
-          if (inlineReq.length > 0) {
-            body = body.replace(/（`context_req:[^`]*`）/g, '').replace(/\s{2,}/g, ' ').trim();
-          }
-
-          if (`${title}：${body}` !== origCombined) {
-            singleRewriteLog.push({ key: `${currentMod.id}#${idx}`, from: origCombined, to: `${title}：${body}` });
-          }
-
-          const tags = [...bracketRaw.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]);
-          const primaryParts = tags[0].split('·');
-          const level = primaryParts[0];
-          const mood = primaryParts[1] || '轻松';
-          const subtags = [];
-          const inlineMotifs = [];
-          let phase = null;
-          for (const tag of tags.slice(1)) {
-            if (tag.startsWith('phase:')) phase = tag.slice(6).trim();
-            else if (tag.startsWith('motif:')) inlineMotifs.push(tag.slice(6).trim());
-            else subtags.push(tag);
-          }
-          if (!phase) phase = PHASE_BY_SUBSECTION[currentMod.id]?.[currentSubsection] || null;
-
-          const needsMemory = subtags.includes('memory') || memDetectRe.test(title) || memDetectRe.test(body);
-          if (needsMemory && !subtags.includes('memory')) subtags.push('memory');
-
-          const motifs = [...new Set(inlineMotifs.map((m) => m.toLowerCase()).filter(Boolean))].slice(0, 2);
-          if (motifs.length === 0) motifs.push(...deriveMotifs(`${title}${body}`));
-
-          const card = {
-            id: `${currentMod.id}_${String(idx).padStart(2, '0')}`,
-            index: idx,
-            moduleId: currentMod.id,
-            level,
-            intensity: Number(String(level).replace(/\D/g, '')) || 1,
-            mood,
-            subtags,
-            motifs,
-            title,
-            text: body,
-            contextReq: [...new Set([...currentMod.contextReq, ...inlineReq])],
-          };
-          if (phase) card.phase = phase;
-          if (explicitMinTurn !== null) card.minTurn = explicitMinTurn;
-          else if (needsMemory) card.minTurn = 6;
-          if (currentMod.tier) card.tier = currentMod.tier;
-          currentMod.cards.push(card);
+          currentMod.cards.push(parseSingleTurnCard(cardMatch, currentMod, currentSubsection, singleRewriteLog));
         }
       }
     } else if (section === 'seeds') {
@@ -602,6 +613,165 @@ function buildSingleTurnAssets(singleRewriteLog) {
   }
 
   return { gravityDimensions, modules, delayedSeeds, slotTemplates, slotBanks, furnace };
+}
+
+// ---------- v5.2 日常多元化补充包（第 18 模块 / 减法禁令 / 错频对撞 / 伏笔三分支） ----------
+
+/**
+ * 24 条减法禁令的精简定稿：补充包原表标注 ≤20 字，任务书要求 ≤18 字。
+ * 只去冗余、不改语义，绝不引入任何字数 / 篇幅 / 玩家视角限制。
+ */
+const SUBTRACTION_REWRITES = {
+  sub_01: '禁止彻底解开当前误会，留到下一拍。',
+  sub_02: '不急着道歉圆场，允许保留小固执。',
+  sub_03: '悬念钩子不急于揭底，保留未尽感。',
+  sub_04: '不强行达成共识，允许保留半步分歧。',
+  sub_05: '禁止旁白解释动机，情绪只借动作透出。',
+  sub_06: '少写内心独白，多留外部细节与对话。',
+  sub_07: '禁止点破角色在害羞、吃醋或紧张。',
+  sub_08: '不给行为贴性格标签，让反应自己说话。',
+  sub_09: '用极小的停顿或视线变化代替情绪总结。',
+  sub_10: '不必急着顺从配合，先按自己念头回应。',
+  sub_11: '允许对无关话题敷衍或慢半拍接话。',
+  sub_12: '禁止像客服一样列举选项供挑选。',
+  sub_13: '保持自身节奏，不必立刻接住所有话茬。',
+  sub_14: '允许带一点无伤大雅的小私心或小脾气。',
+  sub_15: '收尾禁止总结人生道理或强行抒情升华。',
+  sub_16: '收尾停在具体日常动作或半句话上。',
+  sub_17: '禁止空洞华丽排比堆砌氛围，保持克制。',
+  sub_18: '删掉“一切美好”感叹只留真实细节。',
+  sub_19: '不强行拔高小插曲的深意，点到即止。',
+  sub_20: '台词留出呼吸感，允许几秒舒服的安静。',
+  sub_21: '只聚焦眼下微互动，不额外节外生枝。',
+  sub_22: '放慢推进速度，不急着切下一阶段。',
+  sub_23: '话留三分，把解读空间留给下一轮。',
+  sub_24: '压低夸张度，用平淡接地气的口吻演。',
+};
+
+/** 减法禁令的分类短标签（X-Ray / 挂件展示用）。 */
+const SUBTRACTION_LABELS = {
+  sub_01: '秒解冲突', sub_02: '秒解冲突', sub_03: '秒解冲突', sub_04: '秒解冲突',
+  sub_05: '心理说明书', sub_06: '心理说明书', sub_07: '心理说明书', sub_08: '心理说明书', sub_09: '心理说明书',
+  sub_10: '客服顺从', sub_11: '客服顺从', sub_12: '客服顺从', sub_13: '客服顺从', sub_14: '客服顺从',
+  sub_15: '强行升华', sub_16: '强行升华', sub_17: '强行升华', sub_18: '强行升华', sub_19: '强行升华',
+  sub_20: '回复过满', sub_21: '回复过满', sub_22: '回复过满', sub_23: '回复过满', sub_24: '回复过满',
+};
+
+/** 24 条病症诊断句：供决策模型 B 区判断「上一楼是否犯了该毛病」。 */
+const SUBTRACTION_SYMPTOMS = {
+  sub_01: '把当前误会或小别扭一次性彻底解开了。',
+  sub_02: '急着道歉圆场，抹平了本该保留的小固执。',
+  sub_03: '悬念或好奇钩子被急于揭底，未尽感消失。',
+  sub_04: '双方被写成完全一致，没有保留半步分歧。',
+  sub_05: '旁白直接解释了角色的动机或情绪。',
+  sub_06: '内心独白过多，挤掉了外部细节与对话。',
+  sub_07: '旁白直接点破角色正在害羞、吃醋或紧张。',
+  sub_08: '给角色行为贴了性格标签，而非让反应自己说话。',
+  sub_09: '用一句情绪总结收尾，而非停顿或视线变化。',
+  sub_10: '角色急着顺从配合，没有先按自己的念头回应。',
+  sub_11: '角色对无关话题也全力接话，毫无敷衍或慢半拍。',
+  sub_12: '角色像客服一样列举选项供人挑选。',
+  sub_13: '角色丢掉自身节奏，立刻接住了所有话茬。',
+  sub_14: '角色过于无害完美，没有一点私心或小脾气。',
+  sub_15: '收尾总结了人生道理或强行抒情升华。',
+  sub_16: '收尾落在抽象感慨，而非具体动作或半句话。',
+  sub_17: '用空洞华丽的排比堆砌氛围。',
+  sub_18: '出现“一切都很美好”式的空泛感叹。',
+  sub_19: '把小插曲强行拔高成深刻意义。',
+  sub_20: '台词写得太满，没有留白或安静。',
+  sub_21: '节外生枝，没有聚焦眼下这一处微互动。',
+  sub_22: '推进过快，急着替场景切换下一阶段。',
+  sub_23: '把话说完说尽，没给下一轮留接球空间。',
+  sub_24: '戏剧夸张度太高，口吻不够平淡接地气。',
+};
+
+/** 减法禁令绝不允许夹带字数 / 篇幅 / 玩家视角类越权条款。 */
+const FORBIDDEN_SUBTRACTION_RE = /(\d+\s*字|字数|篇幅|不超过.{0,4}字|玩家视角|代写玩家|禁止玩家)/;
+
+function parseModuleIdList(cell) {
+  return [...String(cell || '').matchAll(/`([a-z_]+)`/g)].map((m) => m[1]);
+}
+
+/**
+ * 解析 v5.2 补充包：第 18 模块 24 卡、24 条减法、8 套错频、16 套三分支伏笔。
+ * 纯本地 Markdown 解析，产物直接并入 data/*.json。
+ */
+function buildDailyV52Assets(singleRewriteLog) {
+  const raw = fs.readFileSync(FILE_DAILY_V52, 'utf8');
+  const meta = SINGLE_MODULE_ORDER.find((m) => m.id === 'banter_turn');
+  if (!meta) throw new Error('banter_turn module meta missing');
+  const banterModule = {
+    id: meta.id, num: meta.num, name: meta.name, icon: meta.icon, color: meta.color,
+    category: meta.category, safeRandom: meta.safeRandom, contextReq: [], cards: [],
+  };
+  const contrastFormulas = [];
+  const negativeConstraints = [];
+  const seedBranches = {};
+  let mode = '';
+
+  for (const line of raw.split(/\r?\n/)) {
+    if (/^##\s+一、/.test(line)) { mode = 'banter'; continue; }
+    if (/^##\s+二、/.test(line)) { mode = 'subtractions'; continue; }
+    if (/^##\s+三、/.test(line)) { mode = 'contrast'; continue; }
+    if (/^##\s+四、/.test(line)) { mode = 'seedBranches'; continue; }
+    if (/^##\s+五、/.test(line)) { mode = 'done'; continue; }
+
+    if (mode === 'banter') {
+      const cardMatch = line.match(/^(\d+)\.\s+\*\*`([^`]+)`\s*(.+?)\*\*(?:（`([^`]+)`）)?：(.+)$/);
+      if (cardMatch) banterModule.cards.push(parseSingleTurnCard(cardMatch, banterModule, '', singleRewriteLog));
+      continue;
+    }
+
+    if (mode === 'subtractions') {
+      const row = line.match(/^\|\s*`(sub_\d+)`\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|$/);
+      if (!row) continue;
+      const id = row[1];
+      const constraintText = SUBTRACTION_REWRITES[id];
+      const label = SUBTRACTION_LABELS[id];
+      const symptomPrompt = SUBTRACTION_SYMPTOMS[id];
+      if (!constraintText || !label || !symptomPrompt) throw new Error(`Subtraction ${id} missing rewrite/label/symptom`);
+      if (constraintText.length > 18) throw new Error(`Subtraction ${id} too long: ${constraintText.length}`);
+      if (FORBIDDEN_SUBTRACTION_RE.test(constraintText)) throw new Error(`Subtraction ${id} contains forbidden clause`);
+      negativeConstraints.push({
+        id,
+        label,
+        symptomPrompt,
+        constraintText,
+        excludeModules: parseModuleIdList(row[4]),
+      });
+      continue;
+    }
+
+    if (mode === 'contrast') {
+      const row = line.match(/^\|\s*`(dis_\d+)`\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|$/);
+      if (!row) continue;
+      contrastFormulas.push({
+        id: row[1],
+        title: row[2].replace(/\*\*/g, '').trim(),
+        container: row[3].trim(),
+        payload: row[4].trim(),
+        cue: row[5].trim(),
+        tags: parseModuleIdList(row[6]),
+      });
+      continue;
+    }
+
+    if (mode === 'seedBranches') {
+      const row = line.match(/^\|\s*`(seed_\d+)`\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|$/);
+      if (!row) continue;
+      seedBranches[row[1]] = {
+        warm: row[5].trim(),
+        comedic: row[6].trim(),
+        suspense: row[7].trim(),
+      };
+    }
+  }
+
+  if (banterModule.cards.length !== 24) throw new Error(`banter_turn cards mismatch: ${banterModule.cards.length}`);
+  if (contrastFormulas.length !== 8) throw new Error(`contrast formulas mismatch: ${contrastFormulas.length}`);
+  if (negativeConstraints.length !== 24) throw new Error(`negative constraints mismatch: ${negativeConstraints.length}`);
+  if (Object.keys(seedBranches).length !== 16) throw new Error(`seed branch sets mismatch: ${Object.keys(seedBranches).length}`);
+  return { banterModule, contrastFormulas, negativeConstraints, seedBranches };
 }
 
 function buildDiceAndPresets() {
@@ -689,13 +859,13 @@ function buildDiceAndPresets() {
   };
 
   const presets = [
-    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1, combat_tactic: 0, stranger_clash: 0 } },
-    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1, combat_tactic: 0, stranger_clash: 1 } },
-    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1, combat_tactic: 0, stranger_clash: 1 } },
-    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', weights: { nsfw_play: 2, edge_tease: 1, combat_tactic: 0, stranger_clash: 0 } },
-    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1, combat_tactic: 1, stranger_clash: 2 } },
-    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1, combat_tactic: 0, stranger_clash: 1 } },
-    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1, combat_tactic: 3, stranger_clash: 2 } },
+    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 0 } },
+    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1 } },
+    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1, banter_turn: 1, combat_tactic: 0, stranger_clash: 1 } },
+    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', weights: { nsfw_play: 2, edge_tease: 1, banter_turn: 0, combat_tactic: 0, stranger_clash: 0 } },
+    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1, banter_turn: 1, combat_tactic: 1, stranger_clash: 2 } },
+    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1 } },
+    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1, banter_turn: 1, combat_tactic: 3, stranger_clash: 2 } },
     { id: 'random_all', name: '全随机', icon: '🌀', dial: 'daily', isFullRandom: true, weights: {} },
   ];
 
@@ -717,6 +887,15 @@ function main() {
   const singleRewriteLog = [];
   const storyArc = buildStoryArcAssets(storyRewriteLog);
   const singleTurn = buildSingleTurnAssets(singleRewriteLog);
+  const dailyV52 = buildDailyV52Assets(singleRewriteLog);
+  singleTurn.modules.push(dailyV52.banterModule);
+  let seedBranchSets = 0;
+  for (const seed of singleTurn.delayedSeeds) {
+    const branches = dailyV52.seedBranches[seed.id];
+    if (!branches) throw new Error(`Seed ${seed.id} has no v5.2 branch set`);
+    seed.branches = branches;
+    seedBranchSets += 1;
+  }
   const diceAndPresets = buildDiceAndPresets();
 
   const totalDimVectors = storyArc.dimensions.reduce((acc, d) => acc + d.count, 0);
@@ -742,6 +921,8 @@ function main() {
     ...singleTurn.modules.flatMap((m) => m.cards.map((c) => c.id)),
     ...storyArc.skeletons.map((s) => s.id),
     ...storyArc.twistModifiers.map((t) => t.id),
+    ...dailyV52.contrastFormulas.map((c) => c.id),
+    ...dailyV52.negativeConstraints.map((c) => c.id),
   ];
   const duplicateIds = [...new Set(allIds.filter((id, idx) => allIds.indexOf(id) !== idx))];
   if (duplicateIds.length > 0) throw new Error(`Duplicate ids: ${duplicateIds.join(', ')}`);
@@ -763,8 +944,11 @@ function main() {
     arcTwistModifiers: 10,
     beatRoleAffinity: 5,
     hybridFamilies: 7,
-    singleModules: 17,
-    singleCards: 368,
+    singleModules: 18,
+    singleCards: 392,
+    contrastFormulas: 8,
+    negativeConstraints: 24,
+    seedBranchSets: 16,
     slotTemplates: 14,
     slotBanks: 8,
     furnaceCombinations: 9300,
@@ -779,6 +963,9 @@ function main() {
     hybridFamilies: Object.keys(storyArc.hybridCompatibility).length,
     singleModules: singleTurn.modules.length,
     singleCards: totalSingleCards,
+    contrastFormulas: dailyV52.contrastFormulas.length,
+    negativeConstraints: dailyV52.negativeConstraints.length,
+    seedBranchSets,
     slotTemplates: singleTurn.slotTemplates.length,
     slotBanks: slotBankCount,
     furnaceCombinations: furnaceCount,
@@ -803,7 +990,13 @@ function main() {
     JSON.stringify({ skeletons: storyArc.skeletons, twistModifiers: storyArc.twistModifiers }, null, 2),
     'utf8',
   );
-  fs.writeFileSync(path.join(DATA_DIR, 'single_turn_pool.json'), JSON.stringify({ gravityDimensions: singleTurn.gravityDimensions, modules: singleTurn.modules, delayedSeeds: singleTurn.delayedSeeds }, null, 2), 'utf8');
+  fs.writeFileSync(path.join(DATA_DIR, 'single_turn_pool.json'), JSON.stringify({
+    gravityDimensions: singleTurn.gravityDimensions,
+    modules: singleTurn.modules,
+    delayedSeeds: singleTurn.delayedSeeds,
+    contrastFormulas: dailyV52.contrastFormulas,
+    negativeConstraints: dailyV52.negativeConstraints,
+  }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'furnace_and_slots.json'), JSON.stringify({ slotTemplates: singleTurn.slotTemplates, slotBanks: singleTurn.slotBanks, furnace: singleTurn.furnace }, null, 2), 'utf8');
   fs.writeFileSync(path.join(DATA_DIR, 'dice_and_presets.json'), JSON.stringify(diceAndPresets, null, 2), 'utf8');
   console.log('Lexicon build OK:', JSON.stringify({

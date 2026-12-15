@@ -53,9 +53,9 @@ test('1. 静态词库包数据完整性校验', async () => {
   clearDataCache();
   const base = await loadBaseData();
   assert.equal(base.singleTurnPool.gravityDimensions.length, 12);
-  assert.equal(base.singleTurnPool.modules.length, 17);
+  assert.equal(base.singleTurnPool.modules.length, 18);
   const totalSingleCards = base.singleTurnPool.modules.reduce((s, m) => s + m.cards.length, 0);
-  assert.equal(totalSingleCards, 368);
+  assert.equal(totalSingleCards, 392);
   for (const mod of base.singleTurnPool.modules) {
     for (const card of mod.cards) {
       assert.ok(Array.isArray(card.motifs) && card.motifs.length <= 2, `${card.id} 母题必须是 0~2 个数组`);
@@ -67,6 +67,11 @@ test('1. 静态词库包数据完整性校验', async () => {
   const nsfwPhases = new Set(base.singleTurnPool.modules.find((m) => m.id === 'nsfw_play').cards.map((c) => c.phase));
   assert.deepEqual([...nsfwPhases].sort(), ['aftercare', 'foreplay', 'reversal', 'sensory', 'tempo']);
   assert.equal(base.singleTurnPool.delayedSeeds.length, 16);
+  for (const seed of base.singleTurnPool.delayedSeeds) {
+    assert.ok(seed.branches && seed.branches.warm && seed.branches.comedic && seed.branches.suspense, `${seed.id} 必须有三分支`);
+  }
+  assert.equal(base.singleTurnPool.contrastFormulas.length, 8);
+  assert.equal(base.singleTurnPool.negativeConstraints.length, 24);
   assert.equal(base.furnaceAndSlots.slotTemplates.length, 14);
   const tracks = Object.values(base.furnaceAndSlots.furnace);
   assert.equal(tracks.length, 4);
@@ -105,6 +110,10 @@ test('2. 两阶段 Pending -> Commit、白名单免疫与 Stop 无条件清空',
     { is_user: true, mes: '早安，今天天气不错。' },
   ];
   const host = createMockHost({ chat });
+  // 本用例验证事务生命周期：先关掉会合法抢占核心产出的多元化新轨，保证注入头稳定。
+  getGlobalSettings(host).dailySubModules = {
+    cards: true, slots: false, furnace: false, contrast: false, foreshadowing: false, negativeConstraints: false,
+  };
   const lifecycle = createLifecycleController({
     host,
     getRuntimeData: () => Promise.resolve(getMergedRuntimeData(base, getGlobalSettings(host))),

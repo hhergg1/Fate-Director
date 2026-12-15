@@ -51,6 +51,8 @@ export function createArcReviewModal({
   let hookInput = '';
   let revealAll = false;
   let revealedNodes = new Set();
+  // 待演节点的展开状态：默认收起成一行，点一下才展开编辑。
+  let expandedNodes = new Set();
   let escapeUnsubscribe = null;
   let actionInFlight = false;
   // 单节 AI 增补：正在编辑哪一节、是否在飞、上一轮结果提示。
@@ -81,6 +83,7 @@ export function createArcReviewModal({
     hookInput = '';
     revealAll = false;
     revealedNodes = new Set();
+    expandedNodes = new Set();
     draftingNodeIndex = null;
     nodeDraftMessage = '';
     isDirty = false;
@@ -208,14 +211,15 @@ export function createArcReviewModal({
         : isFogged
           ? '<span class="fd-status-pill fd-pill-muted">🌫️ 迷雾</span>'
           : '<span class="fd-status-pill fd-pill-muted">🎬 待演</span>';
+    const isExpanded = isCurrent || revealAll || expandedNodes.has(idx) || draftingNodeIndex === idx;
 
     const headHtml = `
       <div class="fd-node-head">
-        <span class="fd-node-stage">第 ${idx + 1}/${actNodes} 节 · ${stage}</span>
+        <span class="fd-node-stage${!isDone && !isFogged ? ' fd-node-clickable' : ''}" ${!isDone && !isFogged ? `data-fd-expand-node="${idx}"` : ''}>${isDone ? '✓ ' : ''}第 ${idx + 1}/${actNodes} 节 · ${stage}</span>
         ${statusPill}
         ${isFogged ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-reveal-node="${idx}">👁️ 揭开此节</button>` : ''}
-        ${!isDone && !isFogged ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-ai-node="${idx}">${writerReady ? '✨ AI 生成本节' : '🎲 词库生成本节'}</button>` : ''}
-        ${!isDone && actNodes > 1 ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-delete-node="${idx}">× 删除</button>` : ''}
+        ${!isDone && !isFogged ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-ai-node="${idx}" title="${writerReady ? 'AI 生成本节' : '词库生成本节'}">${writerReady ? '✨' : '🎲'}</button>` : ''}
+        ${!isDone && actNodes > 1 ? `<button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-delete-node="${idx}" title="删除本节">×</button>` : ''}
       </div>
     `;
 
@@ -228,6 +232,15 @@ export function createArcReviewModal({
         <div class="${classes.join(' ')}">
           ${headHtml}
           <div class="fd-node-body fd-muted-note">🌫️ 战争迷雾隐藏中（点击「👁️ 揭开此节」或顶部「全揭迷雾」查看）</div>
+        </div>
+      `;
+    }
+
+    if (!isExpanded) {
+      return `
+        <div class="${classes.join(' ')}">
+          ${headHtml}
+          <div class="fd-node-body fd-muted-note">${escapeHtml(node.situationGoal || '点击节名展开编辑')}</div>
         </div>
       `;
     }
@@ -366,10 +379,10 @@ export function createArcReviewModal({
       : '';
 
     backdrop.innerHTML = `
-      <div class="fd-modal" role="dialog" aria-label="故事链宏观局势审稿室">
+      <div class="fd-modal" role="dialog" aria-label="故事链剧本大纲">
         <div class="fd-modal-head">
           <div class="fd-row">
-            <strong>👁️ 宏观局势审稿室</strong>
+            <strong>📜 剧本大纲</strong>
             ${engineBadge}
             ${arc.isFinalAct ? '<span class="fd-btn fd-mini-chip fd-btn-warn">终幕收束</span>' : ''}
             <span class="fd-muted-note fd-num">${escapeHtml(arc.modelName || '')}${arc.durationMs ? ` · ${(arc.durationMs / 1000).toFixed(1)}s` : ''}</span>
@@ -400,7 +413,7 @@ export function createArcReviewModal({
           <div class="fd-section-card">
             <div class="fd-section-title">🎞️ 分镜时间轴</div>
             <div class="fd-timeline">${nodesHtml}</div>
-            ${actNodes < 20 ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_add_beat" style="margin-top:4px;">＋ 添加节点</button>` : `<div class="fd-muted-note">已达单幕 20 节软上限。</div>`}
+            ${actNodes < 20 ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_add_beat" style="margin-top:4px;">＋ 添加一节</button>` : `<div class="fd-muted-note">已达单幕 20 节软上限。</div>`}
           </div>
           ${hookPoolHtml(arc)}
           ${busyMessage ? `<div class="fd-success-box">${escapeHtml(busyMessage)}</div>` : ''}
@@ -455,7 +468,18 @@ export function createArcReviewModal({
 
     for (const btn of backdrop.querySelectorAll('[data-fd-reveal-node]')) {
       btn.addEventListener('click', () => {
-        revealedNodes.add(Number(btn.getAttribute('data-fd-reveal-node')));
+        const idx = Number(btn.getAttribute('data-fd-reveal-node'));
+        revealedNodes.add(idx);
+        expandedNodes.add(idx);
+        render();
+      });
+    }
+
+    for (const el of backdrop.querySelectorAll('[data-fd-expand-node]')) {
+      el.addEventListener('click', () => {
+        const idx = Number(el.getAttribute('data-fd-expand-node'));
+        if (expandedNodes.has(idx)) expandedNodes.delete(idx);
+        else expandedNodes.add(idx);
         render();
       });
     }

@@ -80,7 +80,7 @@ test('D1 previewNextDailyCue：零副作用，excludeCardId 保证必换新卡',
     report: chatState.lastTurnReport,
     bags: chatState.shuffleBags,
     staged: chatState.stagedRoll,
-    seeds: chatState.activeSeeds,
+    foreshadowing: chatState.activeForeshadowing,
     mood: chatState.lastMood,
     flat: chatState.consecutiveFlatTurns,
   });

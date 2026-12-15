@@ -98,12 +98,30 @@ function buildDailyBlock(single, strength, arcPresent) {
   const title = single.title || '微导演调度';
   const header = arcPresent ? '[本轮日常微火花 · 与宏观局势并行叠加]' : '[本轮导演指令 · 请自然融入本回合剧情]';
   const meta = [STRENGTH_TAILS[strength].single];
+  // 减法禁令是唯一修饰层：排在力度尾巴之后、副透镜之前，预算吃紧时先丢透镜再丢它。
+  if (single.subtraction?.text) meta.push(`✂️ 导演减法（本轮唯一轻修饰）：${single.subtraction.text}`);
   // 副透镜只做演出切角的半句微调：永远排在 meta 末尾，预算吃紧时第一个被裁掉。
   if (single.lens?.name) meta.push(`演出切入：${single.lens.name}`);
+
+  let core;
+  if (single.contrast) {
+    core = [
+      `[本轮错频对撞 · ${single.contrast.title || '反差破功'}]`,
+      `外壳：${single.contrast.container || ''}｜内核：${single.contrast.payload || ''}`,
+      `具体演出要求：${single.cueText || ''}`,
+    ].join('\n');
+  } else if (single.foreshadow) {
+    core = [
+      `[本轮伏笔${single.foreshadow.branch ? '回收' : '埋笔'} · ${single.foreshadow.id || ''}]`,
+      `具体演出要求：${single.cueText || ''}`,
+    ].join('\n');
+  } else {
+    core = [header, `切入维度：${focusName}｜方向：${title}`, `具体演出要求：${single.cueText || ''}`].join('\n');
+  }
   return {
     kind: 'daily',
     priority: 1,
-    core: [header, `切入维度：${focusName}｜方向：${title}`, `具体演出要求：${single.cueText || ''}`].join('\n'),
+    core,
     meta,
   };
 }

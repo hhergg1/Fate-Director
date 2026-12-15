@@ -34,6 +34,33 @@ const asArray = (value, fallback) => (Array.isArray(value) ? value : fallback);
 const asPlainObject = (value, fallback) => (value && typeof value === 'object' && !Array.isArray(value) ? value : fallback);
 const asObjectOrNull = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
 
+/**
+ * 分支演化伏笔的单槽状态：只存 id / 倒计时 / 埋设轮次（约 60B），绝不存正文。
+ * 旧存档的 activeSeeds 会在 migrateChatState 中一次性迁移到本字段。
+ */
+export function normalizeForeshadowing(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const id = typeof obj.id === 'string' ? obj.id.slice(0, 32) : '';
+  if (!id) return null;
+  const turnsLeft = Math.floor(Number(obj.turnsLeft));
+  const plantedTurn = Math.floor(Number(obj.plantedTurn));
+  return {
+    id,
+    turnsLeft: Number.isFinite(turnsLeft) ? Math.max(0, Math.min(30, turnsLeft)) : 0,
+    plantedTurn: Number.isFinite(plantedTurn) ? Math.max(0, plantedTurn) : 0,
+  };
+}
+
+function normalizeDailySubModules(value, fallback) {
+  const src = asObjectOrNull(value) || {};
+  const out = { ...fallback };
+  for (const key of Object.keys(fallback)) {
+    if (typeof src[key] === 'boolean') out[key] = src[key];
+  }
+  return out;
+}
+
 function deepClone(value) {
   if (Array.isArray(value)) return value.map(deepClone);
   if (value && typeof value === 'object') {
@@ -135,6 +162,7 @@ const CORE_PRIORITY_META_KEYS = new Set([
   'diceRoll', 'diceTier', 'diceTierShort', 'diceTierColor', 'diceVisibility', 'diceDirective', 'diceAnomaly',
   'roll', 'tierLabel', 'tierShort', 'mode', 'arcDailyMode', 'cardId', 'title', 'moduleName',
   'singlePhase', 'singleLens', 'arcStep', 'arcCursor',
+  'decisionXray',
 ]);
 const LOW_PRIORITY_META_KEYS = new Set([
   'appendedTail', 'rawCue', 'tailPreview', 'debug', 'candidates', 'topCandidates',
@@ -377,6 +405,21 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   // 已废弃：仅为旧配置向后兼容保留，顶栏不再有胶囊/完整两种模式（统一为三引擎直控顶栏）。
   topbarStyle: { default: 'full', normalize: asEnum(['capsule', 'full']) },
   dailySelectorMode: { default: 'random', normalize: asEnum(['random', 'decision']) },
+  // v5.2 日常多元化：6 个独立子模块 + 本地概率 + 决策模型时机接管。
+  dailySubModules: {
+    default: {
+      cards: true,
+      slots: true,
+      furnace: true,
+      contrast: true,
+      foreshadowing: true,
+      negativeConstraints: true,
+    },
+    normalize: normalizeDailySubModules,
+  },
+  contrastRate: { default: 0.12, normalize: asClampNum(0, 0.5) },
+  negativeConstraintRate: { default: 0.30, normalize: asClampNum(0, 1) },
+  decisionControlsTrigger: { default: true, normalize: asBool },
   arcEngineMode: { default: 'dual_core', normalize: asEnum(['dual_core', 'decision_fast', 'llm_only', 'mechanical']) },
   decision: {
     enabled: { default: false, normalize: asBool },
@@ -418,7 +461,8 @@ export const CHAT_STATE_SCHEMA = {
   shuffleBags: { default: {}, normalize: normalizeShuffleBags },
   cooldownTurns: { default: 0, normalize: asInt(0, 99) },
   emptyStreak: { default: 0, normalize: asInt(0, 999) },
-  activeSeeds: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((s) => s && typeof s === 'object').slice(0, 2) },
+  // v5.2：分支演化伏笔单槽（并发上限 1）；旧 activeSeeds 在迁移中一次性转入。
+  activeForeshadowing: { default: null, normalize: (value) => normalizeForeshadowing(value) },
   activeArc: { default: null, normalize: (value) => normalizeActiveArc(value) },
   likedCards: { default: {}, normalize: asPlainObject },
   blockedCardsChat: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((id) => typeof id === 'string') },
@@ -518,6 +562,20 @@ export function migrateChatState(raw) {
   const src = asRecord(raw);
   const pre = { ...src };
   delete pre.arcCreationStatus;
+  // v5.2：旧的 2 槽 activeSeeds → 单槽 activeForeshadowing（只保留最近到期的一条）。
+  if (pre.activeForeshadowing == null && Array.isArray(pre.activeSeeds) && pre.activeSeeds.length > 0) {
+    const seeds = pre.activeSeeds
+      .filter((s) => s && typeof s === 'object' && typeof s.id === 'string')
+      .sort((a, b) => (Number(a.turnsLeft) || 0) - (Number(b.turnsLeft) || 0));
+    if (seeds[0]) {
+      pre.activeForeshadowing = {
+        id: seeds[0].id,
+        turnsLeft: Math.max(0, Number(seeds[0].turnsLeft) || 0),
+        plantedTurn: 0,
+      };
+    }
+  }
+  delete pre.activeSeeds;
   const result = normalizeNode(pre, CHAT_STATE_SCHEMA);
   result.version = SCHEMA_VERSION;
   return result;

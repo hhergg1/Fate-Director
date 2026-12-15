@@ -65,6 +65,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     if (hadStagedCue) chatState.stagedCue = null;
     const cue = previewNextDailyCue(chatState, globalSettings, runtimeData, {
       excludeCardId,
+      excludeContrastId: turn.getArmedDailyCue()?.contrast?.id || null,
       probe: probeContext(host),
       arcActive: Boolean(chatState.activeArc && !chatState.activeArc.paused),
     });
