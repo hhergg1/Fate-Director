@@ -1,4 +1,4 @@
-import { APP_DISPLAY_NAME, DAILY_CORE_TRACK_KEYS, DAILY_TRACK_BY_KEY, DAILY_TRACKS, DEFAULT_DAILY_MODULE_RATES, DEFAULT_DAILY_TRACK_WEIGHTS, MODULE_DOMAIN_GROUPS, MODULE_ORDER, isModuleLocked } from '../constants.js';
+import { APP_DISPLAY_NAME, DAILY_TRACK_BY_KEY, DAILY_TRACKS, DEFAULT_DAILY_MODULE_RATES, MODULE_DOMAIN_GROUPS, MODULE_ORDER, isModuleLocked } from '../constants.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
 import { getEphemeralState, setEphemeralState } from '../core/store.js';
 import {
@@ -19,7 +19,7 @@ import {
   resolveActNodeCount,
 } from '../storyArcEngine.js';
 import { isDecisionAvailable } from '../decisionGateway.js';
-import { computeTrackShares, resolveDailyModuleRates, resolveDailyTrackWeights } from '../dailyDiversification.js';
+import { resolveDailyModuleRates } from '../dailyDiversification.js';
 import { t } from '../core/i18n.js';
 import { recordDiagnostic, reportError } from '../core/diagnostics.js';
 import { escapeHtml, renderSegmented, renderSettingRow, showToastMessage, withButtonLock } from './dom.js';
@@ -874,23 +874,15 @@ export function createMicroPanel({
     }) : '';
 
     const rates = resolveDailyModuleRates(globalSettings);
-    const weights = resolveDailyTrackWeights(globalSettings);
-    const { percents } = computeTrackShares(weights, subs);
+    const triggerRate = Math.max(0, Math.min(100, Math.round(Number(globalSettings.triggerRate ?? 70))));
     const allTracksOff = DAILY_TRACKS.every((track) => subs[track.key] === false);
     // 每张卡完全自包含：独立 Toggle + 内嵌 step=1 滑块 + 可编辑数字框（无共享底部调参栏）。
     const trackCardsHtml = DAILY_TRACKS.map((track) => {
       const on = subs[track.key] !== false;
-      const isCore = track.layer === 'core';
-      const value = isCore
-        ? Math.round(Number(weights[track.key]) || 0)
-        : Math.round((Number(rates[track.key]) || 0) * 100);
-      const shareBadge = isCore
-        ? `<span class="fd-engine-share" data-fd-engine-share="${track.key}">实际 ${percents[track.key]}%</span>`
-        : '';
+      const value = Math.round((Number(rates[track.key]) || 0) * 100);
       return `<div class="fd-engine-card${on ? ' fd-on' : ''}${on ? '' : ' fd-off'}" data-fd-subengine="${track.key}">
         <div class="fd-engine-card-head">
           <span class="fd-engine-card-name">${track.icon} ${track.name}</span>
-          ${shareBadge}
           <label class="fd-switch" title="${on ? '关闭该模块' : '开启该模块'}">
             <input type="checkbox" id="fd_daily_sub_${track.key}" data-fd-engine-toggle="${track.key}" ${on ? 'checked' : ''}>
             <span class="fd-switch-track" aria-hidden="true"></span>
@@ -900,6 +892,7 @@ export function createMicroPanel({
         <div class="fd-engine-card-slider">
           <input type="range" class="fd-slider" min="0" max="100" step="1" value="${value}" data-fd-engine-range="${track.key}" ${on ? '' : 'disabled'} aria-label="${track.name} ${track.rateLabel}">
           <input type="number" class="fd-input fd-engine-num" min="0" max="100" step="1" value="${value}" data-fd-engine-num="${track.key}" ${on ? '' : 'disabled'} aria-label="${track.name} ${track.rateLabel}">
+          <span class="fd-engine-unit">%</span>
         </div>
       </div>`;
     }).join('');
@@ -920,7 +913,21 @@ export function createMicroPanel({
         ${presetsHtml ? `<div class="fd-presets-row" id="fd_presets_row">${presetsHtml}</div>` : ''}
 
         <div class="fd-engine-section">
-          <div class="fd-engine-section-title">日常玩法模块 · 三层漏斗</div>
+          <div class="fd-engine-section-title">日常玩法模块</div>
+          <div class="fd-trigger-control" id="fd_trigger_control">
+            <div class="fd-trigger-head">
+              <span class="fd-trigger-title">🎯 日常插话概率（总阀）</span>
+              <span class="fd-trigger-desc">每轮触发日常模块的总概率</span>
+            </div>
+            ${decisionAvailable && globalSettings.decisionControlsTrigger !== false
+              ? '<div class="fd-trigger-note">🧠 决策接管中 · 仅作离线兜底</div>'
+              : ''}
+            <div class="fd-trigger-row">
+              <input type="range" class="fd-slider" id="fd_trigger_rate" min="0" max="100" step="1" value="${triggerRate}" style="--fd-fill:${triggerRate}%" aria-label="日常插话概率">
+              <input type="number" class="fd-input fd-trigger-num" id="fd_trigger_rate_num" min="0" max="100" step="1" value="${triggerRate}" aria-label="日常插话概率">
+              <span class="fd-trigger-unit">%</span>
+            </div>
+          </div>
           <div class="fd-engine-grid">${trackCardsHtml}</div>
         </div>
         <div class="fd-engine-empty" id="fd_daily_all_off" ${allTracksOff ? '' : 'hidden'}>⚠️ 日常模块已全部关闭 <button type="button" class="fd-btn fd-mini-chip" id="fd_daily_restore_recommended">恢复默认</button></div>
@@ -1998,27 +2005,15 @@ export function createMicroPanel({
     });
 
     // 6 卡完全自包含：只有独立 Toggle 启停；滑块 / 数字框拖动期间零重绘、零落盘。
-    const pendingWeights = { ...resolveDailyTrackWeights(getGlobalSettings()) };
-    const isCoreKey = (key) => DAILY_CORE_TRACK_KEYS.includes(key);
-    const refreshEngineShares = () => {
+    const syncAllOffRow = () => {
       const gs = getGlobalSettings();
-      const { percents } = computeTrackShares(pendingWeights, gs.dailySubModules || {});
-      for (const key of DAILY_CORE_TRACK_KEYS) {
-        const badge = el.querySelector(`[data-fd-engine-share="${key}"]`);
-        if (badge) badge.textContent = `实际 ${percents[key]}%`;
-      }
       const allOff = DAILY_TRACKS.every((track) => gs.dailySubModules?.[track.key] === false);
       const emptyRow = el.querySelector('#fd_daily_all_off');
       if (emptyRow) emptyRow.hidden = !allOff;
     };
     const commitTrackValue = (key, value) => {
       const gs = getGlobalSettings();
-      if (isCoreKey(key)) {
-        pendingWeights[key] = value;
-        gs.dailyTrackWeights = { ...resolveDailyTrackWeights(gs), ...pendingWeights };
-      } else {
-        gs.dailyModuleRates = { ...resolveDailyModuleRates(gs), [key]: value / 100 };
-      }
+      gs.dailyModuleRates = { ...resolveDailyModuleRates(gs), [key]: value / 100 };
       saveGlobalSettings(host);
     };
     for (const range of el.querySelectorAll('[data-fd-engine-range]')) {
@@ -2029,10 +2024,6 @@ export function createMicroPanel({
       range.addEventListener('input', () => {
         if (num) num.value = range.value;
         paint();
-        if (isCoreKey(key)) {
-          pendingWeights[key] = Number(range.value) || 0;
-          refreshEngineShares();
-        }
       });
       range.addEventListener('change', () => commitTrackValue(key, Math.max(0, Math.min(100, Number(range.value) || 0))));
     }
@@ -2053,7 +2044,6 @@ export function createMicroPanel({
           range.style.setProperty('--fd-fill', `${value}%`);
         }
         commitTrackValue(key, value);
-        if (isCoreKey(key)) refreshEngineShares();
       });
     }
     for (const box of el.querySelectorAll('[data-fd-engine-toggle]')) {
@@ -2069,7 +2059,42 @@ export function createMicroPanel({
         if (range) range.disabled = !box.checked;
         if (num) num.disabled = !box.checked;
         saveGlobalSettings(host);
-        refreshEngineShares();
+        syncAllOffRow();
+      });
+    }
+
+    // 总阀：拖动只同步数字框与轨道填充，松手 / 失焦 / Enter 才落盘。
+    {
+      const range = el.querySelector('#fd_trigger_rate');
+      const num = el.querySelector('#fd_trigger_rate_num');
+      const paint = (value) => {
+        if (range) {
+          range.value = String(value);
+          range.style.setProperty('--fd-fill', `${value}%`);
+        }
+        if (num) num.value = String(value);
+      };
+      range?.addEventListener('input', () => {
+        if (num) num.value = range.value;
+        range.style.setProperty('--fd-fill', `${range.value}%`);
+      });
+      range?.addEventListener('change', () => {
+        const value = Math.max(0, Math.min(100, Math.round(Number(range.value) || 0)));
+        getGlobalSettings().triggerRate = value;
+        paint(value);
+        saveGlobalSettings(host);
+      });
+      num?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          num.blur();
+        }
+      });
+      num?.addEventListener('change', () => {
+        const value = Math.max(0, Math.min(100, Math.round(Number(num.value) || 0)));
+        getGlobalSettings().triggerRate = value;
+        paint(value);
+        saveGlobalSettings(host);
       });
     }
 
@@ -2079,7 +2104,6 @@ export function createMicroPanel({
         cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true,
       };
       gs.dailyModuleRates = { ...DEFAULT_DAILY_MODULE_RATES };
-      gs.dailyTrackWeights = { ...DEFAULT_DAILY_TRACK_WEIGHTS };
       saveGlobalSettings(host);
       onStateChanged?.();
       render();

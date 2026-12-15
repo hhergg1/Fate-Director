@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DAILY_CORE_TRACK_KEYS, DAILY_TRACKS, MAX_CUE_CHARS, MODULE_ORDER } from '../src/constants.js';
+import { DAILY_TRACKS, MAX_CUE_CHARS, MODULE_ORDER } from '../src/constants.js';
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
 import { getGlobalSettings, getChatState } from '../src/storage.js';
 import { createDefaultGlobalSettings, migrateGlobalSettings } from '../src/core/schema.js';
@@ -63,44 +63,36 @@ const settings = (patch = {}) => {
 };
 
 const ALL_KEYS = DAILY_TRACKS.map((track) => track.key);
-const CORE_KEYS = [...DAILY_CORE_TRACK_KEYS];
 
 async function runtimeFor(gs) {
   return getMergedRuntimeData(await loadBaseData(), gs);
 }
 
-test('D1-1 三层漏斗：第 2 层单轮只出 1 条主玩法，4 项权重均等时长期均匀轮转', async () => {
+test('D1-1 6 轨独立齐交火：概率全 1 时单轮同时产出 6 项', async () => {
   const base = await loadBaseData();
   const gs = settings();
   gs.triggerRate = 100;
-  gs.dailyTrackWeights = Object.fromEntries(CORE_KEYS.map((key) => [key, 100]));
   gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
   gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
   const runtime = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
   cs.activeForeshadowing = null;
 
-  const seen = new Map();
-  for (let i = 0; i < 40; i += 1) {
+  for (let i = 0; i < 20; i += 1) {
     const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 1) });
     assert.equal(res.triggered, true);
-    const coreHits = res.items.filter((x) => CORE_KEYS.includes(x.track));
-    assert.equal(coreHits.length, 1, `第 ${i} 轮必须恰好 1 条主玩法：${res.items.map((x) => x.track).join(',')}`);
-    assert.ok(res.items.filter((x) => x.track === 'foreshadowing').length <= 1, '伏笔最多 1 条');
-    assert.ok(res.items.filter((x) => x.track === 'negativeConstraints').length <= 1, '禁令最多 1 条');
-    seen.set(coreHits[0].track, (seen.get(coreHits[0].track) || 0) + 1);
+    assert.equal(res.items.length, 6, `第 ${i} 轮应 6 轨齐发：${(res.items || []).map((x) => x.track).join(',')}`);
+    assert.deepEqual(new Set(res.items.map((x) => x.track)), new Set(ALL_KEYS));
     // 领衔项永远是最靠前的那条，兼容字段与 items[0] 严格一致。
     assert.equal(res.title, res.items[0].title);
     assert.equal(res.cardId, res.items[0].cardId);
   }
-  assert.deepEqual(new Set(seen.keys()), new Set(CORE_KEYS), `4 项主玩法都应出现：${[...seen.keys()].join(',')}`);
 });
 
-test('D1-2 权重与概率全 0：自动轮静默；手抽仍按加权保底给出可见结果，且绝不抛错', async () => {
+test('D1-2 概率全 0：自动轮静默；手抽仍按加权保底给出可见结果，且绝不抛错', async () => {
   const base = await loadBaseData();
   const gs = settings();
   gs.triggerRate = 100;
-  gs.dailyTrackWeights = Object.fromEntries(CORE_KEYS.map((key) => [key, 0]));
   gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 0]));
   gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
   const runtime = getMergedRuntimeData(base, gs);
@@ -113,8 +105,8 @@ test('D1-2 权重与概率全 0：自动轮静默；手抽仍按加权保底给�
     assert.equal(res.reason, 'empty_pool');
   }
 
-  // 手抽保底：至少有一层开启时，永远有可见结果。
-  gs.dailyTrackWeights.cards = 35;
+  // 手抽保底：至少有一轨开启时，永远有可见结果。
+  gs.dailyModuleRates.cards = 0.35;
   const preview = previewNextDailyCue(cs, gs, runtime, { probe: flatProbe, rng: mulberry32(7) });
   assert.ok(preview, '手抽必须有可见结果');
   assert.ok(preview.items.length >= 1);
@@ -145,7 +137,7 @@ test('D1-3 透明全随机与旧存档迁移：contrastRate / negativeConstraint
 
   // 全随机是批量赋值：锁开 16 项、锁关 18 项（UI 侧已由 P4-29c 覆盖，这里校验数据契约）。
   assert.equal(MODULE_ORDER.length, 24);
-  assert.equal(createDefaultGlobalSettings().dailyModuleRates.foreshadowing, 0.25);
+  assert.equal(createDefaultGlobalSettings().dailyModuleRates.foreshadowing, 0.3);
   assert.equal(resolveDailyModuleRates({}).cards, 1);
 });
 
@@ -252,7 +244,7 @@ const arcDecisionFixture = {
   boundHookText: '上轮那半句没说完的话',
 };
 
-test('D2-1 兼容抢话：三层漏斗组合包 + 双骰（全难度/全风味）+ 故事链，零防抢话残留', async () => {
+test('D2-1 兼容抢话：6 模块齐交火 + 双骰（全难度/全风味）+ 故事链，零防抢话残留', async () => {
   const base = await loadBaseData();
   const gs = createDefaultGlobalSettings();
   const runtimeData = getMergedRuntimeData(base, gs);
@@ -263,8 +255,7 @@ test('D2-1 兼容抢话：三层漏斗组合包 + 双骰（全难度/全风味�
   gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
 
   const bundle = planSingleTurn(cs, gs, runtimeData, flatProbe, { forceTrigger: true, rng: mulberry32(11) });
-  assert.equal(bundle.items.filter((x) => CORE_KEYS.includes(x.track)).length, 1, '第 2 层必须恰好 1 条主玩法');
-  assert.ok(bundle.items.length >= 2, '极限组合至少包含主事件 + 独立增强');
+  assert.equal(bundle.items.length, 6, '极限组合必须是 6 轨齐发');
 
   let checked = 0;
   for (const difficulty of DICE_DIFFICULTIES) {
@@ -318,7 +309,8 @@ test('D2-2 兼容抢话：6 条词库轨单发逐条零残留', async () => {
   cs.activeForeshadowing = null;
   gs.triggerRate = 100;
 
-  for (const key of ALL_KEYS) {
+  // 禁令是「附带」层：单独开启时不产出（见 D3-2 的叠加断言），其余 5 轨必须能单独产出。
+  for (const key of ALL_KEYS.filter((k) => k !== 'negativeConstraints')) {
     gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((k) => [k, k === key ? 1 : 0]));
     gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((k) => [k, true]));
     let hit = 0;

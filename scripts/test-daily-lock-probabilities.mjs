@@ -1,11 +1,12 @@
 /**
- * 三层概率漏斗 + 自定义题材安全锁 + 高热回退彻底移除的确定性回归。
+ * 6 项日常玩法独立概率 + 自定义题材安全锁 + 高热回退彻底移除的确定性回归。
  *
  * 覆盖：
  * - 源码级断言：高热倒计时 / 自动回退 / 横幅已彻底删除，旧档残余字段静默清理；
  * - 题材锁：默认锁单、自定义锁单、域静音、原权重无损、解锁即恢复、20 轮永不自动重锁；
- * - 归一化数学：百分比合计恒 100、大样本分布与 shares 一致、卡方检验、全关安全空跑；
- * - 第 3 层独立性：主事件与伏笔可同轮叠加，禁令只在确实出手时附带。
+ * - 独立概率：总阀 0 全静默、总阀命中后 6 项各自独立掷点（可同轮多轨）、0% 恒不产出、
+ *   大样本频率贴合设定值、全关安全空跑；
+ * - 禁令只在确实有产出时附带。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,18 +14,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DAILY_CORE_TRACK_KEYS, DEFAULT_LOCKED_MODULE_IDS, MODULE_ORDER } from '../src/constants.js';
+import { DAILY_TRACKS, DEFAULT_LOCKED_MODULE_IDS, MODULE_ORDER } from '../src/constants.js';
 import { createDefaultChatState, createDefaultGlobalSettings, migrateChatState, migrateGlobalSettings } from '../src/core/schema.js';
-import {
-  computeTrackShares,
-  getEffectiveModuleWeights,
-  pickCoreTrack,
-  planDailyLocal,
-} from '../src/dailyDiversification.js';
+import { getEffectiveModuleWeights, planDailyLocal } from '../src/dailyDiversification.js';
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
-import { planSingleTurn, resolveDomainContext } from '../src/singleTurnEngine.js';
+import { planSingleTurn, previewNextDailyCue, resolveDomainContext } from '../src/singleTurnEngine.js';
 
-const CORE_KEYS = [...DAILY_CORE_TRACK_KEYS];
+const ALL_KEYS = DAILY_TRACKS.map((track) => track.key);
 
 const flatProbe = {
   turnCount: 12,
@@ -49,11 +45,24 @@ function mulberry32(seed) {
   };
 }
 
-function runtimeFor(gs) {
-  return loadBaseData().then((base) => getMergedRuntimeData(base, gs));
+async function runtimeFor(gs) {
+  return getMergedRuntimeData(await loadBaseData(), gs);
 }
 
 const allBlocksOff = () => Object.fromEntries(MODULE_ORDER.map((m) => [m.id, 'off']));
+
+/** 一次完整的本地日常判定（可指定总阀、6 项概率与种子）。 */
+function runOnce({ gs, runtime, cs, seed = 1, forceTrigger = true }) {
+  return planDailyLocal({
+    chatState: cs,
+    globalSettings: gs,
+    runtimeData: runtime,
+    probe: flatProbe,
+    forceTrigger,
+    rng: mulberry32(seed),
+    domainContext: resolveDomainContext(gs, cs),
+  });
+}
 
 // ---------------------------------------------------------------- 高热彻底移除
 
@@ -139,7 +148,6 @@ test('F1-3 题材锁：连续推进 20 轮绝不自动重新上锁或回退', as
   gs.triggerRate = 100;
   gs.moduleLockEnabled = false;
   gs.lockedModuleIds = ['crisis_eerie'];
-  gs.dailySubModules = { cards: true, slots: true, furnace: true, contrast: true, foreshadowing: false, negativeConstraints: false };
   const runtime = await runtimeFor(gs);
   const cs = createDefaultChatState();
   cs.blocks = allBlocksOff();
@@ -166,114 +174,120 @@ test('F1-4 题材锁：锁单内题材在权重池抽选中绝不出现（含预
   assert.equal(cs.blocks.edge_tease, 'x3', '批量操作后锁单内权重仍原样保留');
 });
 
-// ---------------------------------------------------------------- 归一化数学
+// ---------------------------------------------------------------- 6 项独立概率
 
-test('F2-1 computeTrackShares：百分比合计恒 100，关闭项恒 0，全 0 安全', () => {
-  const cases = [
-    { weights: { cards: 55, slots: 18, furnace: 17, contrast: 10 }, subs: {} },
-    { weights: { cards: 1, slots: 0, furnace: 0, contrast: 0 }, subs: {} },
-    { weights: { cards: 100, slots: 100, furnace: 100, contrast: 100 }, subs: {} },
-    { weights: { cards: 33, slots: 33, furnace: 33, contrast: 1 }, subs: {} },
-    { weights: { cards: 55, slots: 18, furnace: 17, contrast: 10 }, subs: { slots: false } },
-    { weights: { cards: 0, slots: 0, furnace: 0, contrast: 0 }, subs: {} },
-  ];
-  for (const { weights, subs } of cases) {
-    const { shares, percents, total } = computeTrackShares(weights, subs);
-    if (total > 0) {
-      assert.equal(Object.values(percents).reduce((a, b) => a + b, 0), 100, `百分比必须合计 100：${JSON.stringify(weights)}`);
-    } else {
-      assert.ok(Object.values(percents).every((v) => v === 0), '权重全 0 时百分比必须全 0');
-    }
-    const shareSum = Object.values(shares).reduce((a, b) => a + b, 0);
-    if (total > 0) assert.ok(Math.abs(shareSum - 1) < 1e-9, `shares 必须合计 1：${shareSum}`);
-    for (const key of CORE_KEYS) {
-      if (subs[key] === false) assert.equal(shares[key], 0, `${key} 关闭后必须为 0`);
-    }
-    if (total === 0) assert.ok(CORE_KEYS.every((key) => shares[key] === 0));
-  }
-  // 最大余数法：3 等分 1 时必须是 34/33/33 且总和 100。
-  const { percents } = computeTrackShares({ cards: 1, slots: 1, furnace: 1, contrast: 0 }, {});
-  assert.equal(percents.cards + percents.slots + percents.furnace, 100);
-  assert.equal(percents.contrast, 0);
-});
-
-test('F2-2 pickCoreTrack 大样本分布与 shares 一致（固定种子，卡方 < 16.27）', () => {
-  const weights = { cards: 55, slots: 18, furnace: 17, contrast: 10 };
-  const { shares } = computeTrackShares(weights, {});
-  const rng = mulberry32(20261215);
-  const counts = Object.fromEntries(CORE_KEYS.map((key) => [key, 0]));
-  const N = 20000;
-  for (let i = 0; i < N; i += 1) {
-    const picked = pickCoreTrack(shares, rng);
-    assert.ok(CORE_KEYS.includes(picked));
-    counts[picked] += 1;
-  }
-  let chi = 0;
-  for (const key of CORE_KEYS) {
-    const expected = shares[key] * N;
-    const diff = counts[key] - expected;
-    assert.ok(Math.abs(counts[key] / N - shares[key]) < 0.015, `${key} 偏差过大：${(counts[key] / N).toFixed(4)} vs ${shares[key].toFixed(4)}`);
-    chi += (diff * diff) / expected;
-  }
-  assert.ok(chi < 16.27, `卡方超界：${chi.toFixed(2)}`);
-});
-
-test('F2-3 第 2 层全关 / 权重全 0：安全空跑，不抛错', async () => {
+test('F2-1 6 项全开全 100%：总阀命中后同轮多轨叠加（绝非 4 选 1）', async () => {
   const gs = createDefaultGlobalSettings();
   gs.triggerRate = 100;
-  gs.dailyTrackWeights = { cards: 0, slots: 0, furnace: 0, contrast: 0 };
-  gs.dailyModuleRates = { cards: 0, slots: 0, furnace: 0, contrast: 0, foreshadowing: 0, negativeConstraints: 0 };
-  const runtime = await runtimeFor(gs);
-  const cs = createDefaultChatState();
-  const res = planDailyLocal({ chatState: cs, globalSettings: gs, runtimeData: runtime, probe: flatProbe, forceTrigger: true, rng: mulberry32(1) });
-  assert.equal(res.triggered, false);
-  assert.equal(res.reason, 'empty_pool');
-
-  const allOff = planDailyLocal({
-    chatState: cs,
-    globalSettings: { ...gs, dailySubModules: { cards: false, slots: false, furnace: false, contrast: false, foreshadowing: false, negativeConstraints: false } },
-    runtimeData: runtime,
-    probe: flatProbe,
-    forceTrigger: true,
-    rng: mulberry32(1),
-  });
-  assert.equal(allOff.triggered, false);
-  assert.equal(allOff.reason, 'daily_all_off');
-});
-
-// ---------------------------------------------------------------- 第 3 层独立性
-
-test('F3-1 独立增强：主事件与伏笔可同轮叠加，禁令只在确实出手时附带', async () => {
-  const gs = createDefaultGlobalSettings();
-  gs.triggerRate = 100;
-  gs.dailyTrackWeights = { cards: 100, slots: 0, furnace: 0, contrast: 0 };
-  gs.dailyModuleRates = { cards: 1, slots: 0, furnace: 0, contrast: 0, foreshadowing: 1, negativeConstraints: 1 };
-  gs.dailySubModules = { cards: true, slots: false, furnace: false, contrast: false, foreshadowing: true, negativeConstraints: true };
+  gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
+  gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
   const runtime = await runtimeFor(gs);
   const cs = createDefaultChatState();
   cs.activeForeshadowing = null;
-  const res = planDailyLocal({
-    chatState: cs, globalSettings: gs, runtimeData: runtime, probe: flatProbe,
-    forceTrigger: true, rng: mulberry32(5), domainContext: resolveDomainContext(gs, cs),
-  });
-  assert.equal(res.triggered, true);
-  const tracks = res.items.map((item) => item.track);
-  assert.ok(tracks.includes('cards'), `主事件必须命中：${tracks.join(',')}`);
-  assert.ok(tracks.includes('foreshadowing'), `伏笔必须独立叠加：${tracks.join(',')}`);
-  assert.ok(tracks.includes('negativeConstraints'), `禁令必须独立叠加：${tracks.join(',')}`);
 
-  // 主事件无法产出时（题材全关），禁令绝不单独成层。
-  const bare = createDefaultChatState();
-  bare.blocks = allBlocksOff();
-  bare.activeForeshadowing = null;
-  const empty = planDailyLocal({
-    chatState: bare,
-    globalSettings: { ...gs, dailyModuleRates: { ...gs.dailyModuleRates, foreshadowing: 0 } },
-    runtimeData: runtime,
-    probe: flatProbe,
-    forceTrigger: true,
-    rng: mulberry32(5),
-    domainContext: resolveDomainContext(gs, bare),
-  });
-  assert.equal(empty.triggered, false);
+  for (let i = 0; i < 10; i += 1) {
+    const res = runOnce({ gs, runtime, cs, seed: i + 1 });
+    assert.equal(res.triggered, true);
+    const tracks = res.items.map((item) => item.track);
+    assert.equal(tracks.length, 6, `第 ${i} 轮应 6 轨齐发：${tracks.join(',')}`);
+    assert.deepEqual(new Set(tracks), new Set(ALL_KEYS));
+  }
+});
+
+test('F2-2 单项 0%：该轨恒不产出；其它轨不受影响', async () => {
+  const gs = createDefaultGlobalSettings();
+  gs.triggerRate = 100;
+  gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
+  gs.dailyModuleRates.furnace = 0;
+  gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
+  const runtime = await runtimeFor(gs);
+  const cs = createDefaultChatState();
+  cs.activeForeshadowing = null;
+
+  for (let i = 0; i < 30; i += 1) {
+    const tracks = runOnce({ gs, runtime, cs, seed: i + 1 }).items.map((item) => item.track);
+    assert.ok(!tracks.includes('furnace'), '0% 的轨绝不允许产出');
+    assert.ok(tracks.includes('cards'), '其它轨不受影响');
+  }
+});
+
+test('F2-3 总阀 0：本轮日常完全静默；总阀 100：各轨按自身概率触发', async () => {
+  const gs = createDefaultGlobalSettings();
+  gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
+  gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
+  gs.triggerRate = 0;
+  const runtime = await runtimeFor(gs);
+  const cs = createDefaultChatState();
+  cs.activeForeshadowing = null;
+
+  for (let i = 0; i < 10; i += 1) {
+    const res = runOnce({ gs, runtime, cs, seed: i + 1, forceTrigger: false });
+    assert.equal(res.triggered, false, '总阀 0 时 6 项均不得触发');
+    assert.equal(res.reason, 'rolled_empty');
+  }
+
+  gs.triggerRate = 100;
+  assert.equal(runOnce({ gs, runtime, cs, seed: 1, forceTrigger: false }).triggered, true, '总阀 100 必须触发');
+});
+
+test('F2-4 大样本：单项 50% 的实际出场频率贴合设定（固定种子 ±5pp）', async () => {
+  const gs = createDefaultGlobalSettings();
+  gs.triggerRate = 100;
+  gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
+  gs.dailyModuleRates.slots = 0.5;
+  gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
+  const runtime = await runtimeFor(gs);
+  const cs = createDefaultChatState();
+  cs.activeForeshadowing = null;
+
+  const N = 1200;
+  let hits = 0;
+  for (let i = 0; i < N; i += 1) {
+    if (runOnce({ gs, runtime, cs, seed: i + 1 }).items.some((item) => item.track === 'slots')) hits += 1;
+  }
+  const freq = hits / N;
+  assert.ok(Math.abs(freq - 0.5) < 0.05, `50% 设定实测 ${(freq * 100).toFixed(1)}%`);
+});
+
+test('F2-5 6 项全关：安全空跑，不抛错', async () => {
+  const gs = createDefaultGlobalSettings();
+  gs.triggerRate = 100;
+  gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, false]));
+  const runtime = await runtimeFor(gs);
+  const cs = createDefaultChatState();
+  const res = runOnce({ gs, runtime, cs });
+  assert.equal(res.triggered, false);
+  assert.equal(res.reason, 'daily_all_off');
+});
+
+test('F2-6 手抽预览：复用同一套独立判定，多轨结果一并预览', async () => {
+  const gs = createDefaultGlobalSettings();
+  gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
+  gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
+  const runtime = await runtimeFor(gs);
+  const cs = createDefaultChatState();
+  cs.activeForeshadowing = null;
+  const preview = previewNextDailyCue(cs, gs, runtime, { probe: flatProbe, rng: mulberry32(7) });
+  assert.ok(preview, '手抽必须有可见结果');
+  // 手抽预览按设计不埋新伏笔（noSeeds），其余 5 轨必须齐全。
+  assert.deepEqual(
+    new Set(preview.items.map((x) => x.track)),
+    new Set(ALL_KEYS.filter((key) => key !== 'foreshadowing')),
+    `预览必须包含全部可预览命中轨：${preview.items.map((x) => x.track).join(',')}`,
+  );
+});
+
+test('F2-7 禁令只在确实有产出时附带：无主事件时绝不单独成层', async () => {
+  const gs = createDefaultGlobalSettings();
+  gs.triggerRate = 100;
+  gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
+  gs.dailyModuleRates.foreshadowing = 0;
+  // 错频不依赖题材模块，必须一并关掉才能构造「零产出」。
+  gs.dailySubModules = { cards: true, slots: true, furnace: true, contrast: false, foreshadowing: true, negativeConstraints: true };
+  const runtime = await runtimeFor(gs);
+  const cs = createDefaultChatState();
+  cs.blocks = allBlocksOff();
+  cs.activeForeshadowing = null;
+  const res = runOnce({ gs, runtime, cs });
+  assert.equal(res.triggered, false, '没有任何其他产出时禁令不得单独成层');
 });

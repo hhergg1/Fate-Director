@@ -6,9 +6,7 @@
  */
 import {
   DAILY_TRACKS,
-  DAILY_CORE_TRACK_KEYS,
   DEFAULT_DAILY_MODULE_RATES,
-  DEFAULT_DAILY_TRACK_WEIGHTS,
   DEFAULT_LOCKED_MODULE_IDS,
   DEFAULT_SAFE_RANDOM_POOL,
   L2_POSITIONS,
@@ -79,23 +77,6 @@ export function normalizeDailyModuleRates(value, fallback = DEFAULT_DAILY_MODULE
     out[track.key] = Number.isFinite(raw)
       ? Math.max(0, Math.min(1, raw))
       : (Number.isFinite(base) ? Math.max(0, Math.min(1, base)) : track.rate);
-  }
-  return out;
-}
-
-/**
- * 第 2 层主玩法配比权重：4 项整数 0..100，缺键回落默认值。
- * 它只是「相对比例」，真实出场概率由 computeTrackShares 归一化得出。
- */
-export function normalizeDailyTrackWeights(value, fallback = DEFAULT_DAILY_TRACK_WEIGHTS) {
-  const src = asObjectOrNull(value) || {};
-  const out = {};
-  for (const key of DAILY_CORE_TRACK_KEYS) {
-    const raw = Math.floor(Number(src[key]));
-    const base = Math.floor(Number(fallback?.[key]));
-    out[key] = Number.isFinite(raw)
-      ? Math.max(0, Math.min(100, raw))
-      : (Number.isFinite(base) ? Math.max(0, Math.min(100, base)) : 0);
   }
   return out;
 }
@@ -506,11 +487,6 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     default: { ...DEFAULT_DAILY_MODULE_RATES },
     normalize: normalizeDailyModuleRates,
   },
-  // 第 2 层主玩法配比（4 选 1 互斥加权）。旧 dailyModuleRates 的核心 4 项在迁移时一次性换算进来。
-  dailyTrackWeights: {
-    default: { ...DEFAULT_DAILY_TRACK_WEIGHTS },
-    normalize: normalizeDailyTrackWeights,
-  },
   // 已废弃：仅为旧配置向后兼容保留，迁移时一次性并入 dailyModuleRates。
   contrastRate: { default: 0.12, normalize: asClampNum(0, 0.5) },
   negativeConstraintRate: { default: 0.30, normalize: asClampNum(0, 1) },
@@ -664,21 +640,17 @@ export function migrateGlobalSettings(raw) {
   delete pre.safeLock;
   delete pre.lockEdgeTease;
 
-  // 三层漏斗：只有用户真正改过核心 4 项概率时，才把它换算成新的相对权重（否则用新默认值）。
-  if (pre.dailyTrackWeights === undefined) {
-    const legacyRates = asRecord(pre.dailyModuleRates);
-    const customized = DAILY_CORE_TRACK_KEYS.some((key) => {
-      const raw = Number(legacyRates[key]);
-      return Number.isFinite(raw) && Math.abs(raw - Number(DEFAULT_DAILY_MODULE_RATES[key])) > 1e-6;
-    });
-    if (customized) {
-      pre.dailyTrackWeights = Object.fromEntries(DAILY_CORE_TRACK_KEYS.map((key) => {
-        const raw = Number(legacyRates[key]);
-        const base = Number.isFinite(raw) ? raw : Number(DEFAULT_DAILY_MODULE_RATES[key]);
-        return [key, Math.round(Math.max(0, Math.min(1, base)) * 100)];
-      }));
+  // 上一版的「4 选 1 权重」dailyTrackWeights：无损映射回 6 项独立概率（核心 4 项），随后由白名单剔除。
+  const legacyWeights = asRecord(pre.dailyTrackWeights);
+  if (Object.keys(legacyWeights).length > 0) {
+    const merged = { ...asRecord(pre.dailyModuleRates) };
+    for (const key of ['cards', 'slots', 'furnace', 'contrast']) {
+      const raw = Number(legacyWeights[key]);
+      if (Number.isFinite(raw)) merged[key] = Math.max(0, Math.min(1, raw / 100));
     }
+    pre.dailyModuleRates = merged;
   }
+  delete pre.dailyTrackWeights;
   delete pre.highHeatAutoRevert;
   delete pre.highHeatRevertTurns;
 

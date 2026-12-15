@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
-import { DAILY_CORE_TRACK_KEYS, MODULE_ORDER } from '../src/constants.js';
+import { MODULE_ORDER } from '../src/constants.js';
 import { createDefaultChatState, createDefaultGlobalSettings, capMetadataObject } from '../src/core/schema.js';
 import { buildBrainPlan, interpretBrainAnswers, runDirectorBrain, resolveTrackThreshold, BRAIN_MAX_QUESTIONS } from '../src/engines/pipeline/directorBrain.js';
 import { runDecisionPipeline } from '../src/engines/pipeline/decisionPipeline.js';
@@ -24,7 +24,6 @@ const probe = {
   lastUserText: '雨还在下，我们谈谈吧。',
   lastUserHash: 'h1',
 };
-const CORE_KEYS = [...DAILY_CORE_TRACK_KEYS];
 
 const host = {
   chat: [
@@ -266,7 +265,7 @@ test('B-10 decisionControlsTrigger=false：先掷本地概率，未命中则零�
   assert.equal(res2.cueText, '', '静默线胜出时不注入');
 });
 
-test('B-11 三层漏斗过线：第 2 层只 1 条主玩法、独立层可叠加，仍只 1 次 HTTP / ≤60 题，报告 < 4096B', async () => {
+test('B-11 6 轨独立过线：同轮齐发、仍只 1 次 HTTP / ≤60 题，报告 < 4096B', async () => {
   const { gs, cs, runtimeData } = await setup();
   gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 1, negativeConstraints: 1 };
   const { fetchImpl, calls } = mockDecision((qid) => {
@@ -285,13 +284,13 @@ test('B-11 三层漏斗过线：第 2 层只 1 条主玩法、独立层可叠加
   assert.ok(ids.every((id) => calls[0].body.questions[id].type === 'noul'), '全部仍是 noul 题');
 
   const tracks = new Set((res.singleDecision?.items || []).map((item) => item.track));
-  assert.equal([...tracks].filter((key) => CORE_KEYS.includes(key)).length, 1, `第 2 层只允许 1 条（实际 ${[...tracks].join(',')}）`);
-  assert.ok(tracks.has('foreshadowing'), '独立伏笔层应命中');
-  assert.ok(tracks.has('negativeConstraints'), '独立禁令层应命中');
+  for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
+    assert.ok(tracks.has(key), `6 轨应同时命中，缺 ${key}（实际 ${[...tracks].join(',')}）`);
+  }
   // X-Ray 只留短摘要：绝不保存 60 题原始明细。
   const xrayJson = JSON.stringify(res.xray);
   assert.ok(!xrayJson.includes('instructions'), 'X-Ray 不得内嵌题干');
-  assert.equal(res.xray.tracks.length, 1, 'A 区只竞标 1 条核心轨');
+  assert.ok(res.xray.tracks.length >= 4, '每轨都应有一行摘要');
   assert.ok(res.xray.foreshadowBranch, '伏笔回收必须留下分支摘要');
   assert.ok(res.xray.diagnosis?.applied, '禁令附带时必须留下诊断摘要');
 
@@ -337,7 +336,6 @@ test('B-12 动态门槛单调：概率越高越容易过线，rate=0 永不参�
   assert.equal(resolveTrackThreshold(0.9, 1), 0.9, '静默线更高时必须用静默线');
 
   const { gs, cs, runtimeData } = await setup();
-  gs.dailyTrackWeights = { cards: 0, slots: 0, furnace: 0, contrast: 0 };
   gs.dailyModuleRates = { cards: 0, slots: 0, furnace: 0, contrast: 0, foreshadowing: 0, negativeConstraints: 0 };
   cs.activeForeshadowing = null; // 到期伏笔是必还的债，与本条无关，先清掉
   const { fetchImpl } = mockDecision((qid) => (qid.startsWith('daily_') ? 0.99 : 0.1));

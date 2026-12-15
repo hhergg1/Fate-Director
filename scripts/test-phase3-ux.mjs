@@ -2703,7 +2703,7 @@ test('P4-23 运行态：分段节拍条 + 2 主键 + 次级确认行，无大状
   }
 });
 
-test('P4-24 工作台：三层漏斗 6 张自包含卡片 + step=1 + 拖动零重绘零落盘', async () => {
+test('P4-24 工作台：6 张自包含玩法卡 + step=1 + 拖动零重绘零落盘，总阀只在微面板', async () => {
   const ui = await bootUiHarness();
   try {
     let saves = 0;
@@ -2719,70 +2719,44 @@ test('P4-24 工作台：三层漏斗 6 张自包含卡片 + step=1 + 拖动零�
     }
     assert.equal(backdrop.querySelectorAll('[data-fd-rate-delta]').length, 0, '不得再残留 -5%/+5% 按钮');
     assert.equal(backdrop.querySelector('[data-fd-notice="heat"]'), null, '不得再残留高热横幅');
-    const trig = backdrop.querySelector('#fd_wb_trig');
-    assert.ok(trig, '日常插话概率必须在日常卡顶部');
-    assert.equal(trig.getAttribute('step'), '1', '总阀滑块必须 step=1');
-    const trigNum = backdrop.querySelector('#fd_wb_trig_num');
+    assert.equal(backdrop.querySelector('#fd_wb_trig'), null, '总阀滑块必须从工作台移出（单一入口在微面板）');
+    assert.equal(backdrop.querySelectorAll('[data-fd-share]').length, 0, '不得再有「实际 XX%」徽章');
+    assert.equal(backdrop.querySelectorAll('[data-fd-share-seg]').length, 0, '不得再有四色比例条');
+    assert.ok(!backdrop.innerHTML.includes('三层漏斗'), '不得再出现三层漏斗文案');
 
-    // 第 1 层：输入中只同步数字框，松手才落盘。
-    saves = 0;
-    trig.value = '42';
-    fireEvent(trig, 'input');
-    assert.equal(trigNum.value, '42', '拖动必须实时同步数字框');
-    assert.equal(saves, 0, 'input 期间绝不落盘');
-    assert.equal(ui.gs.triggerRate, 70, 'input 期间绝不写设置');
-    fireEvent(trig, 'change');
-    assert.equal(ui.gs.triggerRate, 42);
-    assert.equal(saves, 1, 'change 才落盘');
-
-    // 第 2 层：拖动零重建、零落盘，占比徽章与彩条实时变化。
+    // 滑块：input 只同步同行数字框（零重建零落盘），change 才提交。
     const range = backdrop.querySelector('[data-fd-funnel-range="slots"]');
     const num = backdrop.querySelector('[data-fd-funnel-num="slots"]');
-    const share = backdrop.querySelector('[data-fd-share="cards"]');
-    const seg = backdrop.querySelector('[data-fd-share-seg="cards"]');
-    const shareBefore = share.textContent;
-    const segBefore = seg.style.width;
     saves = 0;
     range.value = '50';
     fireEvent(range, 'input');
     assert.equal(num.value, '50');
     assert.equal(backdrop.querySelector('[data-fd-funnel-range="slots"]'), range, 'input 期间绝不允许重建 DOM');
     assert.equal(saves, 0, 'input 期间绝不落盘');
-    assert.equal(ui.gs.dailyTrackWeights.slots, 18, 'input 期间绝不写设置');
-    assert.notEqual(share.textContent, shareBefore, '实际占比必须实时更新');
-    assert.notEqual(seg.style.width, segBefore, '比例彩条必须实时更新');
+    assert.equal(ui.gs.dailyModuleRates.slots, 0.3, 'input 期间绝不写设置');
     fireEvent(range, 'change');
-    assert.equal(ui.gs.dailyTrackWeights.slots, 50);
+    assert.equal(ui.gs.dailyModuleRates.slots, 0.5);
     assert.equal(saves, 1);
 
     // 数字框：直接编辑、失焦提交、越界钳位。
     num.value = '17';
     fireEvent(num, 'change');
-    assert.equal(ui.gs.dailyTrackWeights.slots, 17, '输入 17 必须精确保存 17');
+    assert.equal(ui.gs.dailyModuleRates.slots, 0.17, '输入 17 必须精确保存 17');
     assert.equal(range.value, '17');
     num.value = '999';
     fireEvent(num, 'change');
-    assert.equal(ui.gs.dailyTrackWeights.slots, 100, '越界必须钳位到 100');
+    assert.equal(ui.gs.dailyModuleRates.slots, 1, '越界必须钳位到 100');
 
-    // Toggle：只启停，绝不清空权重；点卡片空白绝不误触。
+    // Toggle：只启停，绝不清空概率；点卡片空白绝不误触。
     const box = backdrop.querySelector('#fd_daily_sub_slots');
     box.checked = false;
     fireEvent(box, 'change');
     assert.equal(ui.gs.dailySubModules.slots, false);
-    assert.equal(ui.gs.dailyTrackWeights.slots, 100, '关闭绝不清空已设权重');
+    assert.equal(ui.gs.dailyModuleRates.slots, 1, '关闭绝不清空已设概率');
     assert.equal(range.disabled, true, '关闭后滑块必须禁用');
     assert.equal(num.disabled, true, '关闭后数字框必须禁用');
     dispatchClick(backdrop.querySelector('[data-fd-funnel="cards"]'));
     assert.equal(ui.gs.dailySubModules.cards, true, '点卡片空白绝不关闭模块');
-
-    // 空态提示：4 项全关。
-    for (const key of ['cards', 'slots', 'furnace', 'contrast']) {
-      const b = backdrop.querySelector(`#fd_daily_sub_${key}`);
-      b.checked = false;
-      fireEvent(b, 'change');
-    }
-    assert.equal(backdrop.querySelector('#fd_funnel_empty').hidden, false, '全关必须显示温和提示');
-    assert.match(backdrop.querySelector('#fd_funnel_empty').textContent, /不会产出主事件/);
   } finally {
     ui.dom.restore();
   }
@@ -2921,7 +2895,7 @@ test('P4-27 创意工坊：516 卡全量可浏览，可按第 18 模块筛选', 
 
 // ===================== v1.1.0 增量：日常 5+1 引擎 / 题材池 / 命运骰双轨 =====================
 
-test('P4-28 日常 Tab：6 卡自包含（独立 Toggle + step=1 滑块 + 数字框），无共享调参栏', async () => {
+test('P4-28 日常 Tab：总阀滑块在 6 卡正上方，6 卡自包含且无共享调参栏', async () => {
   const ui = await bootUiHarness();
   try {
     const panel = openMicroPanel(ui);
@@ -2931,6 +2905,14 @@ test('P4-28 日常 Tab：6 卡自包含（独立 Toggle + step=1 滑块 + 数字
     assert.equal(panel.querySelector('#fd_rate_focus'), null, '共享底部调参栏必须彻底移除');
     assert.equal(panel.querySelectorAll('[data-fd-rate-delta]').length, 0, '不得残留 -5%/+5%');
     assert.equal(panel.querySelectorAll('[data-fd-rate-step]').length, 0, '不得残留点击自增的概率胶囊');
+    assert.equal(panel.querySelectorAll('[data-fd-engine-share]').length, 0, '不得再有「实际 XX%」徽章');
+    assert.ok(!panel.innerHTML.includes('三层漏斗'), '不得再出现三层漏斗文案');
+    // 总阀必须在 6 张玩法卡正上方（DOM 先后顺序）。
+    const html = panel.innerHTML;
+    assert.ok(html.indexOf('id="fd_trigger_rate"') >= 0, '必须渲染总阀滑块');
+    assert.ok(html.indexOf('id="fd_trigger_rate"') < html.indexOf('data-fd-subengine="cards"'), '总阀必须位于 6 卡正上方');
+    assert.ok(panel.querySelector('#fd_trigger_rate').getAttribute('step') === '1', '总阀必须 step=1');
+    assert.ok(panel.querySelector('#fd_trigger_rate_num'), '总阀必须有可输入数字框');
     const text = panel.textContent;
     for (const sub of ['按题材抽一条写好的小事', '现拼「起因→转折→余韵」骨架', '丢两个反差词让 AI 自由发挥', '突然制造画风反差打破平淡', '埋个细节，隔 3~6 轮再接回', '给 AI 立规矩，治说教与圆场']) {
       assert.ok(text.includes(sub), `缺少常驻副标：${sub}`);
@@ -2958,17 +2940,30 @@ test('P4-28 日常 Tab：6 卡自包含（独立 Toggle + step=1 滑块 + 数字
     fireEvent(box, 'change');
     assert.equal(range.disabled, false);
 
-    // 滑块 input 只更新同行数字框，不落盘；change 才提交。
+    // 总阀：input 只同步数字框，不落盘；change 才提交。
     let saves = 0;
     ui.host.saveSettingsDebounced = () => { saves += 1; };
+    const trig = panel.querySelector('#fd_trigger_rate');
+    const trigNum = panel.querySelector('#fd_trigger_rate_num');
+    trig.value = '42';
+    fireEvent(trig, 'input');
+    assert.equal(trigNum.value, '42');
+    assert.equal(saves, 0, '总阀 input 期间绝不落盘');
+    assert.equal(ui.gs.triggerRate, 70, '总阀 input 期间绝不写设置');
+    fireEvent(trig, 'change');
+    assert.equal(ui.gs.triggerRate, 42);
+    assert.equal(saves, 1);
+
+    // 玩法滑块 input 只更新同行数字框，不落盘；change 才提交。
     const num = panel.querySelector('[data-fd-engine-num="contrast"]');
+    saves = 0;
     range.value = '42';
     fireEvent(range, 'input');
     assert.equal(num.value, '42');
     assert.equal(saves, 0, 'input 期间绝不落盘');
-    assert.equal(ui.gs.dailyTrackWeights.contrast, 10, 'input 期间绝不写设置');
+    assert.equal(ui.gs.dailyModuleRates.contrast, 0.15, 'input 期间绝不写设置');
     fireEvent(range, 'change');
-    assert.equal(ui.gs.dailyTrackWeights.contrast, 42);
+    assert.equal(ui.gs.dailyModuleRates.contrast, 0.42);
     assert.equal(saves, 1);
 
     for (const key of ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']) {
