@@ -9,6 +9,8 @@ import {
   ARC_CARD_SUB_STATES,
   ARC_ENDINGS,
   ARC_MANUAL_OVERRIDES,
+  ARC_REMIND_INTERVAL_DEFAULT,
+  normalizeArcRemindInterval,
   STORY_DOMAIN_IDS,
 } from '../../core/schema.js';
 import {
@@ -16,6 +18,7 @@ import {
   hydrateHandFromSnapshot,
   hydrateArcState,
   isCardSubState,
+  nextRemindTurnForNewBeat,
   rerollPendingHand,
   resolveArcSubState,
   STORY_RECENT_VECTOR_MAX,
@@ -89,6 +92,9 @@ function buildSnapshot(activeArc, mesId, hand) {
     mesId: Number.isFinite(numericMesId) ? Math.max(0, Math.floor(numericMesId)) : null,
     preStageIndex: stage,
     preTurnsInBeat: Math.max(0, Math.floor(Number(activeArc.turnsInBeat) || 0)),
+    preNextRemindTurn: activeArc.nextRemindTurn == null
+      ? null
+      : Math.max(0, Math.floor(Number(activeArc.nextRemindTurn) || 0)),
     preSubState: resolveArcSubState(activeArc),
     prePivotArmed: activeArc.pivotArmed === true,
     preManualRestOverride: ARC_MANUAL_OVERRIDES.includes(activeArc.manualRestOverride)
@@ -161,6 +167,7 @@ function applyAdvance(activeArc, preState) {
   if (preState === 'pivot' && activeArc.stageIndex < last) {
     activeArc.stageIndex += 1;
     activeArc.turnsInBeat = 0;
+    activeArc.nextRemindTurn = nextRemindTurnForNewBeat(activeArc);
     activeArc.pivotArmed = false;
   } else {
     activeArc.turnsInBeat = Math.max(0, Math.floor(Number(activeArc.turnsInBeat) || 0)) + 1;
@@ -181,8 +188,30 @@ function restoreStarvation(preStarvation, themes) {
 
 function rollbackActiveArc(activeArc, snapshot) {
   const working = deepClone(activeArc);
-  working.stageIndex = clampInt(snapshot.preStageIndex, 0, Math.max(0, (working.beats?.length || 1) - 1), 0);
+  const lastStage = Math.max(0, (working.beats?.length || 1) - 1);
+  const currentStage = clampInt(activeArc.stageIndex, 0, lastStage, 0);
+  const preStage = clampInt(snapshot.preStageIndex, 0, lastStage, 0);
+  working.stageIndex = preStage;
   working.turnsInBeat = Math.max(0, Math.floor(Number(snapshot.preTurnsInBeat) || 0));
+  // 玩家刚在本楼点过「⏳ X 轮后再说」时，同一节回滚保留更大的 nextRemindTurn；
+  // 跨节回滚（例如从下一节回滚回落子节）则恢复提交前快照。
+  const preNextRaw = snapshot.preNextRemindTurn;
+  const preNext = preNextRaw === null || preNextRaw === undefined || preNextRaw === ''
+    ? null
+    : Number(preNextRaw);
+  const currentNextRaw = activeArc.nextRemindTurn;
+  const currentNext = currentNextRaw === null || currentNextRaw === undefined || currentNextRaw === ''
+    ? null
+    : Number(currentNextRaw);
+  let restoredNext = Number.isFinite(preNext) ? Math.max(0, Math.floor(preNext)) : null;
+  if (
+    currentStage === preStage
+    && Number.isFinite(currentNext)
+    && (restoredNext === null || Math.floor(currentNext) > restoredNext)
+  ) {
+    restoredNext = Math.max(0, Math.floor(currentNext));
+  }
+  working.nextRemindTurn = restoredNext;
   working.pivotArmed = snapshot.prePivotArmed === true;
   working.manualRestOverride = ARC_MANUAL_OVERRIDES.includes(snapshot.preManualRestOverride)
     ? snapshot.preManualRestOverride
@@ -268,7 +297,8 @@ function copyArcFields(target, source) {
   }
   for (const key of [
     'arcVersion', 'actNumber', 'paused', 'arcGravity', 'selectedThemes', 'skeletonId', 'beats',
-    'stageIndex', 'turnsInBeat', 'totalTurnsSpent', 'paceMode', 'pivotArmed', 'manualRestOverride',
+    'stageIndex', 'turnsInBeat', 'totalTurnsSpent', 'paceMode', 'remindInterval', 'nextRemindTurn',
+    'pivotArmed', 'manualRestOverride',
     'endingTone', 'arcDomains', 'intensityTier', 'starvation', 'twist', 'recentVectorIds',
     'usedVectorCycle', 'usedWordIds', 'pendingHand', 'lastFloorSnapshot',
   ]) {
@@ -383,6 +413,9 @@ export function undoConcludeArc(chatState, lexicon = null, options = {}) {
   restored.arcVersion = 2;
   restored.stageIndex = last;
   restored.turnsInBeat = Math.max(1, Math.floor(Number(restored.turnsInBeat) || 1));
+  restored.remindInterval = normalizeArcRemindInterval(restored.remindInterval, ARC_REMIND_INTERVAL_DEFAULT);
+  // 补演这一轮完成后再温柔提醒一次是否正式落幕。
+  restored.nextRemindTurn = restored.remindInterval > 0 ? restored.turnsInBeat + 1 : null;
   restored.pivotArmed = false;
   restored.manualRestOverride = 'force_weave';
   restored.paused = false;

@@ -1,8 +1,8 @@
 # Fate & Weave 项目交接文档
 
 > 最后更新：2026-12-16
-> 公开发布版本：**v1.3.0**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）
-> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0 / 命运骰 2.0**（对应发布版本 1.3.0）
+> 公开发布版本：**v1.3.1**（上一发布 `v1.3.0` 标签保留；下文 7.x 小节中的 v3.x 为内部迭代历史记录）
+> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0 / 命运骰 2.0**（对应发布版本 1.3.1）
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -10,17 +10,18 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.3.0`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.3.1`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
-- `node --test scripts/test-*.mjs` → **203 / 203 全部通过**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **48 个运行时模块全部通过**
-- 真实无头 Chrome（CDP）在 1280×800 深/浅、375×812、375×667 的 19 项 E2E 全部通过，零浏览器异常（详见第 8 节）。
+- `node --test scripts/test-*.mjs` → **216 / 216 全部通过（20 个测试文件）**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **49 个运行时模块全部通过**
+- 真实无头 Chrome（CDP）在 1280×800、375×812、375×667 的 E2E 全部通过，零浏览器异常；本轮新增出牌节奏、推进提醒、互斥与手牌快捷换节覆盖（详见第 8 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
-  - **发布版本为 1.3.0**；`manifest.json` 仅升级 `version`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布已提交并推送至 `origin/main`，同时创建附注标签 `v1.3.0`。
+  - **发布版本为 1.3.1**；`manifest.json` 仅从 `1.3.0` 升级 `version` 到 `1.3.1`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布（出牌节奏修复 + 每 X 轮推进提醒 + 手牌快捷换节）已提交并推送至 `origin/main`，同时创建附注标签 `v1.3.1`；上一发布标签 `v1.3.0` 保持不动。
+  - **2026-12-16 发布修正记录**：此前曾误将 1.3.0 状态下的修复提交 `83638e1` 推送到 `origin/main`；现按用户要求回滚并从远程 main 历史移除，功能改动与 `1.3.1` 版本更新合并重做为发布提交后租约强推。`v1.3.0` 标签仍指向 `57b6c13`。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
 
 ---
@@ -29,7 +30,7 @@
 
 ```text
 Fate & Weave/
-├── manifest.json                 # ST 扩展清单（version 1.3.0，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.3.1，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
@@ -37,12 +38,13 @@ Fate & Weave/
 ├── scripts/
 │   ├── build-lexicons.mjs        # 只读 lexicon_daily_pure.md（日常 v6.0）+ lexicon_story_arc_pure.md（故事链 v2.0）→ data/*.json
 │   ├── build-daily-readable.mjs  # 从 data/*.json 回写可读镜像；--check 校验零漂移
-│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，48 模块）
+│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，49 模块）
 │   ├── test-story-lexicon-v2.mjs # 故事链 v2 词库：37 模块 / 14 维 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 约束（13）
 │   ├── test-weave-engine.mjs     # 织布引擎：手牌 / 七子态 / 相位 / 反饥饿 / V10/V12 / 暗牌 / Swipe / 结案 / 迁移（14）
 │   ├── test-weave-orchestration.mjs # 三档阀 / 事件骰四态 / 3 区 1 HTTP 大脑 / 五段总令 / 占位 / 预算（9）
 │   ├── test-pipeline-v2.mjs      # 生命周期与事务：只读 prepare / 原子 commit / Swipe 目标校验 / 护航顺延 / 锁（4）
-│   ├── test-phase3-ux.mjs        # UI v2：起幕闸门 / 沙盒蓝图 / 手牌浮层 / 迷雾暗牌 / 大纲 / 检视器 / 工作台 / 375 几何（12）
+│   ├── test-phase3-ux.mjs        # UI v2：起幕闸门 / 节奏与提醒浮层 / 手牌快捷换节 / 沙盒蓝图 / 手牌浮层 / 迷雾暗牌 / 大纲 / 检视器 / 工作台 / 375 几何（16）
+│   ├── test-advance-reminder.mjs # 推进提醒：X 轮精确到点 / 无视再弹 / snooze / 改 X / Swipe / 挂起 / 跳节 / 末节补演（9）
 │   ├── test-director-brain.mjs   # 3-in-1 单次 HTTP / ≤60 题 / A/B/C / 6 轨独立过线 / 动态门槛 / 降级（13）
 │   ├── test-engines.mjs          # 引擎基线、白名单、行内骰与两阶段事务（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0：迁移 / 缓存 / transport / 诊断 / 新 promptComposer（14）
@@ -87,7 +89,8 @@ Fate & Weave/
     └── ui/                       # dom / themeManager / capsuleKernel / statusBadge /
                                   # floatingDock / wandMenuEntry / microPanel /
                                   # messageBadge / arcReviewModal / workbenchModal /
-                                  # handPopover（手牌浮层）/ promptInspectorModal（总体注入）/
+                                  # handPopover（手牌浮层）/ nudgePopover（每 X 轮推进提醒）/
+                                  # promptInspectorModal（总体注入）/
                                   # promptPreview（预览/上轮报告分段纯函数）
 ```
 
@@ -155,10 +158,10 @@ v1.2 时期用户曾调试独立旁路 AI 编剧通道连接 **OpenCode Zen**（
 # 1. 重新清洗并生成 data/*.json（日常 v6.0：24 模块 516 卡 / 30 槽位 / 7 轨熔炉等；故事链 v2.0：37 模块 2100 词 / 14 维 1300 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 24 主轴参考）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（203/203）
+# 2. 运行全部单元测试（216/216）
 node --test scripts/test-*.mjs
 
-# 3. 动态导入自检（index.js + src/**/*.js，共 48 个运行时模块）
+# 3. 动态导入自检（index.js + src/**/*.js，共 49 个运行时模块）
 node scripts/check-imports.mjs
 
 # 4. 日常可读镜像漂移检查（不是构建输入）
@@ -408,7 +411,7 @@ node scripts/build-daily-readable.mjs --check
 ## 8. v2.0 故事链纯机械重构 + 新版 UI（当前，2026-12-16）
 
 > 本节覆盖此前 7.x 的历史实现；与本节冲突的旧描述（AI 编剧 / 四合一 / 6 层通告单 / 旧 v7 故事链）均以本节为准。
-> 版本为 **1.3.0**；本次发布只升级版本号，`manifest.json` 的 `homePage` / `auto_update` / 品牌与 storage keys 均未改。
+> 版本为 **1.3.1**（`v1.3.0` 为上一发布标签）；本次发布升级版本号并附带 8.7 的节奏修复、推进提醒与手牌快捷换节，`manifest.json` 的 `homePage` / `auto_update` / 品牌与 storage keys 均未改。
 
 ### 8.1 数据与词库（`lexicon_story_arc_pure.md` → `data/story_lexicon.json`）
 - 唯一真相源：`scripts/build-lexicons.mjs` 只读 `lexicon_daily_pure.md`（日常 v6.0）与 `lexicon_story_arc_pure.md`（故事链 v2.0）。旧 `data/story_arc_vectors.json` 与 `data/story_arc_skeletons.json` 已删除。
@@ -417,10 +420,10 @@ node scripts/build-daily-readable.mjs --check
 - 数据构建连续两次 SHA-256 一致；`node scripts/build-daily-readable.mjs --check` 通过；日常三份 JSON 未变。
 
 ### 8.2 引擎与生命周期
-- `src/engines/arc/arcWeave.js`：手牌抽取（主材 / 副材 / 镜头 / 暗牌）、相位周期（P1–P4）、反饥饿、V12 相位限制、V10 冲突限抽、14 维周期与近 3 轮屏蔽、`hydrateArcState`、`buildArcTurnDecision`（含 `isPureSolo`）、手牌操作（锁牌 / 换一招 / 加戏 / 收起本轮 / 暗牌）、`summarizeArcHand`。
+- `src/engines/arc/arcWeave.js`：手牌抽取（主材 / 副材 / 镜头 / 暗牌）、相位周期（P1–P4）、反饥饿、V12 相位限制、V10 冲突限抽、14 维周期与近 3 轮屏蔽、`hydrateArcState`、`buildArcTurnDecision`（含 `isPureSolo`）、手牌操作（锁牌 / 换一招 / 加戏 / 收起本轮 / 暗牌）、`isArcAdvanceRemindDue` / `snoozeArcAdvanceReminder` / `setArcRemindInterval` / `nextRemindTurnForNewBeat`（推进提醒纯函数）、`summarizeArcHand`。
 - 七子态：`plant 切入` → `play_rest 呼吸` / `play_weave 织招` → `pivot 落子` → `finale_plant 尾声` → `finale_afterglow 余韵` / `finale_afterglow_card 余韵牌`。暗牌埋线 / 翻盘按生命周期与节点触发。
-- `src/engines/arc/arcPlanner.js`：`validateArcSetup` / `startArc` / `buildSetupFromBlueprint`。起幕三缺一（主线 / 题材 / 骨架）拒绝；主核 1–2 个；沙盒 2–8 节；旧档同步迁移；`lastArcSetup` 不保存主轴文本。
-- `src/engines/arc/arcStateMachine.js`：`mutateArc`、`setArcPaused`、`cancelActiveArc`、`removeArcTwist`、`planArcSwipe`（纯函数）、`commitArcTurn`（只从快照前进一次、消费手牌、推进 / 暗牌 / 伏笔）、`concludeArc` / `undoConcludeArc` / `dismissConcludedArc`、`nextActNumber`。
+- `src/engines/arc/arcPlanner.js`：`validateArcSetup` / `startArc` / `buildSetupFromBlueprint`。起幕三缺一（主线 / 题材 / 骨架）拒绝；主核 1–2 个；沙盒 2–8 节；旧档同步迁移；`lastArcSetup` 不保存主轴文本；写入 `paceMode` 与 `remindInterval` / `nextRemindTurn`。
+- `src/engines/arc/arcStateMachine.js`：`mutateArc`、`setArcPaused`、`cancelActiveArc`、`removeArcTwist`、`planArcSwipe`（纯函数）、`commitArcTurn`（只从快照前进一次、消费手牌、推进 / 暗牌 / 伏笔）、`concludeArc` / `undoConcludeArc` / `dismissConcludedArc`、`nextActNumber`。快照含 `preNextRemindTurn`；pivot 自动进节与跳节重置提醒阈值；Swipe 同节保留玩家刚点的更大延后、跨节恢复提交前快照；补演后下一次提醒落在再演一轮。
 - `src/engines/arc/arcOrchestration.js`：三档阀位（`escort 1/6` 仅减法；`blend 3/6` 反差 + 伏笔 + 减法；`open 6/6`）；`smart` 映射为 `plant/pivot/finale_plant → escort`、`play_weave/finale_afterglow_card → blend`、`play_rest/finale_afterglow → open`；事件骰四态 `both / arc / daily / ambient`。
 - `src/core/arcMigration.js`：旧 `nodes` 流程 → v2 `beats` 的纯函数迁移；`schema.js` 的 `normalizeActiveArc` 同时负责 v2 归一、旧档迁移与 pendingHand 校验；旧 `arcDailyMode='arc_only'` → `dailyEnabled=false`，旧 `arcYieldDaily=false` → `arcDailyValveMode='unrestricted'`。
 - `src/lifecycle.js`：`hydrateArc` / 读档、切聊补全派生域与缺失手牌；`stageNextCue` 纯本地；prepare 只读、commit 原子推进；生成期禁止手牌改写的 UI 锁；Swipe 只回滚本层快照并校验目标楼层。
@@ -433,28 +436,42 @@ node scripts/build-daily-readable.mjs --check
 - 报告：`lastTurnReport` 新增 `composedPrompt`、`segmentsMeta`、`valveMode`、`eventDieTarget`、`storyHandSummary`、`dailySummary`、`injectSlot`、`decisionXray` 等；旧展示字段保留兼容。`lastTurnLock` 只存紧凑决策（无 `arcSwipePlan`、无整手牌）。
 
 ### 8.4 新版 UI
-- **新增** `src/ui/handPopover.js`：顶栏手牌小气泡打开的手牌浮层（迷雾遮罩 / 偷看 / 盲换、锁牌、换一招、加戏、收起本轮、暗牌窥视与收起）；`getInFlight` 时锁改动类按钮，查看与关闭可用。
+- **新增** `src/ui/handPopover.js`：顶栏手牌小气泡打开的手牌浮层（迷雾遮罩 / 偷看 / 盲换、锁牌、换一招、加戏、收起本轮、暗牌窥视与收起）；底部极轻快捷换节条「阶段控制：⚡ 下轮收口 / ⏭️ 直接进下节」（已挂起显示「⚡ 取消收口」；末节为「尾声控制：🏁 正式落幕」），inFlight 时与原有改动按钮一并锁定。`getInFlight` 时锁改动类按钮，查看与关闭可用。
+- **新增** `src/ui/nudgePopover.js`：每 X 轮推进提醒气泡。fixed + 仅动态 `top/left/width/max-height`（无 `bottom:0`/`inset:0`）；胶囊贴视口底部时翻至胶囊上方避免遮挡；`resize` / `visualViewport.resize|scroll` / `scroll` 实时重算；`touch-action: pan-y`；`.fd-nudge-dot` 到点微点零横向占位；动作 `⚡ 下轮收口` / `⏭️ 直接进下节` / `⏳ X 轮后再说` / 末节 `🏁 正式落幕`；`面板 ↗`、`✕`、外部点击与 Esc 收起；打开前必先关闭手牌浮层，生成开始只收起不改提醒状态，Commit 后到点再次自动弹出。
 - **新增** `src/ui/promptInspectorModal.js` + `promptPreview.js`：「上轮实际发送 / 下轮实时预览」双 Tab；五段色条、四轨徽章、可折叠 X-Ray、一键复制；预览零写入零随机零网络，未确定轨道用占位符。轨道未定（含日常未决）时事件骰目标也按动态占位。
 - **微面板**：起幕必填闸门（主线 / 37 题材多选与 1–2 主核 / 10 骨架、沙盒 2–8 节、28 蓝图预填、24 主轴参考）；运行态手牌条、三档阀位胶囊、七子态、`下轮收口进下节`、`直接进下节`、提前收尾、暂停 / 结束；末节 `正式落幕` / `摸一张余韵牌`；结案卡 `补演 1 轮尾声` / `结束归常` / `带着前情开下一幕`。
-- **剧本大纲** `arcReviewModal.js`：纯机械编辑（主线 / 题材增删与主核 / 每节临时焦点 / 暗牌窥视移除），零 AI 生成 / 零网络；生成期编辑锁。
-- **工作台** `workbenchModal.js`：四中心（导演规则 / 模型通道 / 创意工坊 / 调试与备份）；故事链偏好（smart/unrestricted、跟随本层重试、默认节奏、迷雾）；运行模式「纯本地 / 决策智选」；**保留模型通道的 API 字段、Key、URL、Model、拉取模型与测试连通**，编剧接口标注不再驱动故事链。
-- **状态胶囊 / 胶囊内核**：新增手牌小气泡挂载；`index.js` 接入新浮层、切聊/删楼/停止清理、生成期禁用；读档与切聊自动 `hydrateArc`。
-- **样式** `style.css`：手牌 / 检视器 / 起幕选择器 / 运行态 / 结案卡；fixed 浮层只写 top/left（无 `bottom`/`inset`）；375px 紧凑；滚动 `pan-y`；`prefers-reduced-motion`；无固定底栏。
+- **剧本大纲** `arcReviewModal.js`：纯机械编辑（主线 / 题材增删与主核 / 每节临时焦点 / 暗牌窥视移除），运行中可切出牌节奏与每 X 轮推进提醒（即时落盘并刷新手牌/顶栏）；零 AI 生成 / 零网络；生成期编辑锁。
+- **工作台** `workbenchModal.js`：四中心（导演规则 / 模型通道 / 创意工坊 / 调试与备份）；故事链偏好（smart/unrestricted、跟随本层重试、大白话默认出牌节奏、默认每 X 轮提醒、迷雾）；运行模式「纯本地 / 决策智选」；**保留模型通道的 API 字段、Key、URL、Model、拉取模型与测试连通**，编剧接口标注不再驱动故事链。
+- **状态胶囊 / 胶囊内核**：新增手牌小气泡挂载；`index.js` 接入手牌/提醒浮层、切聊/删楼/停止清理、生成期禁用；读档与切聊自动 `hydrateArc`。故事链胶囊外层包 `.fd-mes-arc-wrap`（微点绝对定位零占位、不新增按钮），点击胶囊按 `isArcAdvanceRemindDue(arc)` 捕获优先唤出提醒，否则仍打开微面板；到点微点由 `applyLatestChrome` 同步。
+- **入口接线**：`index.js` 监听 `GENERATION_STARTED` 收起提醒（不动轮数），`MESSAGE_RECEIVED` 真正 Commit 后刷新再 `notifyTurnCommitted` 自动重开，启动/切聊/APP_READY 到点用 `notifyReady`；`handPopover` 与 `nudgePopover` 打开入口双向互斥。
+- **样式** `style.css`：手牌 / 检视器 / 起幕选择器 / 运行态 / 结案卡 / 推进提醒微点与气泡 / 手牌快捷条；fixed 浮层只写 top/left（无 `bottom`/`inset`）；375px 紧凑；滚动 `pan-y`；`prefers-reduced-motion`；无固定底栏。
 
 ### 8.5 验证结果
-- `node --test scripts/test-*.mjs` → **203 / 203** 通过（19 个测试文件）。
-  - 新增：`test-story-lexicon-v2.mjs`（13）、`test-weave-engine.mjs`（14）、`test-weave-orchestration.mjs`（9）、`test-pipeline-v2.mjs`（4）。
-  - 重写：`test-phase3-ux.mjs`（旧 79 条 → 12 条 UI v2 回归）；更新：`test-director-brain.mjs` 等日常/骰子/核心用例以匹配 v2 总令与三区大脑。
+- `node --test scripts/test-*.mjs` → **216 / 216** 通过（20 个测试文件）。
+  - 新增：`test-advance-reminder.mjs`（9）；此前新增：`test-story-lexicon-v2.mjs`（13）、`test-weave-engine.mjs`（14）、`test-weave-orchestration.mjs`（9）、`test-pipeline-v2.mjs`（4）。
+  - 重写：`test-phase3-ux.mjs`（旧 79 条 → 16 条 UI v2 回归，本轮新增节奏草稿/提醒浮层/互斥/手牌快捷换节 4 条）；更新：`test-director-brain.mjs` 等日常/骰子/核心用例以匹配 v2 总令与三区大脑。
   - 删除：`test-arc-mechanical.mjs`、`test-arc-orchestration.mjs`、`test-arc-daily-armed.mjs`、`test-phase2-engines.mjs`（旧 v7 / 旧导入，由新测试取代）。
-- `node scripts/check-imports.mjs` → **48 模块 OK**。
+- `node scripts/check-imports.mjs` → **49 模块 OK**。
 - 词库连续两次重建 SHA-256 一致；`node scripts/build-daily-readable.mjs --check` → OK；`git diff --check` 干净。
-- 真实无头 Chrome（CDP + 临时假 ST 上下文，非单测 fake DOM）19 项全部通过、桌面 / 移动端全程零浏览器异常：
-  - 1280×800：深色启动与顶栏、微面板几何、起幕（28 蓝图 / 10 骨架 / 沙盒 4→5→4）、手牌浮层（迷雾 / 偷看 / 锁牌 / 换一招）、inFlight 全锁、大纲、本地生成闭环（拦截 → prompt-ready → commit，报告与原子推进）、注入检视器双 Tab、工作台模型通道字段、Native 浅色主题、末节（提前收尾 → 落一轮 → 余韵牌 → 落幕 → 补演 → 下一幕 actNumber+1）。
-  - 375×812 / 375×667：双骰 + 日常 + 故事链顶栏零溢出、面板 / 手牌 / 检视器 / 工作台均在视口内、`pan-y`、无固定底栏、面板与检视器高度收敛。
-  - E2E 临时 harness 位于 `.tmp/e2e`，按清理规则交付前删除；截图仅作调试，不属于交付物。
+- 真实无头 Chrome（CDP + 临时假 ST 上下文，非单测 fake DOM）全部通过、桌面 / 移动端全程零浏览器异常：
+  - 既有覆盖：深色启动与顶栏、微面板几何、起幕（28 蓝图 / 10 骨架 / 沙盒）、手牌浮层（迷雾 / 偷看 / 锁牌 / 换一招）、inFlight 全锁、大纲、本地生成闭环（拦截 → commit）、注入检视器双 Tab、工作台模型通道字段、Theme 切换、末节结案/补演/下一幕。
+  - **本轮新增 E2E**：375×667 起幕表单点 compact 后说明/高亮不回退，题材/骨架/蓝图预填后仍保留，宽阔/窄屏按钮 162px + 162px 不溢出；真实生成提交第 1 轮不提醒、第 2 轮到点自动弹气泡（1280×800），动态 geometry、无 bottom/inset/right、胶囊下方、微点零横向占位；375×667 与 375×812 气泡在视口内且 `controls` 无横向溢出；外部点击仅关气泡且微点保留；第 3 轮真实 Commit 自动重弹并显示「已聊 3 轮」；到点点击故事链胶囊优先开提醒而非微面板；`GENERATION_STARTED`/`GENERATION_STOPPED` 中断不增轮数、微点保留；`snooze` 到 next=5 且微点熄灭；手牌打开 ↔ 提醒打开严格互斥；375×667 手牌底部快捷条无横向溢出；手牌「下轮收口」挂起/取消与「直接进下节」真实换节（stage=1、turns=0、next=2、快照清空）；375×667 大纲节奏卡可来回切换 compact/natural 且无横向溢出。
+  - E2E 报告 974B（严格 <4096B），无页面异常；临时 harness `.tmp/e2e` 与截图已按清理规则删除。
 
 ### 8.6 已知边界与注意事项
 - 本轮未在真实 SillyTavern 宿主进程中跑全链路；E2E 使用真实 Chrome 与真实模块/CSS，但宿主上下文是自建假 `SillyTavern.getContext()`。真实酒馆的 DOM 结构差异、扩展加载顺序与移动端软键盘需用户拷贝后确认。
 - 实时模型渠道只做了配置/连通性测试入口保留与本地 mock 测试，未使用真实 Key 对全部 10 家渠道发请求（避免产生费用/泄露 Key）。
 - 极端全载下 `enforceReportByteBudget` 可能触发兜底裁剪（`segmentsMeta` 清空 / `__composedPromptTrimmed`），但实际注入总令不截断；检视器会用标题重新切分上轮文本。
 - 生成中 `暂停 / 结束本幕` 保留为中止类操作；手牌变更、跳节、提前收尾、收口、落幕与大纲编辑均被禁用。若暂停或结束本幕，落地时事务不会推进故事链（保持与提示词一致的保守行为）。
+
+### 8.7 2026-12-16 v1.3.1：紧凑出牌节奏修复 + 每 X 轮推进提醒 + 手牌快捷换节
+- **旧「紧凑推演」点击无效根因**：`microPanel.js` 起幕模板渲染了 `data-fd-arc-pace` 两个按钮，但事件委托没有任何匹配分支；`launcherPaceMode` 仅在预填/重置时写入，所以点击既不更新草稿也不触发重绘。现已补 `[data-fd-arc-pace]` 点击委托：即时写入 `launcherPaceMode`、清空错误并重绘；同时把选项文案统一为 `隔轮出牌（日常更活跃）` / `⚡ 每轮出牌（剧情更紧凑）`，补充动态白话说明。题材、骨架、蓝图预填与「沿用上次 / 带着前情开下一幕」均保留玩家所选节奏与提醒草稿。
+- **推进提醒数据模型**：全局 `arcDefaultRemindInterval`（默认 3，0 关闭，1–20；超出夹到 20）；`activeArc.remindInterval` / `nextRemindTurn`、`lastArcSetup.remindInterval`、`lastFloorSnapshot.preNextRemindTurn` 均走 `src/core/schema.js` 归一化。老存档与旧进行中存档迁移时 `remindInterval=3` 且 `nextRemindTurn = 当前节已演轮数 + 3`，保证不瞬间误弹。
+- **到点规则**：`isArcAdvanceRemindDue(arc) = !paused && remindInterval > 0 && !pivotArmed && nextRemindTurn != null && turnsInBeat >= nextRemindTurn`。`snoozeArcAdvanceReminder` 从当前轮数顺延 X 轮；运行中 `setArcRemindInterval` 按关闭/已触发/未触发/已超阈值分情况算出下一次；挂起落子/取消、跳节、直达尾声、末节补演均正确处理阈值。
+- **Swipe 与中断**：`buildSnapshot` 记录提交前 `preNextRemindTurn`；`rollbackActiveArc` 在同节保留玩家刚点过的更大延后值，跨节恢复提交前快照；pivot 自动进节由 `applyAdvance` 重置为新的 `nextRemindTurn = interval`；`GENERATION_STOPPED` / prepare 不推进轮数也不改提醒阈值（E2E 已实测）。
+- **自动浮现与重弹**：`MESSAGE_RECEIVED` 真正 Commit 成功后 `refreshUI()` 再 `nudgePopover.notifyTurnCommitted()`；`GENERATION_STARTED` 只调用 `notifyGenerationStarted()` 收起（并保留微点），不改 arc；启动 / 切聊 / APP_READY 到点用 `notifyReady`。无视提醒直接发下一句时，生成期不挡屏，落地后按新轮数继续弹出。
+- **入口与视觉**：顶栏故事链胶囊外新增 `.fd-mes-arc-wrap` 与 `<span class="fd-nudge-dot">` 微点（0 横向占位、非按钮、不扩 `.fd-mes-controls`）；到点时点胶囊捕获阶段优先开提醒，否则维持原微面板入口。`.fd-nudge-popover` 为 fixed 浮层，只写动态 top/left/width/maxHeight，无 bottom/inset/right，375px 两档高度与 1280px 均实测在视口内；手牌浮层与提醒浮层双向互斥。
+- **运行中入口**：剧本大纲顶部新增「出牌节奏与推进提醒」卡（出牌节奏、快捷 X=关/2/3/4/5 与 0–20 数字输入；生成期禁用）；工作台故事链偏好新增「每 X 轮提醒进入下一阶段」默认值；手牌浮层底部新增「阶段控制：⚡ 下轮收口 · ⏭️ 直接进下节」（已挂起显示「⚡ 取消收口」；末节「尾声控制：🏁 正式落幕」），原有手牌动作不变。
+- **明确未改**：工作台模型通道 API/Key/URL/Model/拉取/测试、Zone A/B/C 决策模型、故事链 v6.0/词库数据与 v2 机械规则、日常三档阀、双轨骰、单层快照机制、总体注入检视器、`manifest.json` 品牌 / `homePage` / `auto_update` 均未改；仅按发布要求将版本号由 1.3.0 升为 **1.3.1**。
+- **验证**：`node --test scripts/test-*.mjs` 216/216（20 文件）；`node scripts/check-imports.mjs` 49 模块 OK；无头 Chrome E2E 通过（375×667 / 375×812 / 1280×800，报告 974B <4096B）；`git diff --check` 干净；版本四处（manifest / README / i18n 抽屉副标题 / 工作台 `EXTENSION_VERSION`）对齐 `1.3.1`。
+- **发布**：功能改动与 1.3.1 版本更新合并为一个发布提交，commit message 保持 `fix(story-arc): fix compact pace toggle, clarify pace copy, and add configurable X-turn advance reminder popover`；以 `--force-with-lease` 推送 `origin/main`（移除原误推 `83638e1` 历史），并创建/推送附注标签 `v1.3.1`；`v1.3.0` 标签仍指向 `57b6c13`。

@@ -6,6 +6,26 @@ export const PROMPT_TAG = 'fate_director_live_cue';
  */
 export const APP_DISPLAY_NAME = 'Fate & Weave';
 
+/** 故事链出牌节奏：开局 / 大纲 / 工作台共用同一套大白话文案。 */
+export const ARC_PACE_COPY = Object.freeze({
+  natural: Object.freeze({
+    label: '隔轮出牌（日常更活跃）',
+    desc: '切入与收口必出牌；中间隔 1 轮出一次故事牌，空轮让日常六轨全开',
+  }),
+  compact: Object.freeze({
+    label: '⚡ 每轮出牌（剧情更紧凑）',
+    desc: '每轮都出故事牌密集推进；日常同步退为错频、伏笔与减法混音',
+  }),
+});
+
+/** 推进提醒快捷档与统一说明（0 = 关闭）。 */
+export const ARC_REMIND_QUICK_VALUES = Object.freeze([0, 2, 3, 4, 5]);
+export function formatRemindHint(value) {
+  const n = Math.max(0, Math.trunc(Number(value) || 0));
+  if (n <= 0) return '推进提醒已关闭；仍可在剧本大纲或工作台随时重新开启。';
+  return `每 ${n} 轮提醒一次是否推进下一阶段；只计真实推进的新楼层，本层 Swipe / 重roll 不计数。`;
+}
+
 /** 新导出文件的默认前缀；旧 fate-director-* schema 文件仍保持可导入。 */
 export const EXPORT_FILE_PREFIX = 'fate-weave';
 

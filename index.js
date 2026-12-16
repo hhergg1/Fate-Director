@@ -21,6 +21,7 @@ import { createMicroPanel } from './src/ui/microPanel.js';
 import { createWorkbenchModal } from './src/ui/workbenchModal.js';
 import { createArcReviewModal } from './src/ui/arcReviewModal.js';
 import { createHandPopover } from './src/ui/handPopover.js';
+import { createNudgePopover } from './src/ui/nudgePopover.js';
 import { createPromptInspectorModal } from './src/ui/promptInspectorModal.js';
 import { createSettingsDrawer } from './src/st/drawerSettings.js';
 import { registerFdSlashCommands } from './src/st/slashCommands.js';
@@ -76,6 +77,7 @@ let microPanel = null;
 let workbenchModal = null;
 let arcReviewModal = null;
 let handPopover = null;
+let nudgePopover = null;
 let promptInspector = null;
 let settingsDrawer = null;
 
@@ -137,6 +139,7 @@ function refreshUI() {
   arcReviewModal?.render();
   // 手牌浮层与总体注入检视器都在微面板 / 顶栏重绘之后同步，确保锚点与新状态一致。
   handPopover?.refresh();
+  nudgePopover?.refresh();
   promptInspector?.render();
   // 楼层角标只在 l2Position 档位真正变化时全量重建（其余高频事件走 O(1) 单楼更新）。
   const l2Position = gs.l2Position || 'header';
@@ -293,7 +296,10 @@ async function initFateDirector() {
     onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'rules'),
     onOpenArcReview: () => arcReviewModal?.open(),
     onOpenPromptInspector: () => promptInspector?.open(),
-    onOpenHandPopover: (anchor) => handPopover?.open(anchor),
+    onOpenHandPopover: (anchor) => {
+      nudgePopover?.close();
+      handPopover?.open(anchor);
+    },
     onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
     onSetDisplayMode: setDisplayMode,
   });
@@ -356,8 +362,24 @@ async function initFateDirector() {
       lifecycle.cancelArmedRoll();
       refreshUI();
     },
-    onToggleHandPopover: (anchor) => handPopover?.toggle(anchor),
+    onToggleHandPopover: (anchor) => {
+      nudgePopover?.close();
+      handPopover?.toggle(anchor);
+    },
+    onArcNudgeRequested: (anchor) => nudgePopover?.openFromCapsule(anchor),
     onSetDisplayMode: setDisplayMode,
+  });
+
+  nudgePopover = createNudgePopover({
+    host,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    getInFlight: () => lifecycle.getInFlightTurn(),
+    getAnchor: () => statusBadge?.getArcCapsuleElement(),
+    onBeforeOpen: () => handPopover?.close(),
+    onOpenPanel: (anchor) => microPanel?.open(anchor || null, 'arc'),
+    onStateChanged: refreshUI,
   });
 
   floatingDock = createFloatingDock({
@@ -447,6 +469,7 @@ async function initFateDirector() {
     chatState: getChatState(host),
     onRefresh: refreshUI,
   });
+  nudgePopover?.notifyReady();
 
   const { eventSource, event_types } = ctx;
   if (eventSource && event_types) {
@@ -461,9 +484,11 @@ async function initFateDirector() {
 
     if (event_types.MESSAGE_RECEIVED) {
       eventSource.on(event_types.MESSAGE_RECEIVED, async (msgId) => {
+        let committed = false;
         try {
           const res = await lifecycle.commitReceivedMessage(msgId);
           liveInlineRoll = null;
+          committed = res?.committed === true;
           if (res?.committed && res.msgIndex >= 0) {
             renderBadgeForMessageId(res.msgIndex, {
               host,
@@ -476,6 +501,7 @@ async function initFateDirector() {
           reportError('index.messageReceived', err);
         } finally {
           refreshUI();
+          if (committed) nudgePopover?.notifyTurnCommitted();
         }
       });
     }
@@ -495,6 +521,13 @@ async function initFateDirector() {
         lifecycle.clearLiveCue('ended');
         // 主生成正常结束时 MESSAGE_RECEIVED 已消费 pendingTurn；异常结束时 300ms 后兜底清理。
         lifecycle.sweepPendingTurnAfterGenerationEnd();
+      });
+    }
+
+    if (event_types.GENERATION_STARTED) {
+      eventSource.on(event_types.GENERATION_STARTED, () => {
+        // 只为流式输出让路：收起浮层，绝不修改 activeArc.nextRemindTurn / 已聊轮数。
+        nudgePopover?.notifyGenerationStarted();
       });
     }
 
@@ -523,6 +556,7 @@ async function initFateDirector() {
         closeMessageBadgePopover();
         microPanel?.close();
         handPopover?.close();
+        nudgePopover?.close();
         promptInspector?.close();
         floatingDock?.syncDisplayMode({ closeMicroPanel: false });
         arcReviewModal?.close();
@@ -545,6 +579,7 @@ async function initFateDirector() {
             chatState: getChatState(host),
             onRefresh: refreshUI,
           });
+          nudgePopover?.notifyReady();
         }, 80);
       });
     }
@@ -623,6 +658,7 @@ async function initFateDirector() {
           chatState: getChatState(host),
           onRefresh: refreshUI,
         });
+        nudgePopover?.notifyReady();
       });
     }
   }

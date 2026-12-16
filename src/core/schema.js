@@ -324,6 +324,18 @@ export const ARC_CARD_SUB_STATES = Object.freeze([
 ]);
 export const ARC_ENDINGS = Object.freeze(['return_normal', 'open_hook', 'with_cost', 'aftershock']);
 export const ARC_PACES = Object.freeze(['natural', 'compact']);
+export const ARC_REMIND_INTERVAL_DEFAULT = 3;
+/**
+ * 推进提醒间隔：合法值仅为 0（关闭）或 1–20（整数，超过 20 夹到 20，负数/非数字回退）。
+ * 缺失字段（老存档 / 新建对象）回退到 fallback（全局默认 3，开局默认继承设置）。
+ */
+export function normalizeArcRemindInterval(value, fallback = ARC_REMIND_INTERVAL_DEFAULT) {
+  if (value === '' || value === null || value === undefined) return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  const int = Math.trunc(n);
+  return int > 20 ? 20 : int;
+}
 export const ARC_ONION_MODES = Object.freeze(['full', 'half', 'off']);
 export const ARC_MANUAL_OVERRIDES = Object.freeze(['force_rest', 'force_weave']);
 export const STORY_DOMAIN_IDS = Object.freeze(['life', 'romance', 'social', 'world']);
@@ -344,6 +356,12 @@ const normalizeString = (value, max = 120) => (typeof value === 'string' ? value
 const normalizeInt = (value, min, max, fallback = 0) => {
   const n = Math.floor(Number(value));
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+};
+const normalizeNextRemindTurn = (value) => {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(99999, Math.trunc(n)));
 };
 
 function normalizeSelectedThemes(value) {
@@ -533,6 +551,7 @@ function normalizeFloorSnapshot(value) {
     mesId: Math.max(0, Math.floor(mesId)),
     preStageIndex: normalizeInt(obj.preStageIndex, 0, 7, 0),
     preTurnsInBeat: normalizeInt(obj.preTurnsInBeat, 0, 99999, 0),
+    preNextRemindTurn: normalizeNextRemindTurn(obj.preNextRemindTurn),
     preSubState: ARC_SUB_STATES.includes(obj.preSubState) ? obj.preSubState : 'plant',
     prePivotArmed: obj.prePivotArmed === true,
     preManualRestOverride: ARC_MANUAL_OVERRIDES.includes(obj.preManualRestOverride) ? obj.preManualRestOverride : null,
@@ -573,6 +592,7 @@ function normalizeLastArcSetup(value) {
     twistEnabled: obj.twistEnabled !== false,
     endingTone: STORY_TONES.includes(obj.endingTone) ? obj.endingTone : 'return_normal',
     paceMode: ARC_PACES.includes(obj.paceMode) ? obj.paceMode : 'natural',
+    remindInterval: normalizeArcRemindInterval(obj.remindInterval, ARC_REMIND_INTERVAL_DEFAULT),
   };
 }
 
@@ -613,6 +633,12 @@ export function normalizeActiveArc(raw) {
     : [];
   const intensityTier = STORY_INTENSITIES.includes(arc.intensityTier) ? arc.intensityTier : 'tension';
   const pendingHand = normalizePendingHand(arc.pendingHand);
+  const turnsInBeat = normalizeInt(arc.turnsInBeat, 0, 99999, 0);
+  const remindInterval = normalizeArcRemindInterval(arc.remindInterval, ARC_REMIND_INTERVAL_DEFAULT);
+  let nextRemindTurn = normalizeNextRemindTurn(arc.nextRemindTurn);
+  // 旧进行中存档没有提醒字段：从当前节已演轮数起算，绝不迁移瞬间误弹。
+  if (remindInterval <= 0) nextRemindTurn = null;
+  else if (nextRemindTurn === null) nextRemindTurn = turnsInBeat + remindInterval;
   const out = {
     arcVersion: 2,
     actNumber: normalizeInt(arc.actNumber, 1, 99, 1),
@@ -624,9 +650,11 @@ export function normalizeActiveArc(raw) {
       : 'sk_classic_4',
     beats,
     stageIndex,
-    turnsInBeat: normalizeInt(arc.turnsInBeat, 0, 99999, 0),
+    turnsInBeat,
     totalTurnsSpent: normalizeInt(arc.totalTurnsSpent, 0, 999999, 0),
     paceMode: ARC_PACES.includes(arc.paceMode) ? arc.paceMode : 'natural',
+    remindInterval,
+    nextRemindTurn,
     pivotArmed: arc.pivotArmed === true,
     manualRestOverride: ARC_MANUAL_OVERRIDES.includes(arc.manualRestOverride) ? arc.manualRestOverride : null,
     endingTone: STORY_TONES.includes(arc.endingTone) ? arc.endingTone : 'return_normal',
@@ -705,6 +733,11 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   arcRerollOnSwipe: { default: true, normalize: asBool },
   // v2.0：新开一幕默认节奏。
   arcDefaultPace: { default: 'natural', normalize: asEnum(['natural', 'compact']) },
+  // v2.0：默认每 X 轮提醒推进（0 = 关闭；1–20）。
+  arcDefaultRemindInterval: {
+    default: ARC_REMIND_INTERVAL_DEFAULT,
+    normalize: (value, fallback) => normalizeArcRemindInterval(value, fallback),
+  },
   // v2.0：上次开拍表单（不含主轴文本，避免自动带入主轴）。
   lastArcSetup: { default: null, normalize: normalizeLastArcSetup },
   // v7：起幕烈度偏好（auto = 跟随日常模块软协同）与拐点暗牌开关。

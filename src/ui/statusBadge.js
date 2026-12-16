@@ -9,7 +9,7 @@ import { closeMessageBadgePopover } from './messageBadge.js';
 import { findLatestAiMessageEl, findLatestChatMessage } from './dom.js';
 import { createCapsuleKernel } from './capsuleKernel.js';
 import { APP_DISPLAY_NAME } from '../constants.js';
-import { HAND_STATE_LABELS, resolveArcSubState } from '../storyArcEngine.js';
+import { HAND_STATE_LABELS, isArcAdvanceRemindDue, resolveArcSubState } from '../storyArcEngine.js';
 
 export function createStatusBadge({
   onTogglePanel,
@@ -26,6 +26,7 @@ export function createStatusBadge({
   onClearDice,
   onCancelArmedDaily,
   onToggleHandPopover,
+  onArcNudgeRequested,
   onSetDisplayMode,
 }) {
   let lastArgs = null;
@@ -103,15 +104,37 @@ export function createStatusBadge({
       onToggleHandPopover?.(handBubble);
     });
 
+    // 推进提醒微点：零布局定位（由外层 .fd-mes-arc-wrap 承担 position: relative），
+    // 绝不往 .fd-mes-controls 追加新胶囊/新按钮，保证 375px 极限态不横向扩容。
+    const nudgeDot = document.createElement('span');
+    nudgeDot.className = 'fd-nudge-dot';
+    nudgeDot.style.display = 'none';
+    nudgeDot.setAttribute('aria-hidden', 'true');
+
+    // 到点时点击故事链胶囊优先重新唤出提醒浮层；由微面板 / 手牌 / 提醒内部动作继续原有入口。
+    view.groups.arc.view.addEventListener('click', (e) => {
+      if (typeof onArcNudgeRequested !== 'function') return;
+      const arc = lastArgs?.chatState?.activeArc;
+      if (!isArcAdvanceRemindDue(arc) || lastArgs?.inFlight) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      onArcNudgeRequested(view.groups.arc.group);
+    }, true);
+
     // 三引擎胶囊各自就近承载自己的重抽 / 取消；不再保留任何全局孤立手抽按钮。
     el.appendChild(floatEntry);
     el.appendChild(view.groups.dice.group);
     el.appendChild(view.groups.daily.group);
-    el.appendChild(view.groups.arc.group);
     view.groups.arc.group.appendChild(handBubble);
+    const arcWrap = document.createElement('span');
+    arcWrap.className = 'fd-mes-arc-wrap';
+    arcWrap.appendChild(view.groups.arc.group);
+    arcWrap.appendChild(nudgeDot);
+    el.appendChild(arcWrap);
     el.appendChild(palette);
 
-    return { el, ...view.groups, view, palette, warnDot, floatEntry, handBubble };
+    return { el, ...view.groups, view, palette, warnDot, floatEntry, handBubble, nudgeDot, arcWrap };
   }
 
   // 酒馆会把 #message_template 的 innerHTML 克隆进每一层消息：
@@ -265,6 +288,13 @@ export function createStatusBadge({
         latestBar.handBubble.setAttribute('data-fd-hand-state', subState || '');
       }
     }
+    if (latestBar.nudgeDot) {
+      const nudgeDue = isArcAdvanceRemindDue(arc);
+      latestBar.nudgeDot.style.display = nudgeDue ? 'block' : 'none';
+      latestBar.nudgeDot.title = nudgeDue
+        ? `推进提醒：第 ${Number(arc?.turnsInBeat) || 0} 轮已到点`
+        : '';
+    }
   }
 
   // ---------- 对外接口 ----------
@@ -304,6 +334,11 @@ export function createStatusBadge({
     return latestBar?.palette || emptyBtn || null;
   }
 
+  /** 推进提醒浮层的锚点（包裹故事链胶囊组，含零占位微点）。 */
+  function getArcCapsuleElement() {
+    return latestBar?.arcWrap || latestBar?.view?.groups?.arc?.group || null;
+  }
+
   function destroy() {
     clearTimeout(pulseTimer);
     removeLatestBar();
@@ -317,6 +352,7 @@ export function createStatusBadge({
     syncDisplayMode,
     triggerPulse,
     getAnchorElement,
+    getArcCapsuleElement,
     destroy,
     // 悬浮窗复用同一个内核实例：状态、忙锁与事件绑定绝不出现第二套。
     kernel,

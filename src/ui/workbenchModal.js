@@ -1,5 +1,6 @@
 import {
   APP_DISPLAY_NAME,
+  ARC_PACE_COPY,
   DAILY_TRACKS,
   DEFAULT_LOCKED_MODULE_IDS,
   EXT_KEY,
@@ -42,14 +43,19 @@ import {
   withButtonLock,
 } from './dom.js';
 import { clearDiagnostics, getDiagnostics, reportError } from '../core/diagnostics.js';
-import { createDefaultGlobalSettings, enforceUiDisplayInvariants } from '../core/schema.js';
+import {
+  ARC_REMIND_INTERVAL_DEFAULT,
+  createDefaultGlobalSettings,
+  enforceUiDisplayInvariants,
+  normalizeArcRemindInterval,
+} from '../core/schema.js';
 import { fetchModelList } from '../core/modelFetcher.js';
 
 /** 卡片所属域：创意工坊的 4 大分组筛选按它归类。 */
 const domainOfModule = (moduleId) => MODULE_ORDER.find((m) => m.id === moduleId)?.domain || '';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
-const EXTENSION_VERSION = '1.3.0';
+const EXTENSION_VERSION = '1.3.1';
 
 // ---------- 纯函数工具（可导出复用，不在顶层触碰 DOM / 全局设置） ----------
 
@@ -578,11 +584,13 @@ const CARD_RENDER_ALL_LIMIT = 600;
       value: gs.arcDefaultPace === 'compact' ? 'compact' : 'natural',
       attrName: 'data-fd-arc-default-pace',
       size: 'sm',
+      block: true,
       options: [
-        { value: 'natural', label: '自然呼吸' },
-        { value: 'compact', label: '紧凑推演' },
+        { value: 'natural', label: ARC_PACE_COPY.natural.label },
+        { value: 'compact', label: ARC_PACE_COPY.compact.label },
       ],
     });
+    const arcRemindNow = normalizeArcRemindInterval(gs.arcDefaultRemindInterval, ARC_REMIND_INTERVAL_DEFAULT);
     const displayModeSeg = segmented({
       name: 'display-mode',
       value: gs.uiDisplayMode || 'floor',
@@ -646,9 +654,14 @@ const CARD_RENDER_ALL_LIMIT = 600;
           controlHtml: `<input type="checkbox" id="fd_arc_reroll_on_swipe" ${gs.arcRerollOnSwipe !== false ? 'checked' : ''}>`,
         })}
         ${settingRow({
-          title: '默认推演节奏',
-          desc: '自然呼吸：每两轮自动呼吸一轮，把整轮让给日常六轨；紧凑推演：每轮都织招。',
+          title: '默认出牌节奏',
+          desc: `${ARC_PACE_COPY.natural.label}：${ARC_PACE_COPY.natural.desc}。${ARC_PACE_COPY.compact.label}：${ARC_PACE_COPY.compact.desc}。`,
           controlHtml: arcPaceSeg,
+        })}
+        ${settingRow({
+          title: '每 X 轮提醒进入下一阶段',
+          desc: '默认每隔 X 轮在顶栏故事链胶囊下方提醒是否推进；0 = 关闭。只计真实推进的新楼层，本层 Swipe / 重roll 不计数。',
+          controlHtml: `<label class="fd-remind-inline" title="可输入 1–20 轮；0 表示关闭"><input type="number" id="fd_arc_default_remind" class="fd-input fd-arc-remind-input" min="0" max="20" step="1" inputmode="numeric" value="${arcRemindNow}" aria-label="默认每 X 轮提醒进入下一阶段（0 关闭）"><span>轮</span></label>`,
         })}
         ${settingRow({
           title: '顶栏迷雾防剧透',
@@ -1849,6 +1862,12 @@ const CARD_RENDER_ALL_LIMIT = 600;
       gs.arcRerollOnSwipe = Boolean(e.target.checked);
       saveGlobalSettings(host);
       onStateChanged?.();
+    });
+    backdrop.querySelector('#fd_arc_default_remind')?.addEventListener('change', (e) => {
+      gs.arcDefaultRemindInterval = normalizeArcRemindInterval(e.target.value, ARC_REMIND_INTERVAL_DEFAULT);
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
     });
     backdrop.querySelector('#fd_arc_fog_of_war')?.addEventListener('change', (e) => {
       gs.arcFogOfWar = Boolean(e.target.checked);

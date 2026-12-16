@@ -5,7 +5,13 @@
  * 零 AI 生成、零单节重写、零网络请求。所有修改即时落盘并重算派生字段。
  */
 import { saveChatState } from '../storage.js';
-import { APP_DISPLAY_NAME } from '../constants.js';
+import {
+  APP_DISPLAY_NAME,
+  ARC_PACE_COPY,
+  ARC_REMIND_QUICK_VALUES,
+  formatRemindHint,
+} from '../constants.js';
+import { ARC_REMIND_INTERVAL_DEFAULT, normalizeArcRemindInterval } from '../core/schema.js';
 import {
   SUB_STATE_ICONS,
   SUB_STATE_LABELS,
@@ -14,8 +20,10 @@ import {
   removeArcTwist,
   resolveArcSubState,
   setCurrentBeatFocus,
+  setArcRemindInterval,
 } from '../storyArcEngine.js';
 import { VALVE_LABELS, resolveDailyValveMode } from '../engines/arc/arcOrchestration.js';
+import { resolveDomainContext } from '../singleTurnEngine.js';
 import { escapeHtml, bindEscapeToClose } from './dom.js';
 
 const ENDING_LABELS = {
@@ -24,7 +32,6 @@ const ENDING_LABELS = {
   with_cost: '⚖️ 带价破局',
   aftershock: '💫 开放余震',
 };
-const PACES = { natural: '自然呼吸', compact: '紧凑推演' };
 const LOCK_LABELS = {
   full: '🧅 悬念保活',
   half: '🧅 半开 · 高潮可揭破',
@@ -91,6 +98,49 @@ export function createArcReviewModal({
 
   function isLocked() {
     return Boolean(typeof getInFlight === 'function' && getInFlight());
+  }
+
+  function isPureSoloFor(globalSettings, chatState) {
+    try {
+      return resolveDomainContext(globalSettings || {}, chatState || {})?.isPureSolo === true;
+    } catch {
+      return false;
+    }
+  }
+
+  function applyReviewPace(nextPace) {
+    if (nextPace !== 'natural' && nextPace !== 'compact') return;
+    if (isLocked()) return;
+    const { globalSettings, chatState, lexicon } = readState();
+    const arc = chatState.activeArc;
+    if (!arc) return;
+    mutateArc(arc, (target) => { target.paceMode = nextPace; });
+    hydrateArcState(chatState, lexicon, { dailyIsPureSolo: isPureSoloFor(globalSettings, chatState) });
+    saveChatState(host);
+    onStateChanged?.();
+    render();
+  }
+
+  function applyReviewRemind(nextX) {
+    if (isLocked()) return;
+    const { chatState } = readState();
+    const arc = chatState.activeArc;
+    if (!arc) return;
+    setArcRemindInterval(arc, nextX);
+    saveChatState(host);
+    onStateChanged?.();
+    render();
+  }
+
+  function syncReviewRemindUi(root, value) {
+    const normalized = normalizeArcRemindInterval(value, ARC_REMIND_INTERVAL_DEFAULT);
+    for (const btn of root.querySelectorAll('[data-fd-review-remind]')) {
+      const active = Number(btn.getAttribute('data-fd-review-remind')) === normalized;
+      btn.classList.toggle('fd-btn-primary', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    const hint = root.querySelector('#fd_review_remind_hint');
+    if (hint) hint.textContent = formatRemindHint(normalized);
   }
 
   function themeChipHtml(theme, index, count, lexicon, arc, locked = false) {
@@ -180,6 +230,9 @@ export function createArcReviewModal({
     const themeCount = (arc.selectedThemes || []).length;
     const primaryCount = (arc.selectedThemes || []).filter((theme) => theme.primary === true).length;
     const locked = isLocked();
+    const pace = arc.paceMode === 'compact' ? 'compact' : 'natural';
+    const paceCopy = ARC_PACE_COPY[pace];
+    const remind = normalizeArcRemindInterval(arc.remindInterval, ARC_REMIND_INTERVAL_DEFAULT);
 
     backdrop.innerHTML = `
       <div class="fd-modal fd-arc-review-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 故事链剧本大纲">
@@ -198,10 +251,36 @@ export function createArcReviewModal({
           <section class="fd-card">
             <div class="fd-card-title">
               <span>🧲 全幕唯一主线（最高锚点）</span>
-              <span class="fd-muted-note">${escapeHtml(PACES[arc.paceMode] || arc.paceMode || '自然呼吸')} · ${escapeHtml(endingLabel(lexicon, arc.endingTone))}</span>
+              <span class="fd-muted-note">当前节奏：${escapeHtml(paceCopy.label)} · ${escapeHtml(endingLabel(lexicon, arc.endingTone))}</span>
             </div>
             <input type="text" class="fd-input" id="fd_review_gravity" maxlength="160" value="${escapeHtml(arc.arcGravity || '')}" placeholder="一句话主轴：始终作为最高锚点"${locked ? ' disabled' : ''}>
             <div class="fd-muted-note">主线是软引力：玩家转向别处时顺着方向软转，不硬拉。修改后立即落盘。</div>
+          </section>
+
+          <section class="fd-card fd-review-pacing-card" id="fd_review_pacing_card">
+            <div class="fd-card-title">
+              <span>🎴 出牌节奏与推进提醒</span>
+              <span class="fd-muted-note">运行中即时生效；提醒只计真实推进的新楼层，本层重roll不计</span>
+            </div>
+            <div class="fd-review-control-row">
+              <span class="fd-review-control-label">出牌节奏</span>
+              <div class="fd-arc-pace-toggle" role="group" aria-label="出牌节奏">
+                <button type="button" class="fd-btn fd-mini-chip${pace === 'natural' ? ' fd-btn-primary' : ''}" data-fd-review-pace="natural" aria-pressed="${pace === 'natural' ? 'true' : 'false'}"${locked ? ' disabled' : ''}>${escapeHtml(ARC_PACE_COPY.natural.label)}</button>
+                <button type="button" class="fd-btn fd-mini-chip${pace === 'compact' ? ' fd-btn-primary' : ''}" data-fd-review-pace="compact" aria-pressed="${pace === 'compact' ? 'true' : 'false'}"${locked ? ' disabled' : ''}>${escapeHtml(ARC_PACE_COPY.compact.label)}</button>
+              </div>
+            </div>
+            <div class="fd-muted-note fd-arc-pace-hint" id="fd_review_pace_hint">${escapeHtml(paceCopy.desc)}</div>
+            <div class="fd-review-control-row fd-review-remind-row">
+              <span class="fd-review-control-label">⏰ 推进提醒（每 X 轮 / 0 关闭）</span>
+              <div class="fd-arc-remind-quick">
+                ${ARC_REMIND_QUICK_VALUES.map((value) => `<button type="button" class="fd-btn fd-mini-chip${remind === value ? ' fd-btn-primary' : ''}" data-fd-review-remind="${value}" aria-pressed="${remind === value ? 'true' : 'false'}"${locked ? ' disabled' : ''}>${value === 0 ? '关' : `${value}轮`}</button>`).join('')}
+              </div>
+              <label class="fd-arc-remind-custom" title="可输入 1–20 轮；0 表示关闭">
+                <input type="number" id="fd_review_remind_interval" class="fd-input fd-arc-remind-input" min="0" max="20" step="1" inputmode="numeric" value="${remind}" aria-label="每 X 轮提醒推进（0 关闭）"${locked ? ' disabled' : ''}>
+                <span>轮</span>
+              </label>
+            </div>
+            <div class="fd-muted-note" id="fd_review_remind_hint">${escapeHtml(formatRemindHint(remind))}</div>
           </section>
 
           <section class="fd-card">
@@ -286,6 +365,16 @@ export function createArcReviewModal({
         render();
         return;
       }
+      const paceBtn = e.target?.closest?.('[data-fd-review-pace]');
+      if (paceBtn) {
+        applyReviewPace(paceBtn.getAttribute('data-fd-review-pace'));
+        return;
+      }
+      const remindBtn = e.target?.closest?.('[data-fd-review-remind]');
+      if (remindBtn) {
+        applyReviewRemind(remindBtn.getAttribute('data-fd-review-remind'));
+        return;
+      }
       if (isLocked() && e.target !== backdrop) return;
       const removeTwist = e.target?.closest?.('[data-fd-review-twist-remove]');
       if (removeTwist) {
@@ -361,6 +450,17 @@ export function createArcReviewModal({
       });
       saveChatState(host);
       onStateChanged?.();
+    });
+
+    root.querySelector('#fd_review_remind_interval')?.addEventListener('input', (e) => {
+      if (isLocked()) return;
+      const raw = String(e.target.value ?? '').trim();
+      if (raw === '') return;
+      syncReviewRemindUi(root, raw);
+    });
+    root.querySelector('#fd_review_remind_interval')?.addEventListener('change', (e) => {
+      if (isLocked()) return;
+      applyReviewRemind(e.target.value);
     });
 
     for (const input of root.querySelectorAll('[data-fd-review-beat-focus]')) {

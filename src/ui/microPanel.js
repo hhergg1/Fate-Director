@@ -1,4 +1,19 @@
-import { APP_DISPLAY_NAME, DAILY_TRACK_BY_KEY, DAILY_TRACKS, DEFAULT_DAILY_MODULE_RATES, MODULE_DOMAIN_GROUPS, MODULE_ORDER, isModuleLocked } from '../constants.js';
+import {
+  APP_DISPLAY_NAME,
+  ARC_PACE_COPY,
+  ARC_REMIND_QUICK_VALUES,
+  DAILY_TRACK_BY_KEY,
+  DAILY_TRACKS,
+  DEFAULT_DAILY_MODULE_RATES,
+  MODULE_DOMAIN_GROUPS,
+  MODULE_ORDER,
+  formatRemindHint,
+  isModuleLocked,
+} from '../constants.js';
+import {
+  ARC_REMIND_INTERVAL_DEFAULT,
+  normalizeArcRemindInterval,
+} from '../core/schema.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
 import {
   DICE_DIFFICULTIES,
@@ -210,6 +225,7 @@ export function createMicroPanel({
   let launcherPreferredTwistLifecycle = 'mid_ambush';
   let launcherTwistEnabled = null;
   let launcherPaceMode = null;
+  let launcherRemindInterval = null;
   let launcherSandboxPhases = ['P1', 'P2', 'P3', 'P4'];
   let launcherFromConcluded = false;
   let launcherShowRefs = false;
@@ -524,7 +540,8 @@ export function createMicroPanel({
       twistEnabled: launcherTwistEnabled ?? (globalSettings.arcTwistEnabled !== false),
       preferredTwistLifecycle: launcherPreferredTwistLifecycle || 'mid_ambush',
       endingTone,
-      paceMode: launcherPaceMode || globalSettings.arcDefaultPace || 'natural',
+      paceMode: launcherPace(globalSettings),
+      remindInterval: launcherRemind(globalSettings),
       sandboxPhases: launcherSandboxPhases.slice(),
     };
   }
@@ -999,6 +1016,7 @@ export function createMicroPanel({
     launcherPreferredTwistLifecycle = 'mid_ambush';
     launcherTwistEnabled = null;
     launcherPaceMode = null;
+    launcherRemindInterval = null;
     launcherSandboxPhases = ['P1', 'P2', 'P3', 'P4'];
     launcherFromConcluded = false;
     launcherShowRefs = false;
@@ -1037,6 +1055,30 @@ export function createMicroPanel({
   function launcherPace(globalSettings) {
     if (launcherPaceMode === 'compact' || launcherPaceMode === 'natural') return launcherPaceMode;
     return globalSettings?.arcDefaultPace === 'compact' ? 'compact' : 'natural';
+  }
+
+  function launcherRemind(globalSettings) {
+    if (launcherRemindInterval !== null && launcherRemindInterval !== undefined) {
+      return normalizeArcRemindInterval(launcherRemindInterval, ARC_REMIND_INTERVAL_DEFAULT);
+    }
+    return normalizeArcRemindInterval(globalSettings?.arcDefaultRemindInterval, ARC_REMIND_INTERVAL_DEFAULT);
+  }
+
+  /** 只更新提醒快捷胶囊与说明，不重绘整张表单（保留数字输入焦点）。 */
+  function syncLauncherRemindUi(el, value) {
+    if (!el) return;
+    const normalized = normalizeArcRemindInterval(value, ARC_REMIND_INTERVAL_DEFAULT);
+    for (const btn of el.querySelectorAll('[data-fd-arc-remind]')) {
+      const active = Number(btn.getAttribute('data-fd-arc-remind')) === normalized;
+      btn.classList.toggle('fd-btn-primary', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    const hint = el.querySelector('#fd_arc_remind_hint');
+    if (hint) hint.textContent = formatRemindHint(normalized);
+  }
+
+  function paceHintText(pace) {
+    return (ARC_PACE_COPY[pace] || ARC_PACE_COPY.natural).desc;
   }
 
   function endingToneOptions(lexicon) {
@@ -1127,7 +1169,10 @@ export function createMicroPanel({
     if (typeof setup.endingTone === 'string' && setup.endingTone) launcherEndingTone = setup.endingTone;
     if (typeof setup.preferredTwistLifecycle === 'string') launcherPreferredTwistLifecycle = setup.preferredTwistLifecycle;
     if (typeof setup.twistEnabled === 'boolean') launcherTwistEnabled = setup.twistEnabled;
-    if (typeof setup.paceMode === 'string') launcherPaceMode = setup.paceMode;
+    if (setup.paceMode === 'natural' || setup.paceMode === 'compact') launcherPaceMode = setup.paceMode;
+    if (setup.remindInterval !== undefined && setup.remindInterval !== null && setup.remindInterval !== '') {
+      launcherRemindInterval = normalizeArcRemindInterval(setup.remindInterval, ARC_REMIND_INTERVAL_DEFAULT);
+    }
     if (Array.isArray(setup.sandboxPhases)) {
       launcherSandboxPhases = setup.sandboxPhases.map((phase) => (['P1', 'P2', 'P3', 'P4'].includes(phase) ? phase : 'P1')).slice(0, 8);
     }
@@ -1135,7 +1180,10 @@ export function createMicroPanel({
 
   function applyBlueprintToForm(blueprint, globalSettings) {
     if (!blueprint) return;
-    const setup = buildSetupFromBlueprint(blueprint, { paceMode: launcherPace(globalSettings) });
+    const setup = buildSetupFromBlueprint(blueprint, {
+      paceMode: launcherPace(globalSettings),
+      remindInterval: launcherRemind(globalSettings),
+    });
     if (!setup) return;
     selectedBlueprintId = blueprint.id || '';
     applySetupToForm(setup, { includeGravity: false });
@@ -1313,6 +1361,7 @@ export function createMicroPanel({
     const endingOpts = endingToneOptions(lexicon);
     const endingValue = launcherEndingTone || selectedSkeleton?.defaultEndingTone || 'return_normal';
     const pace = launcherPace(globalSettings);
+    const remind = launcherRemind(globalSettings);
     const twistOn = launcherTwistEnabled ?? (globalSettings.arcTwistEnabled !== false);
     const missing = missingLauncherFields(globalSettings);
     const lastSetup = globalSettings.lastArcSetup || null;
@@ -1387,16 +1436,35 @@ export function createMicroPanel({
                 ${endingOpts.map((tone) => `<option value="${escapeHtml(tone.id)}" ${tone.id === endingValue ? 'selected' : ''}>${escapeHtml(tone.label)}</option>`).join('')}
               </select>
             </label>
-            <div class="fd-arc-pace-toggle" role="group" aria-label="推演节奏">
-              <button type="button" class="fd-btn fd-mini-chip${pace === 'natural' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="natural" aria-pressed="${pace === 'natural' ? 'true' : 'false'}">🌿 自然呼吸</button>
-              <button type="button" class="fd-btn fd-mini-chip${pace === 'compact' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="compact" aria-pressed="${pace === 'compact' ? 'true' : 'false'}">⚡ 紧凑推演</button>
+          </div>
+
+          <div class="fd-arc-pace-block">
+            <span class="fd-launch-label">🎴 出牌节奏</span>
+            <div class="fd-arc-pace-toggle" role="group" aria-label="出牌节奏">
+              <button type="button" id="fd_arc_pace_natural" class="fd-btn fd-mini-chip${pace === 'natural' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="natural" aria-pressed="${pace === 'natural' ? 'true' : 'false'}">${escapeHtml(ARC_PACE_COPY.natural.label)}</button>
+              <button type="button" id="fd_arc_pace_compact" class="fd-btn fd-mini-chip${pace === 'compact' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="compact" aria-pressed="${pace === 'compact' ? 'true' : 'false'}">${escapeHtml(ARC_PACE_COPY.compact.label)}</button>
             </div>
+            <div class="fd-arc-pace-hint" id="fd_arc_pace_hint">${escapeHtml(paceHintText(pace))}</div>
+          </div>
+
+          <div class="fd-arc-remind-block">
+            <div class="fd-arc-remind-row" role="group" aria-label="推进提醒">
+              <span class="fd-launch-label">⏰ 推进提醒</span>
+              <div class="fd-arc-remind-quick">
+                ${ARC_REMIND_QUICK_VALUES.map((value) => `<button type="button" class="fd-btn fd-mini-chip${remind === value ? ' fd-btn-primary' : ''}" data-fd-arc-remind="${value}" aria-pressed="${remind === value ? 'true' : 'false'}">${value === 0 ? '关' : `${value}轮`}</button>`).join('')}
+              </div>
+              <label class="fd-arc-remind-custom" title="可输入 1–20 轮；0 表示关闭">
+                <input type="number" id="fd_arc_remind_interval" class="fd-input fd-arc-remind-input" min="0" max="20" step="1" inputmode="numeric" value="${remind}" aria-label="每 X 轮提醒推进（0 关闭）">
+                <span>轮</span>
+              </label>
+            </div>
+            <div class="fd-muted-note" id="fd_arc_remind_hint">${escapeHtml(formatRemindHint(remind))}</div>
           </div>
 
           <div class="fd-arc-launch-error${missing.length > 0 ? ' fd-arc-missing' : ''}" id="fd_arc_missing_hint">${missing.length > 0 ? `还缺：${escapeHtml(missing.join('、'))}` : '条件齐备，可以开拍。'}</div>
           ${launcherError ? `<div class="fd-error-box">${escapeHtml(launcherError)}</div>` : ''}
           <button type="button" class="fd-btn fd-btn-primary fd-w-full" id="fd_arc_start" ${missing.length > 0 ? 'disabled' : ''}>🎬 开始执导</button>
-          <div class="fd-muted-note">固定黄金节数 + 无限自由轮数：呼吸轮把整轮让给日常六轨；切入 / 落子 / 尾声由手牌与三档分流阀接管。</div>
+          <div class="fd-muted-note">固定黄金节数 + 无限自由轮数：空轮让整轮给日常；切入 / 落子 / 尾声由手牌与三档分流阀接管。</div>
         </div>
       </div>`;
   }
@@ -2735,6 +2803,25 @@ export function createMicroPanel({
           }
           return;
         }
+        const paceBtn = target.closest?.('[data-fd-arc-pace]');
+        if (paceBtn) {
+          const next = paceBtn.getAttribute('data-fd-arc-pace');
+          if (next === 'natural' || next === 'compact') {
+            launcherPaceMode = next;
+            launcherError = '';
+            render();
+          }
+          return;
+        }
+        const remindBtn = target.closest?.('[data-fd-arc-remind]');
+        if (remindBtn) {
+          launcherRemindInterval = normalizeArcRemindInterval(
+            remindBtn.getAttribute('data-fd-arc-remind'),
+            launcherRemind(getGlobalSettings()),
+          );
+          render();
+          return;
+        }
         if (target.id === 'fd_arc_start') {
           handleStartArc();
           return;
@@ -2869,6 +2956,9 @@ export function createMicroPanel({
             launcherSkeletonId = prev.skeletonId || '';
             launcherEndingTone = prev.endingTone || '';
             launcherPaceMode = prev.paceMode || null;
+            launcherRemindInterval = prev.remindInterval !== undefined && prev.remindInterval !== null
+              ? normalizeArcRemindInterval(prev.remindInterval, ARC_REMIND_INTERVAL_DEFAULT)
+              : null;
             launcherPreferredTwistLifecycle = prev.twist?.lifecycle || 'mid_ambush';
             launcherTwistEnabled = Boolean(prev.twist);
             const prevPhases = (prev.beats || []).map((beat) => beat.phase).filter((phase) => ['P1', 'P2', 'P3', 'P4'].includes(phase));
@@ -2895,6 +2985,13 @@ export function createMicroPanel({
     }
 
     arcPane?.addEventListener('input', (e) => {
+      if (e.target?.id === 'fd_arc_remind_interval') {
+        const raw = String(e.target.value ?? '').trim();
+        if (raw === '') return;
+        launcherRemindInterval = normalizeArcRemindInterval(raw, launcherRemind(getGlobalSettings()));
+        syncLauncherRemindUi(el, launcherRemindInterval);
+        return;
+      }
       if (e.target?.id === 'fd_arc_gravity') {
         launcherGravity = e.target.value;
         updateLauncherGate(el);
@@ -2909,6 +3006,11 @@ export function createMicroPanel({
     arcPane?.addEventListener('change', (e) => {
       const t = e.target;
       if (!t) return;
+      if (t.id === 'fd_arc_remind_interval') {
+        launcherRemindInterval = normalizeArcRemindInterval(t.value, launcherRemind(getGlobalSettings()));
+        render();
+        return;
+      }
       if (t.id === 'fd_arc_ending_tone') {
         launcherEndingTone = t.value;
         return;

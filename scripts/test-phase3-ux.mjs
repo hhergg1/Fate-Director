@@ -11,6 +11,7 @@ import { createLifecycleController } from '../src/lifecycle.js';
 import { createMicroPanel, computePanelGeometry } from '../src/ui/microPanel.js';
 import { createArcReviewModal } from '../src/ui/arcReviewModal.js';
 import { createHandPopover } from '../src/ui/handPopover.js';
+import { createNudgePopover } from '../src/ui/nudgePopover.js';
 import { createPromptInspectorModal, computeInspectorGeometry } from '../src/ui/promptInspectorModal.js';
 import { buildInspectorPreview, buildLastPromptView, splitPromptByHeadings, cueToSingleDecision } from '../src/ui/promptPreview.js';
 import { createWorkbenchModal, resolveWorkbenchTarget, detectExternalEndpointChanges } from '../src/ui/workbenchModal.js';
@@ -18,7 +19,7 @@ import { createStatusBadge } from '../src/ui/statusBadge.js';
 import { executeFdCommand } from '../src/st/slashCommands.js';
 import { createSettingsDrawer, deriveRunMode } from '../src/st/drawerSettings.js';
 import { composeDirectorPrompt } from '../src/promptComposer.js';
-import { buildArcTurnDecision, ensurePendingHand, startArc, validateArcSetup } from '../src/storyArcEngine.js';
+import { buildArcTurnDecision, concludeArc, ensurePendingHand, startArc, validateArcSetup } from '../src/storyArcEngine.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -440,6 +441,7 @@ async function bootUiHarness({ withArc = false, setup = null, extraThemes = fals
   let statusBadge = null;
   let arcReview = null;
   let handPopover = null;
+  let nudgePopover = null;
   let promptInspector = null;
   let microPanel = null;
   let workbench = null;
@@ -460,6 +462,7 @@ async function bootUiHarness({ withArc = false, setup = null, extraThemes = fals
     microPanel?.render();
     arcReview?.render();
     handPopover?.refresh();
+    nudgePopover?.refresh();
     promptInspector?.render();
   };
 
@@ -499,6 +502,7 @@ async function bootUiHarness({ withArc = false, setup = null, extraThemes = fals
     getGlobalSettings: () => getGlobalSettings(host),
     getChatState: () => getChatState(host),
     getRuntimeData: () => runtimeData,
+    getInFlight: () => lifecycle.getInFlightTurn(),
     onStateChanged: refresh,
     onOverlayVisibilityChanged: () => {},
   });
@@ -513,7 +517,10 @@ async function bootUiHarness({ withArc = false, setup = null, extraThemes = fals
     onOpenWorkbench: (tab) => workbench.open(tab || 'rules'),
     onOpenArcReview: () => arcReview.open(),
     onOpenPromptInspector: () => promptInspector.open(),
-    onOpenHandPopover: (anchor) => handPopover.open(anchor),
+    onOpenHandPopover: (anchor) => {
+      nudgePopover?.close();
+      handPopover.open(anchor);
+    },
     onOverlayVisibilityChanged: () => {},
     onSetDisplayMode: () => {},
   });
@@ -536,8 +543,23 @@ async function bootUiHarness({ withArc = false, setup = null, extraThemes = fals
     onCancelArmedDaily: () => { lifecycle.cancelArmedDaily(); refresh(); },
     onOpenArcPanel: (anchor) => microPanel.openLauncher(anchor),
     onClearDice: () => { lifecycle.cancelArmedRoll(); refresh(); },
-    onToggleHandPopover: (anchor) => handPopover.toggle(anchor),
+    onToggleHandPopover: (anchor) => {
+      nudgePopover?.close();
+      handPopover.toggle(anchor);
+    },
+    onArcNudgeRequested: (anchor) => nudgePopover?.openFromCapsule(anchor),
     onSetDisplayMode: () => {},
+  });
+  nudgePopover = createNudgePopover({
+    host,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    getInFlight: () => lifecycle.getInFlightTurn(),
+    getAnchor: () => statusBadge.getArcCapsuleElement(),
+    onBeforeOpen: () => handPopover.close(),
+    onOpenPanel: (anchor) => microPanel.open(anchor || null, 'arc'),
+    onStateChanged: refresh,
   });
   statusBadge.ensureMounted();
   refresh();
@@ -579,6 +601,7 @@ async function bootUiHarness({ withArc = false, setup = null, extraThemes = fals
     try { microPanel.close(); } catch { /* noop */ }
     try { arcReview.close(); } catch { /* noop */ }
     try { handPopover.close(); } catch { /* noop */ }
+    try { nudgePopover.close(); } catch { /* noop */ }
     try { promptInspector.close(); } catch { /* noop */ }
     try { workbench.close(); } catch { /* noop */ }
     try { statusBadge.destroy?.(); } catch { /* noop */ }
@@ -586,7 +609,7 @@ async function bootUiHarness({ withArc = false, setup = null, extraThemes = fals
   };
 
   return {
-    dom, host, gs, cs, lifecycle, runtimeData, microPanel, arcReview, handPopover, promptInspector, workbench,
+    dom, host, gs, cs, lifecycle, runtimeData, microPanel, arcReview, handPopover, nudgePopover, promptInspector, workbench,
     statusBadge, refresh, startArcForUi, cleanup,
   };
 }
@@ -1306,6 +1329,313 @@ test('UI-V2-12 顶栏与移动端结构：手牌小气泡挂载、无 fixed 底�
     ui.cs.activeArc.paused = true;
     ui.refresh();
     assert.equal(ui.dom.body.querySelector('.fd-hand-bubble').style.display, 'none');
+  } finally {
+    ui.cleanup();
+  }
+});
+
+test('UI-V2-13 出牌节奏：点击切换并贯穿题材/骨架/蓝图往返；提醒草稿、沿用上次与工作台默认', async () => {
+  const ui = await bootUiHarness();
+  try {
+    let panel = await openArcTab(ui);
+    assert.match(panel.textContent, /隔轮出牌（日常更活跃）/);
+    assert.match(panel.textContent, /每轮出牌（剧情更紧凑）/);
+    assert.equal(panel.textContent.includes('自然呼吸'), false, '开局表单不得再出现旧黑话「自然呼吸」');
+    assert.equal(panel.textContent.includes('紧凑推演'), false, '开局表单不得再出现旧黑话「紧凑推演」');
+    assert.equal(panel.querySelector('[data-fd-arc-pace="natural"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(panel.querySelector('[data-fd-arc-pace="natural"]').classList.contains('fd-btn-primary'), true);
+
+    const beforeSnapshot = JSON.stringify(ui.cs);
+    click(panel, '[data-fd-arc-pace="compact"]');
+    panel = panelRoot(ui);
+    assert.equal(JSON.stringify(ui.cs), beforeSnapshot, '切节奏草稿不得改动存档');
+    assert.equal(panel.querySelector('[data-fd-arc-pace="compact"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(panel.querySelector('[data-fd-arc-pace="compact"]').classList.contains('fd-btn-primary'), true);
+    assert.equal(panel.querySelector('[data-fd-arc-pace="natural"]').getAttribute('aria-pressed'), 'false');
+    assert.match(panel.querySelector('#fd_arc_pace_hint').textContent, /每轮都出故事牌密集推进/);
+
+    // 题材、骨架、蓝图来回操作后，节奏草稿绝不能被重置覆盖。
+    click(panel, '#fd_arc_theme_picker_open');
+    setValue(panel, '#fd_arc_theme_search', 'M01');
+    click(panel, '[data-fd-pick-theme="M01"]');
+    click(panel, '[data-fd-arc-picker-close="theme"]');
+    panel = panelRoot(ui);
+    assert.equal(panel.querySelector('#fd_arc_pace_compact').getAttribute('aria-pressed'), 'true', '题材选择后节奏草稿必须保留');
+    click(panel, '#fd_arc_skeleton_picker_open');
+    click(panel, '[data-fd-pick-skeleton="sk_classic_4"]');
+    panel = panelRoot(ui);
+    assert.equal(panel.querySelector('#fd_arc_pace_compact').getAttribute('aria-pressed'), 'true', '骨架选择后节奏草稿必须保留');
+    click(panel, '#fd_arc_blueprints_open');
+    click(panel, '[data-fd-blueprint="bp_01"]');
+    click(panel, '#fd_arc_apply_blueprint');
+    panel = panelRoot(ui);
+    assert.equal(panel.querySelector('#fd_arc_pace_compact').getAttribute('aria-pressed'), 'true', '蓝图预填后节奏草稿必须保留');
+
+    // 推进提醒默认继承全局 3 轮；快捷胶囊与数字输入同步草稿。
+    assert.equal(panel.querySelector('[data-fd-arc-remind="3"]').getAttribute('aria-pressed'), 'true');
+    click(panel, '[data-fd-arc-remind="2"]');
+    panel = panelRoot(ui);
+    assert.equal(panel.querySelector('[data-fd-arc-remind="2"]').classList.contains('fd-btn-primary'), true);
+    assert.equal(panel.querySelector('[data-fd-arc-remind="2"]').getAttribute('aria-pressed'), 'true');
+    const reminderInput = panel.querySelector('#fd_arc_remind_interval');
+    assert.equal(reminderInput.getAttribute('value'), '2');
+    dispatchInput(reminderInput, '5');
+    assert.equal(panel.querySelector('[data-fd-arc-remind="5"]').classList.contains('fd-btn-primary'), true, '输入数字必须同步高亮快捷胶囊');
+    assert.equal(panel.querySelector('[data-fd-arc-remind="2"]').classList.contains('fd-btn-primary'), false);
+    assert.equal(panel.querySelector('[data-fd-arc-remind="5"]').getAttribute('aria-pressed'), 'true');
+    assert.match(panel.querySelector('#fd_arc_remind_hint').textContent, /每 5 轮提醒/);
+
+    setValue(panel, '#fd_arc_gravity', '雨夜旧信里藏着未说完的告别');
+    click(panel, '#fd_arc_start');
+    assert.ok(ui.cs.activeArc, '条件齐备后应正常起幕');
+    assert.equal(ui.cs.activeArc.paceMode, 'compact', '启动后必须落盘为 compact');
+    assert.equal(ui.cs.activeArc.remindInterval, 5);
+    assert.equal(ui.cs.activeArc.nextRemindTurn, 5);
+    assert.equal(ui.gs.lastArcSetup.paceMode, 'compact');
+    assert.equal(ui.gs.lastArcSetup.remindInterval, 5);
+
+    // 「带着前情开下一幕」：沿用上一幕的节奏与提醒。
+    concludeArc(ui.cs, ui.runtimeData.storyLexicon);
+    ui.refresh();
+    panel = panelRoot(ui);
+    assert.ok(panel.querySelector('#fd_concluded_next'), '结案后应提供带前情开下一幕');
+    click(panel, '#fd_concluded_next');
+    panel = panelRoot(ui);
+    assert.equal(panel.querySelector('#fd_arc_pace_compact').getAttribute('aria-pressed'), 'true', '下一幕沿用紧凑节奏');
+    assert.equal(panel.querySelector('#fd_arc_remind_interval').getAttribute('value'), '5', '下一幕沿用提醒间隔');
+
+    // 工作台默认提醒写入全局设置。
+    ui.workbench.open('rules');
+    const backdrop = ui.dom.body.querySelector('.fd-modal-backdrop');
+    assert.ok(backdrop.querySelector('#fd_arc_default_remind'), '工作台应有默认推进提醒数值设置');
+    assert.match(backdrop.textContent, /本层 Swipe \/ 重roll 不计数/);
+    assert.equal(backdrop.querySelector('#fd_arc_default_remind').getAttribute('value'), '3');
+    change(backdrop, '#fd_arc_default_remind', { value: '4' });
+    assert.equal(ui.gs.arcDefaultRemindInterval, 4);
+  } finally {
+    ui.cleanup();
+  }
+});
+
+test('UI-V2-14 推进提醒：微点零占位、气泡动态几何、忽略后下轮再弹、snooze 开关与手牌互斥', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    const arc = ui.cs.activeArc;
+    assert.ok(arc);
+    arc.turnsInBeat = 3;
+    arc.nextRemindTurn = 3;
+    ui.refresh();
+
+    const controls = ui.dom.body.querySelector('.fd-mes-controls');
+    const dot = controls.querySelector('.fd-nudge-dot');
+    assert.ok(dot, '到点必须渲染顶栏提醒微点');
+    assert.ok(dot.closest ? dot.closest('.fd-mes-arc-wrap') : true, '微点必须位于故事链胶囊定位包裹层');
+    assert.equal(controls.querySelectorAll('.fd-mes-group').length, 3, '微点不得新增胶囊组');
+    assert.equal(controls.querySelector('.fd-nudge-dot').tagName, 'SPAN', '微点不能是按钮');
+    assert.equal(dot.style.display, 'block');
+    assert.equal(dot.getAttribute('aria-hidden'), 'true');
+    const arcGroup = controls.querySelector('.fd-mes-arc');
+    assert.ok(arcGroup.querySelector('.fd-hand-bubble'), '手牌气泡仍留在故事链胶囊组内');
+    assert.equal(ui.dom.body.querySelector('.fd-nudge-popover'), null, '未触发前不凭空生成浮层');
+
+    // 真实 Commit 后自动重开：已聊 3 轮且到点。
+    assert.equal(ui.nudgePopover.notifyTurnCommitted(), true);
+    const pop = ui.dom.body.querySelector('.fd-nudge-popover');
+    assert.ok(pop, '到点后应自动出现推进提醒浮层');
+    assert.match(pop.textContent, /已聊 3 轮/);
+    assert.match(pop.textContent, /推进到下一节吗/);
+    assert.ok(pop.querySelector('[data-fd-nudge-action="pivot"]'));
+    assert.ok(pop.querySelector('[data-fd-nudge-action="skip"]'));
+    assert.ok(pop.querySelector('[data-fd-nudge-action="snooze"]'));
+    assert.ok(pop.querySelector('[data-fd-nudge-action="panel"]'));
+    assert.ok(pop.style.top && pop.style.left && pop.style.maxHeight && pop.style.width, '必须动态写 top/left/maxHeight/width');
+    assert.equal(pop.style.bottom, undefined, '绝不能用 bottom 定位');
+    assert.equal(pop.style.inset, undefined, '绝不能用 inset 定位');
+    assert.equal(pop.style.right, undefined, '绝不能用 right 定位');
+
+    // 点击外部只收起；不改轮数，微点仍在。
+    dispatchClick(ui.dom.body);
+    assert.equal(ui.nudgePopover.isOpen(), false);
+    assert.equal(pop.style.display, 'none');
+    assert.equal(dot.style.display, 'block', '关闭气泡后微点仍应保持，允许点胶囊重开');
+
+    // 点胶囊重开（真实浏览器捕获阶段优先；这里直接调用同一入口）。
+    assert.equal(ui.nudgePopover.openFromCapsule(arcGroup), true);
+    assert.equal(ui.nudgePopover.isOpen(), true);
+    assert.match(pop.textContent, /已聊 3 轮/);
+
+    // 手牌与提醒严格互斥：手牌打开时提醒关；提醒开时手牌关。
+    click(controls, '.fd-hand-bubble');
+    assert.equal(ui.handPopover.isOpen(), true);
+    assert.equal(ui.nudgePopover.isOpen(), false, '打开手牌浮层必须收起推进提醒');
+    assert.equal(ui.nudgePopover.openFromCapsule(arcGroup), true);
+    assert.equal(ui.handPopover.isOpen(), false, '打开推进提醒必须收起手牌浮层');
+
+    // 生成开始：只为流式输出让路，收起浮层但绝不改轮数/阈值；微点保留。
+    const beforeInterrupt = { turns: arc.turnsInBeat, next: arc.nextRemindTurn };
+    ui.nudgePopover.notifyGenerationStarted();
+    assert.equal(ui.nudgePopover.isOpen(), false, 'GENERATION_STARTED 必须收起浮层');
+    assert.deepEqual({ turns: arc.turnsInBeat, next: arc.nextRemindTurn }, beforeInterrupt, '生成开始/中断绝不递增轮数或改提醒阈值');
+    assert.equal(dot.style.display, 'block', '生成期间微点仍保留到点状态');
+    assert.equal(ui.nudgePopover.notifyTurnCommitted(), true, '下一轮真实提交到点后应再次自动弹出');
+    assert.match(pop.textContent, /已聊 3 轮/);
+
+    // snooze：本层延后到 +3，微点隐藏；第 4/5 轮不再提醒，第 6 轮再次自动弹出。
+    click(pop, '[data-fd-nudge-action="snooze"]');
+    assert.equal(arc.nextRemindTurn, 6);
+    assert.equal(ui.nudgePopover.isOpen(), false);
+    ui.refresh();
+    assert.equal(dot.style.display, 'none', '延后后微点隐藏');
+    for (const turns of [4, 5]) {
+      arc.turnsInBeat = turns;
+      ui.refresh();
+      assert.equal(ui.nudgePopover.notifyTurnCommitted(), false);
+    }
+    arc.turnsInBeat = 6;
+    assert.equal(ui.nudgePopover.notifyTurnCommitted(), true);
+    assert.match(ui.dom.body.querySelector('.fd-nudge-popover').textContent, /已聊 6 轮/);
+  } finally {
+    ui.cleanup();
+  }
+});
+
+test('UI-V2-15 提醒动作与手牌快捷换节：下轮收口/取消、直接进下节、末节正式落幕；大纲运行中切换', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    const arc = ui.cs.activeArc;
+    const lexicon = ui.runtimeData.storyLexicon;
+
+    // 大纲弹窗顶部：运行中切节奏、改提醒，立即落盘并重算手牌。
+    ui.arcReview.open();
+    let modal = ui.dom.body.querySelector('.fd-arc-review-modal');
+    assert.ok(modal.querySelector('#fd_review_pacing_card'), '大纲顶部应有出牌节奏与推进提醒区');
+    assert.equal(modal.querySelector('[data-fd-review-pace="natural"]').getAttribute('aria-pressed'), 'true');
+    click(modal, '[data-fd-review-pace="compact"]');
+    modal = ui.dom.body.querySelector('.fd-arc-review-modal');
+    assert.equal(arc.paceMode, 'compact');
+    assert.equal(modal.querySelector('[data-fd-review-pace="compact"]').getAttribute('aria-pressed'), 'true');
+    assert.match(modal.querySelector('#fd_review_pace_hint').textContent, /每轮都出故事牌密集推进/);
+    assert.match(modal.textContent, /当前节奏：⚡ 每轮出牌（剧情更紧凑）/);
+    assert.ok(arc.pendingHand, '切换节奏后手牌仍应就绪');
+    click(modal, '[data-fd-review-remind="2"]');
+    modal = ui.dom.body.querySelector('.fd-arc-review-modal');
+    assert.equal(arc.remindInterval, 2);
+    assert.equal(arc.nextRemindTurn, 2);
+    assert.equal(modal.querySelector('[data-fd-review-remind="2"]').classList.contains('fd-btn-primary'), true);
+    const reviewInput = modal.querySelector('#fd_review_remind_interval');
+    dispatchInput(reviewInput, '4');
+    assert.equal(modal.querySelector('[data-fd-review-remind="4"]').classList.contains('fd-btn-primary'), true, '大纲输入提醒数字必须同步快捷胶囊');
+    dispatchChange(reviewInput, { value: '4' });
+    modal = ui.dom.body.querySelector('.fd-arc-review-modal');
+    assert.equal(arc.remindInterval, 4);
+    assert.equal(arc.nextRemindTurn, 4);
+    ui.arcReview.close();
+
+    // 手牌浮层底部快捷换节。
+    const bubble = ui.dom.body.querySelector('.fd-hand-bubble');
+    assert.ok(bubble);
+    click(bubble);
+    let hand = ui.dom.body.querySelector('.fd-hand-popover');
+    assert.ok(hand);
+    assert.ok(hand.querySelector('[data-fd-hand-action="reroll"]'), '原有手牌动作必须保留');
+    let quick = hand.querySelector('.fd-hand-quick');
+    assert.ok(quick, '手牌浮层底部应有快捷换节条');
+    assert.match(quick.textContent, /阶段控制：/);
+    assert.ok(quick.querySelector('[data-fd-hand-action="pivot"]'));
+    assert.ok(quick.querySelector('[data-fd-hand-action="skip-next"]'));
+    assert.equal(quick.textContent.includes('取消收口'), false);
+
+    click(quick, '[data-fd-hand-action="pivot"]');
+    hand = ui.dom.body.querySelector('.fd-hand-popover');
+    assert.equal(arc.pivotArmed, true, '手牌快捷条「下轮收口」必须挂起 pivot');
+    assert.ok(hand);
+    assert.match(hand.querySelector('.fd-hand-quick').textContent, /取消收口/);
+    click(hand.querySelector('[data-fd-hand-action="pivot"]'));
+    hand = ui.dom.body.querySelector('.fd-hand-popover');
+    assert.equal(arc.pivotArmed, false, '再次点击应取消收口挂起');
+    click(hand.querySelector('[data-fd-hand-action="skip-next"]'));
+    assert.equal(arc.stageIndex, 1, '直接进下节必须前进一节');
+    assert.equal(arc.turnsInBeat, 0);
+    assert.equal(arc.nextRemindTurn, 4, '跳节后按当前提醒间隔重新起算');
+    assert.equal(arc.lastFloorSnapshot, null, '跳节后旧快照清空');
+
+    // 便签：模拟末节手牌，检查「尾声控制：正式落幕」。
+    arc.stageIndex = arc.beats.length - 1;
+    arc.turnsInBeat = 2;
+    arc.manualRestOverride = 'force_weave';
+    arc.pivotArmed = false;
+    arc.nextRemindTurn = 4;
+    ensurePendingHand(arc, lexicon, { force: true });
+    ui.refresh();
+    if (!ui.handPopover.isOpen()) {
+      click(ui.dom.body.querySelector('.fd-hand-bubble'));
+    }
+    hand = ui.dom.body.querySelector('.fd-hand-popover');
+    assert.ok(hand, '末节应可打开手牌浮层');
+    quick = hand.querySelector('.fd-hand-quick');
+    assert.match(quick.textContent, /尾声控制：/);
+    assert.ok(quick.querySelector('[data-fd-hand-action="conclude"]'));
+    assert.equal(quick.querySelector('[data-fd-hand-action="pivot"]'), null);
+    click(quick, '[data-fd-hand-action="conclude"]');
+    assert.equal(ui.cs.activeArc, null);
+    assert.ok(ui.cs.lastConcludedArc, '末节正式落幕应归档 lastConcludedArc');
+    assert.equal(ui.handPopover.isOpen(), false);
+  } finally {
+    ui.cleanup();
+  }
+});
+
+test('UI-V2-16 推进提醒浮层的三种明确动作：下轮收口、直接进下节、正式落幕', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    const arc = ui.cs.activeArc;
+    arc.turnsInBeat = 3;
+    arc.nextRemindTurn = 3;
+    ui.refresh();
+    assert.equal(ui.nudgePopover.notifyTurnCommitted(), true);
+    let pop = ui.dom.body.querySelector('.fd-nudge-popover');
+    click(pop, '[data-fd-nudge-action="pivot"]');
+    assert.equal(arc.pivotArmed, true, '下轮收口必须挂起 pivot');
+    assert.equal(ui.nudgePopover.isOpen(), false, '动作后关闭气泡');
+    ui.refresh();
+    assert.equal(ui.dom.body.querySelector('.fd-nudge-dot').style.display, 'none', '挂起后微点立即隐藏');
+
+    // 直接进下节：从下一节 0 轮重新起算。
+    arc.pivotArmed = false;
+    arc.turnsInBeat = 3;
+    arc.nextRemindTurn = 3;
+    ui.refresh();
+    assert.equal(ui.nudgePopover.notifyTurnCommitted(), true);
+    pop = ui.dom.body.querySelector('.fd-nudge-popover');
+    click(pop, '[data-fd-nudge-action="skip"]');
+    assert.equal(arc.stageIndex, 1);
+    assert.equal(arc.turnsInBeat, 0);
+    assert.equal(arc.nextRemindTurn, 3);
+    assert.equal(arc.lastFloorSnapshot, null);
+    assert.equal(ui.nudgePopover.isOpen(), false);
+    ui.refresh();
+    assert.equal(ui.dom.body.querySelector('.fd-nudge-dot').style.display, 'none');
+
+    // 末节：文案切换为正式落幕。
+    const last = arc.beats.length - 1;
+    arc.stageIndex = last;
+    arc.pivotArmed = false;
+    arc.turnsInBeat = 3;
+    arc.nextRemindTurn = 3;
+    ui.refresh();
+    assert.equal(ui.nudgePopover.notifyTurnCommitted(), true);
+    pop = ui.dom.body.querySelector('.fd-nudge-popover');
+    assert.match(pop.textContent, /尾声/);
+    assert.match(pop.textContent, /要正式落幕吗/);
+    assert.ok(pop.querySelector('[data-fd-nudge-action="conclude"]'));
+    assert.equal(pop.querySelector('[data-fd-nudge-action="skip"]'), null);
+    click(pop, '[data-fd-nudge-action="conclude"]');
+    assert.equal(ui.cs.activeArc, null);
+    assert.ok(ui.cs.lastConcludedArc);
+    assert.equal(ui.nudgePopover.isOpen(), false);
+    ui.refresh();
+    const dotAfterConclude = ui.dom.body.querySelector('.fd-nudge-dot');
+    assert.ok(dotAfterConclude === null || dotAfterConclude.style.display === 'none', '落幕后提醒微点必须隐藏');
   } finally {
     ui.cleanup();
   }

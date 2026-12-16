@@ -2,7 +2,12 @@
  * 故事链 v2.0 起幕器：严格校验 + 结构骨架 / 沙盒构建 + 暗牌选择 + 预抽首牌。
  * 零 AI、零网络、零后台续编；严格拒绝缺主轴 / 缺题材 / 缺骨架。
  */
-import { ARC_ENDINGS, ARC_PACES } from '../../core/schema.js';
+import {
+  ARC_ENDINGS,
+  ARC_PACES,
+  ARC_REMIND_INTERVAL_DEFAULT,
+  normalizeArcRemindInterval,
+} from '../../core/schema.js';
 import {
   computeArcDomains,
   computeIntensityTier,
@@ -251,7 +256,7 @@ export function validateArcSetup({ setup = {}, lexicon = null, globalSettings = 
 }
 
 /** 从蓝图生成仅用于表单预填的 setup（不启动）。 */
-export function buildSetupFromBlueprint(blueprint, { paceMode = 'natural' } = {}) {
+export function buildSetupFromBlueprint(blueprint, { paceMode = 'natural', remindInterval = ARC_REMIND_INTERVAL_DEFAULT } = {}) {
   if (!blueprint || typeof blueprint !== 'object') return null;
   const themes = (Array.isArray(blueprint.themes) ? blueprint.themes : []).map((theme) => ({
     id: theme.id,
@@ -264,6 +269,7 @@ export function buildSetupFromBlueprint(blueprint, { paceMode = 'natural' } = {}
     twistEnabled: true,
     endingTone: blueprint.defaultEndingTone || 'return_normal',
     paceMode: ARC_PACES.includes(paceMode) ? paceMode : 'natural',
+    remindInterval: normalizeArcRemindInterval(remindInterval, ARC_REMIND_INTERVAL_DEFAULT),
     preferredTwistLifecycle: blueprint.recommendedTwistLifecycle || 'mid_ambush',
   };
 }
@@ -301,6 +307,11 @@ export function startArc({
   const paceMode = ARC_PACES.includes(setup.paceMode)
     ? setup.paceMode
     : (ARC_PACES.includes(globalSettings?.arcDefaultPace) ? globalSettings.arcDefaultPace : 'natural');
+  const globalRemind = normalizeArcRemindInterval(
+    globalSettings?.arcDefaultRemindInterval,
+    ARC_REMIND_INTERVAL_DEFAULT,
+  );
+  const remindInterval = normalizeArcRemindInterval(setup.remindInterval, globalRemind);
   const priorAct = Number(chatState.lastConcludedArc?.actNumber);
   const actNumber = Number.isFinite(Number(setup.actNumber)) && Number(setup.actNumber) >= 1
     ? Math.min(99, Math.floor(Number(setup.actNumber)))
@@ -318,6 +329,8 @@ export function startArc({
     turnsInBeat: 0,
     totalTurnsSpent: 0,
     paceMode,
+    remindInterval,
+    nextRemindTurn: remindInterval > 0 ? remindInterval : null,
     pivotArmed: false,
     manualRestOverride: null,
     endingTone,
@@ -342,6 +355,7 @@ export function startArc({
       twistEnabled: setup.twistEnabled !== false,
       endingTone,
       paceMode,
+      remindInterval,
     };
   }
   return arc;

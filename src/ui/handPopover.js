@@ -13,10 +13,13 @@ import { escapeHtml } from './dom.js';
 import {
   HAND_STATE_LABELS,
   SUB_STATE_ICONS,
+  armPivotNextTurn,
+  concludeArc,
   ensurePendingHand,
   rerollPendingHand,
   resolveArcSubState,
   setCurrentBeatFocus,
+  skipToNextBeat,
   togglePendingHandLock,
 } from '../storyArcEngine.js';
 import { VALVE_LABELS, resolveDailyValveMode } from '../engines/arc/arcOrchestration.js';
@@ -238,6 +241,20 @@ export function createHandPopover({
     const focusNote = beat?.beatFocusNote || '';
     const disabledAttr = inFlight ? ' disabled aria-disabled="true"' : '';
     const actionTitle = inFlight ? '命运演算中，暂不可改牌' : '';
+    const beats = Array.isArray(arc.beats) ? arc.beats : [];
+    const currentStage = Math.max(0, Math.min(Number(arc.stageIndex) || 0, Math.max(0, beats.length - 1)));
+    const finalStage = currentStage >= Math.max(0, beats.length - 1);
+    const quickHtml = finalStage
+      ? `<div class="fd-hand-quick">
+          <span class="fd-hand-quick-label">尾声控制：</span>
+          <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="conclude" ${disabledAttr} title="${escapeHtml(actionTitle || '正式落幕本幕')}">🏁 正式落幕</button>
+        </div>`
+      : `<div class="fd-hand-quick">
+          <span class="fd-hand-quick-label">阶段控制：</span>
+          <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="pivot" ${disabledAttr} title="${escapeHtml(actionTitle || (arc.pivotArmed ? '取消挂起收口' : '挂起下轮落子收口'))}">${arc.pivotArmed ? '⚡ 取消收口' : '⚡ 下轮收口'}</button>
+          <span class="fd-dot-sep">·</span>
+          <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="skip-next" ${disabledAttr} title="${escapeHtml(actionTitle || '立即进入下一节')}">⏭️ 直接进下节</button>
+        </div>`;
 
     const twistBlock = twist
       ? (twistMasked
@@ -305,6 +322,7 @@ export function createHandPopover({
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="focus" ${disabledAttr} title="${escapeHtml(actionTitle || '给本节加一句临时焦点')}">✏️ 加戏</button>
         ${restBtn}
       </div>
+      ${quickHtml}
     `;
     rootEl.setAttribute('data-fd-hand-state', state || '');
     position();
@@ -391,6 +409,21 @@ export function createHandPopover({
         setCurrentBeatFocus(arc, value);
         editingFocus = false;
         focusDraft = '';
+        commit();
+        return;
+      }
+      case 'pivot': {
+        armPivotNextTurn(arc, arc.pivotArmed !== true, lexicon, { dailyIsPureSolo });
+        commit();
+        return;
+      }
+      case 'skip-next': {
+        skipToNextBeat(arc, lexicon, { dailyIsPureSolo });
+        commit();
+        return;
+      }
+      case 'conclude': {
+        concludeArc(cs, lexicon);
         commit();
         return;
       }

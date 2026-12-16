@@ -15,6 +15,8 @@ import {
   ARC_ONION_MODES,
   ARC_PACES,
   ARC_SUB_STATES,
+  ARC_REMIND_INTERVAL_DEFAULT,
+  normalizeArcRemindInterval,
   STORY_DOMAIN_IDS,
   STORY_VECTOR_IDS,
 } from '../../core/schema.js';
@@ -201,6 +203,67 @@ export function resolveArcSubState(activeArc) {
   }
   if (activeArc.paceMode === 'compact') return 'play_weave';
   return turns % 2 === 1 ? 'play_rest' : 'play_weave';
+}
+
+/**
+ * 阶段推进提醒是否到点：暂停 / 挂起落子 / 关闭提醒时一律不提醒。
+ * 纯读取，不改 activeArc；Swipe 重投的轮数正确性由快照回滚保证。
+ */
+export function isArcAdvanceRemindDue(activeArc) {
+  return Boolean(
+    activeArc
+    && !activeArc.paused
+    && activeArc.remindInterval > 0
+    && !activeArc.pivotArmed
+    && activeArc.nextRemindTurn != null
+    && activeArc.turnsInBeat >= activeArc.nextRemindTurn,
+  );
+}
+
+/** 新节从 0 轮开始时，下一次提醒落在第 remindInterval 轮；关闭则 null。 */
+export function nextRemindTurnForNewBeat(activeArc) {
+  const interval = normalizeArcRemindInterval(activeArc?.remindInterval, ARC_REMIND_INTERVAL_DEFAULT);
+  return interval > 0 ? interval : null;
+}
+
+/** 「⏳ X 轮后再说」：仅当提醒开启时，从当前已演轮数顺延 X 轮。 */
+export function snoozeArcAdvanceReminder(activeArc) {
+  if (!activeArc || typeof activeArc !== 'object') return null;
+  if (!(activeArc.remindInterval > 0)) return activeArc.nextRemindTurn ?? null;
+  const turns = Math.max(0, Math.floor(Number(activeArc.turnsInBeat) || 0));
+  activeArc.nextRemindTurn = turns + Number(activeArc.remindInterval);
+  return activeArc.nextRemindTurn;
+}
+
+/**
+ * 运行中修改提醒间隔，并让下一次提醒符合直觉：
+ * - 关闭、或此前已到点：从当前轮数重新顺延 X 轮；
+ * - 此前未到点：设为 max(当前+1, X)，若当前轮数已 ≥ X 则设为 当前+X。
+ */
+export function setArcRemindInterval(activeArc, nextX) {
+  if (!activeArc || typeof activeArc !== 'object') return 0;
+  const turns = Math.max(0, Math.floor(Number(activeArc.turnsInBeat) || 0));
+  const prevInterval = normalizeArcRemindInterval(activeArc.remindInterval, ARC_REMIND_INTERVAL_DEFAULT);
+  const prevNextRaw = activeArc.nextRemindTurn;
+  const prevNext = prevNextRaw === null || prevNextRaw === undefined || prevNextRaw === ''
+    ? null
+    : Number(prevNextRaw);
+  const wasTriggered = prevInterval > 0
+    && prevNext !== null
+    && Number.isFinite(prevNext)
+    && turns >= prevNext;
+  const interval = normalizeArcRemindInterval(nextX, prevInterval);
+  activeArc.remindInterval = interval;
+  if (interval === 0) {
+    activeArc.nextRemindTurn = null;
+  } else if (prevInterval === 0 || wasTriggered) {
+    activeArc.nextRemindTurn = turns + interval;
+  } else if (turns >= interval) {
+    activeArc.nextRemindTurn = turns + interval;
+  } else {
+    activeArc.nextRemindTurn = Math.max(turns + 1, interval);
+  }
+  return interval;
 }
 
 /** @deprecated v7 名称兼容别名，等价于 resolveArcSubState。 */
@@ -585,6 +648,7 @@ export function skipToNextBeat(activeArc, lexicon, options = {}) {
   if (activeArc.stageIndex >= activeArc.beats.length - 1) return false;
   activeArc.stageIndex += 1;
   activeArc.turnsInBeat = 0;
+  activeArc.nextRemindTurn = nextRemindTurnForNewBeat(activeArc);
   activeArc.pivotArmed = false;
   activeArc.manualRestOverride = null;
   activeArc.lastFloorSnapshot = null;
@@ -601,6 +665,7 @@ export function jumpToFinale(activeArc, lexicon, options = {}) {
   if (!activeArc || !Array.isArray(activeArc.beats) || activeArc.beats.length === 0) return false;
   activeArc.stageIndex = activeArc.beats.length - 1;
   activeArc.turnsInBeat = 0;
+  activeArc.nextRemindTurn = nextRemindTurnForNewBeat(activeArc);
   activeArc.pivotArmed = false;
   activeArc.manualRestOverride = null;
   activeArc.lastFloorSnapshot = null;
