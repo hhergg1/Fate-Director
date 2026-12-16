@@ -7,12 +7,10 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'data');
 
-const FILE_STORY_1 = path.join(ROOT, 'Fate & Weave 全量纯方向叙事向量词库 (v5.0 3360+完整版).md');
-const FILE_STORY_2 = path.join(ROOT, 'Fate & Weave 全量纯方向叙事向量词库补全篇 (M14补全-M28 + 24套纯方向骨架.md');
 // v6.0：日常相关的全部详细源文档已无损整合进这一个文件，构建只读它。
 const FILE_DAILY = path.join(ROOT, 'lexicon_daily_pure.md');
-// 故事链元数据（烈度 / 语义域 / 独处适配）的唯一真相源：第「五」节的元数据表。
-const FILE_STORY_META = path.join(ROOT, 'lexicon_story_arc_pure.md');
+// 故事链 v2.0 词库唯一真相源：VN 向量 / 题材模块 / 结构骨架 / 蓝图 / 暗牌 / 尾声 / 主轴参考全部在此。
+const FILE_STORY_LEXICON = path.join(ROOT, 'lexicon_story_arc_pure.md');
 
 /** 故事链语义域与日常 v6.0 完全对齐；烈度三档与运行时 ARC_INTENSITIES 一致。 */
 export const STORY_DOMAIN_IDS = ['life', 'romance', 'social', 'world'];
@@ -33,57 +31,6 @@ function readDailyLayers() {
 
 const DAILY_LAYERS = readDailyLayers();
 
-const META_SLOGAN_REWRITES = {
-  'V05#100': '防御微松的瞬间，角色展露出超越表面设定的鲜活本真',
-  'V06#100': '脱口而出的话语天然带有角色独一无二的语气指纹与思考惯性',
-  'V07#99': '张弛错落的节奏交替推进，让长段相处始终保持新鲜呼吸感',
-  'V08#99': '把情绪藏进具体五感细节之中，不靠直白说教点破心意',
-  'V08#100': '空气里流动的微弱声响与光线变化，本身便足够承载整场张力',
-  'V09#100': '角色顺着自身独立的念头与执拗行动，展现鲜活自主的生命力',
-  'V10#91': '多角色按各自当下关注点自然插话接茬，彼此独立流动交织',
-  'M02#66': '带着几分接地气的生活烟火气，打破过于精致规整的场景距离感',
-  'M03#71': '以极度克制留白的微动作与停顿，传递绵长安静的治愈余温',
-  'M06#70': '精明角色在各自意想不到的认知盲区里一本正经地接连翻车',
-  'M07#62': '乌龙与包袱接二连三密集响起，几乎不给局中人喘息圆场的空隙',
-  'M07#70': '彻底抛开日常的拘谨体面与常规顾忌，放飞脱线展开荒诞闹剧',
-  'M08#61': '群像对话按照各自立场与关系亲疏错落流动，彼此独立互动',
-  'M09#61': '各方守住体面教养与底线，用带刺的礼貌与潜台词展开暗流交锋',
-  'M11#52': '每一丝心动试探都顺着角色独有的性格声线自然流露，绝不甜腻浮夸',
-  'M13#69': '经历过这一次毫无保留的坦诚后，角色展现出沉甸甸的真实灵魂重量',
-  'M13#70': '一次直击心底的剖白留下绵长后劲，悄悄改变往后许久的相处底色',
-  'M15#79': '每一次轻度试探都在越界前半寸点到为止，留出耐人寻味的想象留白',
-  'M16#70': '靠着极近距离的氛围、眼神、呼吸与权力微差，把禁忌张力拉满',
-  'M16#78': '即便衣着严密整齐，极近的压迫感与体温依然制造出强烈感官刺激',
-  'M17#5': '将全部感知聚光灯打在一处具体触感上（湿热温差、掌心阻力或细微水声）',
-  'M17#54': '避开单调重复的动作模式，每一步都引入全新的感官焦点或节奏博弈',
-  'M17#89': '每一次亲密触碰与呼吸交错都紧扣当下情动，推动彼此羁绊悄然深化',
-  'M18#61': '事后温存细密绵长，把“被小心翼翼珍视与温柔善后”的安全感填满',
-  'M19#44': '交锋中动作衔接利落干脆、重心与受力真实可感，每招皆有清晰反馈',
-  'M19#75': '凌厉痛快又扣人心弦的激烈交锋，余韵让人久久难平',
-  'M20#45': '智斗交锋步步为营、伏笔与条件有迹可循，全凭算计与观察逆转胜负',
-  'M20#69': '对手与同伴皆保持清醒机敏的头脑，凭阅历与细节博弈决出高下',
-  'M21#61': '周遭风土与异质法则借由沿途遭遇自然流露，于细节中感受世界厚度',
-  'M23#52': '不急于赶路打卡，而是停驻在旅途中最具人情味与空气感的细碎片段',
-  'M23#62': '哪怕只是短暂的近郊漫游，沿途光影与闲谈也透出流动的诗意质感',
-  'M23#73': '迎着晨风启程、伴着晚霞歇脚，把每一程都过得舒缓从容而饱满',
-  'M24#39': '每一条推论皆严格锚定在先前真实出现的客观细节与时间差之中',
-  'M24#60': '线索严密咬合、节奏层层递进，反转既出人意料又完全合乎情理',
-  'M25#69': '不靠血腥惊吓，全凭细微的规则违和与逻辑悬念营造刺骨寒意',
-  'M25#70': '熟悉日常骤然泛起陌生诡异的质感，令人脊背发凉又欲罢不能',
-  'M26#62': '即便是小圈子里的微妙立场角力，也透出步步惊心的利益博弈张力',
-  'M27#50': '对手并非愚钝之辈，全靠漂亮的声东击西与时间差信息战稳稳得手',
-  'M28#58': '放下非黑即白的简单评判，直面幽微复杂且充满灰度的人性真相',
-  'M28#69': '突破常规非黑即白的安稳边界，直抵充满宿命重量与灵魂深度的拉扯',
-};
-
-const FORBIDDEN_META_KEYWORDS = [
-  '纸片人', 'AI', '读者', '观众', '长线跑团', '叙事语言', '排排坐',
-  '安全舒适区', '高水准', '工业糖精', '低俗直白', '机械描写', '设定说明书',
-  '流水账', '机械降神', '降智套路', '扁平叙事', '安全叙事边界', '无菌感',
-  '审美疲劳', '动作分镜', '空洞对波', '干巴巴', '神棍式', '本格', '社会派',
-  '公路电影', '散文诗', '新怪谈', '都市传说', '把笔墨', '笔触写出', '写足',
-];
-
 const SINGLE_TURN_REPLACEMENTS = [
   ['静电', '细微刺痛'],
   ['学术', '严谨考据'],
@@ -94,40 +41,6 @@ const SINGLE_TURN_REPLACEMENTS = [
   ['在走廊或角落', '在私下角落'],
   ['走廊', '私下角落'],
 ];
-
-const MODULE_META = {
-  M01: { family: 'A', familyName: '日常与生活质感', name: '轻日常与空气感' },
-  M02: { family: 'A', familyName: '日常与生活质感', name: '活人毛边与生活微摩擦' },
-  M03: { family: 'A', familyName: '日常与生活质感', name: '闲适治愈与留白温存' },
-  M04: { family: 'A', familyName: '日常与生活质感', name: '经营养成与日常事务推进' },
-  M05: { family: 'A', familyName: '日常与生活质感', name: '节庆聚会与特殊时段氛围' },
-  M06: { family: 'B', familyName: '喜剧与群像化学', name: '轻喜剧与认知错位' },
-  M07: { family: 'B', familyName: '喜剧与群像化学', name: '荒诞脱线与失控升级' },
-  M08: { family: 'B', familyName: '喜剧与群像化学', name: '群像日常与多边化学反应', context_req: ['multi_npc'] },
-  M09: { family: 'B', familyName: '喜剧与群像化学', name: '暗流修罗场与多方较劲', context_req: ['multi_npc'] },
-  M10: { family: 'C', familyName: '情感、纯爱与深度羁绊', name: '慢热破冰与暗糖偏心' },
-  M11: { family: 'C', familyName: '情感、纯爱与深度羁绊', name: '恋爱拉扯与双向试探' },
-  M12: { family: 'C', familyName: '情感、纯爱与深度羁绊', name: '热恋黏糊与日常甜度' },
-  M13: { family: 'C', familyName: '情感、纯爱与深度羁绊', name: '灵魂剖白与脆弱托付' },
-  M14: { family: 'C', familyName: '情感、纯爱与深度羁绊', name: '照料依赖与无声守护' },
-  M15: { family: 'D', familyName: '擦边与亲密光谱', name: '暧昧挑逗与感官试探', tier: 'edge_tease' },
-  M16: { family: 'D', familyName: '擦边与亲密光谱', name: '极限寸止与禁忌张力', tier: 'edge_tease' },
-  M17: { family: 'D', familyName: '擦边与亲密光谱', name: '亲密前戏与节奏拉扯', tier: 'nsfw_play' },
-  M18: { family: 'D', familyName: '擦边与亲密光谱', name: '深度沉沦、反差破防与事后余韵', tier: 'nsfw_play' },
-  M19: { family: 'E', familyName: '冒险、智斗与世界冲突', name: '热血交锋与战局反转' },
-  M20: { family: 'E', familyName: '冒险、智斗与世界冲突', name: '机制智斗与信息博弈' },
-  M21: { family: 'E', familyName: '冒险、智斗与世界冲突', name: '未知探索与奇遇变数' },
-  M22: { family: 'E', familyName: '冒险、智斗与世界冲突', name: '承压求生与绝境周旋' },
-  M23: { family: 'E', familyName: '冒险、智斗与世界冲突', name: '漫游迁徙与沿途见闻' },
-  M24: { family: 'F', familyName: '悬疑、权谋与高概念', name: '线索推理与真相剥离' },
-  M25: { family: 'F', familyName: '悬疑、权谋与高概念', name: '规则异化与日常违和' },
-  M26: { family: 'F', familyName: '悬疑、权谋与高概念', name: '权谋博弈与立场站队' },
-  M27: { family: 'F', familyName: '悬疑、权谋与高概念', name: '精密共犯与隐秘行动' },
-  M28: { family: 'F', familyName: '悬疑、权谋与高概念', name: '认知错位、宿命与伦理灰区' },
-  M29: { family: 'G', familyName: '特殊关系与时间纵深', name: '立场对立与被迫同盟' },
-  M30: { family: 'G', familyName: '特殊关系与时间纵深', name: '师徒传承与上下位越界' },
-  M31: { family: 'G', familyName: '特殊关系与时间纵深', name: '别离缺席与重逢回响' },
-};
 
 const SINGLE_MODULE_ORDER = [
   { id: 'life_friction', num: '①', name: '物理微摩擦与环境落地', icon: '☕', color: '#6b9b8e', safeRandom: true, category: 'daily' },
@@ -178,270 +91,591 @@ function parseNumberedStream(text) {
   return results;
 }
 
-// ---------- 故事链词库解析（v5.1：多节状态机 + 清洗表 + 突变器 + 亲和/混血矩阵） ----------
-// 每份主词库 Markdown 都按 `## ` 标题切换解析模式，绝不再用「进入骨架节就永不返回」的布尔开关。
-const STORY_SECTION_MODES = [
-  [/^##\s+一、\s*M14/, 'modules'],
-  [/^##\s+二、/, 'modules'],
-  [/^##\s+三、/, 'modules'],
-  [/^##\s+四、/, 'modules'],
-  [/^##\s+五、/, 'skeletons'],
-  [/^##\s+六、/, 'rewrites'],
-  [/^##\s+七、/, 'twists'],
-  [/^##\s+八、/, 'affinity'],
-  [/^##\s+九、/, 'hybrid'],
+// ---------- 故事链词库 v2.0（织布版）：解析 + 静态质检（唯一源：lexicon_story_arc_pure.md） ----------
+export const STORY_PHASE_IDS = ['P1', 'P2', 'P3', 'P4'];
+export const STORY_FAMILY_IDS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+export const STORY_ENDING_IDS = ['return_normal', 'open_hook', 'with_cost', 'aftershock'];
+export const STORY_TWIST_LIFECYCLES = ['mid_ambush', 'two_stage', 'finale_encore'];
+const STORY_SKELETON_IDS = [
+  'sk_classic_4', 'sk_slow_tide_4', 'sk_confined_4', 'sk_onion_5', 'sk_double_peak_5',
+  'sk_countdown_5', 'sk_chekhov_5', 'sk_rashomon_5', 'sk_trial_error_5', 'sk_sandbox',
 ];
 
-function extractModuleMentions(cell) {
-  return [...String(cell || '').matchAll(/\b(M\d{2})\b/g)].map((m) => m[1]);
+/** “豆瓣影评式”空泛评价黑名单：命中即构建失败。 */
+const STORY_FILLER_RE = /燃而不尬|赢得漂亮|高水准|名场面|足以照亮|喘息的机会|完美平衡|顶级|教科书级|堪称|影评|观众|读者|长线跑团|本格|社会派|公路电影|散文诗|新怪谈|都市传说|把笔墨|笔触|写足|令人拍案叫绝|令人啧啧称奇|回味无穷|酣畅淋漓|扣人心弦|赏心悦目|精彩纷呈|电影级|电影感|封神|绝了|后劲|回甘|甜度|高甜|上头|杀人于无形|长情笃定|暗糖|人间烟火|烟火气|滤镜|极致|完美|惊艳|丝滑|张力十足|高级感|氛围感|仪式感|治愈|松弛感|生命力|魅力|迷人|性感|慵懒|缱绻|缠绵|宠溺|戏剧张力|情感共鸣|化学反应|灵魂契合|完美无缺|十全十美|酣畅|淋漓尽致|丝丝入扣|层层递进|荡气回肠|余音绕梁|戳中|泪点|泪目|直击人心|心弦|心颤|心头一暖|暖到|甜到|酥到|苏到|燃爆|爽快|畅快|解压|令人|扣人心|引人入胜|满堂彩|全场哗然|震惊全场|惊艳全场/;
+const STORY_NEUTRAL_RE = /(?:双方|两人|二人|两个人|双人)/;
+const STORY_PHASE_SET = new Set(STORY_PHASE_IDS);
+const STORY_DOMAIN_SET = new Set(STORY_DOMAIN_IDS);
+const STORY_INTENSITY_SET = new Set(STORY_INTENSITY_IDS);
+const STORY_TWIST_SET = new Set(STORY_TWIST_LIFECYCLES);
+const STORY_ENDING_SET = new Set(STORY_ENDING_IDS);
+const STORY_TIER_SET = new Set(['edge_tease', 'nsfw_play']);
+
+function storyFail(message) {
+  throw new Error(`故事链词库静态质检失败：${message}`);
 }
 
-/**
- * 解析故事链元数据表：`| `ID` | 类型 | 烈度 | 域, 域 | ✅/❌ |`。
- * 重复 ID、非法域、非法烈度一律抛错，绝不静默跳过。
- *
- * @param {string} raw 源文档全文
- * @returns {Map<string, {kind:'module'|'skeleton'|'twist', intensity:string, domains:string[], allowSolo:boolean}>}
- */
-export function parseStoryMetadata(raw) {
-  const meta = new Map();
-  const rowRe = /^\|\s*`([A-Za-z0-9_]+)`\s*\|\s*(module|skeleton|twist)\s*\|\s*([a-z]+)\s*\|\s*([a-z,\s]+?)\s*\|\s*(✅|❌)\s*\|$/;
-  for (const line of String(raw || '').replace(/\r\n/g, '\n').split('\n')) {
-    const match = line.trim().match(rowRe);
-    if (!match) continue;
-    const [, id, kind, intensityRaw, domainsRaw, soloRaw] = match;
-    if (meta.has(id)) throw new Error(`故事链元数据重复：${id}`);
-    const intensity = intensityRaw.trim();
-    if (!STORY_INTENSITY_IDS.includes(intensity)) {
-      throw new Error(`故事链元数据烈度非法：${id} → ${intensity}`);
-    }
-    const domains = domainsRaw.split(',').map((d) => d.trim()).filter(Boolean);
-    if (domains.length === 0) throw new Error(`故事链元数据缺少语义域：${id}`);
-    for (const domain of domains) {
-      if (!STORY_DOMAIN_IDS.includes(domain)) {
-        throw new Error(`故事链元数据语义域非法：${id} → ${domain}`);
-      }
-    }
-    meta.set(id, {
-      kind,
-      intensity,
-      domains: [...new Set(domains)],
-      allowSolo: soloRaw === '✅',
-    });
-  }
-  return meta;
+function parseStoryBool(value, where) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (['true', '1', 'yes', '✅'].includes(raw)) return true;
+  if (['false', '0', 'no', '❌'].includes(raw)) return false;
+  storyFail(`${where} 布尔值非法：${value}`);
+  return false;
 }
 
-function buildStoryArcAssets(rewriteLog) {
-  const raw1 = fs.readFileSync(FILE_STORY_1, 'utf8');
-  const raw2 = fs.readFileSync(FILE_STORY_2, 'utf8');
-  const dimensions = [];
-  const modules = [];
-  const skeletons = [];
-  const twistModifiers = [];
-  const beatRoleAffinity = {};
-  const hybridCompatibility = {};
-  const mdRewrites = {};
+function parseStoryList(value, { numeric = false, where = '' } = {}) {
+  const raw = String(value ?? '').trim();
+  if (!raw || raw === '—' || raw === '-') return [];
+  return raw.split(/[,，]/).map((entry) => {
+    const text = entry.trim();
+    if (!text) return '';
+    return numeric ? Number(text) : text;
+  }).filter((entry) => entry !== '');
+}
 
-  // ---- File 1：V01–V12 底层维度 + M01–M13 主题模块（M14 前 10 词）
-  let current = null;
-  let buffer = [];
-  const flush1 = () => {
-    if (!current) return;
-    const joined = buffer.join('\n').trim();
-    let items = parseNumberedStream(joined);
-    if (current.id === 'M14') items = items.filter((it) => it.num <= 10);
-    if (items.length > 0) {
-      current._rawItems = items;
-      if (current.kind === 'V') dimensions.push(current);
-      else modules.push(current);
-    }
-    current = null;
-    buffer = [];
-  };
-
-  for (const line of raw1.split(/\r?\n/)) {
-    const vMatch = line.match(/^###\s+(V\d{2})\s*·\s*(.+?)（/);
-    const mMatch = line.match(/^####\s+(M\d{2})\s*·\s*(.+?)（/);
-    if (vMatch) {
-      flush1();
-      current = { kind: 'V', id: vMatch[1], name: vMatch[2].trim() };
-    } else if (mMatch) {
-      flush1();
-      current = { kind: 'M', id: mMatch[1], name: mMatch[2].trim() };
-    } else if (/^---/.test(line) || /^##\s+/.test(line)) {
-      flush1();
-    } else if (current && line.trim()) {
-      buffer.push(line.trim());
-    }
+function parseStoryMetadataLine(line) {
+  const match = String(line).trim().match(/^>\s*元数据：(.+)$/);
+  if (!match) return null;
+  const out = {};
+  for (const part of match[1].split(/\s*｜\s*/)) {
+    const idx = part.indexOf('=');
+    if (idx < 1) storyFail(`元数据字段缺少 “=”：${part}`);
+    out[part.slice(0, idx).trim()] = part.slice(idx + 1).trim();
   }
-  flush1();
+  return out;
+}
 
-  // ---- File 2：M14 续 + M15–M31 + 骨架 + 清洗表 + 突变器 + 亲和 + 混血
-  let mode = 'modules';
-  let current2 = null;
-  let buffer2 = [];
-  let skeletonGroup = '';
+function stripBackticks(value) {
+  return String(value ?? '').replace(/`/g, '').trim();
+}
 
-  const flush2 = () => {
-    if (!current2) return;
-    const items = parseNumberedStream(buffer2.join('\n').trim());
-    if (current2.id === 'M14') {
-      const m14 = modules.find((m) => m.id === 'M14');
-      if (!m14) throw new Error('M14 base not found in File 1');
-      m14._rawItems = m14._rawItems.concat(items);
-    } else if (items.length > 0) {
-      current2._rawItems = items;
-      modules.push(current2);
-    }
-    current2 = null;
-    buffer2 = [];
+function tableCells(line) {
+  const trimmed = String(line).trim();
+  if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) return null;
+  return trimmed.slice(1, -1).split('|').map((cell) => cell.trim());
+}
+
+/** 解析 lexicon_story_arc_pure.md 全文（不做阈值断言，供 validateStoryLexicon 使用）。 */
+export function parseStoryLexicon(raw) {
+  const story = {
+    version: '2.0',
+    families: [],
+    modules: [],
+    dimensions: [],
+    skeletons: [],
+    blueprints: [],
+    twists: [],
+    endingTones: [],
+    gravityReferences: [],
   };
+  let section = '';
+  let currentFamily = null;
+  let currentModule = null;
+  let currentPhase = null;
+  let currentDimension = null;
+  let currentSkeleton = null;
+  let currentGravityGroup = null;
+  let inModuleList = false;
 
-  for (const line of raw2.split(/\r?\n/)) {
-    if (/^##\s+/.test(line)) {
-      flush2();
-      const found = STORY_SECTION_MODES.find(([re]) => re.test(line));
-      mode = found ? found[1] : null;
+  const sectionHeaders = [
+    [/^## 一、/, 'dimensions'],
+    [/^## 二、/, 'modules'],
+    [/^## 三、/, 'skeletons'],
+    [/^## 四、/, 'blueprints'],
+    [/^## 五、/, 'twists'],
+    [/^## 六、/, 'endingTones'],
+    [/^## 七、/, 'gravity'],
+  ];
+
+  for (const rawLine of String(raw ?? '').replace(/\r\n/g, '\n').split('\n')) {
+    const line = rawLine.replace(/\s+$/, '');
+    if (/^## /.test(line)) {
+      const found = sectionHeaders.find(([re]) => re.test(line));
+      section = found ? found[1] : 'ignore';
+      currentFamily = null;
+      currentModule = null;
+      currentPhase = null;
+      currentDimension = null;
+      currentSkeleton = null;
+      currentGravityGroup = null;
       continue;
     }
-    if (mode === 'modules') {
-      const mMatch = line.match(/^####\s+(M\d{2})\s*·\s*(.+?)（/);
-      if (mMatch) {
-        flush2();
-        current2 = { kind: 'M', id: mMatch[1], name: mMatch[2].trim() };
-      } else if (/^---/.test(line)) {
-        flush2();
-      } else if (current2 && line.trim()) {
-        buffer2.push(line.trim());
-      }
-      continue;
-    }
-    if (mode === 'skeletons') {
-      const grpMatch = line.match(/^###\s+([A-Z])\.\s*(.+)$/);
-      if (grpMatch) {
-        skeletonGroup = `${grpMatch[1]}. ${grpMatch[2].trim()}`;
+    if (!section || section === 'ignore') continue;
+
+    if (section === 'dimensions') {
+      const heading = line.match(/^### (V\d{2}) · (.+)$/);
+      if (heading) {
+        currentDimension = { id: heading[1], name: heading[2].trim(), phaseAffinity: [], conflictTags: [], count: 0, vectors: [] };
+        story.dimensions.push(currentDimension);
         continue;
       }
-      const rowMatch = line.match(/^\|\s*`(sk_[^`]+)`\s*\|\s*([^|]+)\|\s*([^|]+)\|$/);
-      if (rowMatch) {
-        const beats = rowMatch[3]
-          .trim()
-          .split(/\s*→\s*/)
-          .map((b) => b.replace(/^\d+\.\s*/, '').trim())
-          .filter(Boolean);
-        skeletons.push({ id: rowMatch[1].trim(), title: rowMatch[2].trim(), group: skeletonGroup, beats });
+      const meta = parseStoryMetadataLine(line);
+      if (meta && currentDimension) {
+        if (meta.phaseAffinity !== undefined) currentDimension.phaseAffinity = parseStoryList(meta.phaseAffinity, { where: `${currentDimension.id}.phaseAffinity` });
+        if (meta.conflictTags !== undefined) currentDimension.conflictTags = parseStoryList(meta.conflictTags, { where: `${currentDimension.id}.conflictTags` });
+        continue;
       }
-      continue;
-    }
-    if (mode === 'rewrites') {
-      const rowMatch = line.match(/^\|\s*`([VM]\d{2})\s*#(\d+)`\s*\|([^|]+)\|([^|]+)\|$/);
-      if (rowMatch) mdRewrites[`${rowMatch[1]}#${rowMatch[2]}`] = rowMatch[4].trim();
-      continue;
-    }
-    if (mode === 'twists') {
-      const rowMatch = line.match(/^\|\s*`(tw_[^`]+)`\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|$/);
-      if (rowMatch) {
-        twistModifiers.push({
-          id: rowMatch[1].trim(),
-          name: rowMatch[2].trim(),
-          beats: [...rowMatch[3].matchAll(/Beat\s*(\d)/g)].map((m) => Number(m[1])),
-          directive: rowMatch[4].trim(),
+      const item = line.match(/^\d+\.\s+(.+)$/);
+      if (item && currentDimension) {
+        currentDimension.count += 1;
+        currentDimension.vectors.push({
+          id: `${currentDimension.id}_${String(currentDimension.count).padStart(3, '0')}`,
+          text: item[1].trim(),
         });
       }
       continue;
     }
-    if (mode === 'affinity') {
-      const rowMatch = line.match(/^\|\s*Beat\s*(\d)\s*\|([^|]+)\|$/);
-      if (rowMatch) beatRoleAffinity[rowMatch[1]] = [...rowMatch[2].matchAll(/V\d{2}/g)].map((m) => m[0]);
+
+    if (section === 'modules') {
+      const familyHeading = line.match(/^### ([A-H]) 家族 · (.+)$/);
+      if (familyHeading) {
+        currentFamily = { id: familyHeading[1], name: familyHeading[2].trim() };
+        if (!story.families.some((entry) => entry.id === currentFamily.id)) story.families.push({ ...currentFamily });
+        currentModule = null;
+        currentPhase = null;
+        continue;
+      }
+      const moduleHeading = line.match(/^#### (M\d{2}) · (.+)$/);
+      if (moduleHeading) {
+        currentModule = {
+          id: moduleHeading[1],
+          name: moduleHeading[2].trim(),
+          family: currentFamily?.id || '',
+          familyName: currentFamily?.name || '',
+          intensity: '',
+          domains: [],
+          allowSolo: false,
+          _phaseText: { P1: [], P2: [], P3: [], P4: [] },
+        };
+        currentPhase = null;
+        story.modules.push(currentModule);
+        continue;
+      }
+      const meta = parseStoryMetadataLine(line);
+      if (meta && currentModule) {
+        if (meta.family !== undefined) {
+          currentModule.family = meta.family;
+          const family = story.families.find((entry) => entry.id === currentModule.family);
+          if (family) currentModule.familyName = family.name;
+        }
+        if (meta.intensity !== undefined) currentModule.intensity = meta.intensity;
+        if (meta.domains !== undefined) currentModule.domains = parseStoryList(meta.domains, { where: `${currentModule.id}.domains` });
+        if (meta.allowSolo !== undefined) currentModule.allowSolo = parseStoryBool(meta.allowSolo, `${currentModule.id}.allowSolo`);
+        if (meta.tier !== undefined) currentModule.tier = meta.tier;
+        if (meta.soloOnly !== undefined) currentModule.soloOnly = parseStoryBool(meta.soloOnly, `${currentModule.id}.soloOnly`);
+        if (meta.conflictTags !== undefined) currentModule.conflictTags = parseStoryList(meta.conflictTags, { where: `${currentModule.id}.conflictTags` });
+        continue;
+      }
+      const phaseHeading = line.match(/^\*\*【(P[1-4]) · [^*]+】\*\*$/);
+      if (phaseHeading && currentModule) {
+        currentPhase = phaseHeading[1];
+        continue;
+      }
+      const item = line.match(/^\d+\.\s+(.+)$/);
+      if (item && currentModule && currentPhase) {
+        currentModule._phaseText[currentPhase].push(item[1].trim());
+      }
       continue;
     }
-    if (mode === 'hybrid') {
-      const rowMatch = line.match(/^\|\s*\*\*([A-G])\s*家族[^|]*\*\*\s*\|([^|]+)\|([^|]+)\|$/);
-      if (rowMatch) {
-        const spice = extractModuleMentions(rowMatch[2]);
-        hybridCompatibility[rowMatch[1]] = {
-          spice,
-          exclude: extractModuleMentions(rowMatch[3]),
-          adaptive: spice.length === 0,
+
+    if (section === 'skeletons') {
+      const heading = line.match(/^### (sk_[a-z0-9_]+) · (.+)$/);
+      if (heading) {
+        currentSkeleton = {
+          id: heading[1],
+          name: heading[2].trim(),
+          title: heading[2].trim(),
+          fixedBeats: null,
+          rhythm: '',
+          defaultEndingTone: '',
+          beats: [],
+          editable: false,
         };
+        story.skeletons.push(currentSkeleton);
+        continue;
       }
+      const meta = parseStoryMetadataLine(line);
+      if (meta && currentSkeleton) {
+        if (meta.fixedBeats !== undefined) {
+          currentSkeleton.fixedBeats = /^\d+$/.test(meta.fixedBeats) ? Number(meta.fixedBeats) : meta.fixedBeats;
+        }
+        if (meta.rhythm !== undefined) currentSkeleton.rhythm = meta.rhythm;
+        if (meta.defaultEndingTone !== undefined) currentSkeleton.defaultEndingTone = meta.defaultEndingTone;
+        if (meta.editable !== undefined) currentSkeleton.editable = parseStoryBool(meta.editable, `${currentSkeleton.id}.editable`);
+        continue;
+      }
+      const cells = tableCells(line);
+      if (cells && currentSkeleton && cells.length === 7 && /^\d+$/.test(cells[0])) {
+        currentSkeleton.beats.push({
+          beatIndex: Number(cells[0]),
+          phase: cells[1],
+          title: cells[2],
+          structuralTask: cells[3],
+          vectorAffinity: parseStoryList(cells[4], { where: `${currentSkeleton.id}.vectorAffinity` }),
+          onionLockMode: cells[5],
+          isTwistAnchor: parseStoryBool(cells[6], `${currentSkeleton.id}.isTwistAnchor`),
+        });
+      }
+      continue;
+    }
+
+    if (section === 'blueprints') {
+      const cells = tableCells(line);
+      if (!cells || cells.length !== 7) continue;
+      const id = stripBackticks(cells[0]);
+      if (!/^bp_\d{2}$/.test(id)) continue;
+      const primary = parseStoryList(stripBackticks(cells[3]), { where: `${id}.primary` });
+      const spice = parseStoryList(stripBackticks(cells[4]), { where: `${id}.spice` });
+      story.blueprints.push({
+        id,
+        name: cells[1],
+        skeletonId: stripBackticks(cells[2]),
+        themes: [
+          ...primary.map((themeId) => ({ id: themeId, primary: true })),
+          ...spice.map((themeId) => ({ id: themeId, primary: false })),
+        ],
+        recommendedTwistLifecycle: stripBackticks(cells[5]),
+        defaultEndingTone: stripBackticks(cells[6]),
+      });
+      continue;
+    }
+
+    if (section === 'twists') {
+      const cells = tableCells(line);
+      if (!cells || cells.length !== 7) continue;
+      const id = stripBackticks(cells[0]);
+      if (!/^tw_\d{2}$/.test(id)) continue;
+      const seedRaw = cells[5] === '—' || cells[5] === '-' ? '' : cells[5];
+      story.twists.push({
+        id,
+        name: cells[1],
+        lifecycle: stripBackticks(cells[2]),
+        intensity: stripBackticks(cells[3]),
+        allowSolo: parseStoryBool(cells[4], `${id}.allowSolo`),
+        seedCue: seedRaw || null,
+        revealCue: cells[6],
+      });
+      continue;
+    }
+
+    if (section === 'endingTones') {
+      const cells = tableCells(line);
+      if (!cells || cells.length !== 4) continue;
+      const id = stripBackticks(cells[0]);
+      if (!STORY_ENDING_IDS.includes(id)) continue;
+      story.endingTones.push({ id, name: cells[1], icon: cells[2], cue: cells[3] });
+      continue;
+    }
+
+    if (section === 'gravity') {
+      const heading = line.match(/^### ([a-z][a-z0-9_]*) · (.+)$/);
+      if (heading) {
+        currentGravityGroup = { id: heading[1], name: heading[2].trim() };
+        continue;
+      }
+      const cells = tableCells(line);
+      if (!cells || cells.length !== 2 || !currentGravityGroup) continue;
+      const id = stripBackticks(cells[0]);
+      if (!/^g_\d{2}$/.test(id)) continue;
+      story.gravityReferences.push({ id, group: currentGravityGroup.id, groupName: currentGravityGroup.name, text: cells[1] });
     }
   }
-  flush2();
 
-  const rewriteMap = { ...META_SLOGAN_REWRITES, ...mdRewrites };
-  const memoryRe = /(前文|旧事|回声|兑现)/;
-  const cleanVectorList = (groupList) =>
-    groupList.map((grp) => {
-      const vectors = grp._rawItems.map((it) => {
-        const key = `${grp.id}#${it.num}`;
-        let text = it.content;
-        if (rewriteMap[key]) {
-          rewriteLog.push({ key, from: text, to: rewriteMap[key] });
-          text = rewriteMap[key];
+  for (const mod of story.modules) {
+    const phases = {};
+    let total = 0;
+    for (const phase of STORY_PHASE_IDS) {
+      const texts = mod._phaseText[phase];
+      phases[phase] = texts.map((text, idx) => ({
+        id: `${mod.id}_${phase}_${String(idx + 1).padStart(3, '0')}`,
+        phase,
+        text,
+      }));
+      total += phases[phase].length;
+    }
+    mod.phases = phases;
+    mod.count = total;
+    delete mod._phaseText;
+  }
+  for (const dim of story.dimensions) dim.count = dim.vectors.length;
+
+  return story;
+}
+
+function assertStoryCleanText(text, where) {
+  if (typeof text !== 'string' || text.trim().length === 0) storyFail(`${where} 文案为空`);
+  if (STORY_FILLER_RE.test(text)) storyFail(`${where} 命中影评废话黑名单：${text}`);
+  if (STORY_NEUTRAL_RE.test(text)) storyFail(`${where} 仍有非中性措辞：${text}`);
+}
+
+/** 深度静态质检：任何数量 / 引用 / 枚举 / 黑名单 / 中性化 / 重复 ID 问题都直接抛错。 */
+export function validateStoryLexicon(input) {
+  if (!input || typeof input !== 'object') storyFail('解析结果为空');
+  const story = input;
+  const families = Array.isArray(story.families) ? story.families : [];
+  const modules = Array.isArray(story.modules) ? story.modules : [];
+  const dimensions = Array.isArray(story.dimensions) ? story.dimensions : [];
+  const skeletons = Array.isArray(story.skeletons) ? story.skeletons : [];
+  const blueprints = Array.isArray(story.blueprints) ? story.blueprints : [];
+  const twists = Array.isArray(story.twists) ? story.twists : [];
+  const endingTones = Array.isArray(story.endingTones) ? story.endingTones : [];
+  const gravityReferences = Array.isArray(story.gravityReferences) ? story.gravityReferences : [];
+
+  const familyById = new Map();
+  if (families.length !== STORY_FAMILY_IDS.length) storyFail(`家族数量异常：${families.length}（期望 ${STORY_FAMILY_IDS.length}）`);
+  for (const [idx, id] of STORY_FAMILY_IDS.entries()) {
+    const family = families[idx];
+    if (!family || family.id !== id) storyFail(`家族顺序异常：第 ${idx + 1} 个应为 ${id}`);
+    if (typeof family.name !== 'string' || !family.name.trim()) storyFail(`家族 ${id} 名称为空`);
+    if (familyById.has(id)) storyFail(`家族重复：${id}`);
+    familyById.set(id, family.name.trim());
+  }
+
+  if (modules.length !== 37) storyFail(`题材模块数量异常：${modules.length}（期望 37）`);
+  const moduleById = new Map();
+  const moduleCardIds = new Set();
+  for (let i = 0; i < 37; i += 1) {
+    const expectedId = `M${String(i + 1).padStart(2, '0')}`;
+    const mod = modules[i];
+    if (!mod || mod.id !== expectedId) storyFail(`模块顺序异常：第 ${i + 1} 个应为 ${expectedId}`);
+    if (moduleById.has(mod.id)) storyFail(`模块重复：${mod.id}`);
+    if (typeof mod.name !== 'string' || !mod.name.trim()) storyFail(`模块 ${mod.id} 名称为空`);
+    if (!familyById.has(mod.family)) storyFail(`模块 ${mod.id} 家族非法：${mod.family}`);
+    if (mod.familyName !== familyById.get(mod.family)) storyFail(`模块 ${mod.id} familyName 不一致`);
+    if (!STORY_INTENSITY_SET.has(mod.intensity)) storyFail(`模块 ${mod.id} 烈度非法：${mod.intensity}`);
+    if (!Array.isArray(mod.domains) || mod.domains.length === 0) storyFail(`模块 ${mod.id} 缺少语义域`);
+    if (new Set(mod.domains).size !== mod.domains.length) storyFail(`模块 ${mod.id} 语义域重复`);
+    for (const domain of mod.domains) {
+      if (!STORY_DOMAIN_SET.has(domain)) storyFail(`模块 ${mod.id} 语义域非法：${domain}`);
+    }
+    if (typeof mod.allowSolo !== 'boolean') storyFail(`模块 ${mod.id} allowSolo 非布尔`);
+    if (mod.soloOnly !== undefined && typeof mod.soloOnly !== 'boolean') storyFail(`模块 ${mod.id} soloOnly 非布尔`);
+    if (mod.tier !== undefined && !STORY_TIER_SET.has(mod.tier)) storyFail(`模块 ${mod.id} tier 非法：${mod.tier}`);
+    if (mod.conflictTags !== undefined && (!Array.isArray(mod.conflictTags) || mod.conflictTags.some((tag) => typeof tag !== 'string' || !tag))) {
+      storyFail(`模块 ${mod.id} conflictTags 非法`);
+    }
+    if (!mod.phases || typeof mod.phases !== 'object') storyFail(`模块 ${mod.id} 缺少 phases`);
+    const phaseCounts = {};
+    let count = 0;
+    for (const phase of STORY_PHASE_IDS) {
+      const cards = mod.phases[phase];
+      if (!Array.isArray(cards) || cards.length === 0) storyFail(`模块 ${mod.id} 的 ${phase} 桶为空`);
+      phaseCounts[phase] = cards.length;
+      for (const [idx, card] of cards.entries()) {
+        const expectedCardId = `${mod.id}_${phase}_${String(idx + 1).padStart(3, '0')}`;
+        if (!card || card.id !== expectedCardId) storyFail(`模块 ${mod.id} 卡 ID 异常：${card?.id}`);
+        if (card.phase !== phase) storyFail(`模块 ${mod.id} 卡 ${card.id} phase 不一致`);
+        assertStoryCleanText(card.text, `模块 ${mod.id} ${phase}#${idx + 1}`);
+        if (moduleCardIds.has(card.id)) storyFail(`故事链卡 ID 重复：${card.id}`);
+        moduleCardIds.add(card.id);
+        count += 1;
+      }
+    }
+    if (count !== mod.count) storyFail(`模块 ${mod.id} count 不一致：${mod.count} != ${count}`);
+    if (mod.id <= 'M31') {
+      if (count < 55 || count > 65) storyFail(`模块 ${mod.id} 清洗后条数 ${count} 不在 55–65`);
+    } else {
+      if (count !== 40) storyFail(`模块 ${mod.id} 应为 40 条，实际 ${count}`);
+      if (phaseCounts.P1 !== 10 || phaseCounts.P2 !== 14 || phaseCounts.P3 !== 10 || phaseCounts.P4 !== 6) {
+        storyFail(`模块 ${mod.id} 相位分布应为 10/14/10/6，实际 ${JSON.stringify(phaseCounts)}`);
+      }
+    }
+    moduleById.set(mod.id, mod);
+  }
+
+  if (dimensions.length !== 14) storyFail(`向量维度数量异常：${dimensions.length}（期望 14）`);
+  const dimensionById = new Map();
+  const vectorCardIds = new Set();
+  for (let i = 0; i < 14; i += 1) {
+    const expectedId = `V${String(i + 1).padStart(2, '0')}`;
+    const dim = dimensions[i];
+    if (!dim || dim.id !== expectedId) storyFail(`向量维度顺序异常：第 ${i + 1} 个应为 ${expectedId}`);
+    if (dimensionById.has(dim.id)) storyFail(`向量维度重复：${dim.id}`);
+    if (typeof dim.name !== 'string' || !dim.name.trim()) storyFail(`向量维度 ${dim.id} 名称为空`);
+    if (!Array.isArray(dim.phaseAffinity) || dim.phaseAffinity.length === 0) storyFail(`向量维度 ${dim.id} 缺少 phaseAffinity`);
+    if (new Set(dim.phaseAffinity).size !== dim.phaseAffinity.length) storyFail(`向量维度 ${dim.id} phaseAffinity 重复`);
+    for (const phase of dim.phaseAffinity) {
+      if (!STORY_PHASE_SET.has(phase)) storyFail(`向量维度 ${dim.id} phaseAffinity 非法：${phase}`);
+    }
+    if (!Array.isArray(dim.conflictTags) || dim.conflictTags.length === 0 || dim.conflictTags.some((tag) => typeof tag !== 'string' || !tag)) {
+      storyFail(`向量维度 ${dim.id} conflictTags 非法`);
+    }
+    if (dim.id === 'V12' && (dim.phaseAffinity.length !== 1 || dim.phaseAffinity[0] !== 'P4')) {
+      storyFail('V12 必须仅限 P4，严禁进入 P1–P3');
+    }
+    const expectedCount = i < 12 ? 100 : 50;
+    if (!Array.isArray(dim.vectors) || dim.vectors.length !== expectedCount) {
+      storyFail(`向量维度 ${dim.id} 条数异常：${dim.vectors?.length}（期望 ${expectedCount}）`);
+    }
+    if (dim.count !== expectedCount) storyFail(`向量维度 ${dim.id} count 不一致`);
+    for (const [idx, vector] of dim.vectors.entries()) {
+      const expectedVectorId = `${dim.id}_${String(idx + 1).padStart(3, '0')}`;
+      if (!vector || vector.id !== expectedVectorId) storyFail(`向量 ID 异常：${vector?.id}`);
+      assertStoryCleanText(vector.text, `维度 ${dim.id}#${idx + 1}`);
+      if (vectorCardIds.has(vector.id)) storyFail(`向量 ID 重复：${vector.id}`);
+      vectorCardIds.add(vector.id);
+    }
+    dimensionById.set(dim.id, dim);
+  }
+
+  if (skeletons.length !== STORY_SKELETON_IDS.length) storyFail(`结构骨架数量异常：${skeletons.length}（期望 ${STORY_SKELETON_IDS.length}）`);
+  const skeletonById = new Map();
+  for (const [idx, expectedId] of STORY_SKELETON_IDS.entries()) {
+    const sk = skeletons[idx];
+    if (!sk || sk.id !== expectedId) storyFail(`结构骨架顺序异常：第 ${idx + 1} 个应为 ${expectedId}`);
+    if (skeletonById.has(sk.id)) storyFail(`结构骨架重复：${sk.id}`);
+    if (!sk.name || sk.title !== sk.name) storyFail(`结构骨架 ${sk.id} name/title 不一致或为空`);
+    if (!sk.rhythm) storyFail(`结构骨架 ${sk.id} 缺少 rhythm`);
+    if (!STORY_ENDING_SET.has(sk.defaultEndingTone)) storyFail(`结构骨架 ${sk.id} 默认尾声非法：${sk.defaultEndingTone}`);
+    if (!Array.isArray(sk.beats) || sk.beats.length === 0) storyFail(`结构骨架 ${sk.id} 缺少 beats`);
+    const isSandbox = sk.id === 'sk_sandbox';
+    if (isSandbox) {
+      if (sk.fixedBeats !== '2-8') storyFail('sk_sandbox 的 fixedBeats 必须为 "2-8"');
+      if (sk.editable !== true) storyFail('sk_sandbox 必须 editable=true');
+      if (sk.beats.length < 2 || sk.beats.length > 8) storyFail('sk_sandbox 节数应在 2–8');
+    } else {
+      if (![4, 5].includes(sk.fixedBeats)) storyFail(`结构骨架 ${sk.id} 固定节数必须为 4 或 5`);
+      if (sk.beats.length !== sk.fixedBeats) storyFail(`结构骨架 ${sk.id} 节数 ${sk.beats.length} 与 fixedBeats=${sk.fixedBeats} 不符`);
+      if (sk.editable === true) storyFail(`结构骨架 ${sk.id} 不应可编辑`);
+    }
+    let anchorCount = 0;
+    for (const [beatIdx, beat] of sk.beats.entries()) {
+      if (beat.beatIndex !== beatIdx + 1) storyFail(`结构骨架 ${sk.id} 节序号异常`);
+      if (!STORY_PHASE_SET.has(beat.phase)) storyFail(`结构骨架 ${sk.id} beat ${beat.beatIndex} phase 非法`);
+      assertStoryCleanText(beat.title, `结构骨架 ${sk.id} beat ${beat.beatIndex} title`);
+      assertStoryCleanText(beat.structuralTask, `结构骨架 ${sk.id} beat ${beat.beatIndex} task`);
+      if (!Array.isArray(beat.vectorAffinity) || beat.vectorAffinity.length === 0) storyFail(`结构骨架 ${sk.id} beat ${beat.beatIndex} 缺少向量亲和`);
+      if (new Set(beat.vectorAffinity).size !== beat.vectorAffinity.length) storyFail(`结构骨架 ${sk.id} beat ${beat.beatIndex} 向量亲和重复`);
+      for (const vectorId of beat.vectorAffinity) {
+        const dim = dimensionById.get(vectorId);
+        if (!dim) storyFail(`结构骨架 ${sk.id} beat ${beat.beatIndex} 引用了不存在的向量：${vectorId}`);
+        if (!dim.phaseAffinity.includes(beat.phase)) {
+          storyFail(`结构骨架 ${sk.id} beat ${beat.beatIndex}（${beat.phase}）的向量 ${vectorId} 相位亲和非法（${dim.phaseAffinity.join('/')}）`);
         }
-        const entry = {
-          id: `${grp.id}_${String(it.num).padStart(3, '0')}`,
-          index: it.num,
-          text,
-        };
-        if (memoryRe.test(text)) {
-          entry.minTurn = 6;
-          entry.tags = ['memory'];
-        }
-        return entry;
-      });
-      const meta = MODULE_META[grp.id] || {};
-      const out = { id: grp.id, name: grp.name, count: vectors.length, vectors };
-      if (meta.family) out.family = meta.family;
-      if (meta.familyName) out.familyName = meta.familyName;
-      if (meta.context_req) out.context_req = meta.context_req;
-      if (meta.tier) out.tier = meta.tier;
-      return out;
-    });
+      }
+      if (!['full', 'half', 'off'].includes(beat.onionLockMode)) storyFail(`结构骨架 ${sk.id} beat ${beat.beatIndex} 剥洋葱锁非法`);
+      if (typeof beat.isTwistAnchor !== 'boolean') storyFail(`结构骨架 ${sk.id} beat ${beat.beatIndex} isTwistAnchor 非布尔`);
+      if (beat.isTwistAnchor) anchorCount += 1;
+    }
+    if (!isSandbox && anchorCount !== 1) storyFail(`结构骨架 ${sk.id} 应恰有一个暗牌锚点，实际 ${anchorCount}`);
+    if (isSandbox && anchorCount > 1) storyFail('sk_sandbox 至多一个暗牌锚点');
+    skeletonById.set(sk.id, sk);
+  }
 
-  // ---- 元数据（烈度 / 语义域 / 独处适配）：单一真相源在源文档的元数据表里。 ----
-  const storyMeta = parseStoryMetadata(fs.readFileSync(FILE_STORY_META, 'utf8'));
-  const appliedMetaIds = new Set();
-  const attachMeta = (item, kind) => {
-    const meta = storyMeta.get(item.id);
-    if (!meta) throw new Error(`故事链元数据缺失：${item.id}（${kind}）`);
-    if (meta.kind !== kind) throw new Error(`故事链元数据类型不符：${item.id} 声明 ${meta.kind}，实际 ${kind}`);
-    appliedMetaIds.add(item.id);
-    return { ...item, intensity: meta.intensity, domains: [...meta.domains], allowSolo: meta.allowSolo };
-  };
+  if (blueprints.length !== 28) storyFail(`一键蓝图数量异常：${blueprints.length}（期望 28）`);
+  const blueprintIds = new Set();
+  for (const [idx, bp] of blueprints.entries()) {
+    const expectedId = `bp_${String(idx + 1).padStart(2, '0')}`;
+    if (!bp || bp.id !== expectedId) storyFail(`一键蓝图顺序异常：第 ${idx + 1} 个应为 ${expectedId}`);
+    if (blueprintIds.has(bp.id)) storyFail(`一键蓝图重复：${bp.id}`);
+    if (!bp.name) storyFail(`一键蓝图 ${bp.id} 缺少名称`);
+    if (!skeletonById.has(bp.skeletonId)) storyFail(`一键蓝图 ${bp.id} 引用了不存在的骨架：${bp.skeletonId}`);
+    if (!Array.isArray(bp.themes) || bp.themes.length < 1 || bp.themes.length > 5) storyFail(`一键蓝图 ${bp.id} 题材数量应为 1–5`);
+    const themeIds = new Set();
+    let primaryCount = 0;
+    for (const theme of bp.themes) {
+      if (!theme || !moduleById.has(theme.id)) storyFail(`一键蓝图 ${bp.id} 引用了不存在的题材：${theme?.id}`);
+      if (themeIds.has(theme.id)) storyFail(`一键蓝图 ${bp.id} 题材重复：${theme.id}`);
+      if (typeof theme.primary !== 'boolean') storyFail(`一键蓝图 ${bp.id} 题材 primary 非布尔`);
+      if (theme.primary) primaryCount += 1;
+      themeIds.add(theme.id);
+    }
+    if (primaryCount < 1 || primaryCount > 2) storyFail(`一键蓝图 ${bp.id} 主核题材应为 1–2 个`);
+    if (!STORY_TWIST_SET.has(bp.recommendedTwistLifecycle)) storyFail(`一键蓝图 ${bp.id} 推荐暗牌非法`);
+    if (!STORY_ENDING_SET.has(bp.defaultEndingTone)) storyFail(`一键蓝图 ${bp.id} 默认尾声非法`);
+    blueprintIds.add(bp.id);
+  }
 
-  const modulesOut = cleanVectorList(modules).map((mod) => attachMeta(mod, 'module'));
-  const skeletonsOut = skeletons.map((sk) => {
-    const out = { ...sk };
-    if (sk.id === 'sk_edge_tension') out.tier = 'edge_tease';
-    if (sk.id === 'sk_nsfw_wave') out.tier = 'nsfw_play';
-    if (sk.id === 'sk_ensemble_festival') out.context_req = ['multi_npc'];
-    return attachMeta(out, 'skeleton');
-  });
-  const twistModifiersOut = twistModifiers.map((tw) => attachMeta(tw, 'twist'));
+  if (twists.length !== 16) storyFail(`暗牌突变器数量异常：${twists.length}（期望 16）`);
+  const twistIds = new Set();
+  const twistLifecycles = new Set();
+  for (const [idx, tw] of twists.entries()) {
+    const expectedId = `tw_${String(idx + 1).padStart(2, '0')}`;
+    if (!tw || tw.id !== expectedId) storyFail(`暗牌突变器顺序异常：第 ${idx + 1} 个应为 ${expectedId}`);
+    if (twistIds.has(tw.id)) storyFail(`暗牌突变器重复：${tw.id}`);
+    if (!tw.name) storyFail(`暗牌突变器 ${tw.id} 缺少名称`);
+    if (!STORY_TWIST_SET.has(tw.lifecycle)) storyFail(`暗牌突变器 ${tw.id} 生命周期非法`);
+    if (!STORY_INTENSITY_SET.has(tw.intensity)) storyFail(`暗牌突变器 ${tw.id} 烈度非法`);
+    if (typeof tw.allowSolo !== 'boolean') storyFail(`暗牌突变器 ${tw.id} allowSolo 非布尔`);
+    const hasSeed = typeof tw.seedCue === 'string' && tw.seedCue.trim().length > 0;
+    if (tw.lifecycle === 'two_stage' && !hasSeed) storyFail(`two_stage 暗牌 ${tw.id} 缺少 seedCue`);
+    if (tw.lifecycle !== 'two_stage' && tw.seedCue !== null) storyFail(`非 two_stage 暗牌 ${tw.id} 不应包含 seedCue`);
+    if (hasSeed) assertStoryCleanText(tw.seedCue, `暗牌 ${tw.id} seedCue`);
+    assertStoryCleanText(tw.revealCue, `暗牌 ${tw.id} revealCue`);
+    twistIds.add(tw.id);
+    twistLifecycles.add(tw.lifecycle);
+  }
+  for (const lifecycle of STORY_TWIST_LIFECYCLES) {
+    if (!twistLifecycles.has(lifecycle)) storyFail(`暗牌突变器缺少生命周期类型：${lifecycle}`);
+  }
 
-  // 静态质检：数量必须精确，且元数据表不得有缺项 / 多余项。
-  if (modulesOut.length !== 31) throw new Error(`故事链模块数量异常：${modulesOut.length}（期望 31）`);
-  if (skeletonsOut.length !== 28) throw new Error(`故事链骨架数量异常：${skeletonsOut.length}（期望 28）`);
-  if (twistModifiersOut.length !== 10) throw new Error(`故事链突变器数量异常：${twistModifiersOut.length}（期望 10）`);
-  const expectedMetaCount = modulesOut.length + skeletonsOut.length + twistModifiersOut.length;
-  if (appliedMetaIds.size !== expectedMetaCount || storyMeta.size !== expectedMetaCount) {
-    const missing = [...storyMeta.keys()].filter((id) => !appliedMetaIds.has(id));
-    throw new Error(`故事链元数据未 100% 覆盖：表内 ${storyMeta.size} 条 / 生效 ${appliedMetaIds.size} 条 / 期望 ${expectedMetaCount}（多余：${missing.join(', ') || '无'}）`);
+  if (endingTones.length !== STORY_ENDING_IDS.length) storyFail(`尾声风味数量异常：${endingTones.length}（期望 4）`);
+  const endingIds = new Set();
+  for (const [idx, tone] of endingTones.entries()) {
+    const expectedId = STORY_ENDING_IDS[idx];
+    if (!tone || tone.id !== expectedId) storyFail(`尾声风味顺序异常：第 ${idx + 1} 个应为 ${expectedId}`);
+    if (endingIds.has(tone.id)) storyFail(`尾声风味重复：${tone.id}`);
+    if (!tone.name) storyFail(`尾声风味 ${tone.id} 缺少名称`);
+    if (!tone.icon) storyFail(`尾声风味 ${tone.id} 缺少图标`);
+    assertStoryCleanText(tone.cue, `尾声风味 ${tone.id} cue`);
+    endingIds.add(tone.id);
+  }
+
+  if (gravityReferences.length !== 24) storyFail(`主轴参考池数量异常：${gravityReferences.length}（期望 24）`);
+  const gravityIds = new Set();
+  const gravityTexts = new Set();
+  const gravityGroups = new Map();
+  for (const [idx, ref] of gravityReferences.entries()) {
+    const expectedId = `g_${String(idx + 1).padStart(2, '0')}`;
+    if (!ref || ref.id !== expectedId) storyFail(`主轴参考顺序异常：第 ${idx + 1} 个应为 ${expectedId}`);
+    if (gravityIds.has(ref.id)) storyFail(`主轴参考 ID 重复：${ref.id}`);
+    if (!ref.group || !ref.groupName) storyFail(`主轴参考 ${ref.id} 缺少分组`);
+    assertStoryCleanText(ref.text, `主轴参考 ${ref.id}`);
+    if (gravityTexts.has(ref.text)) storyFail(`主轴参考文案重复：${ref.text}`);
+    gravityTexts.add(ref.text);
+    gravityIds.add(ref.id);
+    if (!gravityGroups.has(ref.group)) gravityGroups.set(ref.group, { name: ref.groupName, count: 0 });
+    const group = gravityGroups.get(ref.group);
+    if (group.name !== ref.groupName) storyFail(`主轴参考分组 ${ref.group} 名称不一致`);
+    group.count += 1;
+  }
+  if (gravityGroups.size !== 4) storyFail(`主轴参考应分为 4 组，实际 ${gravityGroups.size}`);
+  for (const [groupId, group] of gravityGroups.entries()) {
+    if (group.count !== 6) storyFail(`主轴参考分组 ${groupId} 应为 6 条，实际 ${group.count}`);
+  }
+
+  const globalIds = new Set();
+  for (const id of [
+    ...moduleCardIds,
+    ...vectorCardIds,
+    ...skeletons.map((sk) => sk.id),
+    ...blueprints.map((bp) => bp.id),
+    ...twists.map((tw) => tw.id),
+    ...endingTones.map((tone) => tone.id),
+    ...gravityReferences.map((ref) => ref.id),
+  ]) {
+    if (globalIds.has(id)) storyFail(`故事链资产 ID 重复：${id}`);
+    globalIds.add(id);
   }
 
   return {
-    dimensions: cleanVectorList(dimensions),
-    modules: modulesOut,
-    skeletons: skeletonsOut,
-    twistModifiers: twistModifiersOut,
-    beatRoleAffinity,
-    hybridCompatibility,
-    rewrittenCount: rewriteLog.length,
+    version: '2.0',
+    families: families.map((family) => ({ id: family.id, name: family.name.trim() })),
+    modules,
+    dimensions,
+    skeletons,
+    blueprints,
+    twists,
+    endingTones,
+    gravityReferences,
   };
 }
+
+export function buildStoryLexiconAssets(raw = fs.readFileSync(FILE_STORY_LEXICON, 'utf8')) {
+  return validateStoryLexicon(parseStoryLexicon(raw));
+}
+
+
 
 function applySingleTurnReplacements(str) {
   let out = str;
@@ -1296,9 +1530,8 @@ function buildDiceAndPresets() {
 
 function main() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  const storyRewriteLog = [];
   const singleRewriteLog = [];
-  const storyArc = buildStoryArcAssets(storyRewriteLog);
+  const storyLexicon = buildStoryLexiconAssets(fs.readFileSync(FILE_STORY_LEXICON, 'utf8'));
   const singleTurn = buildSingleTurnAssets(singleRewriteLog);
   const dailyV52 = buildDailyV52Assets(singleRewriteLog);
   singleTurn.modules.push(dailyV52.banterModule);
@@ -1353,29 +1586,22 @@ function main() {
   for (const constraint of negativeConstraints) constraint.domains = constraint.domains?.length ? constraint.domains : ['*'];
   const diceAndPresets = buildDiceAndPresets();
 
-  const totalDimVectors = storyArc.dimensions.reduce((acc, d) => acc + d.count, 0);
-  const totalModVectors = storyArc.modules.reduce((acc, m) => acc + m.count, 0);
+  const totalDimVectors = storyLexicon.dimensions.reduce((acc, d) => acc + d.count, 0);
+  const totalModVectors = storyLexicon.modules.reduce((acc, m) => acc + m.count, 0);
   const totalSingleCards = singleTurn.modules.reduce((acc, m) => acc + m.cards.length, 0);
   const furnaceCount = Object.values(singleTurn.furnace).reduce((acc, track) => acc + track.action.length * track.image.length, 0);
   const slotBankCount = Object.keys(singleTurn.slotBanks).length;
 
-  for (const d of storyArc.dimensions) {
-    for (const v of d.vectors) {
-      for (const kw of FORBIDDEN_META_KEYWORDS) if (v.text.includes(kw)) throw new Error(`Leak in ${v.id}`);
-    }
-  }
-  for (const m of storyArc.modules) {
-    for (const v of m.vectors) {
-      for (const kw of FORBIDDEN_META_KEYWORDS) if (v.text.includes(kw)) throw new Error(`Leak in ${v.id}`);
-    }
-  }
-
   const allIds = [
-    ...storyArc.dimensions.flatMap((d) => d.vectors.map((v) => v.id)),
-    ...storyArc.modules.flatMap((m) => m.vectors.map((v) => v.id)),
+    ...storyLexicon.dimensions.flatMap((d) => d.vectors.map((v) => v.id)),
+    ...storyLexicon.modules.flatMap((m) => Object.values(m.phases).flat().map((c) => c.id)),
+    ...storyLexicon.modules.map((m) => m.id),
     ...singleTurn.modules.flatMap((m) => m.cards.map((c) => c.id)),
-    ...storyArc.skeletons.map((s) => s.id),
-    ...storyArc.twistModifiers.map((t) => t.id),
+    ...storyLexicon.skeletons.map((s) => s.id),
+    ...storyLexicon.blueprints.map((b) => b.id),
+    ...storyLexicon.twists.map((t) => t.id),
+    ...storyLexicon.endingTones.map((t) => t.id),
+    ...storyLexicon.gravityReferences.map((g) => g.id),
     ...contrastFormulas.map((c) => c.id),
     ...negativeConstraints.map((c) => c.id),
   ];
@@ -1392,13 +1618,14 @@ function main() {
   }
 
   const expected = {
-    storyDimensions: 12,
-    storyModules: 31,
-    storyModuleVectors: 2385,
-    storySkeletons: 28,
-    arcTwistModifiers: 10,
-    beatRoleAffinity: 5,
-    hybridFamilies: 7,
+    storyDimensions: 14,
+    storyModules: 37,
+    storyModuleVectors: 2100,
+    storySkeletons: 10,
+    storyBlueprints: 28,
+    storyTwists: 16,
+    storyEndingTones: 4,
+    storyGravityReferences: 24,
     singleModules: 24,
     singleCards: 516,
     contrastFormulas: 16,
@@ -1408,13 +1635,14 @@ function main() {
     slotBanks: 20,
   };
   const actual = {
-    storyDimensions: storyArc.dimensions.length,
-    storyModules: storyArc.modules.length,
+    storyDimensions: storyLexicon.dimensions.length,
+    storyModules: storyLexicon.modules.length,
     storyModuleVectors: totalModVectors,
-    storySkeletons: storyArc.skeletons.length,
-    arcTwistModifiers: storyArc.twistModifiers.length,
-    beatRoleAffinity: Object.keys(storyArc.beatRoleAffinity).length,
-    hybridFamilies: Object.keys(storyArc.hybridCompatibility).length,
+    storySkeletons: storyLexicon.skeletons.length,
+    storyBlueprints: storyLexicon.blueprints.length,
+    storyTwists: storyLexicon.twists.length,
+    storyEndingTones: storyLexicon.endingTones.length,
+    storyGravityReferences: storyLexicon.gravityReferences.length,
     singleModules: singleTurn.modules.length,
     singleCards: totalSingleCards,
     contrastFormulas: contrastFormulas.length,
@@ -1423,10 +1651,11 @@ function main() {
     slotTemplates: singleTurn.slotTemplates.length,
     slotBanks: slotBankCount,
   };
-  if (totalDimVectors !== 1200) throw new Error(`Story dimension vectors mismatch: ${totalDimVectors}`);
+  if (totalDimVectors !== 1300) throw new Error(`Story dimension vectors mismatch: ${totalDimVectors}`);
   for (const [key, want] of Object.entries(expected)) {
     if (actual[key] !== want) throw new Error(`Count mismatch ${key}: ${actual[key]} !== ${want}`);
   }
+
 
   // ---------- v6.0 静态质检（构建即报错，绝不让坏词库落盘） ----------
   // ① 槽位模板引用的每一个词表都必须存在且非空。
@@ -1465,21 +1694,11 @@ function main() {
     if (!presetCovered.has(mod.id)) throw new Error(`快捷预设未覆盖模块：${mod.id}`);
   }
 
-  fs.writeFileSync(
-    path.join(DATA_DIR, 'story_arc_vectors.json'),
-    JSON.stringify({
-      dimensions: storyArc.dimensions,
-      modules: storyArc.modules,
-      beatRoleAffinity: storyArc.beatRoleAffinity,
-      hybridCompatibility: storyArc.hybridCompatibility,
-    }, null, 2),
-    'utf8',
-  );
-  fs.writeFileSync(
-    path.join(DATA_DIR, 'story_arc_skeletons.json'),
-    JSON.stringify({ skeletons: storyArc.skeletons, twistModifiers: storyArc.twistModifiers }, null, 2),
-    'utf8',
-  );
+  fs.writeFileSync(path.join(DATA_DIR, 'story_lexicon.json'), JSON.stringify(storyLexicon, null, 2), 'utf8');
+  for (const legacyStoryFile of ['story_arc_vectors.json', 'story_arc_skeletons.json']) {
+    const legacyPath = path.join(DATA_DIR, legacyStoryFile);
+    if (fs.existsSync(legacyPath)) fs.unlinkSync(legacyPath);
+  }
   fs.writeFileSync(path.join(DATA_DIR, 'single_turn_pool.json'), JSON.stringify({
     gravityDimensions: singleTurn.gravityDimensions,
     modules: singleTurn.modules,
@@ -1495,9 +1714,8 @@ function main() {
     furnaceTracks: Object.keys(singleTurn.furnace).length,
     diceDials: Object.keys(diceAndPresets.dials).length,
     quickPresets: diceAndPresets.presets.length,
-    rewrittenStoryItems: storyRewriteLog.length,
     rewrittenSingleTurnItems: singleRewriteLog.length,
   }));
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) main();

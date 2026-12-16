@@ -1,7 +1,8 @@
 # Fate & Weave 项目交接文档
 
-> 最后更新：2026-12-15
-> 公开发布版本：**v1.2.1**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）
+> 最后更新：2026-12-16
+> 公开发布版本：**v1.3.0**（下文 7.x 小节中的 v3.x 为内部迭代历史记录）
+> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0 / 命运骰 2.0**（对应发布版本 1.3.0）
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -9,15 +10,17 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.2.1`），采用**「战略层：两阶段 AI / 机械故事链（实验性）」+「战术层：单轮微导演」+「物理层：1d100 命运判定」**三位一体架构。v3 起核心链路拆为 `core/`（schema / store / transport / diagnostics / i18n）、`engines/arc/`（四模块 + revision 并发锁）、`engines/pipeline/`（纯决策流水线 + 回合事务机）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.3.0`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
-  - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`
-- `node --test scripts/test-*.mjs` → **260 / 260 全部通过**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **43 个运行时模块全部通过**
+  - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
+- `node --test scripts/test-*.mjs` → **203 / 203 全部通过**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **48 个运行时模块全部通过**
+- 真实无头 Chrome（CDP）在 1280×800 深/浅、375×812、375×667 的 19 项 E2E 全部通过，零浏览器异常（详见第 8 节）。
 - **待用户实机最终确认的事项**：
-  - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测 `📖 故事链与编剧通道` 的 **`📡 测试连通`**（尤其是 OpenCode Zen `ocg` Profile 通道 / `/proxy/` 通道）。
+  - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
+  - **发布版本为 1.3.0**；`manifest.json` 仅升级 `version`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布已提交并推送至 `origin/main`，同时创建附注标签 `v1.3.0`。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
 
 ---
@@ -26,37 +29,39 @@
 
 ```text
 Fate & Weave/
-├── manifest.json                 # ST 扩展清单（version 1.2.1，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.3.0，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
 ├── HANDOFF.md                    # 本文档
 ├── scripts/
-│   ├── build-lexicons.mjs        # 4 份 .md 词库（含 v5.2 日常多元化补充包）清洗/校验/打包 -> 生成 data/*.json
-│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js）
-│   ├── test-engines.mjs          # 引擎基线测试（12）
-│   ├── test-core-and-p0.mjs      # 核心与 P0 回归（15，含元数据兜底裁剪与抢话开关迁移）
-│   ├── test-phase2-engines.mjs   # 故事链拆分与回合事务机（14，含 Swipe 幂等与注入原文）
-│   ├── test-phase3-ux.mjs        # 并发封口、UI 底座、/fd、X-Ray、Schema、L1 三标签、剧本大纲时间轴、4 中心工作台、刻度可视化、本轮展示/防剧透、封版收口、模型拉取、移动端滚动、故事链瘦身/日常多元化/6 模块自包含卡片、双骰 UI、AI 楼层限定/悬浮窗/小魔棒/品牌标题/形态原子切换与双端拖拽、单击必生效/透明全随机/抢话开关读写/总阀零重绘/题材锁（79）
-│   ├── test-decision-adapter.mjs # 十渠道三协议适配器、分批、节流、模型列表（14）
-│   ├── test-release-hardening.mjs # 发版加固回归：运行时路由、Key 门控、Retry-After、截断、竞态、坏档、切聊同步、不预抽（14）
-│   ├── test-scheduling-algorithms.mjs # v5.1 调度：阶段机、母题衰减、氛围惯性、副透镜、异组熔炉、分层投喂、故事链装配、落地才推进（8）
-│   ├── test-model-fetcher.mjs    # 模型列表拉取：端点推导、多格式解析、鉴权头、Ollama 回退、错误分类（10）
-│   ├── test-anti-spoiler.mjs      # 全链路防剧透：静态文案扫描、生成期零泄露、落地揭晓、取消/待命/删楼（6）
-│   ├── test-armed-roll.mjs        # 主动挂起手掷：中断保活/落地核销、切刻度联动、生效豁免与互斥、切聊清零、删楼保活、内联优先（6）
-│   ├── test-arc-daily-armed.mjs   # 日常挂起闭环、重编本节已移除、归一化节数伸缩、宽容补齐、裁判 O(1)、幕间休整、元数据优先级（15）
-│   ├── test-daily-v52.mjs         # v5.2 词库完整性、6 子模块开关、6 层通告单渲染、错频老实触发、命运骰解耦、伏笔单槽/冻结/Swipe 幂等、挂起预览一致（14）
-│   ├── test-daily-parallel.mjs    # 6 轨独立齐交火、全 0 安全、手抽加权保底、透明全随机与旧档迁移、6 层通告单顺序、预算降级保硬约束、Swipe 组合包 lock/reroll、抢话模式全链路零残留（12）
-│   ├── test-daily-lock-probabilities.mjs # 6 项独立概率 + 题材安全锁 + 高热回退彻底移除：源码零残留、旧档清理、默认/自定义锁单、域静音与原权重无损、总阀 0 静默、单项 0% 恒不产出、大样本频率、全关空跑、禁令附带语义（12）
-│   ├── test-director-brain.mjs    # 四合一单次 HTTP、≤60 题、四区独立结算、6 轨独立过线、动态门槛、挂起路径、渠道容量、失败降级、精简 X-Ray（13）
-│   ├── test-dice-v2.mjs           # 4 级难度区间、双轨独立难度、事件骰恒定通用、旧档迁移、挂起生命周期、4KB 保护、swipePolicy（7）
-│   └── test-ui-floating.mjs       # 界面三形态 Schema/迁移、导入导出文件名、悬浮几何钳位、手势阈值、小魔棒状态、fixed 红线、manifest 品牌兼容（9）
+│   ├── build-lexicons.mjs        # 只读 lexicon_daily_pure.md（日常 v6.0）+ lexicon_story_arc_pure.md（故事链 v2.0）→ data/*.json
+│   ├── build-daily-readable.mjs  # 从 data/*.json 回写可读镜像；--check 校验零漂移
+│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，48 模块）
+│   ├── test-story-lexicon-v2.mjs # 故事链 v2 词库：37 模块 / 14 维 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 约束（13）
+│   ├── test-weave-engine.mjs     # 织布引擎：手牌 / 七子态 / 相位 / 反饥饿 / V10/V12 / 暗牌 / Swipe / 结案 / 迁移（14）
+│   ├── test-weave-orchestration.mjs # 三档阀 / 事件骰四态 / 3 区 1 HTTP 大脑 / 五段总令 / 占位 / 预算（9）
+│   ├── test-pipeline-v2.mjs      # 生命周期与事务：只读 prepare / 原子 commit / Swipe 目标校验 / 护航顺延 / 锁（4）
+│   ├── test-phase3-ux.mjs        # UI v2：起幕闸门 / 沙盒蓝图 / 手牌浮层 / 迷雾暗牌 / 大纲 / 检视器 / 工作台 / 375 几何（12）
+│   ├── test-director-brain.mjs   # 3-in-1 单次 HTTP / ≤60 题 / A/B/C / 6 轨独立过线 / 动态门槛 / 降级（13）
+│   ├── test-engines.mjs          # 引擎基线、白名单、行内骰与两阶段事务（12）
+│   ├── test-core-and-p0.mjs      # 核心与 P0：迁移 / 缓存 / transport / 诊断 / 新 promptComposer（14）
+│   ├── test-daily-v52.mjs        # 日常 v6 词库 / 6 轨开关 / 通告单 / 命运骰解耦 / 伏笔 / 预览（14）
+│   ├── test-daily-parallel.mjs   # 6 轨齐交火 / 手抽 / 透明随机 / 顺序 / 预算 / Swipe / 抢话兼容（12）
+│   ├── test-daily-lock-probabilities.mjs # 6 项独立概率 + 题材安全锁 + 高热回退移除（12）
+│   ├── test-scheduling-algorithms.mjs # 调度：阶段机 / 母题 / 氛围 / 副透镜 / 熔炉 / 投喂 / 落地推进（8）
+│   ├── test-anti-spoiler.mjs     # 防剧透：静态文案 / 生成期零泄露 / 落地揭晓 / 取消删楼（6）
+│   ├── test-armed-roll.mjs       # 主动挂起：保活 / 核销 / 切刻度 / 互斥 / 切聊 / 删楼 / 内联优先（6）
+│   ├── test-dice-v2.mjs          # 双轨骰：难度区间 / 独立难度 / 4KB / swipePolicy（7）
+│   ├── test-decision-adapter.mjs # 十渠道三协议适配器 / 分批 / 节流 / 模型列表（14）
+│   ├── test-model-fetcher.mjs    # 模型列表拉取 / 端点推导 / 解析 / 鉴权 / 错误分类（10）
+│   ├── test-release-hardening.mjs # 发版加固：路由 / Key 门控 / Retry-After / 截断 / 竞态 / 坏档（14）
+│   └── test-ui-floating.mjs      # 三形态 Schema / 悬浮几何 / 小魔棒 / fixed 红线 / manifest 兼容（9）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
-│   ├── single_turn_pool.json     # 12 引力维度 + 18 模块 392 卡（含 phase / motifs / contextReq）+ 16 套三分支伏笔 + 8 错频 + 24 减法禁令
-│   ├── furnace_and_slots.json    # 14 槽位模板 + 8 组词库 + 四轨 9,300 熔炉（左右词表带 group）
-│   ├── dice_and_presets.json     # 5 套 1d100 刻度盘 + 8 档快捷预设 + 14→28 映射表 + 4 级难度区间 + 玩家/事件双轨基底
-│   ├── story_arc_vectors.json    # V01–V12 (1,200) + M01–M31 (2,385) = 3,585 词 + 节拍亲和 / 混血矩阵
-│   └── story_arc_skeletons.json  # 28 套纯方向叙事骨架 + 10 条骨架突变器
+│   ├── single_turn_pool.json     # 16 引力维度 / 24 模块 516 卡 / 28 伏笔 / 16 错频 / 40 减法
+│   ├── furnace_and_slots.json    # 30 槽位模板 + 7 轨 9,472 组合熔炉
+│   ├── dice_and_presets.json     # 5 套 1d100 刻度盘 + 8 档快捷预设 + 4 级难度区间 + 玩家/事件双轨基底
+│   └── story_lexicon.json        # 故事链 v2：37 模块 2,100 词 / 14 维 1,300 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 24 主轴参考
 └── src/
     ├── constants.js              # 全局常量、默认设置、MODULE_ORDER、违禁标签表
     ├── storage.js                # 兼容门面：双层持久化（extensionSettings / chatMetadata）与导入导出
@@ -64,23 +69,26 @@ Fate & Weave/
     ├── contextProbe.js           # 只读 Fail-Open 环境探针与 minTurn/题材安全锁门控
     ├── inlineRollParser.js       # 行首/行尾 [r]/【r】/优劣势/修正值解析与剥离
     ├── diceEngine.js             # 1d100 + 优劣势 + %11 双数异变熔炉
-├── dailyDiversification.js   # 6 轨独立概率纯函数：模块权重（含题材锁）、抽卡/槽位/熔炉、错频、减法、伏笔、组合包、A 区候选
+    ├── dailyDiversification.js   # 6 轨独立概率纯函数：模块权重（含题材锁）、抽卡/槽位/熔炉、错频、减法、伏笔、组合包、A 区候选
     ├── singleTurnEngine.js       # 日常入口（委托多元化库）+ 决策智选池/静默闸门
-├── promptComposer.js         # 统一导演简报（骰 > 链 > 日常优先级）、6 层职责正交通告单与 420/500 字硬截断
-    ├── storyArcContext.js        # 0~80 层上下文清洗器（剥离 <think>/<details> 等）与人设锚点读取
-    ├── storyArcEngine.js         # 兼容门面：重导出 engines/arc 四模块
-    ├── lifecycle.js              # 精简编排器：回合事务委托、待命/跳过/Swipe、时间线漂移
+    ├── promptComposer.js         # 五段式统一总令（空轨省略 / 预演占位 / 兼容抢话 / 纪律尾注）
+    ├── storyArcEngine.js         # 纯机械故事链门面：重导出 engines/arc 四模块（无 AI 导出）
+    ├── lifecycle.js              # 生命周期：读档/切聊补手、拦截器、待命/跳过/Swipe、真实提交
     ├── decisionProviders.js      # 十渠道注册表（端点/协议/认证/默认模型/窗口/批量/节流）
     ├── decisionAdapter.js        # 三协议适配器：请求转换、分批、节流、Retry-After、state 截断
     ├── decisionGateway.js        # 决策网关：渠道路由、Key/冷却门控、总预算、旧式 /score 兼容
-    ├── core/                     # schema（v3 配置/迁移）/ store / transport / diagnostics / i18n
+    ├── core/                     # schema（v3 配置/迁移，含 v2 activeArc）/ store / transport / diagnostics / i18n /
+    │                             # arcMigration（旧 nodes → v2 beats）/ reportBudget（≤3900B → 报告 <4096B）/ writerChannel（仅配置与测试）
     ├── engines/
-    │   ├── arc/                  # arcPrompts / arcParser / arcStateMachine（并发锁）/ arcPlanner
-    │   └── pipeline/             # decisionPipeline（纯决策）/ turnTransaction（回合状态机）/ directorBrain（四合一）
+    │   ├── arc/                  # arcWeave（手牌/七子态/决策）/ arcPlanner（起幕）/ arcStateMachine（提交/结案/补演）/
+    │   │                         # arcOrchestration（三档阀/事件骰四态；旧 arcPrompts/Parser/Rhythm 已删除）
+    │   └── pipeline/             # decisionPipeline（纯决策）/ turnTransaction（回合事务机）/ directorBrain（A/B/C 三区 3-in-1，无 Zone D）
     ├── st/                       # drawerSettings（原生扩展抽屉）/ slashCommands（/fd 指令）
     └── ui/                       # dom / themeManager / capsuleKernel / statusBadge /
                                   # floatingDock / wandMenuEntry / microPanel /
-                                  # messageBadge / arcReviewModal / workbenchModal
+                                  # messageBadge / arcReviewModal / workbenchModal /
+                                  # handPopover（手牌浮层）/ promptInspectorModal（总体注入）/
+                                  # promptPreview（预览/上轮报告分段纯函数）
 ```
 
 ### 2.1 持久化与兼容说明
@@ -98,8 +106,10 @@ Fate & Weave/
    - `handleGenerateInterceptor` 只在 `undefined / '' / 'normal' / 'swipe' / 'regenerate'` 时工作；遇到 `'quiet' / 'continue' / 'impersonate'` 必须立刻清空 `@D0` 并返回。
    - 只有 `MESSAGE_RECEIVED`（注意 `commitReceivedMessage` 是 `async`，需 `await`）才正式提交洗牌袋、冷却、伏笔与故事链步进。
    - `GENERATION_ENDED`、`GENERATION_STOPPED`、`CHAT_CHANGED` 必须无条件清理 `@D0`。
-3. **旁路 AI 编剧禁区**：
-   - **严禁调用主通道 `generateQuietPrompt()`**。必须走独立旁路 `callBypassRaw`（OpenAI / Gemini + `/proxy/` 回退，或 `ConnectionManagerRequestService.sendRequest`）。
+3. **故事链零 AI 与模型调用边界（v2.0）**：
+   - 故事链 v2.0 为纯机械织布引擎：不得恢复 AI 编剧 / 场记裁判 / 单节重写/生成 / 自动重构幕，也不得让故事链依赖决策模型或任何 `fetch`。故事链只由本地 `startArc / drawArcHand / buildArcTurnDecision / commitArcTurn / concludeArc` 等驱动。
+   - 决策模型仅服务日常 Zone A/B/C：一轮最多 1 次 `askDecisionQuestions`、题数 ≤ `min(60, 渠道单批上限)`，绝不分批，不设 Zone D；模型失败/缺 Key/Ollama 不可用必须无感降级本地随机。**严禁调用主通道 `generateQuietPrompt()`**。
+   - `src/core/writerChannel.js` 仅为保留工作台的既有 API 配置字段 / 拉取 / 测试连通；不得再接回故事链 AI。所有模型配置字段（Key / URL / Model / 拉取 / 测试）与 `manifest.json` 品牌 / `homePage` / `auto_update` 不得改动。
 4. **前端性能与 CSS 纪律**：
    - **严禁使用 `backdrop-filter: blur()`**（使用 `--fd-bg-base` 实色衬底 + 高不透明 `--fd-bg`）。
    - **严禁使用全局 `MutationObserver`**（仅使用酒馆事件 `MESSAGE_RENDERED`、`MESSAGE_SWIPED`、`CHAT_CHANGED`、`APP_READY`）。
@@ -109,9 +119,11 @@ Fate & Weave/
 
 ---
 
-## 4. 近期重点改动与 OpenCode Zen API 排障结论（最新上下文）
+## 4. 历史记录：OpenCode Zen AI 编剧通道排障（v1.2 时期，当前故事链已不调用）
 
-用户当前正在调试独立旁路 AI 编剧通道连接 **OpenCode Zen**（`https://opencode.ai/zen/go/v1/`，模型 `deepseek-v4.1-flash`，必须携带自定义标头 `x-opencode-session: st-ocg-session-01`）。
+> ⚠️ 以下为 v1.2 时期 AI 编剧通道的连接排障记录；v2.0 已从故事链移除 AI 编剧，`writerChannel` 仅保留配置与「测试连通」用途。当前最新改动见第 8 节。
+
+v1.2 时期用户曾调试独立旁路 AI 编剧通道连接 **OpenCode Zen**（`https://opencode.ai/zen/go/v1/`，模型 `deepseek-v4.1-flash`，必须携带自定义标头 `x-opencode-session: st-ocg-session-01`）。
 
 ### 已排查确认的现象与根因
 1. **浏览器直连报 `Failed to fetch` 的原因**：
@@ -140,13 +152,13 @@ Fate & Weave/
 ## 5. 常用验证命令
 
 ```bash
-# 1. 重新清洗并生成 data/*.json（校验 12 维 1200 故事链向量、31 模块、28 骨架 + 10 突变器、24 日常模块 516 卡、30 槽位、7 轨熔炉等）
+# 1. 重新清洗并生成 data/*.json（日常 v6.0：24 模块 516 卡 / 30 槽位 / 7 轨熔炉等；故事链 v2.0：37 模块 2100 词 / 14 维 1300 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 24 主轴参考）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（283/283）
+# 2. 运行全部单元测试（203/203）
 node --test scripts/test-*.mjs
 
-# 3. 动态导入自检（index.js + src/**/*.js，共 45 个运行时模块）
+# 3. 动态导入自检（index.js + src/**/*.js，共 48 个运行时模块）
 node scripts/check-imports.mjs
 
 # 4. 日常可读镜像漂移检查（不是构建输入）
@@ -390,3 +402,59 @@ node scripts/build-daily-readable.mjs --check
 - **报告增量**：`lastTurnReport` 新增极短 `dailyYieldedToArc / yieldReason / eventDieTarget / arcSubState / arcStage / arcCut / arcTwist`；满载（24 模块 + 故事链 + 双轨骰子）实测 < 4096B。
 - **UI**：起链卡主题框下方实时模式反馈（`describeLauncherMode`）；`∞ 季播连载（每幕 N 节循环）`；折叠区新增「烈度偏好」与「启用拐点暗牌突变器」；运行态主卡改为「单行顶栏（幕·模式 + X/Y 节·本节 N/M 轮）+ 分段条 + 主轴行 + 子态/锁态胶囊 + 三主键（`+1 轮` / `⏭️ 下一节` / `📜 剧本大纲`）+ 次级确认行」；审稿室新增可编辑主轴与暗牌遮罩/窥视/移除，当前节显示「已演 X/Y 轮」；工作台新增「新节切入时日常自动让路」开关；「本轮生效」新增四轨归因块（`renderTrackAttribution`）。
 - **验证**：`node scripts/check-imports.mjs`（45 模块）、`node --test scripts/test-*.mjs`（**283/283**，新增 `test-arc-mechanical.mjs` 16 条与 `test-arc-orchestration.mjs` 7 条）、词库构建两次字节级幂等、日常可读镜像零漂移、`git diff --check` 干净。一次性无头 Chrome（真实 CDP 鼠标事件）在 1280×800（深/浅）、375×812、375×667 实测 **13/13**：起链模式反馈实时切换、运行态顶栏/胶囊/三主键零折行溢出、`+1 轮` 实时刷新且 `turnsSpent` 不变、主轴编辑落盘、暗牌遮罩→窥视→收起、四轨归因三行齐全、4×6 矩阵 24 格、375px 双挂起顶栏零溢出、375×667 全 Tab `touch-action: pan-y` 且可滚到底、工作台让路开关可切换。探针测完已删除。
+
+---
+
+## 8. v2.0 故事链纯机械重构 + 新版 UI（当前，2026-12-16）
+
+> 本节覆盖此前 7.x 的历史实现；与本节冲突的旧描述（AI 编剧 / 四合一 / 6 层通告单 / 旧 v7 故事链）均以本节为准。
+> 版本为 **1.3.0**；本次发布只升级版本号，`manifest.json` 的 `homePage` / `auto_update` / 品牌与 storage keys 均未改。
+
+### 8.1 数据与词库（`lexicon_story_arc_pure.md` → `data/story_lexicon.json`）
+- 唯一真相源：`scripts/build-lexicons.mjs` 只读 `lexicon_daily_pure.md`（日常 v6.0）与 `lexicon_story_arc_pure.md`（故事链 v2.0）。旧 `data/story_arc_vectors.json` 与 `data/story_arc_skeletons.json` 已删除。
+- 规模：**37 个题材模块**（M01–M31 各 60 条 + M32–M37 各 40 条 = 2,100）、**14 维镜头**（V01–V12 各 100 + V13/V14 各 50 = 1,300）、**10 套骨架**（9 固定 + `sk_sandbox` 2–8 节自由积木）、**28 套蓝图**、**16 张暗牌**、**4 种尾声风味**、**24 条主轴参考**。
+- 约束：M32–M37 域映射保留；V12 仅在 P4 可用；`M33` 为 `soloOnly`；M16–M18 / M33 的 `conflictTags: ['group_crowd']` 禁抽 V10；纯独处由 `resolveDomainContext().isPureSolo` 驱动，同时约束题材与镜头；群体向题材 / 镜头由 `conflictTags` / `contextReq` 控制。
+- 数据构建连续两次 SHA-256 一致；`node scripts/build-daily-readable.mjs --check` 通过；日常三份 JSON 未变。
+
+### 8.2 引擎与生命周期
+- `src/engines/arc/arcWeave.js`：手牌抽取（主材 / 副材 / 镜头 / 暗牌）、相位周期（P1–P4）、反饥饿、V12 相位限制、V10 冲突限抽、14 维周期与近 3 轮屏蔽、`hydrateArcState`、`buildArcTurnDecision`（含 `isPureSolo`）、手牌操作（锁牌 / 换一招 / 加戏 / 收起本轮 / 暗牌）、`summarizeArcHand`。
+- 七子态：`plant 切入` → `play_rest 呼吸` / `play_weave 织招` → `pivot 落子` → `finale_plant 尾声` → `finale_afterglow 余韵` / `finale_afterglow_card 余韵牌`。暗牌埋线 / 翻盘按生命周期与节点触发。
+- `src/engines/arc/arcPlanner.js`：`validateArcSetup` / `startArc` / `buildSetupFromBlueprint`。起幕三缺一（主线 / 题材 / 骨架）拒绝；主核 1–2 个；沙盒 2–8 节；旧档同步迁移；`lastArcSetup` 不保存主轴文本。
+- `src/engines/arc/arcStateMachine.js`：`mutateArc`、`setArcPaused`、`cancelActiveArc`、`removeArcTwist`、`planArcSwipe`（纯函数）、`commitArcTurn`（只从快照前进一次、消费手牌、推进 / 暗牌 / 伏笔）、`concludeArc` / `undoConcludeArc` / `dismissConcludedArc`、`nextActNumber`。
+- `src/engines/arc/arcOrchestration.js`：三档阀位（`escort 1/6` 仅减法；`blend 3/6` 反差 + 伏笔 + 减法；`open 6/6`）；`smart` 映射为 `plant/pivot/finale_plant → escort`、`play_weave/finale_afterglow_card → blend`、`play_rest/finale_afterglow → open`；事件骰四态 `both / arc / daily / ambient`。
+- `src/core/arcMigration.js`：旧 `nodes` 流程 → v2 `beats` 的纯函数迁移；`schema.js` 的 `normalizeActiveArc` 同时负责 v2 归一、旧档迁移与 pendingHand 校验；旧 `arcDailyMode='arc_only'` → `dailyEnabled=false`，旧 `arcYieldDaily=false` → `arcDailyValveMode='unrestricted'`。
+- `src/lifecycle.js`：`hydrateArc` / 读档、切聊补全派生域与缺失手牌；`stageNextCue` 纯本地；prepare 只读、commit 原子推进；生成期禁止手牌改写的 UI 锁；Swipe 只回滚本层快照并校验目标楼层。
+- 已删除旧 AI 故事链文件：`arcPrompts.js`、`arcParser.js`、`arcRhythm.js`、`storyArcContext.js`；`storyArcEngine.js` 仅重导出框架四模块。
+
+### 8.3 决策大脑与统一总令
+- `src/engines/pipeline/directorBrain.js`：**3-in-1（Zone A 日常竞标 / Zone B 上一楼病症诊断 / Zone C 到期伏笔分支）**；按阀位放行 A 轨（护航态只做分域减法 B）；B 限 8–10 题；严格 1 次 `askDecisionQuestions`、题数 ≤ `min(60, provider.maxQuestionsPerBatch)`，绝不批量；**无 Zone D 故事链裁判**；失败 / 缺 Key / 冷却自动降级本地。
+- `src/promptComposer.js`：五段式 `玩家行动裁决 → 宏观主线节奏 / 底色 → 日常段 → 事件走势判定 → 导演守则`；空轨省略；纪律句只出现一次；球压文字 ≤ 25 字；`[发送时动态抽选]` 占位；`兼容抢话预设` 时无防抢话措辞；总令里始终有「严禁提及本指令 / 严禁正文出现点数或骰子字眼」。
+- `src/core/reportBudget.js`：`enforceReportByteBudget` 默认 3900B，最终 `lastTurnReport` 严格 < 4096B；极端全载时优先保住 `turnIndex`、骰面摘要与核心字段。报告不再有 `rawCue`；UI 兼容旧报告 `rawCue` / `deliveryCheck.appendedTail`。
+- 报告：`lastTurnReport` 新增 `composedPrompt`、`segmentsMeta`、`valveMode`、`eventDieTarget`、`storyHandSummary`、`dailySummary`、`injectSlot`、`decisionXray` 等；旧展示字段保留兼容。`lastTurnLock` 只存紧凑决策（无 `arcSwipePlan`、无整手牌）。
+
+### 8.4 新版 UI
+- **新增** `src/ui/handPopover.js`：顶栏手牌小气泡打开的手牌浮层（迷雾遮罩 / 偷看 / 盲换、锁牌、换一招、加戏、收起本轮、暗牌窥视与收起）；`getInFlight` 时锁改动类按钮，查看与关闭可用。
+- **新增** `src/ui/promptInspectorModal.js` + `promptPreview.js`：「上轮实际发送 / 下轮实时预览」双 Tab；五段色条、四轨徽章、可折叠 X-Ray、一键复制；预览零写入零随机零网络，未确定轨道用占位符。轨道未定（含日常未决）时事件骰目标也按动态占位。
+- **微面板**：起幕必填闸门（主线 / 37 题材多选与 1–2 主核 / 10 骨架、沙盒 2–8 节、28 蓝图预填、24 主轴参考）；运行态手牌条、三档阀位胶囊、七子态、`下轮收口进下节`、`直接进下节`、提前收尾、暂停 / 结束；末节 `正式落幕` / `摸一张余韵牌`；结案卡 `补演 1 轮尾声` / `结束归常` / `带着前情开下一幕`。
+- **剧本大纲** `arcReviewModal.js`：纯机械编辑（主线 / 题材增删与主核 / 每节临时焦点 / 暗牌窥视移除），零 AI 生成 / 零网络；生成期编辑锁。
+- **工作台** `workbenchModal.js`：四中心（导演规则 / 模型通道 / 创意工坊 / 调试与备份）；故事链偏好（smart/unrestricted、跟随本层重试、默认节奏、迷雾）；运行模式「纯本地 / 决策智选」；**保留模型通道的 API 字段、Key、URL、Model、拉取模型与测试连通**，编剧接口标注不再驱动故事链。
+- **状态胶囊 / 胶囊内核**：新增手牌小气泡挂载；`index.js` 接入新浮层、切聊/删楼/停止清理、生成期禁用；读档与切聊自动 `hydrateArc`。
+- **样式** `style.css`：手牌 / 检视器 / 起幕选择器 / 运行态 / 结案卡；fixed 浮层只写 top/left（无 `bottom`/`inset`）；375px 紧凑；滚动 `pan-y`；`prefers-reduced-motion`；无固定底栏。
+
+### 8.5 验证结果
+- `node --test scripts/test-*.mjs` → **203 / 203** 通过（19 个测试文件）。
+  - 新增：`test-story-lexicon-v2.mjs`（13）、`test-weave-engine.mjs`（14）、`test-weave-orchestration.mjs`（9）、`test-pipeline-v2.mjs`（4）。
+  - 重写：`test-phase3-ux.mjs`（旧 79 条 → 12 条 UI v2 回归）；更新：`test-director-brain.mjs` 等日常/骰子/核心用例以匹配 v2 总令与三区大脑。
+  - 删除：`test-arc-mechanical.mjs`、`test-arc-orchestration.mjs`、`test-arc-daily-armed.mjs`、`test-phase2-engines.mjs`（旧 v7 / 旧导入，由新测试取代）。
+- `node scripts/check-imports.mjs` → **48 模块 OK**。
+- 词库连续两次重建 SHA-256 一致；`node scripts/build-daily-readable.mjs --check` → OK；`git diff --check` 干净。
+- 真实无头 Chrome（CDP + 临时假 ST 上下文，非单测 fake DOM）19 项全部通过、桌面 / 移动端全程零浏览器异常：
+  - 1280×800：深色启动与顶栏、微面板几何、起幕（28 蓝图 / 10 骨架 / 沙盒 4→5→4）、手牌浮层（迷雾 / 偷看 / 锁牌 / 换一招）、inFlight 全锁、大纲、本地生成闭环（拦截 → prompt-ready → commit，报告与原子推进）、注入检视器双 Tab、工作台模型通道字段、Native 浅色主题、末节（提前收尾 → 落一轮 → 余韵牌 → 落幕 → 补演 → 下一幕 actNumber+1）。
+  - 375×812 / 375×667：双骰 + 日常 + 故事链顶栏零溢出、面板 / 手牌 / 检视器 / 工作台均在视口内、`pan-y`、无固定底栏、面板与检视器高度收敛。
+  - E2E 临时 harness 位于 `.tmp/e2e`，按清理规则交付前删除；截图仅作调试，不属于交付物。
+
+### 8.6 已知边界与注意事项
+- 本轮未在真实 SillyTavern 宿主进程中跑全链路；E2E 使用真实 Chrome 与真实模块/CSS，但宿主上下文是自建假 `SillyTavern.getContext()`。真实酒馆的 DOM 结构差异、扩展加载顺序与移动端软键盘需用户拷贝后确认。
+- 实时模型渠道只做了配置/连通性测试入口保留与本地 mock 测试，未使用真实 Key 对全部 10 家渠道发请求（避免产生费用/泄露 Key）。
+- 极端全载下 `enforceReportByteBudget` 可能触发兜底裁剪（`segmentsMeta` 清空 / `__composedPromptTrimmed`），但实际注入总令不截断；检视器会用标题重新切分上轮文本。
+- 生成中 `暂停 / 结束本幕` 保留为中止类操作；手牌变更、跳节、提前收尾、收口、落幕与大纲编辑均被禁用。若暂停或结束本幕，落地时事务不会推进故事链（保持与提示词一致的保守行为）。

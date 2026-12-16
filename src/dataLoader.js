@@ -17,21 +17,19 @@ async function defaultFetchJson(filename) {
 export async function loadBaseData(customReader = defaultFetchJson) {
   if (cachedBaseData) return cachedBaseData;
 
-  const [singleTurnPool, furnaceAndSlots, diceAndPresets, storyArcVectors, storyArcSkeletons] =
+  const [singleTurnPool, furnaceAndSlots, diceAndPresets, storyLexicon] =
     await Promise.all([
       customReader('single_turn_pool.json'),
       customReader('furnace_and_slots.json'),
       customReader('dice_and_presets.json'),
-      customReader('story_arc_vectors.json'),
-      customReader('story_arc_skeletons.json'),
+      customReader('story_lexicon.json'),
     ]);
 
   cachedBaseData = Object.freeze({
     singleTurnPool,
     furnaceAndSlots,
     diceAndPresets,
-    storyArcVectors,
-    storyArcSkeletons,
+    storyLexicon,
   });
   return cachedBaseData;
 }
@@ -74,7 +72,6 @@ export function getMergedRuntimeData(baseData, globalSettings) {
       ...baseData.diceAndPresets,
       dials,
     },
-    storyArcVectors: baseData.storyArcVectors,
-    storyArcSkeletons: baseData.storyArcSkeletons,
+    storyLexicon: baseData.storyLexicon,
   };
 }

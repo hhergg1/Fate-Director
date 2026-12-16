@@ -672,19 +672,30 @@ export function planDailyLocal({
   domainContext = null,
   escort = false,
   escortDomains = null,
+  valveMode = null,
 } = {}) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   if (chatState?.snoozeTurns > 0) return { triggered: false, reason: 'snoozed' };
 
   const subs = resolveDailySubModules(globalSettings, runtimeData);
   const rates = resolveDailyModuleRates(globalSettings);
+  const effectiveValve = ['escort', 'blend', 'open'].includes(valveMode)
+    ? valveMode
+    : (escort ? 'escort' : 'open');
+  const escortMode = effectiveValve === 'escort';
+  const allowedTracks = escortMode
+    ? ['negativeConstraints']
+    : (effectiveValve === 'blend'
+      ? ['contrast', 'foreshadowing', 'negativeConstraints']
+      : null);
+  const trackAllowed = (key) => allowedTracks === null || allowedTracks.includes(key);
   // 护航态：减法候选域改用故事链 ∪ 日常的联合域，其余重型轨一律让路。
-  const effectiveDomainContext = escort && Array.isArray(escortDomains)
+  const effectiveDomainContext = escortMode && Array.isArray(escortDomains)
     ? { ...(domainContext || EMPTY_DOMAIN_CONTEXT), activeDomains: escortDomains }
     : domainContext;
 
   // 到期伏笔优先于触发率与冷却：这是上一轮埋下的债，必须兑现。
-  if (subs.foreshadowing && !noSeeds && !escort) {
+  if (subs.foreshadowing && trackAllowed('foreshadowing') && !noSeeds) {
     const matured = maturedForeshadow({ chatState, runtimeData });
     if (matured) return buildDailyBundle([toItem('foreshadowing', matured)]);
   }
@@ -694,7 +705,7 @@ export function planDailyLocal({
   let rate = Number(globalSettings?.triggerRate ?? 70);
   if (arcSqueeze) rate = Number(globalSettings?.arcSingleTurnFreq ?? 35);
   else if ((chatState?.emptyStreak || 0) >= Number(globalSettings?.pityThreshold ?? 2)) rate = 95;
-  if (!forceTrigger && !escort && rng() * 100 >= rate) return { triggered: false, reason: 'rolled_empty' };
+  if (!forceTrigger && !escortMode && rng() * 100 >= rate) return { triggered: false, reason: 'rolled_empty' };
 
   const ctx = {
     chatState,
@@ -720,10 +731,10 @@ export function planDailyLocal({
   };
 
   const items = [];
-  // 护航态只保留「防套路禁令」一条轨：其余 5 轨全部暂停，不消耗随机数。
-  const enabledKeys = escort
-    ? (subs.negativeConstraints ? ['negativeConstraints'] : [])
-    : DAILY_TRACKS.map((track) => track.key).filter((key) => subs[key]);
+  // 按分流阀只启放行轨；被暂停的轨既不消耗随机数，也不埋新伏笔。
+  const enabledKeys = DAILY_TRACKS
+    .map((track) => track.key)
+    .filter((key) => subs[key] && trackAllowed(key));
 
   // 总阀命中后：6 轨各自独立掷点，互不吞并（禁令稍后按「本轮是否有产出」再判）。
   for (const key of enabledKeys) {
@@ -734,8 +745,12 @@ export function planDailyLocal({
     if (item) items.push(item);
   }
 
-  // 防套路禁令：本轮确有产出（含故事链护航态）时，再按自身独立概率附带至多 1 条。
-  if ((items.length > 0 || escort) && subs.negativeConstraints && isTrackAvailable('negativeConstraints', ctx) && rollTrackRate(rates.negativeConstraints, rng)) {
+  // 防套路禁令：本轮确有产出（含护航 / 混音态）时，再按自身独立概率附带至多 1 条。
+  if ((items.length > 0 || escortMode || effectiveValve === 'blend')
+    && subs.negativeConstraints
+    && trackAllowed('negativeConstraints')
+    && isTrackAvailable('negativeConstraints', ctx)
+    && rollTrackRate(rates.negativeConstraints, rng)) {
     const item = TRACK_ATTEMPTS.negativeConstraints(ctx);
     if (item) items.push(item);
   }
@@ -781,9 +796,15 @@ export function buildDailyBrainCandidates({
   maxCandidates = 48,
   domainContext = null,
   contrastBudget = 5,
+  allowedTracks = null,
 }) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   const subs = resolveDailySubModules(globalSettings, runtimeData);
+  if (Array.isArray(allowedTracks)) {
+    for (const key of ['cards', 'slots', 'furnace', 'contrast']) {
+      if (!allowedTracks.includes(key)) subs[key] = false;
+    }
+  }
   const entries = [];
   if (!subs.cards && !subs.slots && !subs.furnace && !subs.contrast) return entries;
 

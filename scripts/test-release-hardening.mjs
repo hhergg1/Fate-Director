@@ -436,20 +436,22 @@ test('H3-2 在途拦截器被新请求 / 停止生成取消后，旧结果不得
 
 // ===================== 4. 状态迁移健壮性 =====================
 
-test('H5-1 损坏 activeArc.nodes 不抛异常、过滤非法节点且只规范化一次', () => {
+test('H5-1 损坏旧版 activeArc.nodes 不抛异常、过滤非法节点并迁入 v2 beats', () => {
   const arc = { revision: 2, nodes: [{ eventVectors: [{ text: 'v' }], stage: '起' }, null, 'oops'] };
   const normalized = normalizeActiveArc(arc);
   assert.ok(normalized);
-  assert.equal(normalized.nodes.length, 1, 'null / 字符串节点必须被过滤');
-  assert.equal(normalized.nodes[0].index, 1);
-  assert.equal(normalized.nodes[0].status, 'ready');
-  assert.equal(normalizeActiveArc(arc), normalized, '已规范化对象必须命中缓存');
+  assert.equal(normalized.arcVersion, 2);
+  assert.equal(Object.hasOwn(normalized, 'nodes'), false, 'v7 nodes 不再保留');
+  assert.equal(normalized.beats.length, 1, 'null / 字符串节点必须被过滤');
+  assert.equal(normalized.stageIndex, 0);
+  assert.equal(normalizeActiveArc(normalized), normalized, '已规范化对象必须命中缓存');
 
-  const corrupted = { nodes: [{ eventVectors: [] }, null] };
-  const first = normalizeActiveArc(corrupted);
-  assert.ok(first, '不得因为坏节点返回 null 或抛错');
-  assert.equal(normalizeActiveArc(corrupted), first);
-  assert.equal(normalizeActiveArc({ nodes: [null] }), null, '完全没有合法节点时安全返回 null');
+  const corrupted = { nodes: [null, 'oops'] };
+  assert.equal(normalizeActiveArc(corrupted), null, '旧档完全没有合法节点时安全返回 null');
+  assert.equal(normalizeActiveArc({ beats: [null, 'oops'], selectedThemes: [{ id: 'M01', primary: true }] }), null, 'v2 完全无有效节拍时安全返回 null');
+  const partial = normalizeActiveArc({ beats: [{ beatIndex: 0, title: '起', phase: 'P1' }, null, 'oops'], selectedThemes: [{ id: 'M01', primary: true }] });
+  assert.equal(partial.beats.length, 1);
+  assert.equal(normalizeActiveArc(partial), partial);
 });
 
 test('H6-1 自定义刻度区间空洞时取最近档位，而非硬编码某一档', () => {

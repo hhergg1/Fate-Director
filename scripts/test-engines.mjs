@@ -2,8 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  MAX_CUE_CHARS,
-  MAX_CUE_WITH_DICE_CHARS,
   PROMPT_TAG,
 } from '../src/constants.js';
 import {
@@ -18,11 +16,10 @@ import { probeContext } from '../src/contextProbe.js';
 import { stripInlineRoll } from '../src/inlineRollParser.js';
 import { roll1d100, rollWithScale, shortTierLabel, validateDiceScale } from '../src/diceEngine.js';
 import { composeCuePrompt } from '../src/promptComposer.js';
-import {
-  createStoryArc,
-  parseCustomHeaders,
-  testWriterConnection,
-} from '../src/storyArcEngine.js';
+import { migrateGlobalSettings } from '../src/core/schema.js';
+import { parseCustomHeaders } from '../src/core/transport.js';
+import { testWriterConnection } from '../src/core/writerChannel.js';
+import { startArc } from '../src/storyArcEngine.js';
 import { createLifecycleController } from '../src/lifecycle.js';
 
 function createMockHost({ chat = [], r18Lock = true, triggerRate = 100 } = {}) {
@@ -84,22 +81,27 @@ test('1. 静态词库包数据完整性校验', async () => {
     assert.ok(track.imageGroups.every((g) => /^G\d$/.test(g)));
   }
   assert.equal(furnaceCombos, 9472);
-  assert.equal(base.storyArcVectors.dimensions.length, 12);
-  assert.equal(base.storyArcVectors.modules.length, 31);
-  const arcTotal =
-    base.storyArcVectors.dimensions.reduce((s, d) => s + d.vectors.length, 0) +
-    base.storyArcVectors.modules.reduce((s, m) => s + m.vectors.length, 0);
-  assert.equal(arcTotal, 3585);
-  assert.equal(base.storyArcSkeletons.skeletons.length, 28);
-  assert.equal(base.storyArcSkeletons.twistModifiers.length, 10);
-  assert.equal(Object.keys(base.storyArcVectors.beatRoleAffinity).length, 5);
-  assert.equal(Object.keys(base.storyArcVectors.hybridCompatibility).length, 7);
+  const lex = base.storyLexicon;
+  assert.equal(lex.modules.length, 37);
+  assert.equal(lex.modules.reduce((s, m) => s + Object.values(m.phases).reduce((n, list) => n + list.length, 0), 0), 2100);
+  assert.equal(lex.dimensions.length, 14);
+  assert.equal(lex.dimensions.reduce((s, d) => s + d.vectors.length, 0), 1300);
+  assert.equal(lex.skeletons.length, 10);
+  assert.equal(lex.blueprints.length, 28);
+  assert.equal(lex.twists.length, 16);
+  assert.equal(lex.endingTones.length, 4);
+  assert.equal(lex.gravityReferences.length, 24);
+  assert.equal(base.storyArcVectors, undefined, '旧 story_arc_vectors.json 已移除');
+  assert.equal(base.storyArcSkeletons, undefined, '旧 story_arc_skeletons.json 已移除');
   const ids = [
     ...base.singleTurnPool.modules.flatMap((m) => m.cards.map((c) => c.id)),
-    ...base.storyArcVectors.modules.flatMap((m) => m.vectors.map((v) => v.id)),
-    ...base.storyArcVectors.dimensions.flatMap((d) => d.vectors.map((v) => v.id)),
-    ...base.storyArcSkeletons.skeletons.map((s) => s.id),
-    ...base.storyArcSkeletons.twistModifiers.map((t) => t.id),
+    ...lex.modules.flatMap((m) => Object.values(m.phases).flat().map((v) => v.id)),
+    ...lex.dimensions.flatMap((d) => d.vectors.map((v) => v.id)),
+    ...lex.skeletons.map((s) => s.id),
+    ...lex.blueprints.map((b) => b.id),
+    ...lex.twists.map((t) => t.id),
+    ...lex.endingTones.map((t) => t.id),
+    ...lex.gravityReferences.map((g) => g.id),
   ];
   assert.equal(new Set(ids).size, ids.length, '全库 ID 必须唯一');
 });
@@ -141,7 +143,7 @@ test('2. 两阶段 Pending -> Commit、白名单免疫与 Stop 无条件清空',
     chat: [{ role: 'user', content: '早安，今天天气不错。' }],
   };
   lifecycle.handleChatCompletionPromptReady(payload);
-  assert.ok(payload.chat[0].content.includes('[本轮事件火花') || payload.chat[0].content.includes('命运判定'));
+  assert.ok(payload.chat[0].content.includes('【本轮日常火花】') || payload.chat[0].content.includes('【导演守则】'));
   // Original saved chat mes MUST remain untouched
   assert.equal(host.chat[0].mes, '早安，今天天气不错。');
   assert.equal(lifecycle.getLastTurnReport().status, 'never', '生成期不得提前展示本轮结果');
@@ -169,7 +171,7 @@ test('3. [r]/【r】行内骰子解析与正文中间括号安全隔离', () => 
   assert.equal(s3.cleanText, '我在想[r]这个记号该放哪里比较好');
 });
 
-test('4. promptComposer 硬预算截断与违禁标签清洗', () => {
+test('4. promptComposer 统一总令：违禁标签清洗与五段输出', () => {
   const cue = composeCuePrompt({
     singleDecision: {
       triggered: true,
@@ -189,7 +191,8 @@ test('4. promptComposer 硬预算截断与违禁标签清洗', () => {
   assert.ok(!cue.includes('<think>'));
   assert.ok(!cue.includes('<<<|catgodml|'));
   assert.ok(!cue.includes('<options>'));
-  assert.ok(cue.length <= MAX_CUE_WITH_DICE_CHARS);
+  assert.ok(cue.includes('【玩家行动裁决】'));
+  assert.ok(cue.includes('【导演守则】'));
 
   const plainCue = composeCuePrompt({
     singleDecision: {
@@ -199,7 +202,8 @@ test('4. promptComposer 硬预算截断与违禁标签清洗', () => {
       cueText: '非常长的动作描写，'.repeat(80),
     },
   });
-  assert.ok(plainCue.length <= MAX_CUE_CHARS);
+  assert.ok(plainCue.includes('【导演守则】'));
+  assert.ok(!plainCue.includes('【玩家行动裁决】'));
 });
 
 test('5. minTurn: 6 与 r18Lock 安全门控校验', async () => {
@@ -278,7 +282,7 @@ test('7. diceEngine 1d100 优劣势与 %11 双数异变', async () => {
   assert.ok(res.anomaly && res.anomaly.length > 0);
 });
 
-test('8. parseCustomHeaders 与两阶段 AI 总编剧请求携带自定义标头', async () => {
+test('8. parseCustomHeaders 与工作台模型通道配置无损保留', () => {
   const parsed = parseCustomHeaders('# comment\nx-opencode-session: st-ocg-session-01\r\nX-Custom-Foo: bar:baz');
   assert.deepEqual(parsed, {
     'x-opencode-session': 'st-ocg-session-01',
@@ -288,104 +292,34 @@ test('8. parseCustomHeaders 与两阶段 AI 总编剧请求携带自定义标头
   const parsedJson = parseCustomHeaders('{"x-opencode-session": "st-ocg-session-01"}');
   assert.deepEqual(parsedJson, { 'x-opencode-session': 'st-ocg-session-01' });
 
-  const base = await loadBaseData();
-  const chat = [
-    { is_user: true, is_system: false, name: 'Player', mes: '快圣诞节了，你想举办派对吗？' },
-    { is_user: false, is_system: false, name: 'Alice', mes: '如果只请几个熟人倒也不错。' },
-  ];
-  const host = createMockHost({ chat });
-  const gs = getGlobalSettings(host);
-  gs.writerApi = {
+  const writerApi = {
     mode: 'openai',
     endpoint: 'https://mock.local/v1',
     apiKey: 'test-key',
     model: 'mock-writer',
+    profileId: 'st-profile-1',
     customHeaders: 'x-opencode-session: st-ocg-session-01',
-    timeoutMs: 15000,
+    corsProxy: 'always',
+    timeoutMs: 90000,
   };
-
-  const capturedRequests = [];
-  let callNum = 0;
-  const mockFetch = async (url, init) => {
-    callNum += 1;
-    capturedRequests.push({ url, headers: init.headers, body: JSON.parse(init.body) });
-    if (callNum === 1) {
-      return {
-        ok: true,
-        async json() {
-          return {
-            choices: [{
-              message: {
-                content: JSON.stringify({
-                  contextDiagnosis: {
-                    currentScene: '客厅商量圣诞派对',
-                    atmosphere: '期待轻松',
-                    relationshipState: '默契熟稔',
-                    characterAnchors: [{ name: 'Alice', voiceAndTraits: '冷静温和' }],
-                    unresolvedHooks: [],
-                  },
-                  selection: {
-                    skeletonId: 'SK01',
-                    primaryModuleIds: ['M01', 'M08'],
-                    spiceModuleId: 'M06',
-                    selectionReason: '贴合圣诞聚会氛围',
-                  },
-                }),
-              },
-            }],
-          };
-        },
-      };
-    }
-    return {
-      ok: true,
-      async json() {
-        return {
-          choices: [{
-            message: {
-              content: JSON.stringify({
-                arcTitle: '暖冬圣诞夜派对',
-                corePremise: '从清单采购到交换礼物的温馨聚会',
-                totalActs: 1,
-                actOutline: ['温馨圣诞'],
-                nodes: [
-                  {
-                    index: 1, stage: '起势', targetTurns: 2, hiddenTitle: '清单与糖霜',
-                    keywordsUsed: ['小疏漏'], dramaticGoal: '筹备的忙碌与默契',
-                    situationCue: 'Alice把圣诞采购清单折好放上茶几，却发现热红酒香料漏记了一味，她顺势看向你征求今晚菜单的意见。',
-                    exitHint: '两人敲定分工准备出门', fallbackPivot: '若玩家不想出门则改由线上订购',
-                  },
-                ],
-              }),
-            },
-          }],
-        };
-      },
-    };
+  const kept = migrateGlobalSettings({ writerApi });
+  assert.deepEqual(kept.writerApi, writerApi, '工作台模型通道 API 配置字段必须原样保留');
+  const decision = {
+    enabled: true,
+    providerId: 'subq',
+    protocol: 'auto',
+    baseUrl: 'https://mock.local/v1',
+    apiKey: 'decision-key',
+    model: 'subq-snap-1.3',
+    timeoutMs: 5000,
   };
-
-  const arc = await createStoryArc({
-    chatState: getChatState(host),
-    globalSettings: gs,
-    runtimeData: getMergedRuntimeData(base, gs),
-    probe: probeContext(host),
-    host,
-    totalTurns: 5,
-    userPitch: '圣诞节派对',
-    // 指定风味模块 → custom_guided，仍完整走两阶段 AI 总编剧（本用例只验证自定义标头）。
-    customModuleIds: ['M01'],
-    fetchImpl: mockFetch,
-  });
-
-  assert.equal(arc.engineType, 'ai');
-  assert.equal(arc.arcTitle, '暖冬圣诞夜派对');
-  assert.equal(capturedRequests.length, 2);
-  for (const req of capturedRequests) {
-    assert.equal(req.headers['x-opencode-session'], 'st-ocg-session-01');
-  }
+  const keptDecision = migrateGlobalSettings({ decision });
+  assert.equal(keptDecision.decision.apiKey, 'decision-key');
+  assert.equal(keptDecision.decision.model, 'subq-snap-1.3');
+  assert.equal(keptDecision.decision.baseUrl, 'https://mock.local/v1');
 });
 
-test('9. 故事链 API 超时/失败无感机械降级且保留主题词', async () => {
+test('9. 故事链 v2 起幕零网络请求：旧 AI 总编剧已彻底移除', async () => {
   const base = await loadBaseData();
   const host = createMockHost({ chat: [{ is_user: true, mes: '开始吧' }] });
   const gs = getGlobalSettings(host);
@@ -397,22 +331,30 @@ test('9. 故事链 API 超时/失败无感机械降级且保留主题词', async
     timeoutMs: 2500,
   };
 
-  const failingFetch = async () => ({ ok: false, status: 502 });
-  const arc = await createStoryArc({
-    chatState: getChatState(host),
-    globalSettings: gs,
-    runtimeData: getMergedRuntimeData(base, gs),
-    probe: probeContext(host),
-    host,
-    totalTurns: 5,
-    userPitch: '圣诞节派对',
-    fetchImpl: failingFetch,
-  });
-  // 纯净主题模式不选模块，但有编剧通道时脊梁仍尝试走 AI：失败后机械降级，主题词必须保留。
-  assert.equal(arc.engineType, 'ai');
-  assert.ok(arc.fallbackReason.includes('502'));
-  assert.ok(arc.arcTitle.includes('圣诞节派对'));
-  assert.ok(arc.nodes.length > 0 && arc.nodes.every((n) => typeof n.situationGoal === 'string'));
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => { fetchCalls += 1; throw new Error('network forbidden'); };
+  try {
+    const arc = startArc({
+      chatState: getChatState(host),
+      globalSettings: gs,
+      lexicon: base.storyLexicon,
+      setup: {
+        arcGravity: '圣诞夜派对筹备中的旧事回声',
+        selectedThemes: [{ id: 'M11', primary: true }, { id: 'M05', primary: false }],
+        skeletonId: 'sk_slow_tide_4',
+        twistEnabled: false,
+        endingTone: 'open_hook',
+      },
+    });
+    assert.equal(fetchCalls, 0, '起幕纯本地，绝不调用任何模型');
+    assert.equal(arc.arcVersion, 2);
+    assert.equal(arc.arcTitle, undefined, '故事链不再产出 AI 编剧标题');
+    assert.ok(arc.beats.length > 0);
+    assert.ok(arc.pendingHand, '起幕即预抽首节手牌');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('10. 配置与卡包 Schema 解耦导入导出校验', () => {

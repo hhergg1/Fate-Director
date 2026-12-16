@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DAILY_TRACKS, MAX_CUE_CHARS, MODULE_ORDER } from '../src/constants.js';
+import { DAILY_TRACKS, MODULE_ORDER } from '../src/constants.js';
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
 import { getGlobalSettings, getChatState } from '../src/storage.js';
 import { createDefaultGlobalSettings, migrateGlobalSettings } from '../src/core/schema.js';
@@ -141,11 +141,12 @@ test('D1-3 透明全随机与旧存档迁移：contrastRate / negativeConstraint
   assert.equal(resolveDailyModuleRates({}).cards, 1);
 });
 
-test('D1-4 6 层通告单：单层无融合头；多层严格按 主事件→节奏→反差→佐料→伏笔→硬约束 排序', () => {
+test('D1-4 五段总令中的日常段：单层用日常火花，多层齐发按固定轨序渲染，硬约束移入导演守则', () => {
   const item = (track, text) => ({ track, text, moduleIcon: '•', trackName: track });
   const single = buildDailyBundle([item('cards', '单一事件内容')]);
   const singleCue = composeCuePrompt({ singleDecision: single, directiveStrength: 'standard' });
-  assert.ok(!singleCue.includes('[日常编排 · 融合指引]'), '单层不得带融合头');
+  assert.ok(!singleCue.includes('【日常协同催化（节流混音）】'), '单层不得冒充混音态');
+  assert.ok(singleCue.includes('【本轮日常火花】'), '单层必须渲染日常火花段');
   assert.ok(singleCue.includes('单一事件内容'));
 
   // 故意乱序传入：渲染必须自己按职责顺序排。
@@ -158,12 +159,14 @@ test('D1-4 6 层通告单：单层无融合头；多层严格按 主事件→节
     item('slots', '节奏内容'),
   ]);
   const cue = composeCuePrompt({ singleDecision: bundle, directiveStrength: 'standard' });
-  assert.ok(cue.includes('[日常编排 · 融合指引]'), '多层必须带融合头');
-  const labels = ['主事件', '节奏参考', '气氛反差', '灵感佐料', '伏笔暗线（轻埋/回收）', '写法硬约束'];
-  const positions = labels.map((label) => cue.indexOf(`- ${label}：`));
-  assert.ok(positions.every((pos) => pos >= 0), `6 层必须全部渲染：${cue}`);
+  assert.ok(cue.includes('【本轮日常六轨交火】'), '多层必须走六轨齐发段');
+  const labels = ['- 主事件：', '- 节奏槽：', '- 错频反差：', '- 灵感佐料（仅神态/措辞）：', '- 伏笔暗线：'];
+  const positions = labels.map((label) => cue.indexOf(label));
+  assert.ok(positions.every((pos) => pos >= 0), `日常多轨必须全部渲染：${cue}`);
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b), `层序错乱：${cue}`);
-  assert.ok(cue.indexOf('- 写法硬约束：') > cue.indexOf('- 灵感佐料：'), '硬约束必须置底');
+  assert.ok(cue.includes('【导演守则】'), '导演守则必须存在');
+  assert.ok(cue.indexOf('✂️ 硬约束「') > cue.indexOf('【导演守则】'), '硬约束必须移入导演守则');
+  assert.ok(cue.includes('硬约束内容'));
 });
 
 test('D1-5 Swipe 组合包兼容：lock 原样复现不重抽，reroll 才重新规划', async () => {
@@ -190,7 +193,10 @@ test('D1-5 Swipe 组合包兼容：lock 原样复现不重抽，reroll 才重新
   });
   assert.equal(lockedRun.decision.singleDecision, locked, 'lock 策略必须原样复现同一份组合包');
   assert.equal(lockedRun.decision.singleDecision.items.length, 2);
-  assert.equal(lockedRun.cueText, '锁定的注入原文');
+  // 新架构只锁定日常/骰子决策，再由统一总令 composer 重新渲染，不再沿用旧 cue 字符串。
+  assert.ok(lockedRun.cueText.includes('锁定的事件卡'), '锁定卡内容必须保留');
+  assert.ok(lockedRun.cueText.includes('锁定的灵感'), '锁定组合包其它条目必须保留');
+  assert.notEqual(lockedRun.cueText, '锁定的注入原文');
 
   gs.swipePolicy = 'reroll';
   const rerolled = await runDecisionPipeline({
@@ -202,7 +208,7 @@ test('D1-5 Swipe 组合包兼容：lock 原样复现不重抽，reroll 才重新
   assert.equal(cs.activeForeshadowing, null, '重抽绝不二次推进伏笔');
 });
 
-test('D1-6 预算吃紧：先整层丢弱层，硬约束与伏笔绝不被腰斩', () => {
+test('D1-6 长文多层：统一总令不腰斩伏笔与硬约束（整份报告预算由 reportBudget 单独守护）', () => {
   const long = (ch) => ch.repeat(90);
   const bundle = buildDailyBundle([
     { track: 'cards', text: long('主'), title: '主线' },
@@ -213,9 +219,9 @@ test('D1-6 预算吃紧：先整层丢弱层，硬约束与伏笔绝不被腰斩
     { track: 'negativeConstraints', text: '禁令必须留下' },
   ]);
   const cue = composeCuePrompt({ singleDecision: bundle, directiveStrength: 'standard' });
-  assert.ok(cue.length <= MAX_CUE_CHARS, `cue 超预算：${cue.length}`);
   assert.ok(cue.includes('禁令必须留下'), `硬约束被腰斩：${cue}`);
   assert.ok(cue.includes('伏笔必须留下'), `伏笔被腰斩：${cue}`);
+  assert.ok(cue.includes('【导演守则】'));
 });
 
 // ===================== 兼容抢话预设（allowPlayerImpersonation）全链路 =====================
@@ -230,18 +236,26 @@ function assertNoGuard(text, tag) {
 }
 
 const arcDecisionFixture = {
-  fadingOut: false,
-  pending: false,
-  actIndex: 1,
-  nodeIndex: 0,
-  actNodes: 3,
-  stage: '推进',
-  situationGoal: '让雨夜的对峙升温',
-  eventVectors: [{ text: '旧信被翻出' }, { text: '门外传来脚步' }],
-  exitCriteria: '双方说出真实来意',
-  pivot: '玩家当前关注的方向',
-  themePrompt: '信任与隐瞒',
-  boundHookText: '上轮那半句没说完的话',
+  subState: 'play_weave',
+  actNumber: 1,
+  beatIndex: 1,
+  beatCount: 3,
+  phase: 'P2',
+  beatTitle: '对峙试探',
+  arcGravity: '让雨夜的对峙升温',
+  structuralTask: '把试探推向明面',
+  primaryCard: { text: '旧信被翻出' },
+  secondaryCard: { text: '门外传来脚步' },
+  vectorCard: { dimId: 'V04', dimName: '对话力学', text: '答非所问但顺着自己思路自然接下' },
+  twistAction: null,
+  endingTone: 'open_hook',
+  endingToneName: '留白暗钩',
+  endingToneCue: '留一缕问号',
+  endingToneIcon: '🪝',
+  onionLockMode: 'full',
+  beatFocusNote: '',
+  isFinalStage: false,
+  isPureSolo: false,
 };
 
 test('D2-1 兼容抢话：6 模块齐交火 + 双骰（全难度/全风味）+ 故事链，零防抢话残留', async () => {
@@ -273,10 +287,11 @@ test('D2-1 兼容抢话：6 模块齐交火 + 双骰（全难度/全风味）+ �
         directiveStrength: 'standard',
         allowPlayerImpersonation: true,
       });
-      assert.ok(allowed.includes('[日常编排 · 融合指引]'), '6 层通告单必须存在');
-      assert.ok(allowed.includes('[玩家行动裁决]'), '玩家骰必须存在');
-      assert.ok(allowed.includes('[事件走势判定]'), '事件骰必须存在');
-      assert.ok(allowed.includes('[宏观主线节奏'), '故事链必须存在');
+      assert.ok(allowed.includes('【本轮日常六轨交火】'), '六轨日常段必须存在');
+      assert.ok(allowed.includes('【玩家行动裁决】'), '玩家骰必须存在');
+      assert.ok(allowed.includes('【事件走势判定】'), '事件骰必须存在');
+      assert.ok(allowed.includes('【宏观主线节奏'), '故事链必须存在');
+      assert.ok(allowed.includes('【导演守则】'), '导演守则必须存在');
       assertNoGuard(allowed, `${difficulty.id}/${flavor.id}`);
       // appendedTail 就是 cueText 的前 600 字（d0_system）或整段（user_tail），必须同样干净。
       assertNoGuard(allowed.slice(0, 600), `${difficulty.id}/${flavor.id} appendedTail`);

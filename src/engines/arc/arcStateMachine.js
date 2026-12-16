@@ -1,402 +1,440 @@
 /**
- * 故事链状态机：revision 并发锁、AbortController 任务注册表、时间线 Checkpoint。
- */
-import { recordDiagnostic } from '../../core/diagnostics.js';
-import { normalizeActiveArc as normalizeArcValue } from '../../core/schema.js';
-import { normalizeHookText } from './arcParser.js';
-
-function nextHookSeq(arc) {
-  let max = 0;
-  for (const hook of arc.realHooks || []) {
-    const n = Number(String(hook.id || '').replace(/^H/i, ''));
-    if (Number.isFinite(n) && n > max) max = n;
-  }
-  return max + 1;
-}
-
-export function addRealHook(arc, text) {
-  if (!arc) return false;
-  const normalized = normalizeHookText(text);
-  if (!normalized) return false;
-  const existing = Array.isArray(arc.realHooks) ? arc.realHooks : [];
-  if (existing.some((h) => h.text === normalized)) return false;
-  mutateArc(arc, (a) => {
-    a.realHooks = Array.isArray(a.realHooks) ? a.realHooks : [];
-    a.realHooks.push({ id: `H${nextHookSeq(a)}`, text: normalized, used: false, enabled: true });
-    while (a.realHooks.length > 5) {
-      const usedIdx = a.realHooks.findIndex((h) => h.used);
-      if (usedIdx >= 0) a.realHooks.splice(usedIdx, 1);
-      else a.realHooks.shift();
-    }
-  });
-  return true;
-}
-
-export function removeRealHook(arc, hookId) {
-  if (!arc || !Array.isArray(arc.realHooks)) return false;
-  let changed = false;
-  mutateArc(arc, (a) => {
-    const before = a.realHooks.length;
-    a.realHooks = a.realHooks.filter((h) => h.id !== hookId);
-    changed = a.realHooks.length !== before;
-  });
-  return changed;
-}
-
-function markHookUsed(arc, hookId) {
-  if (!arc || !hookId || !Array.isArray(arc.realHooks)) return;
-  const hook = arc.realHooks.find((h) => h.id === hookId);
-  if (hook) hook.used = true;
-}
-
-function applyActSpine(arc, spine, isFinalAct) {
-  // 节数由 arcBeatCount 决定（1~20）：这里只做硬上限保护，绝不再截断为用户所选之外的数量。
-  const nodes = (spine.nodes || []).slice(0, 20).map((node, idx) => ({
-    ...node,
-    index: idx + 1,
-    status: 'ready',
-    turnsSpent: 0,
-    suggestedTurns: node.suggestedTurns || '1-2',
-    lastJudge: null,
-  }));
-  arc.actTitle = spine.actTitle || arc.actTitle || '新的一幕';
-  if (spine.aiArcTitle) arc.arcTitle = spine.aiArcTitle;
-  arc.actPremise = spine.actPremise || arc.actPremise || '';
-  arc.nodes = nodes;
-  arc.currentNodeIndex = 0;
-  arc.totalStages = nodes.length;
-  arc.isFinalAct = Boolean(isFinalAct);
-  // 新的幕脊梁一旦落位，跨幕回退留下的「待重构」提示即刻失效。
-  arc.needsReweave = false;
-  for (const text of spine.hookTexts || []) addRealHook(arc, text);
-  arc.updatedAt = Date.now();
-}
-
-/**
- * 步骤 2：一幕 3~4 节宏观局势脊梁生成（零道具、零台词、强事件位移）。
- */
-
-function markBoundHookUsed(arc, node) {
-  if (!arc || !node) return;
-  if (node.boundHookId) markHookUsed(arc, node.boundHookId);
-  else if (node.boundHookText && Array.isArray(arc.realHooks)) {
-    const hook = arc.realHooks.find((h) => h.text === node.boundHookText);
-    if (hook) hook.used = true;
-  }
-}
-
-export function computeNextActHistory(arc) {
-  const stages = (arc.nodes || []).map((node) => node.stage).filter(Boolean).join(' → ');
-  const summary = `第${arc.actIndex || 1}幕「${arc.actTitle || '未命名'}」：${stages || '局势推进'}`;
-  return { actHistory: [...(arc.actHistory || []), summary].slice(-6), lastActSummary: summary };
-}
-
-export function computeArchivedEventIds(arc) {
-  const ids = new Set(arc.usedEventIds || []);
-  for (const node of arc.nodes || []) {
-    for (const vec of node.eventVectors || []) {
-      if (vec?.id) ids.add(vec.id);
-    }
-  }
-  return Array.from(ids).slice(-400);
-}
-
-function appendActHistory(arc) {
-  const next = computeNextActHistory(arc);
-  arc.actHistory = next.actHistory;
-  arc.lastActSummary = next.lastActSummary;
-}
-
-function archiveActVectors(arc) {
-  arc.usedEventIds = computeArchivedEventIds(arc);
-}
-
-function markArcCompleted(arc) {
-  arc.completed = true;
-  arc.isFadingOut = true;
-  arc.bgStatus = 'idle';
-  arc.bgStatusText = '';
-}
-
-/**
- * 幕间滚动续编：归档前情 → 调用步骤 1 重新选库 → 调用步骤 2 生成新一幕 3~4 节脊梁。
- * 失败时静默降级为机械抽词，绝不阻塞聊天。
- */
-
-function suggestedMaxTurns(node) {
-  const nums = String(node?.suggestedTurns || '1-2').match(/\d+/g);
-  return nums && nums.length ? Number(nums[nums.length - 1]) : 2;
-}
-
-/**
- * 双向手操延拍 `+1 轮`：本节预算 +delta，全链总轮数同步 +delta，**绝不重置 turnsSpent**。
- * 因此原本处于 `pivot（落子）` 的节会立即退回 `escalate（加压）`，子态由纯函数实时重算。
+ * 故事链 v2.0 状态机与回合提交层。
  *
- * @param {object} chatState
- * @param {number} [delta=1]
- * @returns {boolean} 是否真的改动
+ * - 仅此处修改 activeArc 的节拍指针 / 手牌核销 / 单层快照；
+ * - prepare 阶段只读，Swipe 回滚计划是纯函数，真正落盘在 commit；
+ * - 无后台任务、无 AI、无并发 revision 锁、无自动续幕。
  */
-export function extendCurrentArcBeat(chatState, delta = 1) {
-  const arc = chatState?.activeArc;
-  if (!arc) return false;
-  const node = arc.nodes?.[arc.currentNodeIndex];
-  if (!node) return false;
-  const step = Math.max(1, Math.floor(Number(delta) || 1));
-  mutateArc(arc, (a) => {
-    const target = a.nodes?.[a.currentNodeIndex];
-    if (!target) return;
-    const budget = Math.max(1, Number(target.budgetTurns) || suggestedMaxTurns(target));
-    target.budgetTurns = Math.min(20, budget + step);
-    target.suggestedTurns = `1-${Math.min(9, target.budgetTurns)}`;
-    a.totalTurns = Math.max(0, Number(a.totalTurns) || 0) + step;
-    if (Number(a.plannedTurns) > 0) a.plannedTurns += step;
-  });
-  return true;
+import {
+  ARC_CARD_SUB_STATES,
+  ARC_ENDINGS,
+  ARC_MANUAL_OVERRIDES,
+  STORY_DOMAIN_IDS,
+} from '../../core/schema.js';
+import {
+  ensurePendingHand,
+  hydrateHandFromSnapshot,
+  hydrateArcState,
+  isCardSubState,
+  rerollPendingHand,
+  resolveArcSubState,
+  STORY_RECENT_VECTOR_MAX,
+  STORY_USED_WORD_MAX,
+  STORY_VECTOR_CYCLE_MAX,
+  SUB_STATE_LABELS,
+} from './arcWeave.js';
+
+const asArray = (value) => (Array.isArray(value) ? value : []);
+const asText = (value, max = 220) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const clampInt = (value, min, max, fallback = 0) => {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+};
+
+function deepClone(value) {
+  if (value === undefined) return undefined;
+  return JSON.parse(JSON.stringify(value));
 }
 
-export function fadeOutArc(chatState) {
-  if (!chatState?.activeArc) return false;
-  mutateArc(chatState.activeArc, (arc) => { arc.isFadingOut = true; });
-  return true;
+/** 唯一合法的 activeArc 变更入口（保留给 UI 的原地编辑）。 */
+export function mutateArc(arc, mutator) {
+  if (!arc || typeof arc !== 'object' || typeof mutator !== 'function') return arc;
+  mutator(arc);
+  return arc;
+}
+
+export function setArcPaused(activeArc, paused) {
+  if (!activeArc || typeof activeArc !== 'object') return false;
+  activeArc.paused = paused === true;
+  return activeArc.paused;
+}
+
+export function toggleArcPaused(activeArc) {
+  return setArcPaused(activeArc, activeArc?.paused !== true);
 }
 
 export function cancelActiveArc(chatState) {
-  if (!chatState) return false;
-  if (chatState.activeArc?.arcId) abortArcTasks(chatState.activeArc.arcId, 'arc_cancelled');
+  if (!chatState || typeof chatState !== 'object') return false;
+  const had = Boolean(chatState.activeArc);
   chatState.activeArc = null;
-  return true;
+  return had;
 }
 
-/**
- * 起链：步骤 1 场记诊断/伏笔雷达/选库，步骤 2 生成第 1 幕 3~4 节宏观局势脊梁。
- * plannedTurns = 0 表示 ∞ 无限滚动连载。
- */
-
-// 供 planner 复用的状态操作。
-export { markHookUsed, applyActSpine, markBoundHookUsed, appendActHistory, archiveActVectors, markArcCompleted };
-
-// ===================== Revision 并发锁 =====================
-
-export const ARC_BG_STATUS = Object.freeze({
-  IDLE: 'idle',
-  ROLLING_ACT: 'rolling_act',
-  JUDGING: 'judging',
-  REROLLING_NODE: 'rerolling_node',
-});
-
-const ARC_STATUS_PRIORITY = {
-  [ARC_BG_STATUS.JUDGING]: 1,
-  [ARC_BG_STATUS.REROLLING_NODE]: 2,
-  [ARC_BG_STATUS.ROLLING_ACT]: 3,
-};
-
-// arcId -> { token, controller, status, label, startedAt }（内存级，不落盘）
-const inFlightControllers = new Map();
-let taskTokenSeq = 0;
-
-/**
- * 唯一合法的 activeArc 变更入口：执行 mutator 后递增 revision 与 updatedAt。
- */
-export function mutateArc(arc, mutator) {
-  if (!arc || typeof arc !== 'object') return arc;
-  const result = typeof mutator === 'function' ? mutator(arc) : arc;
-  const target = result && typeof result === 'object' ? result : arc;
-  target.revision = Math.max(1, Number(target.revision) || 1) + 1;
-  target.updatedAt = Date.now();
-  return target;
+function compactCard(card) {
+  if (!card) return null;
+  return {
+    id: card.id,
+    ...(card.moduleId ? { moduleId: card.moduleId } : {}),
+  };
 }
 
-export function normalizeActiveArc(arc) {
-  const out = normalizeArcValue(arc);
-  if (out) out.revision = Math.max(1, Number(out.revision) || 1);
+function compactHandForSnapshot(hand) {
+  if (!hand || typeof hand !== 'object') return null;
+  return {
+    handId: hand.handId || '',
+    subState: hand.subState,
+    primaryCard: compactCard(hand.primaryCard),
+    secondaryCard: compactCard(hand.secondaryCard),
+    vectorCard: hand.vectorCard ? { id: hand.vectorCard.id } : null,
+    twistAction: hand.twistAction ? { ...hand.twistAction } : null,
+    locked: hand.locked === true,
+  };
+}
+
+function buildSnapshot(activeArc, mesId, hand) {
+  const stage = clampInt(activeArc.stageIndex, 0, Math.max(0, (activeArc.beats?.length || 1) - 1), 0);
+  const beat = activeArc.beats?.[stage] || {};
+  const numericMesId = Number(mesId);
+  return {
+    mesId: Number.isFinite(numericMesId) ? Math.max(0, Math.floor(numericMesId)) : null,
+    preStageIndex: stage,
+    preTurnsInBeat: Math.max(0, Math.floor(Number(activeArc.turnsInBeat) || 0)),
+    preSubState: resolveArcSubState(activeArc),
+    prePivotArmed: activeArc.pivotArmed === true,
+    preManualRestOverride: ARC_MANUAL_OVERRIDES.includes(activeArc.manualRestOverride)
+      ? activeArc.manualRestOverride
+      : null,
+    preTwistSeeded: activeArc.twist?.seeded === true,
+    preTwistTriggered: activeArc.twist?.triggered === true,
+    preStarvation: { ...(activeArc.starvation || {}) },
+    preRecentVectorIds: [...asArray(activeArc.recentVectorIds)].slice(0, STORY_RECENT_VECTOR_MAX),
+    preBeatFocusNote: asText(beat.beatFocusNote, 120),
+    preTotalTurnsSpent: Math.max(0, Math.floor(Number(activeArc.totalTurnsSpent) || 0)),
+    preUsedWordIds: [...asArray(activeArc.usedWordIds)].slice(-STORY_USED_WORD_MAX),
+    preUsedVectorCycle: [...asArray(activeArc.usedVectorCycle)].slice(0, STORY_VECTOR_CYCLE_MAX),
+    rolledHand: compactHandForSnapshot(hand),
+  };
+}
+
+function addRecent(list, id, max) {
+  const next = (Array.isArray(list) ? list : []).filter((item) => item !== id);
+  next.push(id);
+  while (next.length > max) next.shift();
+  return next;
+}
+
+function addUsedWord(activeArc, id) {
+  if (!id) return;
+  const next = asArray(activeArc.usedWordIds).filter((item) => item !== id);
+  next.push(id);
+  while (next.length > STORY_USED_WORD_MAX) next.shift();
+  activeArc.usedWordIds = next;
+}
+
+function addVectorUse(activeArc, dimId) {
+  if (!dimId) return;
+  activeArc.recentVectorIds = addRecent(activeArc.recentVectorIds, dimId, STORY_RECENT_VECTOR_MAX);
+  let cycle = addRecent(activeArc.usedVectorCycle, dimId, STORY_VECTOR_CYCLE_MAX);
+  if (cycle.length >= STORY_VECTOR_CYCLE_MAX) cycle = [];
+  activeArc.usedVectorCycle = cycle;
+}
+
+function consumeHand(activeArc, hand) {
+  if (!hand) return;
+  const cards = [hand.primaryCard, hand.secondaryCard].filter(Boolean);
+  const usedModules = new Set();
+  for (const card of cards) {
+    addUsedWord(activeArc, card.id);
+    if (card.moduleId) usedModules.add(card.moduleId);
+  }
+  if (hand.vectorCard) {
+    addUsedWord(activeArc, hand.vectorCard.id);
+    const dimId = hand.vectorCard.dimId || String(hand.vectorCard.id || '').slice(0, 3);
+    addVectorUse(activeArc, dimId);
+  }
+  const starve = {};
+  for (const theme of asArray(activeArc.selectedThemes)) {
+    if (!theme?.id) continue;
+    starve[theme.id] = usedModules.has(theme.id)
+      ? 0
+      : Math.max(0, Math.floor(Number(activeArc.starvation?.[theme.id]) || 0)) + 1;
+  }
+  activeArc.starvation = starve;
+  if (hand.twistAction && activeArc.twist) {
+    if (hand.twistAction.mode === 'seed') activeArc.twist.seeded = true;
+    if (hand.twistAction.mode === 'reveal') activeArc.twist.triggered = true;
+  }
+}
+
+function applyAdvance(activeArc, preState) {
+  const last = Math.max(0, (activeArc.beats?.length || 1) - 1);
+  if (preState === 'pivot' && activeArc.stageIndex < last) {
+    activeArc.stageIndex += 1;
+    activeArc.turnsInBeat = 0;
+    activeArc.pivotArmed = false;
+  } else {
+    activeArc.turnsInBeat = Math.max(0, Math.floor(Number(activeArc.turnsInBeat) || 0)) + 1;
+  }
+  activeArc.totalTurnsSpent = Math.max(0, Math.floor(Number(activeArc.totalTurnsSpent) || 0)) + 1;
+  activeArc.manualRestOverride = null;
+  activeArc.pendingHand = null;
+}
+
+function restoreStarvation(preStarvation, themes) {
+  const out = {};
+  for (const theme of asArray(themes)) {
+    if (!theme?.id) continue;
+    out[theme.id] = Math.max(0, Math.floor(Number(preStarvation?.[theme.id]) || 0));
+  }
   return out;
 }
 
+function rollbackActiveArc(activeArc, snapshot) {
+  const working = deepClone(activeArc);
+  working.stageIndex = clampInt(snapshot.preStageIndex, 0, Math.max(0, (working.beats?.length || 1) - 1), 0);
+  working.turnsInBeat = Math.max(0, Math.floor(Number(snapshot.preTurnsInBeat) || 0));
+  working.pivotArmed = snapshot.prePivotArmed === true;
+  working.manualRestOverride = ARC_MANUAL_OVERRIDES.includes(snapshot.preManualRestOverride)
+    ? snapshot.preManualRestOverride
+    : null;
+  working.totalTurnsSpent = Math.max(0, Math.floor(Number(snapshot.preTotalTurnsSpent) || 0));
+  working.recentVectorIds = [...asArray(snapshot.preRecentVectorIds)].slice(0, STORY_RECENT_VECTOR_MAX);
+  working.usedVectorCycle = [...asArray(snapshot.preUsedVectorCycle)].slice(0, STORY_VECTOR_CYCLE_MAX);
+  working.usedWordIds = [...asArray(snapshot.preUsedWordIds)].slice(-STORY_USED_WORD_MAX);
+  working.starvation = restoreStarvation(snapshot.preStarvation, working.selectedThemes);
+  if (working.twist) {
+    working.twist.seeded = snapshot.preTwistSeeded === true;
+    working.twist.triggered = snapshot.preTwistTriggered === true;
+  }
+  working.lastFloorSnapshot = null;
+  working.pendingHand = null;
+  return working;
+}
+
 /**
- * 注册一个在飞的故事链异步任务。若同 arcId 已有更低优先级的任务，先 abort 它。
- * finish() 会校验任务归属权：若槽位已被更高优先级任务接管，则不清理槽位、也不误清 bgStatus。
- * @returns {{signal:AbortSignal, expectedRev:number, status:string, token:string, finish:()=>boolean}}
+ * Swipe / Regenerate 的纯计划：不写 activeArc，不保存任何状态。
+ * 只有目标 AI 楼层等于 lastFloorSnapshot.mesId 才命中。
+ *
+ * @returns {{matched:boolean, workingArc?:object, hand?:object|null, originalHand?:object|null, rerolled?:boolean}}
  */
-export function beginArcTask(arc, status, label = '') {
-  if (!arc || !arc.arcId) {
-    return { signal: new AbortController().signal, expectedRev: 0, status, token: '', finish: () => true };
-  }
-  const priority = ARC_STATUS_PRIORITY[status] || 0;
-  const existing = inFlightControllers.get(arc.arcId);
-  if (existing && (ARC_STATUS_PRIORITY[existing.status] || 0) < priority && !existing.controller.signal.aborted) {
-    existing.controller.abort(`superseded_by_${status}`);
-  }
-  const controller = new AbortController();
-  taskTokenSeq += 1;
-  const taskToken = `${taskTokenSeq.toString(36)}-${Date.now().toString(36)}-${status}`;
-  const entry = { token: taskToken, controller, status, label, startedAt: Date.now(), arc };
-  inFlightControllers.set(arc.arcId, entry);
-  return {
-    signal: controller.signal,
-    expectedRev: Math.max(1, Number(arc.revision) || 1),
-    status,
-    token: taskToken,
-    finish: () => {
-      const current = inFlightControllers.get(arc.arcId);
-      if (!current || current.token !== taskToken) return false;
-      inFlightControllers.delete(arc.arcId);
-      if (arc.bgStatus === status) {
-        arc.bgStatus = ARC_BG_STATUS.IDLE;
-        arc.bgStatusText = '';
+export function planArcSwipe(activeArc, {
+  targetMesId = null,
+  lexicon = null,
+  arcRerollOnSwipe = true,
+  dailyIsPureSolo = false,
+  rng = Math.random,
+} = {}) {
+  const snapshot = activeArc?.lastFloorSnapshot;
+  if (!activeArc || !snapshot) return { matched: false };
+  const target = Number(targetMesId);
+  if (!Number.isFinite(target) || Math.floor(target) !== Number(snapshot.mesId)) return { matched: false };
+
+  const working = rollbackActiveArc(activeArc, snapshot);
+  const originalHand = snapshot.rolledHand
+    ? hydrateHandFromSnapshot(snapshot.rolledHand, lexicon)
+    : null;
+  const state = resolveArcSubState(working);
+  let hand = null;
+  let rerolled = false;
+
+  if (originalHand && isCardSubState(state)) {
+    if (arcRerollOnSwipe === false || originalHand.locked === true) {
+      hand = originalHand;
+    } else {
+      working.pendingHand = originalHand;
+      const next = rerollPendingHand(working, lexicon, { dailyIsPureSolo, rng });
+      if (next) {
+        hand = next;
+        rerolled = true;
+      } else {
+        hand = originalHand;
+        working.pendingHand = originalHand;
       }
-      return true;
-    },
+    }
+  } else if (originalHand && !isCardSubState(state)) {
+    hand = null;
+  } else {
+    hand = null;
+  }
+  working.pendingHand = hand;
+  working.lastFloorSnapshot = null;
+  return {
+    matched: true,
+    targetMesId: Math.floor(target),
+    workingArc: working,
+    hand,
+    originalHand,
+    rerolled,
+    preSubState: state,
   };
 }
 
-/**
- * 立即中断指定故事链（或全部）的在飞请求，供 cancelActiveArc 与 CHAT_CHANGED 调用。
- * @returns {number} 被中断的任务数
- */
-export function abortArcTasks(arcIdOrAll = 'all', reason = 'aborted') {
-  const entries = arcIdOrAll && arcIdOrAll !== 'all'
-    ? [...inFlightControllers.entries()].filter(([id]) => id === arcIdOrAll)
-    : [...inFlightControllers.entries()];
-  for (const [id, entry] of entries) {
-    try {
-      entry.controller.abort(reason);
-    } catch (err) {
-      recordDiagnostic({
-        scope: 'arcStateMachine.abortArcTasks',
-        level: 'debug',
-        code: 'ABORT_FAILED',
-        message: err?.message || 'abort failed',
-        detail: { arcId: id, reason },
-      });
-    }
-    inFlightControllers.delete(id);
-    // 被取消且没有继任任务：由取消方负责把状态归位，避免 bgStatus 永久卡在运行态。
-    if (entry.arc && entry.arc.bgStatus === entry.status) {
-      entry.arc.bgStatus = ARC_BG_STATUS.IDLE;
-      entry.arc.bgStatusText = '';
+function copyArcFields(target, source) {
+  const keep = new Set(Object.keys(source));
+  for (const key of Object.keys(target)) {
+    if (!keep.has(key) && key !== 'lastFloorSnapshot') {
+      // activeArc 的旧字段已经不合法；只在 swipe working 中全量覆盖白名单字段。
     }
   }
-  return entries.length;
-}
-
-export function getInFlightArcTaskCount() {
-  return inFlightControllers.size;
-}
-
-/**
- * 异步结果落盘前的最后一道闸门：arc 仍是当前链、revision 未变、signal 未中断。
- * 任一条件不满足则丢弃结果并记录 stale_revision_dropped，绝不写脏新状态。
- */
-export function commitAsyncArcResult(chatState, arc, expectedRev, applyFn, signal = null) {
-  const currentRev = Math.max(1, Number(arc?.revision) || 1);
-  const stale = !arc
-    || (chatState ? chatState.activeArc !== arc : false)
-    || currentRev !== expectedRev
-    || Boolean(signal?.aborted);
-  if (stale) {
-    recordDiagnostic({
-      scope: 'arcStateMachine.commitAsyncArcResult',
-      level: 'debug',
-      code: 'stale_revision_dropped',
-      message: 'Async arc result dropped: stale revision / inactive arc / aborted.',
-      detail: {
-        arcId: arc?.arcId ?? null,
-        expectedRev,
-        currentRev: arc?.revision ?? null,
-        isActiveArc: chatState ? chatState.activeArc === arc : null,
-        aborted: Boolean(signal?.aborted),
-      },
-    });
-    return { ok: false, dropped: true };
+  for (const key of [
+    'arcVersion', 'actNumber', 'paused', 'arcGravity', 'selectedThemes', 'skeletonId', 'beats',
+    'stageIndex', 'turnsInBeat', 'totalTurnsSpent', 'paceMode', 'pivotArmed', 'manualRestOverride',
+    'endingTone', 'arcDomains', 'intensityTier', 'starvation', 'twist', 'recentVectorIds',
+    'usedVectorCycle', 'usedWordIds', 'pendingHand', 'lastFloorSnapshot',
+  ]) {
+    if (key in source) target[key] = deepClone(source[key]);
   }
-  const result = typeof applyFn === 'function' ? applyFn() : undefined;
-  return { ok: true, result };
-}
-
-// ===================== 时间线 Checkpoint =====================
-
-export function createArcCursor(arc) {
-  if (!arc) return null;
-  const node = arc.nodes?.[arc.currentNodeIndex] || null;
-  return {
-    arcId: arc.arcId,
-    actIndex: arc.actIndex || 1,
-    nodeIndex: arc.currentNodeIndex || 0,
-    turnsSpent: node?.turnsSpent || 0,
-    totalTurnsSpent: arc.totalTurnsSpent || 0,
-    stage: node?.stage || '',
-    isFadingOut: Boolean(arc.isFadingOut),
-  };
-}
-
-function isCursorEarlier(cursor, current) {
-  const cAct = Number(cursor?.actIndex) || 1;
-  const curAct = Number(current?.actIndex) || 1;
-  if (cAct !== curAct) return cAct < curAct;
-  const cNode = Number(cursor?.nodeIndex) || 0;
-  const curNode = Number(current?.nodeIndex) || 0;
-  if (cNode !== curNode) return cNode < curNode;
-  return (Number(cursor?.totalTurnsSpent) || 0) < (Number(current?.totalTurnsSpent) || 0);
+  return target;
 }
 
 /**
- * 删楼 / 分支回溯检测：最近一条带 arcCursor 的 AI 楼层若严格早于当前进度，即判定漂移。
+ * 提交一轮故事链回合（普通提交，以及由 swipePlan 驱动的本层重投）。
+ * - 先记录提交前快照；
+ * - 再核销手牌 / 推进指针 / 清零覆盖 / 预抽下一轮；
+ * - 最后更新 lastFloorSnapshot 为本次实际消费的手牌。
  */
-export function detectArcTimelineDrift(chat, chatState) {
-  const arc = chatState?.activeArc;
-  if (!arc || !Array.isArray(chat)) return { drifted: false };
-  const currentCursor = createArcCursor(arc);
-  for (let i = chat.length - 1; i >= 0; i -= 1) {
-    const msg = chat[i];
-    if (!msg || msg.is_system || msg.is_user) continue;
-    const cursor = msg.extra?.fate_director?.arcCursor;
-    if (!cursor || typeof cursor !== 'object') continue;
-    if (cursor.arcId !== arc.arcId) {
-      return { drifted: false, currentCursor, sourceMsgIndex: i, reason: 'different_arc' };
-    }
-    if (isCursorEarlier(cursor, currentCursor)) {
-      return { drifted: true, targetCursor: cursor, currentCursor, sourceMsgIndex: i };
-    }
-    return { drifted: false, currentCursor, sourceMsgIndex: i };
+export function commitArcTurn(activeArc, {
+  mesId = null,
+  hand = null,
+  rolledHand = null,
+  swipePlan = null,
+  lexicon = null,
+  dailyIsPureSolo = false,
+  rng = Math.random,
+} = {}) {
+  if (!activeArc || typeof activeArc !== 'object') return null;
+  if (swipePlan?.matched) {
+    if (!swipePlan.workingArc) return null;
+    copyArcFields(activeArc, swipePlan.workingArc);
   }
-  return { drifted: false, currentCursor };
-}
-
-/**
- * 应用回退：同幕内精确回退节点/轮数；跨幕时标记 needsReweave 供用户重编。
- */
-export function rollbackArcToCursor(chatState, targetCursor) {
-  const arc = chatState?.activeArc;
-  if (!arc) return { ok: false, reason: 'no_active_arc' };
-  if (!targetCursor || targetCursor.arcId !== arc.arcId) return { ok: false, reason: 'arc_mismatch' };
-
-  const nodes = Array.isArray(arc.nodes) ? arc.nodes : [];
-  const targetAct = Math.max(1, Number(targetCursor.actIndex) || 1);
-  const currentAct = Math.max(1, Number(arc.actIndex) || 1);
-  if (targetAct > currentAct) return { ok: false, reason: 'target_in_future' };
-  if (nodes.length === 0) return { ok: false, reason: 'no_nodes' };
-
-  const nodeIndex = Math.max(0, Math.min(nodes.length - 1, Number(targetCursor.nodeIndex) || 0));
-  const crossAct = targetAct < currentAct;
-
-  mutateArc(arc, (a) => {
-    a.actIndex = targetAct;
-    a.currentNodeIndex = nodeIndex;
-    a.totalTurnsSpent = Math.max(0, Number(targetCursor.totalTurnsSpent) || 0);
-    a.isFadingOut = Boolean(targetCursor.isFadingOut);
-    a.completed = false;
-    a.bgStatus = ARC_BG_STATUS.IDLE;
-    a.bgStatusText = '';
-    a.nodes = (a.nodes || []).map((node, idx) => {
-      if (idx < nodeIndex) return { ...node, status: 'done' };
-      if (idx === nodeIndex) {
-        return { ...node, status: 'ready', turnsSpent: Math.max(0, Number(targetCursor.turnsSpent) || 0), lastJudge: null };
-      }
-      return { ...node, status: 'ready', turnsSpent: 0, lastJudge: null };
-    });
-    a.totalStages = a.nodes.length;
-    if (crossAct) a.needsReweave = true;
+  const handUsed = swipePlan?.matched
+    ? (swipePlan.hand || null)
+    : (rolledHand || hand || activeArc.pendingHand || null);
+  if (!swipePlan?.matched) {
+    activeArc.pendingHand = handUsed;
+  }
+  const snapshot = buildSnapshot(activeArc, mesId, handUsed);
+  const preState = snapshot.preSubState;
+  consumeHand(activeArc, handUsed);
+  applyAdvance(activeArc, preState);
+  ensurePendingHand(activeArc, lexicon, {
+    force: true,
+    excludeOld: false,
+    dailyIsPureSolo,
+    rng,
   });
-
-  return { ok: true, crossAct, needsReweave: crossAct };
+  activeArc.lastFloorSnapshot = snapshot;
+  return {
+    mesId: snapshot.mesId,
+    preState,
+    postState: resolveArcSubState(activeArc),
+    snapshot,
+    hand: activeArc.pendingHand,
+    swipeRerolled: Boolean(swipePlan?.rerolled),
+  };
 }
+
+function skeletonLabel(activeArc, lexicon) {
+  const skeleton = (lexicon?.skeletons || []).find((item) => item.id === activeArc.skeletonId);
+  return skeleton?.name || skeleton?.title || activeArc.skeletonId || '骨架';
+}
+
+export function buildConcludedSummary(activeArc, lexicon = null) {
+  if (!activeArc) return '';
+  const subState = resolveArcSubState(activeArc);
+  const themeNames = (activeArc.selectedThemes || [])
+    .map((theme) => (lexicon?.modules || []).find((m) => m.id === theme.id)?.name || theme.id)
+    .join(' + ');
+  const twist = activeArc.twist
+    ? (activeArc.twist.triggered ? '暗牌已翻' : '暗牌未翻')
+    : '无暗牌';
+  const ending = ARC_ENDINGS.includes(activeArc.endingTone) ? activeArc.endingTone : 'return_normal';
+  return [
+    `第${Math.max(1, Number(activeArc.actNumber) || 1)}幕`,
+    skeletonLabel(activeArc, lexicon),
+    `${activeArc.beats?.length || 0}节·${Math.max(0, Number(activeArc.totalTurnsSpent) || 0)}轮`,
+    `主线「${asText(activeArc.arcGravity, 24)}」`,
+    themeNames ? `题材 ${themeNames}` : '',
+    `收束 ${SUB_STATE_LABELS[subState] || subState}`,
+    `${twist}·尾声 ${ending}`,
+  ].filter(Boolean).join(' · ').slice(0, 360);
+}
+
+/**
+ * 正式落幕：把本幕移入 chatState.lastConcludedArc（可补演 / 可带前情开下一幕）。
+ * 不含 pendingHand / lastFloorSnapshot，快照体积可控。
+ */
+export function concludeArc(chatState, lexicon = null) {
+  if (!chatState?.activeArc) return null;
+  const arc = chatState.activeArc;
+  const summary = buildConcludedSummary(arc, lexicon);
+  const archived = deepClone(arc);
+  archived.pendingHand = null;
+  archived.lastFloorSnapshot = null;
+  chatState.lastConcludedArc = {
+    arc: archived,
+    summary,
+    actNumber: Math.max(1, Number(arc.actNumber) || 1),
+    concludedAt: Date.now(),
+  };
+  chatState.activeArc = null;
+  return chatState.lastConcludedArc;
+}
+
+/**
+ * 「补演 1 轮尾声」：原地恢复进 finale_afterglow + 强制摸一张余韵牌。
+ */
+export function undoConcludeArc(chatState, lexicon = null, options = {}) {
+  if (!chatState || chatState.activeArc) return null;
+  const concluded = chatState.lastConcludedArc;
+  if (!concluded?.arc) return null;
+  const restored = deepClone(concluded.arc);
+  const last = Math.max(0, (restored.beats?.length || 1) - 1);
+  restored.arcVersion = 2;
+  restored.stageIndex = last;
+  restored.turnsInBeat = Math.max(1, Math.floor(Number(restored.turnsInBeat) || 1));
+  restored.pivotArmed = false;
+  restored.manualRestOverride = 'force_weave';
+  restored.paused = false;
+  restored.pendingHand = null;
+  restored.lastFloorSnapshot = null;
+  chatState.lastConcludedArc = null;
+  chatState.activeArc = restored;
+  if (lexicon) {
+    ensurePendingHand(restored, lexicon, {
+      force: true,
+      dailyIsPureSolo: options.dailyIsPureSolo === true,
+      rng: options.rng,
+    });
+  }
+  return restored;
+}
+
+export function dismissConcludedArc(chatState) {
+  if (!chatState || typeof chatState !== 'object') return false;
+  const had = Boolean(chatState.lastConcludedArc);
+  chatState.lastConcludedArc = null;
+  return had;
+}
+
+export function nextActNumber(chatState) {
+  const prior = Number(chatState?.lastConcludedArc?.actNumber);
+  return Number.isFinite(prior) ? Math.max(1, Math.floor(prior)) + 1 : 1;
+}
+
+export function removeArcTwist(activeArc, lexicon = null, options = {}) {
+  if (!activeArc) return false;
+  activeArc.twist = null;
+  if (activeArc.pendingHand) {
+    activeArc.pendingHand.twistAction = null;
+    if (lexicon && isCardSubState(activeArc.pendingHand.subState)) {
+      // 卡面本身保留；只是移除暗牌覆写。
+    }
+  }
+  return true;
+}
+
+export function refreshArcDerived(chatState, lexicon, options = {}) {
+  return hydrateArcState(chatState, lexicon, options);
+}
+
+export {
+  hydrateArcState,
+  resolveArcSubState,
+  isCardSubState,
+  ensurePendingHand,
+  rerollPendingHand,
+  hydrateHandFromSnapshot,
+  ARC_CARD_SUB_STATES,
+  STORY_DOMAIN_IDS,
+};

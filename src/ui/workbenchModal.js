@@ -19,7 +19,7 @@ import {
   validateAndImportConfig,
   validateAndImportPack,
 } from '../storage.js';
-import { listAvailableProfiles, testWriterConnection } from '../storyArcEngine.js';
+import { listAvailableProfiles, testWriterConnection } from '../core/writerChannel.js';
 import { callDecisionModel } from '../decisionAdapter.js';
 import { describeDecisionProvider, getDecisionProvider, listDecisionProviders } from '../decisionProviders.js';
 import { clearDecisionFailureCooldown, getDecisionReadiness } from '../decisionGateway.js';
@@ -49,7 +49,7 @@ import { fetchModelList } from '../core/modelFetcher.js';
 const domainOfModule = (moduleId) => MODULE_ORDER.find((m) => m.id === moduleId)?.domain || '';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
-const EXTENSION_VERSION = '1.2.1';
+const EXTENSION_VERSION = '1.3.0';
 
 // ---------- 纯函数工具（可导出复用，不在顶层触碰 DOM / 全局设置） ----------
 
@@ -247,7 +247,7 @@ export function resolveWorkbenchTarget(tab) {
   const map = {
     overview: { tab: 'rules' }, appearance: { tab: 'rules' }, rules: { tab: 'rules' },
     lock: { tab: 'rules', focusCard: 'lock' },
-    arc: { tab: 'models', focusCard: 'writer' }, decision: { tab: 'models', focusCard: 'decision' },
+    arc: { tab: 'rules' }, decision: { tab: 'models', focusCard: 'decision' },
     models: { tab: 'models' }, cards: { tab: 'studio', subTab: 'cards' }, dice: { tab: 'studio', subTab: 'dice' },
     studio: { tab: 'studio' }, data: { tab: 'debug' }, diagnostics: { tab: 'debug' }, debug: { tab: 'debug' },
   };
@@ -258,26 +258,23 @@ export function resolveWorkbenchTarget(tab) {
 
 // ---------- 三档运行模式与高级调优的静态映射 ----------
 
-// 与 lifecycle.setArcEngineMode / setDailySelectorMode 使用同一套映射。
+// 故事链 v2.0 是纯机械引擎；运行模式只决定日常是否启用决策模型（Zone A/B/C）。
 const RUN_TIER_PRESETS = {
-  local: { arcEngineMode: 'mechanical', dailySelectorMode: 'random', decisionEnabled: false },
-  writer: { arcEngineMode: 'llm_only', dailySelectorMode: 'random', decisionEnabled: false },
-  dual: { arcEngineMode: 'dual_core', dailySelectorMode: 'decision', decisionEnabled: true },
+  local: { dailySelectorMode: 'random', decisionEnabled: false },
+  decision: { dailySelectorMode: 'decision', decisionEnabled: true },
 };
 
 const RUN_TIER_META = {
-  local: { icon: '🛜', name: '纯本地零 API', desc: '机械故事链 + 本地随机，零 API 调用' },
-  writer: { icon: '🤖', name: 'AI 编剧单核', desc: 'AI 故事链 + 本地随机' },
-  dual: { icon: '⚡', name: '满血双核旗舰', desc: 'AI 故事链 + AI 智能选卡' },
+  local: { icon: '🛜', name: '纯本地零 API', desc: '机械故事链 + 日常随机袋，零 API 调用' },
+  decision: { icon: '🧠', name: '决策智选', desc: '机械故事链 + 日常决策模型（Zone A/B/C）' },
 };
 
 /** 由当前设置反推所处档位；返回 '' 表示自定义组合。 */
 function currentRunTier(gs) {
-  const arcMode = gs?.arcEngineMode || 'dual_core';
   const selector = gs?.dailySelectorMode || 'random';
   const decisionOn = Boolean(gs?.decision?.enabled);
   for (const [tierId, preset] of Object.entries(RUN_TIER_PRESETS)) {
-    if (preset.arcEngineMode === arcMode && preset.dailySelectorMode === selector && preset.decisionEnabled === decisionOn) {
+    if (preset.dailySelectorMode === selector && preset.decisionEnabled === decisionOn) {
       return tierId;
     }
   }
@@ -449,7 +446,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
             `;
           }).join('')}
         </div>
-        <div class="fd-muted-note">切换即整组套用并保存：纯本地 = 机械链 + 随机袋；编剧单核 = LLM 链；满血双核 = 决策网关 + LLM 链。</div>
+        <div class="fd-muted-note">故事链 v2.0 始终是纯机械织布引擎，不调用任何模型。切换只决定日常是否启用决策模型（Zone A/B/C）。</div>
       </section>
     `;
   }
@@ -566,26 +563,24 @@ const CARD_RENDER_ALL_LIMIT = 600;
       size: 'sm',
       options: L2_POSITIONS.map((p) => ({ value: p.id, label: p.name })),
     });
-    const arcDailySeg = segmented({
-      name: 'arc-daily',
-      value: cs?.arcDailyMode || 'coexist_full',
-      attrName: 'data-fd-arc-daily-mode',
+    const arcValveSeg = segmented({
+      name: 'arc-valve',
+      value: gs.arcDailyValveMode === 'unrestricted' ? 'unrestricted' : 'smart',
+      attrName: 'data-fd-arc-valve',
       size: 'sm',
       options: [
-        { value: 'coexist_full', label: '完整共存' },
-        { value: 'coexist_l1', label: '只给轻量卡' },
-        { value: 'arc_only', label: '只要故事链' },
+        { value: 'smart', label: '智能三档' },
+        { value: 'unrestricted', label: '无限制全叠' },
       ],
     });
-    const arcSpiceSeg = segmented({
-      name: 'arc-spice',
-      value: gs.arcSpiceMix || 'light',
-      attrName: 'data-fd-arc-spice',
+    const arcPaceSeg = segmented({
+      name: 'arc-default-pace',
+      value: gs.arcDefaultPace === 'compact' ? 'compact' : 'natural',
+      attrName: 'data-fd-arc-default-pace',
       size: 'sm',
       options: [
-        { value: 'off', label: '关闭' },
-        { value: 'light', label: '轻度' },
-        { value: 'bold', label: '大胆' },
+        { value: 'natural', label: '自然呼吸' },
+        { value: 'compact', label: '紧凑推演' },
       ],
     });
     const displayModeSeg = segmented({
@@ -630,16 +625,35 @@ const CARD_RENDER_ALL_LIMIT = 600;
         <div class="fd-setting-desc" style="margin-bottom:4px;">平时最常动的几项；数字阈值和底层选项都收进下方「进阶调参」。</div>
         ${settingRow({ title: '导演力度', desc: '简报措辞有多强：轻微更含蓄，强烈更明确。', controlHtml: strengthSeg })}
         ${settingRow({ title: '重新生成时', desc: '锁定本轮结果、重新抽一张，还是完全自由。', controlHtml: swipeSeg })}
-        ${settingRow({ title: '故事链和日常同时开着时', desc: '故事链运行期间，日常卡怎么参与。', controlHtml: arcDailySeg })}
-        ${settingRow({
-          title: '新节切入时日常自动让路',
-          desc: '新节切入或尾声收束时暂停重型日常、留分域减法护航；手动挂起的日常卡不受限。',
-          controlHtml: `<input type="checkbox" id="fd_arc_yield_daily" ${gs.arcYieldDaily !== false ? 'checked' : ''}>`,
-        })}
         ${settingRow({
           title: '兼容抢话预设',
           desc: '默认会约束 AI 严禁代写玩家言行；如果你使用抢话 / 小说模式 / 自动推进预设，请开启此项解除插件限制，交由主预设自行控制。',
           controlHtml: `<input type="checkbox" id="fd_allow_impersonation" ${gs.allowPlayerImpersonation === true ? 'checked' : ''}>`,
+        })}
+      </section>
+
+      <section class="fd-section-card" id="fd_arc_prefs_section">
+        <div class="fd-section-title">📖 故事链偏好</div>
+        <div class="fd-muted-note">故事链 v2.0 为纯机械织布引擎，以下只控制节奏、翻滚与防剧透，不涉及任何模型通道。</div>
+        ${settingRow({
+          title: '日常六板块三档分流阀',
+          desc: '智能三档：切入 / 落子 / 尾声放行 1/6（减法护航），织招放行 3/6（错频 + 伏笔 + 减法），呼吸放行 6/6；无限制全叠：永远六轨全开。',
+          controlHtml: arcValveSeg,
+        })}
+        ${settingRow({
+          title: '故事链跟随本层重roll',
+          desc: '开启后，Swipe / 重新生成该楼会同步重抽故事链同相位手牌；关闭或锁牌时原样复投。',
+          controlHtml: `<input type="checkbox" id="fd_arc_reroll_on_swipe" ${gs.arcRerollOnSwipe !== false ? 'checked' : ''}>`,
+        })}
+        ${settingRow({
+          title: '默认推演节奏',
+          desc: '自然呼吸：每两轮自动呼吸一轮，把整轮让给日常六轨；紧凑推演：每轮都织招。',
+          controlHtml: arcPaceSeg,
+        })}
+        ${settingRow({
+          title: '顶栏迷雾防剧透',
+          desc: '开启后顶栏胶囊只显示进度数字，手牌浮层默认遮罩，暗牌需要点「窥视」才展开。',
+          controlHtml: `<input type="checkbox" id="fd_arc_fog_of_war" ${gs.arcFogOfWar !== false ? 'checked' : ''}>`,
         })}
       </section>
 
@@ -693,31 +707,6 @@ const CARD_RENDER_ALL_LIMIT = 600;
           desc: '群聊每轮只让第一个回复的角色触发。',
           controlHtml: `<input type="checkbox" id="fd_wb_group_first" ${gs.groupFirstOnly !== false ? 'checked' : ''}>`,
         })}
-        ${settingRow({
-          title: '故事链读取上下文层数',
-          desc: '0~80；越大越懂前文，也越费 token。',
-          controlHtml: `<input type="number" class="fd-input" min="0" max="80" id="fd_arc_ctx_turns" value="${clampInt(gs.arcContextTurns, 0, 80, 20)}">`,
-        })}
-        ${settingRow({
-          title: '故事链单节轮数上限',
-          desc: '0 = 不限，由 AI 裁判自行决定。',
-          controlHtml: `<input type="number" class="fd-input" min="0" max="30" id="fd_arc_node_max_turns" value="${clampInt(gs.arcNodeMaxTurns, 0, 30, 0)}">`,
-        })}
-
-        ${settingRow({
-          title: '幕间休整轮数',
-          desc: '一幕收束后先休整 N 轮再自动起新幕；0 = 立即续幕。',
-          controlHtml: `<input type="number" class="fd-input" min="0" max="10" id="fd_arc_intermission" value="${clampInt(gs.arcIntermissionTurns, 0, 10, 2)}">`,
-        })}
-        ${settingRow({
-          title: '故事链顶栏迷雾',
-          desc: '开启后顶栏只显示进度 X/Y，不暴露具体节拍名。',
-          controlHtml: `<input type="checkbox" id="fd_arc_fog_capsule" ${gs.arcFogCapsule ? 'checked' : ''}>`,
-        })}
-        ${settingRow({ title: '故事链单轮触发率', desc: '故事链运行时每轮的触发概率（0~100）。', controlHtml: `<input type="number" class="fd-input" id="fd_adv_arc_freq" min="0" max="100" value="${clampInt(gs.arcSingleTurnFreq, 0, 100, 35)}">` })}
-        ${settingRow({ title: '故事链混入调剂模块', desc: '偶尔换一种风味，增加反差。', controlHtml: arcSpiceSeg })}
-        ${settingRow({ title: '剧本大纲战争迷雾', desc: '未揭晓的节点只显示模糊提示。', controlHtml: `<input type="checkbox" id="fd_adv_arc_fog" ${gs.arcFogOfWar !== false ? 'checked' : ''}>` })}
-
       </details>
     `;
   }
@@ -725,8 +714,9 @@ const CARD_RENDER_ALL_LIMIT = 600;
   // ---------- 模型通道中心 ----------
 
   function renderArcCatalog(runtimeData) {
-    const skeletons = runtimeData?.storyArcSkeletons?.skeletons || [];
-    const arcMods = runtimeData?.storyArcVectors?.modules || [];
+    const lexicon = runtimeData?.storyLexicon || {};
+    const skeletons = Array.isArray(lexicon.skeletons) ? lexicon.skeletons : [];
+    const arcMods = Array.isArray(lexicon.modules) ? lexicon.modules : [];
     const families = new Map();
     for (const m of arcMods) {
       const fam = m.familyName || m.family || '其他';
@@ -735,11 +725,11 @@ const CARD_RENDER_ALL_LIMIT = 600;
     }
     return `
       <details class="fd-expert-fold" id="fd_arc_catalog" data-fd-fold${foldAttr('fd_arc_catalog')}>
-        <summary>📚 ${skeletons.length} 套纯方向骨架 &amp; ${arcMods.length} 模块图鉴</summary>
+        <summary>📚 ${skeletons.length} 套纯结构骨架 &amp; ${arcMods.length} 模块图鉴</summary>
         <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
           <div><strong>${skeletons.length} 骨架：</strong>${skeletons.map((s) => `${escapeHtml(s.id)} ${escapeHtml(s.title || s.name)}`).join(' ｜ ')}</div>
           ${Array.from(families.entries()).map(([fam, mods]) => `
-            <div><strong>${escapeHtml(fam)}：</strong>${mods.map((m) => `${escapeHtml(m.id)} ${escapeHtml(m.name)}(${m.vectors?.length || m.count || 0})`).join(' · ')}</div>
+            <div><strong>${escapeHtml(fam)}：</strong>${mods.map((m) => `${escapeHtml(m.id)} ${escapeHtml(m.name)}(${m.count || 0})`).join(' · ')}</div>
           `).join('')}
         </div>
       </details>
@@ -820,13 +810,13 @@ const CARD_RENDER_ALL_LIMIT = 600;
         <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_writer_card" data-fd-focus-card="writer"${focused ? ' data-fd-focused="writer"' : ''}>
           <div class="fd-hub-head">
             <div>
-              <div class="fd-setting-title">🤖 AI 编剧 ${pill(status.tone, status.text)}</div>
-              <div class="fd-setting-desc">负责故事链的长线规划与节拍裁判；填好接口即可启用。</div>
+              <div class="fd-setting-title">🔌 模型通道 · 编剧接口 ${pill(status.tone, status.text)}</div>
+              <div class="fd-setting-desc">仅保留既有 API 配置与连通性测试；故事链 v2.0 为纯机械引擎，不再调用此通道。</div>
             </div>
             ${focusChip}
           </div>
           <div class="fd-muted-note">当前为纯本地零 API，外部模型通道未启用；已有端点与密钥仍完整保存在配置里，展开后即可编辑。</div>
-          <button type="button" class="fd-btn fd-btn-primary" id="fd_enable_writer">启用编剧通道</button>
+          <button type="button" class="fd-btn fd-btn-primary" id="fd_enable_writer">启用此通道</button>
           <details class="fd-expert-fold" id="fd_writer_offline_fold" data-fd-fold${foldAttr('fd_writer_offline_fold')}>
             <summary>展开已有配置（可编辑，不启用）</summary>
             <div class="fd-row" style="justify-content:flex-start;">
@@ -915,8 +905,8 @@ const CARD_RENDER_ALL_LIMIT = 600;
       <section class="fd-section-card${focused ? ' fd-card-focused' : ''}" id="fd_writer_card" data-fd-focus-card="writer"${focused ? ' data-fd-focused="writer"' : ''}>
         <div class="fd-hub-head">
           <div>
-            <div class="fd-setting-title">🤖 AI 编剧 ${pill(status.tone, status.text)}</div>
-            <div class="fd-setting-desc">负责故事链的长线规划与节拍裁判；填好接口即可启用。</div>
+            <div class="fd-setting-title">🔌 模型通道 · 编剧接口 ${pill(status.tone, status.text)}</div>
+            <div class="fd-setting-desc">仅保留既有 API 配置与连通性测试；故事链 v2.0 为纯机械引擎，不再调用此通道。</div>
           </div>
           <div class="fd-row" style="gap:4px;">
             ${focusChip}
@@ -1068,7 +1058,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
             </div>
             ${focusChip}
           </div>
-          <div class="fd-muted-note">未启用时自动用本地随机；启用后 AI 会参与挑卡与故事链节拍判断。</div>
+          <div class="fd-muted-note">未启用时自动用本地随机；启用后决策模型只参与日常六轨（Zone A/B/C），故事链 v2.0 始终由纯机械织布引擎推进。</div>
           <button type="button" class="fd-btn fd-btn-primary" id="fd_enable_decision">启用 AI 智能选卡</button>
           <details class="fd-expert-fold" id="fd_decision_offline_fold" data-fd-fold${foldAttr('fd_decision_offline_fold')}>
             <summary>展开已有配置（可编辑，不启用）</summary>
@@ -1831,28 +1821,10 @@ const CARD_RENDER_ALL_LIMIT = 600;
       gs.groupFirstOnly = e.target.checked;
       saveGlobalSettings(host);
     });
-    backdrop.querySelector('#fd_arc_ctx_turns')?.addEventListener('change', (e) => {
-      gs.arcContextTurns = Math.min(80, Math.max(0, Number(e.target.value) || 20));
-      saveGlobalSettings(host);
-    });
-    backdrop.querySelector('#fd_arc_node_max_turns')?.addEventListener('change', (e) => {
-      gs.arcNodeMaxTurns = Math.max(0, Math.min(30, Number(e.target.value) || 0));
-      saveGlobalSettings(host);
-    });
-    backdrop.querySelector('#fd_arc_intermission')?.addEventListener('change', (e) => {
-      gs.arcIntermissionTurns = Math.max(0, Math.min(10, Number(e.target.value) || 0));
-      saveGlobalSettings(host);
-    });
-    backdrop.querySelector('#fd_arc_fog_capsule')?.addEventListener('change', (e) => {
-      gs.arcFogCapsule = Boolean(e.target.checked);
-      saveGlobalSettings(host);
-      onStateChanged?.();
-    });
     for (const btn of backdrop.querySelectorAll('[data-fd-run-tier]')) {
       btn.addEventListener('click', () => {
         const preset = RUN_TIER_PRESETS[btn.getAttribute('data-fd-run-tier')];
         if (!preset) return;
-        gs.arcEngineMode = preset.arcEngineMode;
         gs.dailySelectorMode = preset.dailySelectorMode;
         gs.decision = gs.decision || {};
         gs.decision.enabled = preset.decisionEnabled;
@@ -1861,30 +1833,25 @@ const CARD_RENDER_ALL_LIMIT = 600;
         render();
       });
     }
-    backdrop.querySelector('#fd_adv_arc_freq')?.addEventListener('change', (e) => {
-      gs.arcSingleTurnFreq = clampInt(e.target.value, 0, 100, 35);
-      e.target.value = String(gs.arcSingleTurnFreq);
+    bindSegmented('data-fd-arc-valve', (value) => {
+      gs.arcDailyValveMode = value === 'unrestricted' ? 'unrestricted' : 'smart';
       saveGlobalSettings(host);
-      onStateChanged?.();
-    });
-    bindSegmented('data-fd-arc-daily-mode', (value) => {
-      cs.arcDailyMode = ['coexist_full', 'coexist_l1', 'arc_only'].includes(value) ? value : 'coexist_full';
-      saveChatState(host);
       onStateChanged?.();
       render();
     });
-    bindSegmented('data-fd-arc-spice', (value) => {
-      gs.arcSpiceMix = ['off', 'light', 'bold'].includes(value) ? value : 'light';
+    bindSegmented('data-fd-arc-default-pace', (value) => {
+      gs.arcDefaultPace = value === 'compact' ? 'compact' : 'natural';
       saveGlobalSettings(host);
+      onStateChanged?.();
       render();
     });
-    backdrop.querySelector('#fd_adv_arc_fog')?.addEventListener('change', (e) => {
-      gs.arcFogOfWar = e.target.checked;
+    backdrop.querySelector('#fd_arc_reroll_on_swipe')?.addEventListener('change', (e) => {
+      gs.arcRerollOnSwipe = Boolean(e.target.checked);
       saveGlobalSettings(host);
       onStateChanged?.();
     });
-    backdrop.querySelector('#fd_arc_yield_daily')?.addEventListener('change', (e) => {
-      gs.arcYieldDaily = Boolean(e.target.checked);
+    backdrop.querySelector('#fd_arc_fog_of_war')?.addEventListener('change', (e) => {
+      gs.arcFogOfWar = Boolean(e.target.checked);
       saveGlobalSettings(host);
       onStateChanged?.();
     });

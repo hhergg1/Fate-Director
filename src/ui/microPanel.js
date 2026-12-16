@@ -1,6 +1,5 @@
 import { APP_DISPLAY_NAME, DAILY_TRACK_BY_KEY, DAILY_TRACKS, DEFAULT_DAILY_MODULE_RATES, MODULE_DOMAIN_GROUPS, MODULE_ORDER, isModuleLocked } from '../constants.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
-import { getEphemeralState, setEphemeralState } from '../core/store.js';
 import {
   DICE_DIFFICULTIES,
   PLAYER_FLAVOR_OPTIONS,
@@ -10,18 +9,25 @@ import {
   resolveDiceScaleId,
 } from '../diceEngine.js';
 import {
-  advanceArcNode,
-  cancelActiveArc,
-  createStoryArc,
-  extendCurrentArcBeat,
-  fadeOutArc,
-  resolveArcIntensityPreference,
-  resolveArcTurnState,
-  resolveNodeBudget,
-  reweaveCurrentAct,
-  resolveActNodeCount,
+  ArcSetupError,
+  HAND_STATE_LABELS,
   SUB_STATE_ICONS,
   SUB_STATE_LABELS,
+  VALVE_LABELS,
+  armPivotNextTurn,
+  buildSetupFromBlueprint,
+  cancelActiveArc,
+  concludeArc,
+  dismissConcludedArc,
+  ensurePendingHand,
+  jumpToFinale,
+  resolveArcSubState,
+  resolveDailyValveMode,
+  skipToNextBeat,
+  startArc,
+  toggleArcPaused,
+  undoConcludeArc,
+  validateArcSetup,
 } from '../storyArcEngine.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
 import { isDecisionAvailable } from '../decisionGateway.js';
@@ -68,61 +74,14 @@ function normalizeTab(tab) {
   return L1_TAB_IDS.has(id) ? id : null;
 }
 
-/** 烈度短标签（起链反馈 / 运行态元信息共用）。 */
-const INTENSITY_SHORT_LABELS = { light: '轻日常', tension: '情感张力', intense: '强冲突' };
-
-/** 事件骰四态的界面短标签。 */
-const EVENT_TARGET_SHORT = { both: '同步联动：📖 故事链 + 🃏 日常', arc: '专注：📖 故事链节拍', daily: '专注：🃏 日常火花', ambient: '外部局势' };
-
-/**
- * 起链卡主题框正下方的 1 行实时模式反馈（纯函数）。
- *
- * @param {{pitch?:string, moduleCount?:number, isPureSolo?:boolean,
- *   intensityAligned?:boolean, intensity?:string, guidedModuleName?:string}} [opts]
- * @returns {string}
- */
-export function describeLauncherMode({
-  pitch = '', moduleCount = 0, isPureSolo = false,
-  intensityAligned = false, intensity = 'auto', guidedModuleName = '',
-} = {}) {
-  const hasPitch = String(pitch || '').trim().length > 0;
-  const hasModules = Number(moduleCount) > 0;
-  const tail = [
-    isPureSolo ? '独行适配' : '',
-    intensityAligned ? `自动匹配${INTENSITY_SHORT_LABELS[intensity] || ''}` : '',
-  ].filter(Boolean).join(' · ');
-  const suffix = tail ? ` · ${tail}` : '';
-  if (!hasPitch) return `🎲 双模块混血：自动抽风味词 + 骨架节奏 + 逐轮切口${suffix}`;
-  if (!hasModules) return '🧲 纯净主题模式：严格围绕你的主题推演，不掺杂外来题材词';
-  return `🎯 主题 + 指定风味：${guidedModuleName || `${moduleCount} 个模块`}`;
-}
-
-/**
- * 「本轮生效」里的四轨归因（纯函数，便于单测）。只读报告里的极短字段。
- *
- * @param {object|null} report
- * @returns {string} HTML
- */
-export function renderTrackAttribution(report) {
-  if (!report || report.status !== 'injected') return '';
-  const lines = [];
-  if (report.arcSubState) {
-    const label = SUB_STATE_LABELS[report.arcSubState] || report.arcSubState;
-    const stage = report.arcStage ? `第 ${report.arcStage} 节 · ` : '';
-    const cut = report.arcCut ? ` · 12维切口：${report.arcCut}` : '';
-    const twist = report.arcTwist ? ' · 🃏 拐点暗牌触发' : '';
-    lines.push(`📖 ${stage}${label}${cut}${twist}`);
-  }
-  if (report.dailyYieldedToArc) {
-    const why = report.yieldReason === 'finale' ? '收束' : '切入';
-    lines.push(`🛡️ 日常轻量护航（让位给故事链${why} · 保留分域减法）`);
-  }
-  if (report.eventDieTarget) {
-    lines.push(`🎲 事件骰 → ${EVENT_TARGET_SHORT[report.eventDieTarget] || report.eventDieTarget}`);
-  }
-  if (lines.length === 0) return '';
-  return `<div class="fd-track-attr">${lines.map((line) => `<div class="fd-track-attr-line">${escapeHtml(line)}</div>`).join('')}</div>`;
-}
+const EVENT_TARGET_SHORT = { both: '联动', arc: '主线', daily: '日常', ambient: '外部' };
+const ARC_VALVE_SHORT = { escort: '护航1/6', blend: '混音3/6', open: '全开6/6' };
+const ARC_ENDING_FALLBACK = [
+  { id: 'return_normal', icon: '🌿', name: '落定归常' },
+  { id: 'open_hook', icon: '🪝', name: '留白暗钩' },
+  { id: 'with_cost', icon: '⚖️', name: '带价破局' },
+  { id: 'aftershock', icon: '💫', name: '开放余震' },
+];
 
 /**
  * 渲染 Decision X-Ray 透视条（纯函数，便于单测）。
@@ -153,7 +112,6 @@ export function renderDecisionXray(decisionMeta, { open = false } = {}) {
         lines.push(`导演禁令：✂️ ${decisionMeta.diagnosis.label} ${fmt(decisionMeta.diagnosis.score)}${decisionMeta.diagnosis.applied ? '' : '（互斥未挂）'}`);
       }
       if (decisionMeta.foreshadowBranch) lines.push(`伏笔分支：${decisionMeta.foreshadowBranch.branch} ${fmt(decisionMeta.foreshadowBranch.score)}`);
-      if (decisionMeta.arcJudge) lines.push(`故事链裁判：${fmt(decisionMeta.arcJudge.score)} · ${decisionMeta.arcJudge.advanced ? '推进下一节' : '留在本节'}`);
     }
     return `
       <details class="fd-xray" ${open ? 'open' : ''}>
@@ -237,26 +195,35 @@ export function createMicroPanel({
   onStateChanged,
   onOpenWorkbench,
   onOpenArcReview,
+  onOpenPromptInspector,
+  onOpenHandPopover,
   onOverlayVisibilityChanged,
   onSetDisplayMode,
 }) {
   let panelEl = null;
   let isOpen = false;
   let snoozeMenuOpen = false;
-  let showPayloadTail = false;
-  let showReportDetail = false;
-  let launcherDeepOpen = false;
-  let launcherPitch = '';
-  let launcherOpenReview = true;
-  let launcherModules = [];
-  let launcherContextTurns = null;
-  let launcherCustomTurns = 12;
-  let launcherTurns = '12';
-  // null = 尚未初始化：首次打开起链卡时从全局设置读取上次记忆。
-  let launcherBeatCount = null;
-  let launcherCustomBeat = 6;
+  let launcherGravity = '';
+  let launcherThemes = [];
+  let launcherSkeletonId = '';
+  let launcherEndingTone = '';
+  let launcherPreferredTwistLifecycle = 'mid_ambush';
+  let launcherTwistEnabled = null;
+  let launcherPaceMode = null;
+  let launcherSandboxPhases = ['P1', 'P2', 'P3', 'P4'];
+  let launcherFromConcluded = false;
+  let launcherShowRefs = false;
+  let gravityRefOffset = 0;
+  let launcherError = '';
+  let arcThemePickerOpen = false;
+  let arcThemeSearch = '';
+  let arcThemeFamily = 'all';
+  let arcSkeletonPickerOpen = false;
+  let arcBlueprintPickerOpen = false;
+  let arcBlueprintCategory = 'all';
+  let selectedBlueprintId = '';
   let cancelArcConfirm = false;
-  let reweaveConfirm = false;
+  let earlyFinaleConfirm = false;
   // 题材权重池折叠状态：null / true = 展开（默认常开，任何预设都不再自动折叠）；false = 用户手动收起。
   let themePoolOpen = null;
   // 最近点过的多元引擎：白话举例条实时展示它，解决手机端无 hover。
@@ -264,13 +231,11 @@ export function createMicroPanel({
   let diceAdvancedOpen = false;
   let diceRollTarget = 'player';
   let swipeTipText = '';
-  let xrayOpen = false;
   let lastAnchorEl = null;
   let documentListenersBound = false;
   // 长按屏蔽的时间兜底：长按会触发重渲染，旧按钮节点已脱链，
   // 光靠闭包里的 longPressed 拦不住落在新节点上的那次 click。
   let suppressClickUntil = 0;
-  let progressTimer = null;
   let panelResizeObserver = null;
   let windowResizeHandler = null;
   let visualViewportHandler = null;
@@ -279,13 +244,6 @@ export function createMicroPanel({
   let activeTab = 'vibe';
   // 上一次真正绘制的 Tab：用于区分「同 Tab 重渲染保留滚动位置」与「切 Tab 归零」。
   let lastRenderedTab = null;
-
-  function clearProgressTimer() {
-    if (progressTimer) {
-      clearInterval(progressTimer);
-      progressTimer = null;
-    }
-  }
 
   function detachPositionObservers() {
     if (panelResizeObserver) {
@@ -306,8 +264,7 @@ export function createMicroPanel({
     isOpen = false;
     snoozeMenuOpen = false;
     cancelArcConfirm = false;
-    reweaveConfirm = false;
-    clearProgressTimer();
+    earlyFinaleConfirm = false;
     detachPositionObservers();
     if (panelEl) panelEl.style.display = 'none';
     onOverlayVisibilityChanged?.();
@@ -437,6 +394,9 @@ export function createMicroPanel({
           if (e.target.closest?.('.fd-l0-wrap')) return;
           if (e.target.closest?.('.fd-mes-controls')) return;
           if (e.target.closest?.('.fd-l2-popover')) return;
+          if (e.target.closest?.('.fd-hand-popover')) return;
+          if (e.target.closest?.('.fd-prompt-inspector')) return;
+          if (e.target.closest?.('.fd-prompt-inspector-backdrop')) return;
           if (e.target.closest?.('.fd-empty-entry')) return;
           close();
         });
@@ -554,83 +514,51 @@ export function createMicroPanel({
     render();
   }
 
-  async function handleStartArc(turns, beatCount = 'auto') {
-    if (getEphemeralState('arcCreationStatus')?.active) return;
+  function buildLauncherSetup(globalSettings) {
+    const skeleton = (getRuntimeData()?.storyLexicon?.skeletons || []).find((item) => item.id === launcherSkeletonId);
+    const endingTone = launcherEndingTone || skeleton?.defaultEndingTone || 'return_normal';
+    return {
+      arcGravity: String(launcherGravity || '').trim(),
+      selectedThemes: launcherThemes.map((theme) => ({ id: theme.id, primary: theme.primary === true })),
+      skeletonId: launcherSkeletonId,
+      twistEnabled: launcherTwistEnabled ?? (globalSettings.arcTwistEnabled !== false),
+      preferredTwistLifecycle: launcherPreferredTwistLifecycle || 'mid_ambush',
+      endingTone,
+      paceMode: launcherPaceMode || globalSettings.arcDefaultPace || 'natural',
+      sandboxPhases: launcherSandboxPhases.slice(),
+    };
+  }
+
+  function handleStartArc() {
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
     const runtimeData = getRuntimeData();
-
-    const pitch = launcherPitch.trim();
-    const chosenMods = [...launcherModules];
-    const openReviewAfter = launcherOpenReview;
-    const ctxTurns = launcherContextTurns ?? globalSettings.arcContextTurns ?? 20;
-    // 记忆用户最近一次节点数选择：起链与之后的工作台 / 续幕共用同一份配置。
-    globalSettings.arcBeatCount = normalizeBeatChoice(beatCount) === 'auto' ? 'auto' : normalizeBeatChoice(beatCount);
-    saveGlobalSettings(host);
-
-    launcherDeepOpen = false;
-    rememberedTab = 'arc';
-    setEphemeralState('arcCreationStatus', {
-      active: true,
-      phaseText: '🤖 1/2 读上下文诊断选库',
-      startedAt: Date.now(),
-    });
-    onStateChanged?.();
-    render();
-
-    clearProgressTimer();
-    progressTimer = setInterval(() => {
-      if (!getEphemeralState('arcCreationStatus')?.active) {
-        clearProgressTimer();
+    const lexicon = runtimeData?.storyLexicon || null;
+    const setup = buildLauncherSetup(globalSettings);
+    launcherError = '';
+    try {
+      const check = validateArcSetup({ setup, lexicon, globalSettings });
+      if (!check.ok) {
+        launcherError = check.message || '起幕条件不完整。';
+        if (isOpen) render();
         return;
       }
-      onStateChanged?.();
-      if (isOpen) render();
-    }, 1000);
-
-    try {
-      const arc = await createStoryArc({
+      const domainContext = resolveDomainContext(globalSettings, chatState);
+      startArc({
         chatState,
         globalSettings,
-        runtimeData,
-        probe: getProbe?.(),
-        host,
-        totalTurns: turns,
-        beatCount: normalizeBeatChoice(beatCount),
-        userPitch: pitch,
-        customModuleIds: chosenMods.length ? chosenMods : null,
-        contextTurns: ctxTurns,
-        spiceMix: globalSettings.arcSpiceMix || 'light',
-        intensityPreference: globalSettings.arcIntensityPreference || 'auto',
-        twistEnabled: globalSettings.arcTwistEnabled !== false,
-        // ∞ 连载 = 季播模式：每幕有限节数，演完休整后再开下一幕。
-        serialMode: turns === 0,
-        onProgress: (p) => {
-          setEphemeralState('arcCreationStatus', {
-            active: true,
-            phaseText: `🤖 ${p.label || '构思中'}`,
-            startedAt: getEphemeralState('arcCreationStatus')?.startedAt || Date.now(),
-          });
-          onStateChanged?.();
-          if (isOpen) render();
-        },
+        setup,
+        lexicon,
+        dailyIsPureSolo: domainContext?.isPureSolo === true,
       });
-      chatState.activeArc = arc;
       resetLauncherDraft();
-      setEphemeralState('arcCreationStatus', null);
+      rememberedTab = 'arc';
       saveChatState(host);
-      clearProgressTimer();
+      saveGlobalSettings(host);
       onStateChanged?.();
-      if (openReviewAfter) {
-        close();
-        onOpenArcReview?.();
-      } else if (isOpen) {
-        render();
-      }
+      if (isOpen) render();
     } catch (err) {
-      setEphemeralState('arcCreationStatus', null);
-      clearProgressTimer();
-      swipeTipText = `起链异常：${err.message || err}`;
+      launcherError = err instanceof ArcSetupError || err?.message ? (err.message || '起幕失败。') : '起幕失败。';
       onStateChanged?.();
       if (isOpen) render();
     }
@@ -662,6 +590,8 @@ export function createMicroPanel({
 
   function buildHeaderHtml({ globalSettings, chatState }) {
     const snoozeLabel = Number(chatState.snoozeTurns) > 0 ? String(chatState.snoozeTurns) : '💤';
+    const lastReport = typeof lifecycle.getLastTurnReport === 'function' ? lifecycle.getLastTurnReport() : null;
+    const hasPrompt = Boolean(lastReport && (lastReport.composedPrompt || lastReport.rawCue || lastReport.deliveryCheck?.appendedTail || lastReport.status === 'injected'));
     const displayMode = globalSettings.uiDisplayMode || 'floor';
     const displayIcon = displayMode === 'floating' ? '📌' : '🫧';
     const displayTitle = displayMode === 'floating'
@@ -674,6 +604,7 @@ export function createMicroPanel({
           <span class="fd-scope-badge">${t('l1.scope.chat')}</span>
         </div>
         <div class="fd-l1-tools">
+          <button type="button" class="fd-btn fd-mini-chip fd-inspector-entry" id="fd_open_prompt_inspector" title="打开四轨导演总令检视器（上轮实际发送 / 下轮实时预览）">📥 总体注入<span class="fd-inspector-dot${hasPrompt ? ' fd-on' : ''}"></span></button>
           <button type="button" class="fd-switch" id="fd_main_switch" role="switch" aria-checked="${globalSettings.enabled ? 'true' : 'false'}" title="${APP_DISPLAY_NAME} 总开关"></button>
           <button type="button" class="fd-btn fd-icon-btn${chatState.snoozeTurns > 0 ? ' fd-active' : ''}" id="fd_btn_snooze" title="休眠倒计时">${snoozeLabel}</button>
           <button type="button" class="fd-btn fd-icon-btn${chatState.blindMode ? ' fd-active' : ''}" id="fd_btn_blind" title="${chatState.blindMode ? '盲抽模式已开启（防剧透）' : '盲抽模式已关闭'}">${chatState.blindMode ? '🙈' : '👁️'}</button>
@@ -854,19 +785,8 @@ export function createMicroPanel({
     return `<div class="fd-armed-zone" id="fd_armed_zone">${busyNote}${dailyCard}${diceCard}${eventCard}</div>`;
   }
 
-  function buildNoticesHtml({ globalSettings, drift }) {
+  function buildNoticesHtml({ globalSettings }) {
     const notices = [];
-    // 删楼/分支回溯提示永远置顶，且与当前 Tab 无关。
-    if (drift?.drifted) {
-      notices.push(`
-        <div class="fd-notice fd-notice-warn" data-fd-notice="drift">
-          <span class="fd-notice-text">${t('l1.notice.drift', { act: drift.targetCursor?.actIndex || 1, node: (drift.targetCursor?.nodeIndex || 0) + 1 })}</span>
-          <span class="fd-notice-actions">
-            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_drift_rollback">${t('l1.notice.driftRollback')}</button>
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_drift_dismiss">${t('l1.notice.driftDismiss')}</button>
-          </span>
-        </div>`);
-    }
     if (globalSettings.firstHintDismissed === false) {
       notices.push(`
         <div class="fd-notice fd-notice-muted fd-onboard-card" data-fd-notice="hint">
@@ -877,7 +797,7 @@ export function createMicroPanel({
           <ol class="fd-onboard-steps">
             <li><strong>直接发消息</strong>：默认随机盲盒触发，回复落地后再揭晓本轮彩蛋。</li>
             <li><strong>想提前定调</strong>：点顶栏卡片或骰子旁的 <code>🔄</code> 随时手抽下轮，不满意重抽或点 <code>✕</code> 取消。</li>
-            <li><strong>跑长线剧本</strong>：切到「故事链」自选轮数与节点数开拍（零 API Key 机械词库也能直接跑）。</li>
+            <li><strong>跑长线剧本</strong>：切到「故事链」，填写主轴、选 1–5 个题材与结构骨架即可零 API 开拍；手牌小气泡随时看牌、换牌、加戏。</li>
           </ol>
           <div class="fd-onboard-foot">${t('l1.notice.firstHint')}</div>
         </div>`);
@@ -1018,14 +938,16 @@ export function createMicroPanel({
         </div>` : ''}
 
         <div class="fd-section-card">
-          <div class="fd-section-title">🃏 ${t('l1.daily.committed')}</div>
+          <div class="fd-section-title">🃏 本轮日常</div>
           ${inFlight ? `<div class="fd-muted-note">⏳ ${t('l1.daily.inFlight')}</div>` : ''}
           ${!report || report.status === 'never'
             ? `<div class="fd-muted-note">${t('l1.report.none')}</div>`
-            : report.rawCue
-              ? `<div class="fd-report-raw">${escapeHtml(report.rawCue)}</div>
-                 ${report.singleLens?.name ? `<div class="fd-muted-note">🎯 ${t('l1.daily.lens', { name: escapeHtml(report.singleLens.name) })}</div>` : ''}`
+            : (report.dailySummary || report.summaryTitle || report.rawCue)
+              ? `<div class="fd-muted-note">${escapeHtml(report.dailySummary || report.summaryTitle || '已注入')}${report.singleLens?.name ? ` · 🎯 ${escapeHtml(report.singleLens.name)}` : ''}</div>`
               : `<div class="fd-muted-note">${report.dailyDecisionMeta?.silence ? t('l1.daily.committedSilence') : t('l1.daily.committedEmpty')}</div>`}
+          <div class="fd-row" style="justify-content:flex-start;">
+            <button type="button" class="fd-link-btn" data-fd-open-inspector="1">📥 在「总体注入」查看完整总令 →</button>
+          </div>
         </div>
 
         <div class="fd-section-card">
@@ -1064,359 +986,563 @@ export function createMicroPanel({
     `;
   }
 
-  // ---------- Tab 2：故事链 ----------
+  // ---------- Tab 2：故事链（纯机械织布引擎 v2.0） ----------
 
-  /** 起链节点数：'auto' 或 1..20 的整数；非法输入一律安全回落自动。 */
-  /** 起链草稿复位：成功后或用户点「清空」时调用；关闭面板本身不清空（重开自动恢复）。 */
+  const ARC_SANDBOX_PHASE_NAMES = { P1: '起势', P2: '展开', P3: '拐点', P4: '余韵' };
+
+  /** 起幕草稿复位：成功后或用户手动清空时调用；关闭面板本身不清空（重开自动恢复）。 */
   function resetLauncherDraft() {
-    launcherPitch = '';
-    launcherTurns = '12';
-    launcherCustomTurns = 12;
-    launcherBeatCount = null;
-    launcherCustomBeat = 6;
+    launcherGravity = '';
+    launcherThemes = [];
+    launcherSkeletonId = '';
+    launcherEndingTone = '';
+    launcherPreferredTwistLifecycle = 'mid_ambush';
+    launcherTwistEnabled = null;
+    launcherPaceMode = null;
+    launcherSandboxPhases = ['P1', 'P2', 'P3', 'P4'];
+    launcherFromConcluded = false;
+    launcherShowRefs = false;
+    gravityRefOffset = 0;
+    launcherError = '';
+    arcThemePickerOpen = false;
+    arcThemeSearch = '';
+    arcThemeFamily = 'all';
+    arcSkeletonPickerOpen = false;
+    arcBlueprintPickerOpen = false;
+    arcBlueprintCategory = 'all';
+    selectedBlueprintId = '';
   }
 
-  function normalizeBeatChoice(value) {
-    if (value === 'auto' || value == null || value === '') return 'auto';
-    const n = Math.floor(Number(value));
-    return Number.isFinite(n) && n >= 1 ? Math.min(20, n) : 'auto';
+  function arcLexicon(runtimeData) {
+    return runtimeData?.storyLexicon || null;
   }
 
-  /** 节点数控件当前真正代表的值（自定义时读输入框）。 */
-  function launcherBeatValue() {
-    if (launcherBeatCount === 'custom') return normalizeBeatChoice(launcherCustomBeat);
-    return normalizeBeatChoice(launcherBeatCount);
+  function arcSkeletonOf(lexicon, id) {
+    return (lexicon?.skeletons || []).find((item) => item.id === id) || null;
   }
 
-  /** 当前 4 档节奏中真正命中的一档；任何非预设组合都归入「自定义」。 */
-  function currentLauncherPacing() {
-    if (launcherTurns === 'custom' || launcherBeatCount === 'custom') return 'custom';
-    const key = `${launcherTurns}:${launcherBeatCount}`;
-    if (key === '6:3') return 'short';
-    if (key === '12:4') return 'medium';
-    if (key === '30:6') return 'long';
-    return 'custom';
+  function arcModuleOf(lexicon, id) {
+    return (lexicon?.modules || []).find((item) => item.id === id) || null;
   }
 
-  /** 当前「篇幅」选择对应的计划轮数（0 = ∞ 连载）。 */
-  function launcherPlannedTurns() {
-    const raw = launcherTurns === 'custom' ? String(launcherCustomTurns ?? '').trim() : String(launcherTurns);
-    return raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0));
+  function arcModuleLabel(lexicon, id) {
+    const mod = arcModuleOf(lexicon, id);
+    return mod ? `${mod.id} ${mod.name || mod.id}` : id;
   }
 
-  /** 起链摘要用：严格复用运行时的同一套节数解析，保证所见即所得。 */
-  function resolveLauncherNodeCount(plannedTurns) {
-    return resolveActNodeCount(Math.max(0, Number(plannedTurns) || 0), 0, launcherBeatValue());
+  function isSandboxSkeleton(skeleton) {
+    return Boolean(skeleton && (skeleton.id === 'sk_sandbox' || skeleton.editable === true || skeleton.fixedBeats === '2-8'));
   }
 
-  function buildArcTab({ globalSettings, chatState, runtimeData, drift }) {
-    const arc = chatState.activeArc;
-    const creatingArc = getEphemeralState('arcCreationStatus')?.active;
-    const decisionAvailable = isDecisionAvailable(globalSettings);
-    const writerApi = globalSettings.writerApi || {};
-    const hasWriterChannel = Boolean(
-      writerApi.mode && writerApi.mode !== 'mechanical' &&
-      (writerApi.mode === 'st_profile' || writerApi.endpoint),
-    );
+  function launcherPace(globalSettings) {
+    if (launcherPaceMode === 'compact' || launcherPaceMode === 'natural') return launcherPaceMode;
+    return globalSettings?.arcDefaultPace === 'compact' ? 'compact' : 'natural';
+  }
 
-    if (creatingArc) {
-      const creation = getEphemeralState('arcCreationStatus') || {};
-      const elapsed = Math.max(0, Math.floor((Date.now() - (creation.startedAt || Date.now())) / 1000));
-      return `
-        <div class="fd-tab-pane" data-fd-pane="arc">
-          <div class="fd-section-card">
-            <div class="fd-section-title">📖 故事链</div>
-            <div class="fd-arc-strip"><span class="fd-arc-strip-text">${escapeHtml(creation.phaseText || '🤖 AI 构思中')}（<span class="fd-num">${elapsed}s</span>）</span></div>
-            <div class="fd-tab-hint">正在读上下文、诊断场景并挑选骨架与模块，请稍候…</div>
-          </div>
-        </div>`;
+  function endingToneOptions(lexicon) {
+    const list = Array.isArray(lexicon?.endingTones) && lexicon.endingTones.length > 0
+      ? lexicon.endingTones
+      : ARC_ENDING_FALLBACK;
+    return list.map((tone) => ({
+      id: tone.id,
+      label: `${tone.icon || ''} ${tone.name || tone.title || tone.id}`.replace(/\s+/g, ' ').trim(),
+    }));
+  }
+
+  function endingToneLabel(lexicon, id) {
+    const found = endingToneOptions(lexicon).find((tone) => tone.id === id);
+    return found ? found.label : id;
+  }
+
+  function gravityReferences(lexicon) {
+    const raw = Array.isArray(lexicon?.gravityReferences) ? lexicon.gravityReferences : [];
+    return raw.map((item) => {
+      if (typeof item === 'string') return { id: item, text: item, group: '', groupName: '' };
+      return {
+        id: item?.id || item?.text || '',
+        text: item?.text || item?.title || '',
+        group: item?.group || '',
+        groupName: item?.groupName || '',
+      };
+    }).filter((item) => item.text);
+  }
+
+  function arcFamilies(lexicon) {
+    if (Array.isArray(lexicon?.families) && lexicon.families.length > 0) {
+      return lexicon.families.map((fam) => ({ id: fam.id, name: fam.name || fam.id }));
     }
-
-    if (arc) {
-      const actNodes = arc.nodes?.length || 1;
-      const node = arc.nodes?.[arc.currentNodeIndex] || arc.nodes?.[0];
-      const idx = Math.min((arc.currentNodeIndex || 0) + 1, actNodes);
-      const plannedText = arc.plannedTurns > 0 ? `${arc.plannedTurns}轮` : '∞';
-      const engBadge = arc.decisionFast ? '🧠 决策' : arc.engineType === 'ai' ? '🤖 AI' : '⚙️ 机械';
-      const vectorText = (node?.eventVectors || []).map((v) => v.text).join(' ＋ ');
-      const goalText = node?.situationGoal || vectorText || '局势推进';
-      const judgeText = node?.lastJudge
-        ? `${node.lastJudge.decision === 'STAY' ? '留1轮' : node.lastJudge.decision === 'WRAP' ? '收尾' : '推进'}：${node.lastJudge.reason || ''}`
-        : '';
-      const bgText = arc.bgStatus === 'judging'
-        ? '⏳ 裁判中…'
-        : arc.bgStatus === 'rolling_act'
-          ? `⏳ ${arc.bgStatusText || '续编下一幕…'}`
-          : arc.bgStatus === 'rerolling_node'
-            ? '⏳ 即时重roll中…'
-            : '';
-      const canSwitchEngine = Boolean(decisionAvailable || hasWriterChannel);
-      const engineSeg = renderSegmented({
-        name: 'arc-engine',
-        value: globalSettings.arcEngineMode || 'dual_core',
-        attrName: 'data-fd-arc-engine',
-        size: 'sm',
-        options: [
-          { value: 'dual_core', label: '⚡ 双核', disabled: !decisionAvailable && !hasWriterChannel },
-          { value: 'decision_fast', label: '🧠 决策', disabled: !decisionAvailable },
-          { value: 'llm_only', label: '🤖 LLM', disabled: !hasWriterChannel },
-          { value: 'mechanical', label: '⚙️ 机械' },
-        ],
-      });
-      const dailySeg = renderSegmented({
-        name: 'arc-daily',
-        value: chatState.arcDailyMode || 'coexist_full',
-        attrName: 'data-fd-arc-daily',
-        size: 'sm',
-        options: [
-          { value: 'coexist_full', label: t('l1.arc.dailyFull') },
-          { value: 'coexist_l1', label: t('l1.arc.dailyL1') },
-          { value: 'arc_only', label: t('l1.arc.dailyMute') },
-        ],
-      });
-      const foreshadowActive = chatState.activeForeshadowing;
-      const seedsLine = foreshadowActive
-        ? `<div class="fd-tab-hint">⏳ 分支伏笔 ${escapeHtml(foreshadowActive.id)} · ${Number(foreshadowActive.turnsLeft) || 0} 轮后到期</div>`
-        : '';
-      const arcName = arc.arcMode === 'custom_pure'
-        ? '纯净主题'
-        : ((runtimeData?.storyArcVectors?.modules || []).find((m) => m.id === arc.mainModule)?.name
-          || arc.skeletonName || arc.actTitle || arc.arcTitle || '未命名局势');
-      const arcDot = arc.isFadingOut || arc.completed ? 'fd-dot-warn' : arc.paused ? 'fd-dot-muted' : 'fd-dot-ok';
-      // 节内子态完全由纯函数实时算出：这里只读，绝不写任何标记。
-      const rhythm = resolveArcTurnState(arc);
-      const budget = rhythm.budgetTurns || resolveNodeBudget(node);
-      const turnLabel = `${Math.min(budget, (rhythm.turnsSpent || 0) + 1)}/${budget} 轮`;
-      const serialBadge = arc.serialMode ? '<span class="fd-status-pill fd-pill-muted">连载</span>' : '';
-      const subStateChip = `<span class="fd-arc-substate" data-state="${rhythm.subState}">${SUB_STATE_ICONS[rhythm.subState] || ''} ${SUB_STATE_LABELS[rhythm.subState] || '推进'}${rhythm.subState === 'escalate' ? ` · ${escapeHtml(rhythm.escalateTactic)}` : ''}</span>`;
-      const lockChip = rhythm.onionLocked
-        ? '<span class="fd-arc-lock" title="剥洋葱锁：核心悬念不提前清零，只顺势露出更深一层">🧅 悬念保活</span>'
-        : '<span class="fd-arc-lock" data-state="open" title="本节收尾：正面回收核心悬念">🔓 本节收尾</span>';
-      const gravityLine = arc.arcGravity
-        ? (globalSettings.arcFogCapsule && arc.arcMode !== 'custom_pure'
-          ? `<details class="fd-expert-fold"><summary class="fd-tab-hint">🧲 主轴已折叠（迷雾模式）</summary><div class="fd-tab-hint">${escapeHtml(arc.arcGravity)}</div></details>`
-          : `<div class="fd-arc-gravity" title="全幕长线主轴：始终最高锚点">🧲 主轴：${escapeHtml(arc.arcGravity)}</div>`)
-        : '';
-      const beats = (arc.nodes || []).map((n, i) => {
-        const beatState = i < (arc.currentNodeIndex || 0) || n.status === 'done'
-          ? 'done'
-          : i === (arc.currentNodeIndex || 0) ? 'current' : 'upcoming';
-        return `<span class="fd-arc-beat" data-state="${beatState}" title="第 ${i + 1} 节 · ${escapeHtml(n.stage || '推进')}"></span>`;
-      }).join('');
-
-      return `
-        <div class="fd-tab-pane" data-fd-pane="arc">
-          <div class="fd-arc-card">
-            ${arc.needsReweave ? `
-              <div class="fd-notice fd-notice-warn">
-                <span class="fd-notice-text">已跨幕回退，建议重构本幕以对齐当前剧情</span>
-                <span class="fd-notice-actions">
-                  <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_needs_reweave">立即重构本幕</button>
-                </span>
-              </div>` : ''}
-            <div class="fd-arc-headline">
-              <span class="fd-arc-headline-title"><span class="fd-arc-dot ${arcDot}"></span>第${arc.actIndex || 1}幕 · ${escapeHtml(arcName)} ${serialBadge}</span>
-              <span class="fd-arc-headline-meta">${idx}/${actNodes} 节 · 本节 ${turnLabel}</span>
-            </div>
-            <div class="fd-arc-beats" style="gap:${actNodes > 10 ? 1 : 3}px;">${beats}</div>
-            <div class="fd-arc-progress-meta">
-              <span>${escapeHtml(node?.stage || '推进')}</span>
-              <span>${arc.totalTurnsSpent || 0}/${plannedText} · ${engBadge}${arc.paused ? ' · 已暂停' : ''}${arc.isFadingOut ? ' · 收束中' : ''}</span>
-            </div>
-            <div class="fd-arc-chip-row">${subStateChip}${lockChip}</div>
-            ${gravityLine}
-            ${globalSettings.arcFogCapsule
-              ? `<details class="fd-expert-fold"><summary class="fd-tab-hint">🎯 目标已折叠（迷雾模式）</summary><div class="fd-tab-hint">${escapeHtml(goalText)}</div></details>`
-              : `<div class="fd-tab-hint" title="${escapeHtml(`${goalText}｜${arc.selectionReason || ''}`)}">目标：${escapeHtml(goalText)}</div>`}
-            ${judgeText ? `<div class="fd-tab-hint">⚖️ ${escapeHtml(judgeText)}</div>` : ''}
-            ${bgText ? `<div class="fd-tab-hint">${escapeHtml(bgText)}</div>` : ''}
-            ${chatState.arcCooldownRemaining > 0 ? `<div class="fd-tab-hint">⏸️ 幕间休整中（还剩 ${chatState.arcCooldownRemaining} 轮）· 点「换新幕」可立即续幕</div>` : ''}
-            ${seedsLine}
-
-            <div class="fd-arc-main-actions fd-arc-actions-3">
-              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_extend" title="本节多演 1 轮：立刻刷新轮数与子态">+1 轮</button>
-              <button type="button" class="fd-btn fd-action-btn fd-btn-primary" id="fd_arc_next">⏭️ 下一节</button>
-              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_review">📜 剧本大纲</button>
-            </div>
-
-            <div class="fd-arc-secondary-actions">
-              <button type="button" class="fd-link-btn${arc.paused ? ' fd-btn-warn' : ''}" id="fd_arc_pause">${arc.paused ? '▶️ 恢复' : '⏸ 暂停'}</button>
-              <span class="fd-dot-sep">·</span>
-              <button type="button" class="fd-link-btn" id="fd_arc_reweave">🔄 换新幕</button>
-              <span class="fd-dot-sep">·</span>
-              <button type="button" class="fd-link-btn fd-link-danger" id="fd_arc_cancel_btn">✕ 结束</button>
-            </div>
-
-            ${cancelArcConfirm ? `
-              <div class="fd-notice fd-notice-warn">
-                <span class="fd-notice-text">${t('l1.arc.cancelConfirm')}</span>
-                <span class="fd-notice-actions">
-                  <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_cancel_yes">${t('l1.arc.cancelYes')}</button>
-                  <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_cancel_no">${t('l1.arc.cancelNo')}</button>
-                </span>
-              </div>` : ''}
-            ${reweaveConfirm ? `
-              <div class="fd-notice fd-notice-warn">
-                <span class="fd-notice-text">当前幕已有进度，换条新幕会丢弃未演完的节拍，确定继续？</span>
-                <span class="fd-notice-actions">
-                  <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_reweave_yes">确定换幕</button>
-                  <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_reweave_no">再想想</button>
-                </span>
-              </div>` : ''}
-
-            <details class="fd-expert-fold fd-arc-advanced">
-              <summary>⚙️ 高级（链中日常 / 编剧引擎 / 模块）</summary>
-              ${renderSettingRow({ title: t('l1.arc.dailyMode'), controlHtml: dailySeg })}
-              ${canSwitchEngine ? renderSettingRow({ title: t('l1.arc.engine'), controlHtml: engineSeg }) : ''}
-              <div class="fd-row" style="justify-content:flex-start;gap:4px;">
-                <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_fade">${t('l1.arc.fade')}</button>
-              </div>
-              ${arc.mainModule || arc.spiceModule || arc.spiceModuleId || arc.twistModifier?.name
-                ? `<div class="fd-tab-hint">${[
-                  arc.mainModule ? `主 ${escapeHtml(arc.mainModule)}` : '',
-                  (arc.spiceModule || arc.spiceModuleId) ? `调 ${escapeHtml(arc.spiceModule || arc.spiceModuleId)}` : '',
-                  arc.twistModifier?.name ? `突变 ${escapeHtml(arc.twistModifier.name)}` : '',
-                ].filter(Boolean).join(' · ')}</div>` : ''}
-              ${!decisionAvailable && !hasWriterChannel ? `
-                <div class="fd-tab-hint fd-row" style="justify-content:flex-start;">
-                  <span>${t('l1.arc.localOnly')}</span>
-                  <button type="button" class="fd-btn fd-mini-chip" data-fd-open-writer="1">${t('l1.arc.configureAi')}</button>
-                </div>` : ''}
-            </details>
-          </div>
-        </div>`;
+    const map = new Map();
+    for (const mod of lexicon?.modules || []) {
+      const id = mod.family || mod.familyName || 'other';
+      if (!map.has(id)) map.set(id, { id, name: mod.familyName || mod.family || '其他' });
     }
+    return [...map.values()];
+  }
 
-    // 未开链：极简三行开拍卡片
-    const ctxVal = launcherContextTurns ?? globalSettings.arcContextTurns ?? 20;
-    const all28 = runtimeData?.storyArcVectors?.modules || [];
-    const aiReady = Boolean(decisionAvailable || hasWriterChannel);
-    // 首次打开：沿用上次记忆的节数；没有记忆时默认「中篇（12轮·4节）」。
-    if (launcherBeatCount == null) {
-      const saved = normalizeBeatChoice(globalSettings.arcBeatCount);
-      if (saved === 'auto') {
-        launcherTurns = '12';
-        launcherBeatCount = '4';
-      } else {
-        launcherTurns = 'custom';
-        launcherBeatCount = 'custom';
-        launcherCustomBeat = saved;
-      }
+  function missingLauncherFields(globalSettings) {
+    const missing = [];
+    if (!String(launcherGravity || '').trim()) missing.push('核心主题');
+    if (launcherThemes.length === 0) missing.push('题材（1–5 个）');
+    if (launcherThemes.length > 5) missing.push('题材最多 5 个');
+    if (launcherThemes.length > 0 && !launcherThemes.some((theme) => theme.primary === true)) missing.push('主核题材');
+    if (launcherThemes.filter((theme) => theme.primary === true).length > 2) missing.push('主核题材最多 2 个');
+    if (!launcherSkeletonId) missing.push('结构骨架');
+    const lexicon = arcLexicon(getRuntimeData());
+    const skeleton = arcSkeletonOf(lexicon, launcherSkeletonId);
+    if (skeleton && isSandboxSkeleton(skeleton) && (launcherSandboxPhases.length < 2 || launcherSandboxPhases.length > 8)) {
+      missing.push('自由积木（2–8 节）');
     }
-    const pacingTier = currentLauncherPacing();
-    const plannedTurns = launcherPlannedTurns();
-    const nodeCount = resolveLauncherNodeCount(plannedTurns);
-    const pacingSeg = renderSegmented({
-      name: 'arc-pacing',
-      value: pacingTier,
-      attrName: 'data-fd-launch-pacing',
-      size: 'sm',
-      block: true,
-      options: [
-        { value: 'short', label: '短篇（6轮·3节）' },
-        { value: 'medium', label: '中篇（12轮·4节）' },
-        { value: 'long', label: '长篇（30轮·6节）' },
-        { value: 'custom', label: '自定义' },
-      ],
+    if (lexicon && (!Array.isArray(lexicon.modules) || lexicon.modules.length === 0)) missing.push('故事链词库');
+    return missing;
+  }
+
+  function updateLauncherGate(el) {
+    if (!el) return;
+    const missing = missingLauncherFields(getGlobalSettings());
+    const startBtn = el.querySelector('#fd_arc_start');
+    if (startBtn) {
+      startBtn.disabled = missing.length > 0;
+      if (missing.length > 0) startBtn.setAttribute('disabled', 'disabled');
+      else startBtn.removeAttribute('disabled');
+    }
+    const hint = el.querySelector('#fd_arc_missing_hint');
+    if (hint) {
+      hint.textContent = missing.length > 0 ? `还缺：${missing.join('、')}` : '条件齐备，可以开拍。';
+      hint.classList.toggle('fd-arc-missing', missing.length > 0);
+    }
+  }
+
+  function applySetupToForm(setup, { includeGravity = false } = {}) {
+    if (!setup || typeof setup !== 'object') return;
+    if (includeGravity && typeof setup.arcGravity === 'string') launcherGravity = setup.arcGravity;
+    const incomingThemes = setup.selectedThemes || setup.themes;
+    if (Array.isArray(incomingThemes)) {
+      launcherThemes = incomingThemes
+        .filter((theme) => theme && typeof theme.id === 'string')
+        .slice(0, 5)
+        .map((theme) => ({ id: theme.id, primary: theme.primary === true }));
+      if (launcherThemes.length > 0 && !launcherThemes.some((theme) => theme.primary)) launcherThemes[0].primary = true;
+    }
+    if (typeof setup.skeletonId === 'string') launcherSkeletonId = setup.skeletonId;
+    if (typeof setup.endingTone === 'string' && setup.endingTone) launcherEndingTone = setup.endingTone;
+    if (typeof setup.preferredTwistLifecycle === 'string') launcherPreferredTwistLifecycle = setup.preferredTwistLifecycle;
+    if (typeof setup.twistEnabled === 'boolean') launcherTwistEnabled = setup.twistEnabled;
+    if (typeof setup.paceMode === 'string') launcherPaceMode = setup.paceMode;
+    if (Array.isArray(setup.sandboxPhases)) {
+      launcherSandboxPhases = setup.sandboxPhases.map((phase) => (['P1', 'P2', 'P3', 'P4'].includes(phase) ? phase : 'P1')).slice(0, 8);
+    }
+  }
+
+  function applyBlueprintToForm(blueprint, globalSettings) {
+    if (!blueprint) return;
+    const setup = buildSetupFromBlueprint(blueprint, { paceMode: launcherPace(globalSettings) });
+    if (!setup) return;
+    selectedBlueprintId = blueprint.id || '';
+    applySetupToForm(setup, { includeGravity: false });
+    const lexicon = arcLexicon(getRuntimeData());
+    const skeleton = arcSkeletonOf(lexicon, setup.skeletonId);
+    if (isSandboxSkeleton(skeleton) && launcherSandboxPhases.length === 0) {
+      launcherSandboxPhases = ['P1', 'P2', 'P3', 'P4'];
+    }
+    launcherError = '';
+  }
+
+  function buildGravityRefsHtml(lexicon) {
+    const refs = gravityReferences(lexicon);
+    const total = refs.length;
+    if (total === 0) return '';
+    const safeOffset = ((gravityRefOffset % total) + total) % total;
+    const count = Math.min(3, total);
+    const chips = Array.from({ length: count }, (_, idx) => refs[(safeOffset + idx) % total]).filter(Boolean);
+    return `
+      <div class="fd-arc-refs">
+        <button type="button" class="fd-link-btn fd-arc-refs-toggle" id="fd_arc_gravity_refs_toggle" aria-expanded="${launcherShowRefs ? 'true' : 'false'}">没灵感？点选主轴参考 ${launcherShowRefs ? '▴' : '▾'}</button>
+        ${launcherShowRefs ? `
+          <div class="fd-arc-refs-body">
+            <div class="fd-arc-refs-head">
+              <span class="fd-muted-note">只填入主题输入框供你修改，不会自动开始，也不会被后台注入。</span>
+              ${total > 3 ? '<button type="button" class="fd-btn fd-mini-chip" id="fd_arc_gravity_refs_shuffle">🎲 换一批</button>' : ''}
+            </div>
+            <div class="fd-arc-refs-chips">
+              ${chips.map((ref) => `<button type="button" class="fd-arc-ref-chip" data-fd-gravity-ref="${escapeHtml(ref.id)}" title="${escapeHtml(ref.groupName || '')}">
+                ${ref.groupName ? `<span class="fd-arc-ref-group">${escapeHtml(ref.groupName)}</span>` : ''}
+                <span>${escapeHtml(ref.text)}</span>
+              </button>`).join('')}
+            </div>
+          </div>` : ''}
+      </div>`;
+  }
+
+  function buildThemePickerHtml(lexicon) {
+    if (!arcThemePickerOpen) return '';
+    const families = arcFamilies(lexicon);
+    const query = String(arcThemeSearch || '').trim().toLowerCase();
+    const modules = (lexicon?.modules || []).filter((mod) => {
+      if (arcThemeFamily !== 'all' && (mod.family || 'other') !== arcThemeFamily) return false;
+      if (!query) return true;
+      const hay = `${mod.id} ${mod.name || ''} ${mod.familyName || ''} ${(mod.domains || []).join(' ')}`.toLowerCase();
+      return hay.includes(query);
     });
-    const spiceSeg = renderSegmented({
-      name: 'arc-spice',
-      value: globalSettings.arcSpiceMix || 'light',
-      attrName: 'data-fd-spice',
-      size: 'sm',
-      options: [
-        { value: 'off', label: '不掺杂' },
-        { value: 'light', label: '轻度' },
-        { value: 'bold', label: '大胆' },
-      ],
-    });
-    const foreshadowActive = chatState.activeForeshadowing;
-    const seedsLine = foreshadowActive
-      ? `<div class="fd-tab-hint">⏳ 分支伏笔 ${escapeHtml(foreshadowActive.id)} · ${Number(foreshadowActive.turnsLeft) || 0} 轮后到期</div>`
-      : '';
-    // ---- 起链实时反馈 + 烈度偏好（折叠区） ----
-    const domainContext = { ...resolveDomainContext(globalSettings, chatState), dailyEnabled: chatState?.dailyEnabled !== false };
-    const intensityPref = resolveArcIntensityPreference(globalSettings.arcIntensityPreference, globalSettings, domainContext);
-    const guidedModuleName = launcherModules
-      .map((id) => all28.find((m) => m.id === id)?.name || id)
-      .join(' + ');
-    const modeHint = describeLauncherMode({
-      pitch: launcherPitch,
-      moduleCount: launcherModules.length,
-      isPureSolo: domainContext.isPureSolo === true,
-      intensityAligned: intensityPref.aligned,
-      intensity: intensityPref.intensity,
-      guidedModuleName,
-    });
-    const intensitySeg = renderSegmented({
-      name: 'arc-intensity',
-      value: globalSettings.arcIntensityPreference || 'auto',
-      attrName: 'data-fd-intensity',
-      size: 'sm',
-      block: true,
-      options: [
-        { value: 'auto', label: '自动' },
-        { value: 'light', label: '轻日常' },
-        { value: 'tension', label: '情感张力' },
-        { value: 'intense', label: '强冲突' },
-      ],
-    });
+    const selectedIds = new Set(launcherThemes.map((theme) => theme.id));
+    return `
+      <div class="fd-arc-picker-sheet" id="fd_arc_theme_picker" role="dialog" aria-label="选择题材模块">
+        <div class="fd-arc-picker-head">
+          <strong>🎭 多选题材（1–5 个 · 必选）</strong>
+          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-arc-picker-close="theme" aria-label="关闭题材选择">✕</button>
+        </div>
+        <input type="search" class="fd-input" id="fd_arc_theme_search" value="${escapeHtml(arcThemeSearch)}" placeholder="搜索题材（编号 / 名称 / 语义域）" autocomplete="off">
+        <div class="fd-arc-family-tabs" role="tablist">
+          <button type="button" class="fd-arc-family-tab${arcThemeFamily === 'all' ? ' fd-active' : ''}" data-fd-theme-family="all">全部 ${lexicon?.modules?.length || 0}</button>
+          ${families.map((fam) => {
+            const count = (lexicon?.modules || []).filter((mod) => (mod.family || 'other') === fam.id).length;
+            return `<button type="button" class="fd-arc-family-tab${arcThemeFamily === fam.id ? ' fd-active' : ''}" data-fd-theme-family="${escapeHtml(fam.id)}">${escapeHtml(fam.id)} ${escapeHtml(fam.name)} ${count}</button>`;
+          }).join('')}
+        </div>
+        <div class="fd-arc-picker-grid">
+          ${modules.length > 0 ? modules.map((mod) => {
+            const selected = selectedIds.has(mod.id);
+            const primary = launcherThemes.find((theme) => theme.id === mod.id)?.primary === true;
+            return `<button type="button" class="fd-arc-theme-card${selected ? ' fd-selected' : ''}${primary ? ' fd-primary' : ''}" data-fd-pick-theme="${escapeHtml(mod.id)}" aria-pressed="${selected ? 'true' : 'false'}">
+              <span class="fd-arc-theme-card-id">${escapeHtml(mod.id)}</span>
+              <span class="fd-arc-theme-card-name">${escapeHtml(mod.name || mod.id)}</span>
+              <span class="fd-arc-theme-card-meta">${mod.intensity ? `${escapeHtml(mod.intensity)}` : ''}${mod.allowSolo === false ? ' · 多人' : ''}</span>
+              ${selected ? `<span class="fd-arc-theme-card-mark">${primary ? '★ 主核' : '✦ 已选'}</span>` : ''}
+            </button>`;
+          }).join('') : '<div class="fd-muted-note">没有匹配的题材，换个关键词或家族试试。</div>'}
+        </div>
+        <div class="fd-arc-picker-foot">
+          <span class="fd-muted-note">已选 ${launcherThemes.length}/5 · 可回主表单用 ★/☆ 切换主核</span>
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="theme">完成</button>
+        </div>
+      </div>`;
+  }
+
+  function buildSkeletonPickerHtml(lexicon) {
+    if (!arcSkeletonPickerOpen) return '';
+    const skeletons = lexicon?.skeletons || [];
+    return `
+      <div class="fd-arc-picker-sheet" id="fd_arc_skeleton_picker" role="dialog" aria-label="选择结构骨架">
+        <div class="fd-arc-picker-head">
+          <strong>🧱 结构骨架（10 选 1 · 必选）</strong>
+          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-arc-picker-close="skeleton" aria-label="关闭骨架选择">✕</button>
+        </div>
+        <div class="fd-arc-picker-grid fd-skeleton-grid">
+          ${skeletons.length > 0 ? skeletons.map((skeleton) => {
+            const selected = skeleton.id === launcherSkeletonId;
+            const beats = Array.isArray(skeleton.beats) ? skeleton.beats : [];
+            const fixed = isSandboxSkeleton(skeleton) ? '2–8 节 · 自由积木' : `固定 ${skeleton.fixedBeats || beats.length} 节`;
+            return `<button type="button" class="fd-skeleton-card${selected ? ' fd-active' : ''}" data-fd-pick-skeleton="${escapeHtml(skeleton.id)}" aria-pressed="${selected ? 'true' : 'false'}">
+              <span class="fd-skeleton-name">${escapeHtml(skeleton.name || skeleton.title || skeleton.id)}</span>
+              <span class="fd-skeleton-rhythm">${escapeHtml(skeleton.rhythm || beats.map((beat) => beat.phase || '').join(' → '))}</span>
+              <span class="fd-skeleton-phases">${beats.map((beat) => `<i class="fd-skeleton-phase" data-phase="${escapeHtml(beat.phase || 'P1')}">${escapeHtml(beat.phase || 'P1')}</i>`).join('')}</span>
+              <span class="fd-skeleton-meta">${escapeHtml(fixed)} · 默认 ${escapeHtml(endingToneLabel(lexicon, skeleton.defaultEndingTone || 'return_normal'))}</span>
+            </button>`;
+          }).join('') : '<div class="fd-muted-note">故事链词库尚未加载，暂时无法选择骨架。</div>'}
+        </div>
+        <div class="fd-arc-picker-foot">
+          <span class="fd-muted-note">每节轮数完全自由；固定骨架的节数不可增删。</span>
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="skeleton">完成</button>
+        </div>
+      </div>`;
+  }
+
+  function buildBlueprintPickerHtml(lexicon) {
+    if (!arcBlueprintPickerOpen) return '';
+    const blueprints = lexicon?.blueprints || [];
+    const skeletons = lexicon?.skeletons || [];
+    const usedSkeletonIds = [...new Set(blueprints.map((bp) => bp.skeletonId).filter(Boolean))];
+    const categoryCount = usedSkeletonIds.length > 1;
+    const filtered = arcBlueprintCategory === 'all'
+      ? blueprints
+      : blueprints.filter((bp) => bp.skeletonId === arcBlueprintCategory);
+    return `
+      <div class="fd-arc-picker-sheet" id="fd_arc_blueprint_picker" role="dialog" aria-label="导演蓝图选卡">
+        <div class="fd-arc-picker-head">
+          <strong>🎬 导演蓝图（${blueprints.length} 套 · 仅预填）</strong>
+          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-arc-picker-close="blueprint" aria-label="关闭导演蓝图">✕</button>
+        </div>
+        ${categoryCount ? `<div class="fd-arc-family-tabs" role="tablist">
+          <button type="button" class="fd-arc-family-tab${arcBlueprintCategory === 'all' ? ' fd-active' : ''}" data-fd-blueprint-category="all">全部</button>
+          ${usedSkeletonIds.map((id) => {
+            const sk = skeletons.find((item) => item.id === id);
+            return `<button type="button" class="fd-arc-family-tab${arcBlueprintCategory === id ? ' fd-active' : ''}" data-fd-blueprint-category="${escapeHtml(id)}">${escapeHtml(sk?.name || sk?.title || id)}</button>`;
+          }).join('')}
+        </div>` : ''}
+        <div class="fd-arc-picker-grid fd-blueprint-grid">
+          ${filtered.length > 0 ? filtered.map((bp) => {
+            const sk = skeletons.find((item) => item.id === bp.skeletonId);
+            return `<button type="button" class="fd-blueprint-card${selectedBlueprintId === bp.id ? ' fd-active' : ''}" data-fd-blueprint="${escapeHtml(bp.id)}" aria-pressed="${selectedBlueprintId === bp.id ? 'true' : 'false'}">
+              <span class="fd-blueprint-name">${escapeHtml(bp.name || bp.id)}</span>
+              <span class="fd-blueprint-skeleton">${escapeHtml(sk?.name || sk?.title || bp.skeletonId)}</span>
+              <span class="fd-blueprint-themes">${(bp.themes || []).map((theme) => `<i class="${theme.primary ? 'fd-primary' : ''}">${theme.primary ? '★' : '✦'} ${escapeHtml(theme.id)}</i>`).join('')}</span>
+              <span class="fd-blueprint-meta">暗牌 ${escapeHtml(bp.recommendedTwistLifecycle || 'mid_ambush')} · 尾声 ${escapeHtml(endingToneLabel(lexicon, bp.defaultEndingTone || 'return_normal'))}</span>
+            </button>`;
+          }).join('') : '<div class="fd-muted-note">没有符合条件的蓝图。</div>'}
+        </div>
+        <div class="fd-arc-picker-foot">
+          <span class="fd-muted-note">点蓝图立即预填表单；主线主题仍需你亲自填写。</span>
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="blueprint">完成</button>
+        </div>
+      </div>`;
+  }
+
+  function buildSandboxEditorHtml(skeleton) {
+    if (!isSandboxSkeleton(skeleton)) return '';
+    const phases = launcherSandboxPhases.length >= 2 ? launcherSandboxPhases : ['P1', 'P2', 'P3', 'P4'];
+    return `
+      <div class="fd-sandbox-editor">
+        <div class="fd-muted-note">自由积木：自定 2–8 节，每节选择相位；最后一节会自动作为收束节。</div>
+        ${phases.map((phase, index) => `
+          <div class="fd-sandbox-row">
+            <span class="fd-sandbox-index">第 ${index + 1} 节</span>
+            <select class="fd-input" data-fd-sandbox-phase="${index}" aria-label="第 ${index + 1} 节相位">
+              ${['P1', 'P2', 'P3', 'P4'].map((id) => `<option value="${id}" ${phase === id ? 'selected' : ''}>${id} · ${ARC_SANDBOX_PHASE_NAMES[id]}</option>`).join('')}
+            </select>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-sandbox-remove="${index}" ${phases.length <= 2 ? 'disabled' : ''} title="移除这一节">✕</button>
+          </div>`).join('')}
+        <button type="button" class="fd-btn fd-mini-chip" id="fd_sandbox_add" ${phases.length >= 8 ? 'disabled' : ''}>＋ 添加一节</button>
+      </div>`;
+  }
+
+  function buildArcLauncherHtml({ globalSettings, runtimeData }) {
+    const lexicon = arcLexicon(runtimeData);
+    const modules = lexicon?.modules || [];
+    const skeletons = lexicon?.skeletons || [];
+    const blueprints = lexicon?.blueprints || [];
+    const selectedSkeleton = arcSkeletonOf(lexicon, launcherSkeletonId);
+    const endingOpts = endingToneOptions(lexicon);
+    const endingValue = launcherEndingTone || selectedSkeleton?.defaultEndingTone || 'return_normal';
+    const pace = launcherPace(globalSettings);
+    const twistOn = launcherTwistEnabled ?? (globalSettings.arcTwistEnabled !== false);
+    const missing = missingLauncherFields(globalSettings);
+    const lastSetup = globalSettings.lastArcSetup || null;
+    const selectedBlueprint = blueprints.find((bp) => bp.id === selectedBlueprintId) || null;
+
+    const themeChips = launcherThemes.length > 0
+      ? launcherThemes.map((theme) => `
+        <span class="fd-arc-theme-chip${theme.primary ? ' fd-primary' : ''}">
+          <button type="button" class="fd-arc-theme-star" data-fd-arc-theme-star="${escapeHtml(theme.id)}" title="${theme.primary ? '主核题材（点击取消主核）' : '设为主核'}">${theme.primary ? '★' : '☆'}</button>
+          <span class="fd-arc-theme-name">${escapeHtml(arcModuleLabel(lexicon, theme.id))}</span>
+          <button type="button" class="fd-arc-theme-remove" data-fd-arc-theme-remove="${escapeHtml(theme.id)}" title="移除题材" aria-label="移除题材">✕</button>
+        </span>`).join('')
+      : '<span class="fd-muted-note">尚未选择题材（必选 1–5 个）</span>';
 
     return `
       <div class="fd-tab-pane" data-fd-pane="arc">
         <div class="fd-section-card fd-arc-launcher-card">
-          <div class="fd-row" style="gap:4px;">
-            <input type="text" class="fd-input" id="fd_arc_pitch" style="flex:1;min-width:0;" value="${escapeHtml(launcherPitch)}" placeholder="${t('l1.arc.pitch')}">
-            <button type="button" class="fd-mode-badge" data-fd-open-writer="1" title="打开工作台 · 模型通道">${aiReady ? '✨ AI编剧' : '⚙️ 机械词库'}</button>
-            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_arc_clear_draft" title="清空未提交的起链草稿">✕</button>
+          <div class="fd-tab-title-row">
+            <span class="fd-tab-title">🧵 故事链 · 纯机械织布</span>
+            <span class="fd-muted-note">固定节数 · 无限轮数 · 手动挂挡</span>
           </div>
-          <div class="fd-tab-hint fd-arc-mode-hint" id="fd_arc_mode_hint">${escapeHtml(modeHint)}</div>
-          <div class="fd-launch-label">节奏档位</div>
-          ${pacingSeg}
-          ${pacingTier === 'custom' ? `
-            <div class="fd-row fd-launch-custom">
-              <input type="number" min="0" class="fd-input" id="fd_arc_custom_turns" value="${escapeHtml(launcherCustomTurns)}" placeholder="12">
-              <button type="button" class="fd-btn fd-mini-chip${String(launcherCustomTurns) === '0' ? ' fd-btn-primary' : ''}" id="fd_arc_custom_inf" title="不限总轮数：每幕仍是有限节数，幕间休整后自动续下一幕">∞ 季播连载</button>
-              <span class="fd-muted-note">总轮数</span>
-            </div>
-            <div class="fd-row fd-launch-custom">
-              <input type="number" min="1" max="20" class="fd-input" id="fd_arc_custom_beat" value="${escapeHtml(launcherCustomBeat === 'auto' ? '' : launcherCustomBeat)}" placeholder="自动">
-              <span class="fd-muted-note">节数（留空自动 · 软护栏 1–20）</span>
-            </div>` : ''}
-          <div class="fd-tab-hint fd-num" id="fd_arc_pacing_summary">${plannedTurns > 0
-            ? `共 ${nodeCount} 节 · 约 ${plannedTurns} 轮（平均 ${(plannedTurns / Math.max(1, nodeCount)).toFixed(1)} 轮/节）`
-            : `∞ 季播连载（每幕 ${nodeCount} 节循环）· 幕间休整后自动续下一幕`}</div>
-          <button type="button" class="fd-btn fd-btn-primary fd-w-full" id="fd_arc_start">${t('l1.arc.start')}</button>
-          ${seedsLine}
 
-          <details class="fd-expert-fold fd-arc-advanced" ${launcherDeepOpen ? 'open' : ''}>
-            <summary class="fd-expert-link">自定义骨架 / 风格 ▾</summary>
-            <div class="fd-setting-row">
-              <div class="fd-setting-main"><div class="fd-setting-title">${t('l1.arc.contextTurns')}</div></div>
-              <div class="fd-setting-control">
-                ${[10, 20, 40].map((n) => `<button type="button" class="fd-btn fd-mini-chip${Number(ctxVal) === n ? ' fd-btn-primary' : ''}" data-fd-ctx-turns="${n}">${n} 层</button>`).join('')}
-              </div>
+          <div class="fd-arc-quick-row">
+            <button type="button" class="fd-btn fd-mini-chip${arcBlueprintPickerOpen ? ' fd-btn-primary' : ''}" data-fd-arc-picker-toggle="blueprint" id="fd_arc_blueprints_open">🎬 导演蓝图（${blueprints.length}套）</button>
+            ${lastSetup ? '<button type="button" class="fd-btn fd-mini-chip" id="fd_arc_use_last">🕘 沿用上次</button>' : ''}
+            <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_apply_blueprint" ${selectedBlueprint ? '' : 'disabled'} title="把当前选中的蓝图填进下方表单，可继续修改">✨ 预填</button>
+            <span class="fd-muted-note">只预填，不自动开拍</span>
+          </div>
+          ${selectedBlueprint ? `<div class="fd-muted-note">当前蓝图：${escapeHtml(selectedBlueprint.name || selectedBlueprint.id)}</div>` : ''}
+          ${buildBlueprintPickerHtml(lexicon)}
+
+          ${!lexicon || modules.length === 0 ? '<div class="fd-error-box">故事链词库尚未加载，暂时无法起幕；请刷新页面或运行构建脚本。</div>' : ''}
+
+          <div class="fd-arc-field">
+            <label class="fd-launch-label" for="fd_arc_gravity">1. 核心主题 <span class="fd-required">必填</span></label>
+            <input type="text" class="fd-input" id="fd_arc_gravity" maxlength="160" value="${escapeHtml(launcherGravity)}" placeholder="一句话写下这一幕的唯一主线：谁、想要什么、卡在哪里" autocomplete="off">
+            ${buildGravityRefsHtml(lexicon)}
+          </div>
+
+          <div class="fd-arc-field">
+            <div class="fd-arc-field-head">
+              <span class="fd-launch-label">2. 多选题材（1–5 个 · 必选）</span>
+              <button type="button" class="fd-btn fd-mini-chip" data-fd-arc-picker-toggle="theme" id="fd_arc_theme_picker_open">${launcherThemes.length > 0 ? '修改题材' : '＋ 选择题材'} · ${launcherThemes.length}/5</button>
             </div>
-            ${renderSettingRow({ title: t('l1.arc.spice'), controlHtml: spiceSeg })}
-            ${renderSettingRow({ title: '烈度偏好', desc: '自动 = 跟随日常模块软协同；手动选择则 100% 服从。', controlHtml: intensitySeg })}
-            <div class="fd-row" style="justify-content:flex-start;margin-top:2px;">
-              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-size:10.5px;">
-                <input type="checkbox" id="fd_arc_twist_enabled" ${globalSettings.arcTwistEnabled !== false ? 'checked' : ''}> 🃏 启用拐点暗牌突变器
-              </label>
+            <div class="fd-arc-theme-chips">${themeChips}</div>
+            <div class="fd-muted-note">第 1 个自动为 ★ 主核；点芯片上的 ★/☆ 可在 1–2 个主核间切换。</div>
+            ${buildThemePickerHtml(lexicon)}
+          </div>
+
+          <div class="fd-arc-field">
+            <div class="fd-arc-field-head">
+              <span class="fd-launch-label">3. 结构骨架（10 选 1 · 必选）</span>
+              <button type="button" class="fd-btn fd-mini-chip" data-fd-arc-picker-toggle="skeleton" id="fd_arc_skeleton_picker_open">${selectedSkeleton ? '更换骨架' : '选择骨架'}</button>
             </div>
-            <div class="fd-row" style="justify-content:flex-start;margin-top:4px;">
-              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-size:10.5px;">
-                <input type="checkbox" id="fd_arc_open_review" ${launcherOpenReview ? 'checked' : ''}> ${t('l1.arc.openReview')}
-              </label>
+            <div class="fd-arc-skeleton-selected${selectedSkeleton ? '' : ' fd-empty'}">
+              ${selectedSkeleton
+                ? `<strong>${escapeHtml(selectedSkeleton.name || selectedSkeleton.title || selectedSkeleton.id)}</strong>
+                   <span class="fd-muted-note">${isSandboxSkeleton(selectedSkeleton) ? '自由积木 · 2–8 节' : `固定 ${selectedSkeleton.fixedBeats || selectedSkeleton.beats?.length || 0} 节`} · ${escapeHtml(selectedSkeleton.rhythm || (selectedSkeleton.beats || []).map((beat) => beat.phase).join(' → '))}</span>`
+                : '<span class="fd-muted-note">尚未选择结构骨架</span>'}
             </div>
-            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_arc_toggle_deep">${launcherDeepOpen ? '▴ 收起' : '▾ 展开'} ${t('l1.arc.deepModules', { count: all28.length })}（默认由 AI 场记自主精选）</button>
-            ${launcherDeepOpen ? `
-              <div style="display:flex;flex-wrap:wrap;gap:3px;max-height:110px;overflow-y:auto;margin-top:4px;">
-                ${all28.map((m) => `<button type="button" class="fd-btn fd-mini-chip${launcherModules.includes(m.id) ? ' fd-btn-primary' : ''}" data-fd-pick-m="${m.id}">${escapeHtml(m.id)} ${escapeHtml(m.name)}</button>`).join('')}
-              </div>` : ''}
-          </details>
+            ${buildSkeletonPickerHtml(lexicon)}
+            ${buildSandboxEditorHtml(selectedSkeleton)}
+          </div>
+
+          <div class="fd-arc-options-row">
+            <label class="fd-arc-option" title="开启后，每幕会按骨架锚点与所选蓝图挂载一张分阶段暗牌">
+              <input type="checkbox" id="fd_arc_twist_enabled" ${twistOn ? 'checked' : ''}> 🃏 暗牌
+            </label>
+            <label class="fd-arc-option fd-arc-ending-label">
+              <span>尾声风味</span>
+              <select class="fd-input fd-arc-ending-select" id="fd_arc_ending_tone">
+                ${endingOpts.map((tone) => `<option value="${escapeHtml(tone.id)}" ${tone.id === endingValue ? 'selected' : ''}>${escapeHtml(tone.label)}</option>`).join('')}
+              </select>
+            </label>
+            <div class="fd-arc-pace-toggle" role="group" aria-label="推演节奏">
+              <button type="button" class="fd-btn fd-mini-chip${pace === 'natural' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="natural" aria-pressed="${pace === 'natural' ? 'true' : 'false'}">🌿 自然呼吸</button>
+              <button type="button" class="fd-btn fd-mini-chip${pace === 'compact' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="compact" aria-pressed="${pace === 'compact' ? 'true' : 'false'}">⚡ 紧凑推演</button>
+            </div>
+          </div>
+
+          <div class="fd-arc-launch-error${missing.length > 0 ? ' fd-arc-missing' : ''}" id="fd_arc_missing_hint">${missing.length > 0 ? `还缺：${escapeHtml(missing.join('、'))}` : '条件齐备，可以开拍。'}</div>
+          ${launcherError ? `<div class="fd-error-box">${escapeHtml(launcherError)}</div>` : ''}
+          <button type="button" class="fd-btn fd-btn-primary fd-w-full" id="fd_arc_start" ${missing.length > 0 ? 'disabled' : ''}>🎬 开始执导</button>
+          <div class="fd-muted-note">固定黄金节数 + 无限自由轮数：呼吸轮把整轮让给日常六轨；切入 / 落子 / 尾声由手牌与三档分流阀接管。</div>
         </div>
       </div>`;
+  }
+
+  function buildArcRunningHtml({ globalSettings, chatState, runtimeData }) {
+    const arc = chatState.activeArc;
+    const lexicon = arcLexicon(runtimeData);
+    const beats = Array.isArray(arc.beats) ? arc.beats : [];
+    const stage = Math.max(0, Math.min(Number(arc.stageIndex) || 0, Math.max(0, beats.length - 1)));
+    const beat = beats[stage] || {};
+    const subState = resolveArcSubState(arc);
+    const hand = arc.pendingHand || null;
+    const inFlight = Boolean(lifecycle.getInFlightTurn?.());
+    const fog = globalSettings.arcFogOfWar !== false;
+    const finalStage = stage >= beats.length - 1;
+    const skeleton = arcSkeletonOf(lexicon, arc.skeletonId);
+    const valve = resolveDailyValveMode(arc, globalSettings, { armedDailyCue: lifecycle.getArmedDailyCue?.() || null });
+    const stateIcon = SUB_STATE_ICONS[subState] || '🃏';
+    const stateLabel = SUB_STATE_LABELS[subState] || '推进';
+    const handLabel = HAND_STATE_LABELS[subState] || '手牌';
+    const lockLabel = beat.onionLockMode === 'half' ? '🧅 半开·高潮可揭破' : beat.onionLockMode === 'off' ? '🔓 尾声收束' : '🧅 悬念保活';
+    const disabledAttr = inFlight ? ' disabled' : '';
+    const hot = !finalStage && (Number(arc.turnsInBeat) || 0) >= 4;
+    const handSummary = hand
+      ? (fog
+        ? '🌫️ 手牌已遮蔽 · 点开查看 / 换牌 / 加戏'
+        : [
+          hand.primaryCard?.text ? `★ ${hand.primaryCard.text}` : '',
+          hand.secondaryCard?.text ? `✦ ${hand.secondaryCard.text}` : '',
+          hand.vectorCard ? `🎯 ${hand.vectorCard.dimId || String(hand.vectorCard.id || '').slice(0, 3)}` : '',
+          hand.twistAction ? (hand.twistAction.mode === 'seed' ? '🪡 暗牌埋线' : '🃏 暗牌翻盘') : '',
+        ].filter(Boolean).join(' ｜ '))
+      : '';
+    const handStrip = hand
+      ? `<button type="button" class="fd-hand-strip${fog ? ' fd-hand-strip-fog' : ''}" data-fd-hand-strip="1" title="点开手牌浮层：换一招 / 加戏 / 锁牌 / 收起本轮" aria-label="打开本轮手牌浮层">
+          <span class="fd-hand-strip-state">${escapeHtml(`${stateIcon} ${handLabel}`)}${hand.locked ? ' · 🔒 已锁' : ''}${hand.twistAction ? ' · 🃏 暗牌' : ''}</span>
+          <span class="fd-hand-strip-text">${escapeHtml(handSummary)}</span>
+          <span class="fd-hand-strip-arrow" aria-hidden="true">▸</span>
+        </button>`
+      : `<div class="fd-hand-strip fd-hand-strip-rest">
+          <span class="fd-hand-strip-state">${subState === 'finale_afterglow' ? '🌙 无限余韵（日常6轨全开）' : '🫧 本轮呼吸（日常6轨全开）'}</span>
+          <span class="fd-hand-strip-text">${escapeHtml(beat.beatFocusNote || '把整轮让给日常六轨，由主线压舱石轻轻牵引。')}</span>
+          <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_draw_one" ${disabledAttr} title="立即为这一节摸一张牌">＋ 摸一招</button>
+        </div>`;
+    const beatSegments = beats.map((item, index) => {
+      const state = index < stage ? 'done' : index === stage ? 'current' : 'upcoming';
+      return `<div class="fd-arc-beat-seg" data-state="${state}">
+        <span class="fd-arc-beat-bar"></span>
+        <span class="fd-arc-beat-name">${escapeHtml(item.title || item.phase || `第${index + 1}节`)}</span>
+      </div>`;
+    }).join('');
+
+    return `
+      <div class="fd-tab-pane" data-fd-pane="arc">
+        <div class="fd-arc-card">
+          <div class="fd-arc-headline">
+            <span class="fd-arc-headline-title"><span class="fd-arc-dot ${arc.paused ? 'fd-dot-muted' : 'fd-dot-ok'}"></span>第${Number(arc.actNumber) || 1}幕 · ${escapeHtml(skeleton?.name || skeleton?.title || arc.skeletonId || '未命名骨架')}</span>
+            <span class="fd-arc-headline-meta">${stage + 1}/${beats.length} 节 · 本节已演 ${Number(arc.turnsInBeat) || 0} 轮</span>
+          </div>
+          <div class="fd-arc-beat-track" aria-label="节拍进度">${beatSegments}</div>
+          <div class="fd-arc-chip-row">
+            <span class="fd-arc-substate" data-state="${escapeHtml(subState)}">${escapeHtml(`${stateIcon} ${stateLabel}`)}</span>
+            <span class="fd-arc-lock">${escapeHtml(lockLabel)}</span>
+            <span class="fd-arc-valve">${escapeHtml(VALVE_LABELS[valve] || '')}</span>
+            ${arc.paused ? '<span class="fd-status-pill fd-pill-muted">已暂停</span>' : ''}
+            ${inFlight ? '<span class="fd-status-pill fd-pill-warn">命运演算中</span>' : ''}
+          </div>
+          <div class="fd-arc-gravity" title="全幕长线主轴：始终最高锚点">🧲 主轴：${escapeHtml(arc.arcGravity || '（未填写）')}</div>
+          ${beat.beatFocusNote ? `<div class="fd-arc-focus-note">✏️ 本节加戏：${escapeHtml(beat.beatFocusNote)}</div>` : ''}
+          ${handStrip}
+
+          <div class="fd-arc-main-actions">
+            ${finalStage ? `
+              <button type="button" class="fd-btn fd-action-btn fd-btn-primary" id="fd_arc_conclude" ${disabledAttr}>🏁 正式落幕</button>
+              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_finale_card" ${disabledAttr}>🃏 摸一张余韵牌</button>` : `
+              <button type="button" class="fd-btn fd-action-btn${arc.pivotArmed ? ' fd-btn-primary fd-armed' : ''}${hot ? ' fd-arc-pivot-hot' : ''}" id="fd_arc_pivot_toggle" aria-pressed="${arc.pivotArmed ? 'true' : 'false'}" ${disabledAttr} title="${hot ? '已经演了 4 轮以上，火候渐足；随时可以收口进下一节，也完全可以继续演' : '挂起后下一轮使用落子双牌收口，提交后自动进入下一节'}">⚡ 下轮收口进下节</button>
+              <button type="button" class="fd-btn fd-action-btn" id="fd_arc_skip_next" ${disabledAttr}>⏭️ 直接进下节</button>`}
+          </div>
+
+          <div class="fd-arc-secondary-actions">
+            <button type="button" class="fd-link-btn" id="fd_arc_review">📜 剧本大纲</button>
+            <span class="fd-dot-sep">·</span>
+            ${!finalStage ? `<button type="button" class="fd-link-btn" id="fd_arc_early_finale" ${disabledAttr}>⏭ 提前收尾</button><span class="fd-dot-sep">·</span>` : ''}
+            <button type="button" class="fd-link-btn${arc.paused ? ' fd-btn-warn' : ''}" id="fd_arc_pause">${arc.paused ? '▶️ 恢复' : '⏸ 暂停'}</button>
+            <span class="fd-dot-sep">·</span>
+            <button type="button" class="fd-link-btn fd-link-danger" id="fd_arc_cancel_btn">✕ 结束</button>
+          </div>
+
+          ${cancelArcConfirm ? `
+            <div class="fd-notice fd-notice-warn">
+              <span class="fd-notice-text">结束本幕会丢弃未演完的节拍与当前手牌，确定结束？</span>
+              <span class="fd-notice-actions">
+                <button type="button" class="fd-btn fd-mini-chip fd-btn-warn" id="fd_arc_cancel_yes">确定结束</button>
+                <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_cancel_no">再想想</button>
+              </span>
+            </div>` : ''}
+          ${earlyFinaleConfirm ? `
+            <div class="fd-notice fd-notice-warn">
+              <span class="fd-notice-text">提前收尾会直接跳到最后一节，已演内容不会丢失，仍可继续演完收束。</span>
+              <span class="fd-notice-actions">
+                <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_early_finale_yes">进尾声</button>
+                <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_early_finale_no">继续本节</button>
+              </span>
+            </div>` : ''}
+          ${arc.paused ? '<div class="fd-tab-hint">⏸ 已暂停：不再产生新的节拍注入；已保存的进度与手牌完整保留，恢复后继续。</div>' : ''}
+          ${inFlight ? '<div class="fd-tab-hint">⏳ 命运演算中：手牌操作与换挡已临时锁定，回复落地后再继续。</div>' : ''}
+        </div>
+      </div>`;
+  }
+
+  function buildConcludedArcHtml({ globalSettings, chatState, runtimeData }) {
+    const concluded = chatState.lastConcludedArc;
+    if (!concluded) return '';
+    const lexicon = arcLexicon(runtimeData);
+    const arc = concluded.arc || {};
+    const skeleton = arcSkeletonOf(lexicon, arc.skeletonId);
+    const themeNames = (arc.selectedThemes || []).map((theme) => arcModuleLabel(lexicon, theme.id)).join(' + ');
+    const gravity = arc.arcGravity || '（未填写主轴）';
+    return `
+      <div class="fd-tab-pane" data-fd-pane="arc">
+        <div class="fd-arc-card fd-concluded-card">
+          <div class="fd-arc-headline">
+            <span class="fd-arc-headline-title">🏁 第${Number(concluded.actNumber) || Number(arc.actNumber) || 1}幕 · 已正式落幕</span>
+            <span class="fd-arc-headline-meta">${escapeHtml(skeleton?.name || skeleton?.title || arc.skeletonId || '')}</span>
+          </div>
+          <div class="fd-concluded-summary">${escapeHtml(concluded.summary || '')}</div>
+          <div class="fd-arc-gravity">🧲 主线：${escapeHtml(gravity)}</div>
+          ${themeNames ? `<div class="fd-tab-hint">🎭 题材：${escapeHtml(themeNames)}</div>` : ''}
+          <div class="fd-arc-main-actions fd-concluded-actions">
+            <button type="button" class="fd-btn fd-action-btn fd-btn-primary" id="fd_concluded_undo">↩️ 没收干净？补演 1 轮尾声</button>
+            <button type="button" class="fd-btn fd-action-btn" id="fd_concluded_dismiss">🌿 结束归常</button>
+            <button type="button" class="fd-btn fd-action-btn" id="fd_concluded_next">➡️ 带着前情开下一幕</button>
+          </div>
+          <div class="fd-muted-note">「补演」会原地恢复进尾声并可摸一张余韵牌；「带着前情」会保留第 ${Number(concluded.actNumber) || 1} 幕为上一幕，新一幕自动编号为第 ${(Number(concluded.actNumber) || 1) + 1} 幕。</div>
+        </div>
+      </div>`;
+  }
+
+  function buildArcTab({ globalSettings, chatState, runtimeData }) {
+    if (chatState.activeArc) {
+      return buildArcRunningHtml({ globalSettings, chatState, runtimeData });
+    }
+    if (chatState.lastConcludedArc && !launcherFromConcluded) {
+      return buildConcludedArcHtml({ globalSettings, chatState, runtimeData });
+    }
+    return buildArcLauncherHtml({ globalSettings, runtimeData });
   }
 
   // ---------- Tab 3：命运骰 ----------
@@ -1588,38 +1714,34 @@ export function createMicroPanel({
     `;
   }
 
-  // ---------- 底部：上轮实况 ----------
+  // ---------- 底部：上轮实况 + 跨 Tab 总览条 ----------
 
   function buildFooterHtml({ report, lastDiceHtml, lastEventDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight }) {
     let reportIcon = '○';
     let reportText = t('l1.report.none');
+    const promptText = report?.composedPrompt || report?.deliveryCheck?.appendedTail || report?.rawCue || '';
+    const charCount = Number(report?.charCount) || promptText.length;
     if (inFlight) {
       reportIcon = '⏳';
       const previous = report && report.status !== 'never'
         ? (report.status === 'injected'
-          ? `上一轮：${report.summaryTitle || '已注入'}`
+          ? `上一轮：${report.summaryTitle || report.dailySummary || '已注入'}`
           : `上一轮：${report.dailyDecisionMeta?.silence ? t('l1.report.silence') : (report.reasonText || '未插话')}`)
         : '尚无上一轮结果';
       reportText = `命运演算中…（${previous}）`;
-    } else if (report?.status === 'injected') {
+    } else if (report?.status === 'injected' || promptText) {
       reportIcon = '●';
-      const score = Number(decisionMeta?.score);
-      reportText = `${t('l1.report.injected')}：🃏 ${report.summaryTitle || '日常卡'}（${report.charCount || 0}字）${Number.isFinite(score) ? ` · ${score.toFixed(2)}分` : ''}`;
+      const summary = report?.summaryTitle || report?.dailySummary || report?.storyHandSummary || '四轨导演总令';
+      reportText = `${t('l1.report.injected')}：${summary}（${charCount}字）`;
     } else if (report && report.status !== 'never') {
       reportText = report.dailyDecisionMeta?.silence
         ? t('l1.report.silence')
         : `${t('l1.report.notInjected')}（${report.reasonText || report.status}）`;
     }
 
-    const deliveryHtml = report?.status === 'injected'
-      ? (report.deliveryCheck?.attached
-        ? `<div class="fd-delivery-ok"><span>${t('l1.report.deliveryOk')}</span><button type="button" class="fd-btn fd-mini-chip" id="fd_toggle_tail">${showPayloadTail ? t('l1.report.payloadHide') : t('l1.report.payloadTail')}</button></div>`
-        : `<div class="fd-delivery-warn">${t('l1.report.deliveryWarn')}</div>`)
-      : '';
-
     const bias = Number(decisionMeta?.silenceBias ?? getGlobalSettings().decision?.silenceBias) || 0;
     const aggrHtml = decisionAvailable ? `
-      <div class="fd-row" style="justify-content:flex-start;gap:6px;">
+      <div class="fd-row fd-footer-aggr" style="justify-content:flex-start;gap:6px;">
         <span class="fd-muted-note">${t('l1.report.aggr')}</span>
         ${renderSegmented({
           name: 'aggr',
@@ -1635,50 +1757,49 @@ export function createMicroPanel({
         <span class="fd-muted-note">${t('l1.report.aggrHint')}</span>
       </div>` : '';
 
-    // 实际注入原文：新档优先 appendedTail（精确追加文本），旧档自动回退 rawCue。
-    const injectedText = report?.deliveryCheck?.appendedTail || report?.rawCue || '';
-    const injectedChars = Number(report?.deliveryCheck?.charCount) || injectedText.length;
-    const injectedTokens = Number(report?.deliveryCheck?.estTokens) || Math.ceil(injectedText.length / 1.5);
-    const injectedChannel = report?.deliveryCheck?.channel || 'cue';
-    const injectedPosition = report?.deliveryCheck?.position || '';
-
-    const detailHtml = showReportDetail ? `
-      <div class="fd-report-detail">
-        ${injectedText ? `
-          <details class="fd-inject-inspect" ${showPayloadTail ? 'open' : ''}>
-            <summary>查看实际发送给 AI 的注入原文（约 ${injectedTokens} tokens · ${injectedChars} 字）</summary>
-            <div class="fd-inject-meta">
-              <span>注入方式：${escapeHtml(injectedChannel)}</span>
-              <span>位置：${escapeHtml(injectedPosition || '默认')}</span>
-              <span>${injectedChars} 字</span>
-              <span>≈ ${injectedTokens} tokens</span>
-              <button type="button" class="fd-btn fd-mini-chip" id="fd_copy_injected">📋 复制实际注入原文</button>
-            </div>
-            <div class="fd-report-raw">${escapeHtml(injectedText)}</div>
-          </details>
-        ` : `<div class="fd-muted-note">${t('common.empty')}</div>`}
-        ${deliveryHtml}
-        ${dailyItemsListHtml(report?.dailyItems)}
-        <div class="fd-row" style="justify-content:flex-start;">
-          ${report?.status === 'injected' ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_swipe_reroll">${t('l1.report.swipe')}</button>` : ''}
-          ${report?.diceRoll != null ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_reroll_last_dice">${t('l1.report.rerollDice')}</button>` : ''}
-          <button type="button" class="fd-btn fd-mini-chip${forceNext ? ' fd-btn-primary' : ''}" id="fd_btn_force_next">${forceNext ? t('l1.report.forceNextActive') : t('l1.report.forceNext')}</button>
-        </div>
-        ${swipeTipText ? `<div class="fd-muted-note">${escapeHtml(swipeTipText)}</div>` : ''}
-        ${aggrHtml}
-        ${renderTrackAttribution(report)}
-        ${renderDecisionXray(report?.decisionXray || decisionMeta, { open: xrayOpen })}
-      </div>` : '';
-
     return `
       <div class="fd-report-line">
         <span class="fd-report-summary" title="${escapeHtml(reportText)}"><span class="${reportIcon === '●' ? 'fd-report-dot-on' : 'fd-report-dot-off'}">${reportIcon}</span>${escapeHtml(reportText)}</span>
         ${lastDiceHtml}
         ${lastEventDiceHtml}
-        <button type="button" class="fd-btn fd-mini-chip" id="fd_toggle_report_detail">${showReportDetail ? '收起 ▴' : '展开 ▾'}</button>
       </div>
-      ${detailHtml}
+      <div class="fd-footer-actions">
+        ${report?.status === 'injected' ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_swipe_reroll">${t('l1.report.swipe')}</button>` : ''}
+        ${report?.diceRoll != null ? `<button type="button" class="fd-btn fd-mini-chip" id="fd_btn_reroll_last_dice">${t('l1.report.rerollDice')}</button>` : ''}
+        <button type="button" class="fd-btn fd-mini-chip${forceNext ? ' fd-btn-primary' : ''}" id="fd_btn_force_next">${forceNext ? t('l1.report.forceNextActive') : t('l1.report.forceNext')}</button>
+        <button type="button" class="fd-link-btn" data-fd-open-inspector="1">📥 总体注入</button>
+      </div>
+      ${swipeTipText ? `<div class="fd-muted-note">${escapeHtml(swipeTipText)}</div>` : ''}
+      ${aggrHtml}
     `;
+  }
+
+  function buildGlobalSummaryBar({ chatState }) {
+    const report = typeof lifecycle.getLastTurnReport === 'function' ? lifecycle.getLastTurnReport() : null;
+    const promptText = report?.composedPrompt || report?.deliveryCheck?.appendedTail || report?.rawCue || '';
+    const chars = Number(report?.charCount) || promptText.length;
+    const arc = chatState?.activeArc;
+    let arcShort = '无链';
+    if (arc && Array.isArray(arc.beats) && arc.beats.length > 0) {
+      const stage = Math.max(0, Math.min(Number(arc.stageIndex) || 0, arc.beats.length - 1));
+      const subState = resolveArcSubState(arc);
+      arcShort = `${stage + 1}/${arc.beats.length}${SUB_STATE_LABELS[subState] || '推进'}`;
+    }
+    const valveShort = report?.valveMode && ARC_VALVE_SHORT[report.valveMode] ? ARC_VALVE_SHORT[report.valveMode] : '';
+    const eventShort = report?.eventDieTarget
+      ? `${report.eventDiceRoll != null ? `${report.eventDiceRoll}→` : ''}${EVENT_TARGET_SHORT[report.eventDieTarget] || report.eventDieTarget}`
+      : '';
+    const summary = [
+      `上轮总令：${chars > 0 ? chars : '暂无'}`,
+      arcShort,
+      valveShort,
+      eventShort,
+    ].filter(Boolean).join(' · ');
+    return `
+      <div class="fd-global-summary" id="fd_global_summary_bar">
+        <span class="fd-global-summary-text" title="${escapeHtml(summary)}">${escapeHtml(summary)}</span>
+        <button type="button" class="fd-link-btn fd-global-summary-open" data-fd-open-inspector="1">查看总体注入词 ▸</button>
+      </div>`;
   }
 
   // ---------- 主渲染 ----------
@@ -1810,13 +1931,12 @@ export function createMicroPanel({
       ? `<span class="fd-report-summary" style="flex:0 0 auto;color:${escapeHtml(report.eventDiceTierColor || 'var(--fd-text-muted)')};" title="${escapeHtml(report.eventDiceDirective || '')}">🌍 ${report.eventDiceVisibility === 'stealth' ? '盲掷' : `${report.eventDiceRoll}${report.eventDiceTierShort ? ` ${report.eventDiceTierShort}` : ''}`}</span>`
       : '';
 
-    const drift = getEphemeralState('arcDrift');
     const engineActivity = getEngineActivity({ globalSettings, chatState, activeDice });
     resolveTab();
     const keepScroll = lastRenderedTab === activeTab;
 
     const bodyHtml = activeTab === 'arc'
-      ? buildArcTab({ globalSettings, chatState, runtimeData, drift })
+      ? buildArcTab({ globalSettings, chatState, runtimeData })
       : activeTab === 'dice'
         ? buildDiceTab({
           globalSettings,
@@ -1852,12 +1972,13 @@ export function createMicroPanel({
         ${buildMobileFloatTipHtml(globalSettings)}
         ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedEventInfo, armedDaily })}
         ${buildArmedPreviewHtml({ armedDaily, armedInfo, armedEventInfo, inFlight })}
-        ${buildNoticesHtml({ globalSettings, drift })}
+        ${buildNoticesHtml({ globalSettings })}
       </div>
       ${buildTabsHtml(engineActivity)}
       <div class="fd-l1-body">${bodyHtml}</div>
       <div class="fd-l1-bottom">
         ${buildFooterHtml({ report, lastDiceHtml, lastEventDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight })}
+        ${buildGlobalSummaryBar({ chatState })}
       </div>
     `;
 
@@ -2416,244 +2537,404 @@ export function createMicroPanel({
       saveGlobalSettings(host);
     });
 
-    // ---------- 故事链 Tab ----------
-    el.querySelector('#fd_arc_pitch')?.addEventListener('input', (e) => {
-      launcherPitch = e.target.value;
-      // 主题输入框正下方的模式反馈必须随输入实时更新。
-      render();
-    });
-
-    el.querySelector('#fd_arc_clear_draft')?.addEventListener('click', () => {
-      resetLauncherDraft();
-      render();
-    });
-
-    el.querySelector('#fd_arc_open_review')?.addEventListener('change', (e) => {
-      launcherOpenReview = e.target.checked;
-    });
-
-    for (const btn of el.querySelectorAll('[data-fd-launch-pacing]')) {
-      btn.addEventListener('click', () => {
-        const tier = btn.getAttribute('data-fd-launch-pacing');
-        if (tier === 'custom') {
-          launcherTurns = 'custom';
-          launcherBeatCount = 'custom';
-        } else {
-          const preset = { short: ['6', '3'], medium: ['12', '4'], long: ['30', '6'] }[tier];
-          if (preset) {
-            launcherTurns = preset[0];
-            launcherBeatCount = preset[1];
-          }
-        }
-        render();
-      });
-    }
-
-    el.querySelector('#fd_arc_custom_turns')?.addEventListener('input', (e) => {
-      launcherCustomTurns = e.target.value;
-      render();
-    });
-
-    el.querySelector('#fd_arc_custom_beat')?.addEventListener('input', (e) => {
-      launcherCustomBeat = e.target.value;
-      render();
-    });
-
-    el.querySelector('#fd_arc_custom_inf')?.addEventListener('click', () => {
-      launcherCustomTurns = '0';
-      render();
-    });
-
-    el.querySelector('#fd_arc_start')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      const raw = launcherTurns === 'custom' ? String(launcherCustomTurns ?? '').trim() : String(launcherTurns);
-      const turns = raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0));
-      await handleStartArc(turns, launcherBeatValue());
-    }, '⏳ 构思中…'));
-
-    for (const btn of el.querySelectorAll('[data-fd-ctx-turns]')) {
-      btn.addEventListener('click', () => {
-        launcherContextTurns = Number(btn.getAttribute('data-fd-ctx-turns'));
-        render();
-      });
-    }
-
-    for (const btn of el.querySelectorAll('[data-fd-spice]')) {
-      btn.addEventListener('click', () => {
-        const gs = getGlobalSettings();
-        gs.arcSpiceMix = btn.getAttribute('data-fd-spice');
-        saveGlobalSettings(host);
-        render();
-      });
-    }
-
-    for (const btn of el.querySelectorAll('[data-fd-intensity]')) {
-      btn.addEventListener('click', () => {
-        const gs = getGlobalSettings();
-        gs.arcIntensityPreference = btn.getAttribute('data-fd-intensity');
-        saveGlobalSettings(host);
-        onStateChanged?.();
-        render();
-      });
-    }
-
-    el.querySelector('#fd_arc_twist_enabled')?.addEventListener('change', (e) => {
-      const gs = getGlobalSettings();
-      gs.arcTwistEnabled = e.target.checked;
-      saveGlobalSettings(host);
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_arc_toggle_deep')?.addEventListener('click', () => {
-      launcherDeepOpen = !launcherDeepOpen;
-      render();
-    });
-
-    for (const btn of el.querySelectorAll('[data-fd-pick-m]')) {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-fd-pick-m');
-        if (launcherModules.includes(id)) {
-          launcherModules = launcherModules.filter((x) => x !== id);
-        } else {
-          launcherModules.push(id);
-        }
-        render();
-      });
-    }
-
-    el.querySelector('#fd_arc_pause')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      await lifecycle.toggleArcPaused();
-      onStateChanged?.();
-      render();
-    }));
-
-    el.querySelector('#fd_arc_review')?.addEventListener('click', () => {
-      close();
-      onOpenArcReview?.();
-    });
-
-    el.querySelector('#fd_arc_extend')?.addEventListener('click', () => {
-      const cs = getChatState();
-      extendCurrentArcBeat(cs);
+    // ---------- 故事链 Tab（纯机械织布 + 手牌气泡） ----------
+    const arcPane = el.querySelector('[data-fd-pane="arc"]');
+    const isPureSolo = () => {
+      try {
+        return resolveDomainContext(getGlobalSettings(), getChatState())?.isPureSolo === true;
+      } catch {
+        return false;
+      }
+    };
+    const saveAndRefresh = () => {
       saveChatState(host);
       onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_arc_next')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      const cs = getChatState();
-      const arc = cs.activeArc;
-      if (!arc) return;
-      await advanceArcNode(arc, {
-        chatState: cs,
-        globalSettings: getGlobalSettings(),
-        runtimeData: getRuntimeData(),
-        probe: getProbe?.(),
-        host,
-      });
-      saveChatState(host);
-      onStateChanged?.();
-      render();
-    }));
-
-    el.querySelector('#fd_arc_fade')?.addEventListener('click', () => {
-      const cs = getChatState();
-      fadeOutArc(cs);
-      saveChatState(host);
-      onStateChanged?.();
-      render();
-    });
-
-    const reweaveAct = async () => {
-      const cs = getChatState();
-      const arc = cs.activeArc;
-      if (!arc) return;
-      await reweaveCurrentAct(arc, {
-        chatState: cs,
-        globalSettings: getGlobalSettings(),
-        runtimeData: getRuntimeData(),
-        probe: getProbe?.(),
-        host,
-      });
-      saveChatState(host);
-      onStateChanged?.();
-      render();
+      if (isOpen) render();
     };
 
-    // 「换条新幕」：已有进度时必须行内二次确认，绝不一键丢掉未演完的节拍。
-    el.querySelector('#fd_arc_reweave')?.addEventListener('click', (e) => {
-      const arc = getChatState()?.activeArc;
-      const hasProgress = Boolean(arc && ((arc.totalTurnsSpent || 0) > 0 || (arc.actIndex || 1) > 1));
-      if (hasProgress && !reweaveConfirm) {
-        reweaveConfirm = true;
-        render();
+    el.querySelector('#fd_open_prompt_inspector')?.addEventListener('click', () => {
+      onOpenPromptInspector?.();
+    });
+    for (const btn of el.querySelectorAll('[data-fd-open-inspector]')) {
+      btn.addEventListener('click', () => {
+        onOpenPromptInspector?.();
+      });
+    }
+
+    if (arcPane) {
+      arcPane.addEventListener('click', (e) => {
+        const target = e.target;
+        const pickerToggle = target.closest?.('[data-fd-arc-picker-toggle]');
+        if (pickerToggle) {
+          const kind = pickerToggle.getAttribute('data-fd-arc-picker-toggle');
+          if (kind === 'theme') {
+            arcThemePickerOpen = !arcThemePickerOpen;
+            arcSkeletonPickerOpen = false;
+            arcBlueprintPickerOpen = false;
+          } else if (kind === 'skeleton') {
+            arcSkeletonPickerOpen = !arcSkeletonPickerOpen;
+            arcThemePickerOpen = false;
+            arcBlueprintPickerOpen = false;
+          } else {
+            arcBlueprintPickerOpen = !arcBlueprintPickerOpen;
+            arcThemePickerOpen = false;
+            arcSkeletonPickerOpen = false;
+          }
+          render();
+          return;
+        }
+        const pickerClose = target.closest?.('[data-fd-arc-picker-close]');
+        if (pickerClose) {
+          const kind = pickerClose.getAttribute('data-fd-arc-picker-close');
+          if (kind === 'theme') arcThemePickerOpen = false;
+          else if (kind === 'skeleton') arcSkeletonPickerOpen = false;
+          else if (kind === 'blueprint') arcBlueprintPickerOpen = false;
+          render();
+          return;
+        }
+        const familyBtn = target.closest?.('[data-fd-theme-family]');
+        if (familyBtn) {
+          arcThemeFamily = familyBtn.getAttribute('data-fd-theme-family') || 'all';
+          render();
+          return;
+        }
+        const blueprintTab = target.closest?.('[data-fd-blueprint-category]');
+        if (blueprintTab) {
+          arcBlueprintCategory = blueprintTab.getAttribute('data-fd-blueprint-category') || 'all';
+          render();
+          return;
+        }
+        const pickThemeBtn = target.closest?.('[data-fd-pick-theme]');
+        if (pickThemeBtn) {
+          const id = pickThemeBtn.getAttribute('data-fd-pick-theme');
+          const existing = launcherThemes.find((theme) => theme.id === id);
+          if (existing) {
+            if (launcherThemes.length <= 1) {
+              showToastMessage('至少保留 1 个题材');
+              return;
+            }
+            launcherThemes = launcherThemes.filter((theme) => theme.id !== id);
+            if (launcherThemes.length > 0 && !launcherThemes.some((theme) => theme.primary)) launcherThemes[0].primary = true;
+          } else {
+            if (launcherThemes.length >= 5) {
+              showToastMessage('最多选择 5 个题材');
+              return;
+            }
+            launcherThemes = [...launcherThemes, { id, primary: launcherThemes.length === 0 }];
+          }
+          launcherError = '';
+          render();
+          return;
+        }
+        const starBtn = target.closest?.('[data-fd-arc-theme-star]');
+        if (starBtn) {
+          const id = starBtn.getAttribute('data-fd-arc-theme-star');
+          const targetTheme = launcherThemes.find((theme) => theme.id === id);
+          if (!targetTheme) return;
+          const primaryCount = launcherThemes.filter((theme) => theme.primary).length;
+          if (targetTheme.primary) {
+            if (primaryCount <= 1) {
+              showToastMessage('至少保留 1 个 ★ 主核题材');
+              return;
+            }
+            targetTheme.primary = false;
+          } else {
+            if (primaryCount >= 2) {
+              showToastMessage('最多 2 个 ★ 主核题材');
+              return;
+            }
+            targetTheme.primary = true;
+          }
+          render();
+          return;
+        }
+        const removeThemeBtn = target.closest?.('[data-fd-arc-theme-remove]');
+        if (removeThemeBtn) {
+          if (launcherThemes.length <= 1) {
+            showToastMessage('至少保留 1 个题材');
+            return;
+          }
+          const id = removeThemeBtn.getAttribute('data-fd-arc-theme-remove');
+          launcherThemes = launcherThemes.filter((theme) => theme.id !== id);
+          if (launcherThemes.length > 0 && !launcherThemes.some((theme) => theme.primary)) launcherThemes[0].primary = true;
+          render();
+          return;
+        }
+        const skeletonBtn = target.closest?.('[data-fd-pick-skeleton]');
+        if (skeletonBtn) {
+          const id = skeletonBtn.getAttribute('data-fd-pick-skeleton');
+          const lexicon = arcLexicon(getRuntimeData());
+          const skeleton = arcSkeletonOf(lexicon, id);
+          if (!skeleton) return;
+          launcherSkeletonId = id;
+          const tones = endingToneOptions(lexicon);
+          if (skeleton.defaultEndingTone && tones.some((tone) => tone.id === skeleton.defaultEndingTone)) {
+            launcherEndingTone = skeleton.defaultEndingTone;
+          }
+          if (isSandboxSkeleton(skeleton)) {
+            const phases = (skeleton.beats || []).map((beat) => beat.phase).filter((phase) => ['P1', 'P2', 'P3', 'P4'].includes(phase));
+            launcherSandboxPhases = phases.length >= 2 ? phases.slice(0, 8) : ['P1', 'P2', 'P3', 'P4'];
+          }
+          arcSkeletonPickerOpen = false;
+          launcherError = '';
+          render();
+          return;
+        }
+        const blueprintBtn = target.closest?.('[data-fd-blueprint]');
+        if (blueprintBtn) {
+          const id = blueprintBtn.getAttribute('data-fd-blueprint');
+          const lexicon = arcLexicon(getRuntimeData());
+          const bp = (lexicon?.blueprints || []).find((item) => item.id === id);
+          if (!bp) return;
+          applyBlueprintToForm(bp, getGlobalSettings());
+          render();
+          return;
+        }
+        if (target.id === 'fd_arc_apply_blueprint') {
+          const lexicon = arcLexicon(getRuntimeData());
+          const bp = (lexicon?.blueprints || []).find((item) => item.id === selectedBlueprintId);
+          if (bp) {
+            applyBlueprintToForm(bp, getGlobalSettings());
+            arcBlueprintPickerOpen = false;
+            render();
+          }
+          return;
+        }
+        if (target.id === 'fd_arc_use_last') {
+          const setup = getGlobalSettings().lastArcSetup;
+          if (setup) {
+            applySetupToForm(setup, { includeGravity: false });
+            if (Array.isArray(setup.sandboxPhases)) launcherSandboxPhases = setup.sandboxPhases.slice(0, 8);
+            launcherError = '';
+            render();
+          }
+          return;
+        }
+        if (target.id === 'fd_arc_gravity_refs_toggle') {
+          launcherShowRefs = !launcherShowRefs;
+          render();
+          return;
+        }
+        if (target.id === 'fd_arc_gravity_refs_shuffle') {
+          const lexicon = arcLexicon(getRuntimeData());
+          const total = gravityReferences(lexicon).length;
+          gravityRefOffset = total > 0 ? (gravityRefOffset + 3) % total : 0;
+          render();
+          return;
+        }
+        const refBtn = target.closest?.('[data-fd-gravity-ref]');
+        if (refBtn) {
+          const lexicon = arcLexicon(getRuntimeData());
+          const id = refBtn.getAttribute('data-fd-gravity-ref');
+          const ref = gravityReferences(lexicon).find((item) => item.id === id);
+          if (ref) {
+            launcherGravity = ref.text;
+            launcherShowRefs = false;
+            launcherError = '';
+            render();
+          }
+          return;
+        }
+        if (target.id === 'fd_arc_start') {
+          handleStartArc();
+          return;
+        }
+
+        // 运行态
+        const handStrip = target.closest?.('[data-fd-hand-strip]');
+        if (handStrip) {
+          onOpenHandPopover?.(handStrip);
+          return;
+        }
+        if (target.id === 'fd_arc_draw_one') {
+          if (lifecycle.getInFlightTurn?.()) return;
+          const arc = getChatState()?.activeArc;
+          if (!arc) return;
+          const lexicon = arcLexicon(getRuntimeData());
+          arc.manualRestOverride = 'force_weave';
+          ensurePendingHand(arc, lexicon, { force: true, dailyIsPureSolo: isPureSolo() });
+          saveAndRefresh();
+          return;
+        }
+        if (target.id === 'fd_arc_pivot_toggle') {
+          if (lifecycle.getInFlightTurn?.()) return;
+          const arc = getChatState()?.activeArc;
+          if (!arc) return;
+          const lexicon = arcLexicon(getRuntimeData());
+          armPivotNextTurn(arc, arc.pivotArmed !== true, lexicon, { dailyIsPureSolo: isPureSolo() });
+          saveAndRefresh();
+          return;
+        }
+        if (target.id === 'fd_arc_skip_next') {
+          if (lifecycle.getInFlightTurn?.()) return;
+          const arc = getChatState()?.activeArc;
+          if (!arc) return;
+          skipToNextBeat(arc, arcLexicon(getRuntimeData()), { dailyIsPureSolo: isPureSolo() });
+          saveAndRefresh();
+          return;
+        }
+        if (target.id === 'fd_arc_conclude') {
+          if (lifecycle.getInFlightTurn?.()) return;
+          const chatState = getChatState();
+          if (!chatState?.activeArc) return;
+          concludeArc(chatState, arcLexicon(getRuntimeData()));
+          saveAndRefresh();
+          return;
+        }
+        if (target.id === 'fd_arc_finale_card') {
+          if (lifecycle.getInFlightTurn?.()) return;
+          const arc = getChatState()?.activeArc;
+          if (!arc) return;
+          arc.manualRestOverride = 'force_weave';
+          ensurePendingHand(arc, arcLexicon(getRuntimeData()), { force: true, dailyIsPureSolo: isPureSolo() });
+          saveAndRefresh();
+          return;
+        }
+        if (target.id === 'fd_arc_review') {
+          close();
+          onOpenArcReview?.();
+          return;
+        }
+        if (target.id === 'fd_arc_early_finale') {
+          if (lifecycle.getInFlightTurn?.()) return;
+          earlyFinaleConfirm = !earlyFinaleConfirm;
+          cancelArcConfirm = false;
+          render();
+          return;
+        }
+        if (target.id === 'fd_arc_early_finale_yes') {
+          if (lifecycle.getInFlightTurn?.()) return;
+          const arc = getChatState()?.activeArc;
+          earlyFinaleConfirm = false;
+          if (arc) {
+            jumpToFinale(arc, arcLexicon(getRuntimeData()), { dailyIsPureSolo: isPureSolo() });
+            saveAndRefresh();
+          } else {
+            render();
+          }
+          return;
+        }
+        if (target.id === 'fd_arc_early_finale_no') {
+          earlyFinaleConfirm = false;
+          render();
+          return;
+        }
+        if (target.id === 'fd_arc_pause') {
+          const arc = getChatState()?.activeArc;
+          if (!arc) return;
+          toggleArcPaused(arc);
+          saveAndRefresh();
+          return;
+        }
+        if (target.id === 'fd_arc_cancel_btn') {
+          cancelArcConfirm = !cancelArcConfirm;
+          earlyFinaleConfirm = false;
+          render();
+          return;
+        }
+        if (target.id === 'fd_arc_cancel_yes') {
+          const cs = getChatState();
+          cancelActiveArc(cs);
+          cancelArcConfirm = false;
+          saveAndRefresh();
+          return;
+        }
+        if (target.id === 'fd_arc_cancel_no') {
+          cancelArcConfirm = false;
+          render();
+          return;
+        }
+
+        // 结案软着陆
+        if (target.id === 'fd_concluded_undo') {
+          const cs = getChatState();
+          undoConcludeArc(cs, arcLexicon(getRuntimeData()), { dailyIsPureSolo: isPureSolo() });
+          saveAndRefresh();
+          return;
+        }
+        if (target.id === 'fd_concluded_dismiss') {
+          dismissConcludedArc(getChatState());
+          saveAndRefresh();
+          return;
+        }
+        if (target.id === 'fd_concluded_next') {
+          const concluded = getChatState()?.lastConcludedArc;
+          const prev = concluded?.arc;
+          if (prev) {
+            launcherFromConcluded = true;
+            selectedBlueprintId = '';
+            launcherError = '';
+            launcherGravity = prev.arcGravity || '';
+            launcherThemes = (prev.selectedThemes || []).slice(0, 5).map((theme) => ({ id: theme.id, primary: theme.primary === true }));
+            launcherSkeletonId = prev.skeletonId || '';
+            launcherEndingTone = prev.endingTone || '';
+            launcherPaceMode = prev.paceMode || null;
+            launcherPreferredTwistLifecycle = prev.twist?.lifecycle || 'mid_ambush';
+            launcherTwistEnabled = Boolean(prev.twist);
+            const prevPhases = (prev.beats || []).map((beat) => beat.phase).filter((phase) => ['P1', 'P2', 'P3', 'P4'].includes(phase));
+            launcherSandboxPhases = prevPhases.length >= 2 ? prevPhases.slice(0, 8) : ['P1', 'P2', 'P3', 'P4'];
+          }
+          render();
+          return;
+        }
+        if (target.id === 'fd_sandbox_add') {
+          if (launcherSandboxPhases.length >= 8) return;
+          launcherSandboxPhases = [...launcherSandboxPhases, 'P2'];
+          render();
+          return;
+        }
+        const sandboxRemove = target.closest?.('[data-fd-sandbox-remove]');
+        if (sandboxRemove) {
+          if (launcherSandboxPhases.length <= 2) return;
+          const idx = Number(sandboxRemove.getAttribute('data-fd-sandbox-remove'));
+          launcherSandboxPhases = launcherSandboxPhases.filter((_, i) => i !== idx);
+          render();
+          return;
+        }
+      });
+    }
+
+    arcPane?.addEventListener('input', (e) => {
+      if (e.target?.id === 'fd_arc_gravity') {
+        launcherGravity = e.target.value;
+        updateLauncherGate(el);
         return;
       }
-      reweaveConfirm = false;
-      withButtonLock(e.currentTarget, reweaveAct);
-    });
-    el.querySelector('#fd_arc_reweave_no')?.addEventListener('click', () => {
-      reweaveConfirm = false;
-      render();
-    });
-    el.querySelector('#fd_arc_reweave_yes')?.addEventListener('click', (e) => {
-      reweaveConfirm = false;
-      withButtonLock(e.currentTarget, reweaveAct);
-    });
-    el.querySelector('#fd_arc_needs_reweave')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, reweaveAct));
-
-    el.querySelector('#fd_arc_cancel_btn')?.addEventListener('click', () => {
-      cancelArcConfirm = !cancelArcConfirm;
-      render();
-    });
-
-    el.querySelector('#fd_arc_cancel_no')?.addEventListener('click', () => {
-      cancelArcConfirm = false;
-      render();
-    });
-
-    el.querySelector('#fd_arc_cancel_yes')?.addEventListener('click', () => {
-      const cs = getChatState();
-      cancelActiveArc(cs);
-      cancelArcConfirm = false;
-      saveChatState(host);
-      onStateChanged?.();
-      render();
-    });
-
-    for (const btn of el.querySelectorAll('[data-fd-arc-daily]')) {
-      btn.addEventListener('click', () => {
-        lifecycle.setArcDailyMode(btn.getAttribute('data-fd-arc-daily'));
-        onStateChanged?.();
+      if (e.target?.id === 'fd_arc_theme_search') {
+        arcThemeSearch = e.target.value;
+        // 输入搜索词时重绘，但 captureFocusState 会保留值与光标。
         render();
-      });
+      }
+    });
+    arcPane?.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!t) return;
+      if (t.id === 'fd_arc_ending_tone') {
+        launcherEndingTone = t.value;
+        return;
+      }
+      if (t.id === 'fd_arc_twist_enabled') {
+        launcherTwistEnabled = Boolean(t.checked);
+        return;
+      }
+      if (t.hasAttribute?.('data-fd-sandbox-phase')) {
+        const idx = Number(t.getAttribute('data-fd-sandbox-phase'));
+        if (Number.isFinite(idx) && launcherSandboxPhases[idx]) {
+          launcherSandboxPhases = launcherSandboxPhases.map((phase, i) => (i === idx ? t.value : phase));
+        }
+      }
+    });
+    // 题材搜索框输入后重绘会重建 DOM，重新聚焦并恢复光标。
+    if (arcThemePickerOpen) {
+      const search = el.querySelector('#fd_arc_theme_search');
+      if (search && document.activeElement !== search) {
+        search.focus?.({ preventScroll: true });
+        if (typeof search.setSelectionRange === 'function') {
+          const pos = search.value.length;
+          search.setSelectionRange(pos, pos);
+        }
+      }
     }
-
-    for (const btn of el.querySelectorAll('[data-fd-arc-engine]')) {
-      btn.addEventListener('click', () => {
-        lifecycle.setArcEngineMode(btn.getAttribute('data-fd-arc-engine'));
-        onStateChanged?.();
-        render();
-      });
-    }
-
-    el.querySelector('[data-fd-open-writer]')?.addEventListener('click', () => {
-      close();
-      onOpenWorkbench?.('models');
-    });
-
-    // 回溯提示条始终置顶，与 Tab 无关。
-    el.querySelector('#fd_arc_drift_rollback')?.addEventListener('click', () => {
-      lifecycle.rollbackArcToLatestFloor();
-      onStateChanged?.();
-      render();
-    });
-
-    el.querySelector('#fd_arc_drift_dismiss')?.addEventListener('click', () => {
-      lifecycle.dismissArcDrift();
-      render();
-    });
-
     // ---------- 命运骰 Tab ----------
     el.querySelector('#fd_dice_auto_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.toggleDiceAutoEveryTurn();
@@ -2833,32 +3114,6 @@ export function createMicroPanel({
     });
 
     // ---------- 底部实况 ----------
-    el.querySelector('#fd_toggle_report_detail')?.addEventListener('click', () => {
-      showReportDetail = !showReportDetail;
-      render();
-    });
-
-    el.querySelector('#fd_toggle_tail')?.addEventListener('click', () => {
-      showPayloadTail = !showPayloadTail;
-      render();
-    });
-
-    el.querySelector('#fd_copy_raw')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      const report = lifecycle.getLastTurnReport();
-      const text = showPayloadTail && report?.deliveryCheck?.tailPreview ? report.deliveryCheck.tailPreview : (report?.rawCue || '');
-      const ok = await copyText(text);
-      swipeTipText = ok ? t('l1.report.copied') : '复制失败：当前环境不支持剪贴板';
-      render();
-    }));
-
-    el.querySelector('#fd_copy_injected')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
-      const report = lifecycle.getLastTurnReport();
-      const text = report?.deliveryCheck?.appendedTail || report?.rawCue || '';
-      const ok = await copyText(text);
-      swipeTipText = ok ? '已复制实际注入原文' : '复制失败：当前环境不支持剪贴板';
-      render();
-    }));
-
     el.querySelector('#fd_btn_force_next')?.addEventListener('click', () => {
       lifecycle.toggleForceNextTrigger();
       onStateChanged?.();
@@ -2893,10 +3148,6 @@ export function createMicroPanel({
         render();
       });
     }
-
-    el.querySelector('.fd-xray')?.addEventListener('toggle', (e) => {
-      xrayOpen = Boolean(e.target.open);
-    });
   }
 
   function setTab(tab) {

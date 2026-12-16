@@ -4,14 +4,12 @@ import { getGlobalSettings, getChatState, saveChatState, saveGlobalSettings } fr
 import { probeContext } from './contextProbe.js';
 import { stripInlineRoll } from './inlineRollParser.js';
 import { registerDiceRuntimeProvider } from './diceEngine.js';
-import { planSingleTurnSmart, previewNextDailyCue } from './singleTurnEngine.js';
+import { planSingleTurn, previewNextDailyCue, resolveDomainContext } from './singleTurnEngine.js';
 import { composeCuePrompt } from './promptComposer.js';
 import { reportError, debugLog } from './core/diagnostics.js';
-import { getEphemeralState, setEphemeralState } from './core/store.js';
 import {
-  detectArcTimelineDrift,
-  rollbackArcToCursor,
-  mutateArc,
+  hydrateArcState,
+  setArcPaused as setArcPausedState,
 } from './storyArcEngine.js';
 import { runDecisionPipeline } from './engines/pipeline/decisionPipeline.js';
 import { createTurnTransactionManager } from './engines/pipeline/turnTransaction.js';
@@ -114,12 +112,6 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   const rerollTopbarDice = () => turn.rerollTopbarDice();
 
   // ---------- 设置开关 ----------
-  function setArcDailyMode(mode) {
-    const cs = getChatState(host);
-    cs.arcDailyMode = ['coexist_full', 'coexist_l1', 'arc_only'].includes(mode) ? mode : 'coexist_full';
-    saveChatState(host); onStateUpdated?.(); return cs.arcDailyMode;
-  }
-
   function setDailySelectorMode(mode) {
     const gs = getGlobalSettings(host);
     gs.dailySelectorMode = mode === 'decision' ? 'decision' : 'random';
@@ -130,12 +122,6 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const gs = getGlobalSettings(host);
     gs.swipePolicy = value === true ? 'reroll' : 'lock';
     saveGlobalSettings(host); onStateUpdated?.(); return gs.swipePolicy === 'reroll';
-  }
-
-  function setArcEngineMode(mode) {
-    const gs = getGlobalSettings(host);
-    gs.arcEngineMode = ['dual_core', 'decision_fast', 'llm_only', 'mechanical'].includes(mode) ? mode : 'dual_core';
-    saveGlobalSettings(host); onStateUpdated?.(); return gs.arcEngineMode;
   }
 
   const isDailyEnabled = () => getChatState(host).dailyEnabled !== false;
@@ -185,8 +171,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const arc = cs.activeArc;
     if (!arc) return null;
     const next = Boolean(paused);
-    // 走唯一合法变更入口：自动递增 revision，异步任务据此判断是否过期。
-    mutateArc(arc, (a) => { a.paused = next; });
+    setArcPausedState(arc, next);
     if (!next) { wakeMasterIfNeeded(); cs.skipNextTurn = false; }
     saveChatState(host); onStateUpdated?.(); return { paused: next, arc };
   }
@@ -205,7 +190,9 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   function getLastTurnReport() {
     return lastTurnReportMemory || getChatState(host)?.lastTurnReport || {
       status: 'never', timestamp: 0, turnIndex: 0,
-      reasonText: '尚未开局 · 发送消息后随机判定', summaryTitle: '', charCount: 0, rawCue: '', deliveryCheck: null,
+      reasonText: '尚未开局 · 发送消息后随机判定', summaryTitle: '', charCount: 0, estTokens: 0,
+      composedPrompt: '', segmentsMeta: [], valveMode: 'open', eventDieTarget: null,
+      storyHandSummary: '', dailySummary: '', decisionXray: null, injectSlot: null, deliveryCheck: null,
     };
   }
 
@@ -322,8 +309,12 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
           eventRollMeta: eventDice ? { mode: eventDice.mode || 'normal', modifier: Number(eventDice.modifier || 0), intent: eventDice.intent || '' } : null,
         };
     }
-    const cardId = decision?.singleDecision?.cardId;
-    if (cardId) turnHistory.triedCardIds.add(cardId);
+    const single = decision?.singleDecision;
+    const cardIds = [
+      single?.cardId,
+      ...(Array.isArray(single?.items) ? single.items.map((item) => item?.cardId) : []),
+    ].filter(Boolean);
+    for (const cardId of cardIds) turnHistory.triedCardIds.add(cardId);
   }
 
   async function stageNextCue(excludeIds = [], options = {}) {
@@ -333,17 +324,11 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const probe = probeContext(host);
     const excludes = new Set(excludeIds);
     if (chatState.stagedCue?.cardId) excludes.add(chatState.stagedCue.cardId);
-    const arcActive = Boolean(
-      globalSettings.enabled !== false && !(chatState.snoozeTurns > 0)
-      && globalSettings.arcEnabled !== false && chatState.activeArc && !chatState.activeArc.paused,
-    );
-    const singleDecision = await planSingleTurnSmart(chatState, globalSettings, runtimeData, probe, {
-      arcActive,
+    // 手动预抽是玩家主动点名的一张日常卡：永远按全开池本地抽，不偷跑决策模型。
+    const singleDecision = planSingleTurn(chatState, globalSettings, runtimeData, probe, {
+      valveMode: 'open',
       forceTrigger: true,
       excludeCardIds: [...excludes],
-      dailyFull: (chatState.arcDailyMode || 'coexist_full') === 'coexist_full',
-      host,
-      force: options.force === true,
     });
     if (!singleDecision?.triggered) return null;
     const staged = {
@@ -400,6 +385,30 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     return stageNextCue(prevCardId ? [prevCardId] : [], { force: true });
   }
 
+  /**
+   * 幂等补全故事链派生字段 / 预抽手牌（读档、切聊、旧档迁移后调用）。
+   * 不覆盖已有有效手牌；词库未加载时保持原样，绝不误删。
+   */
+  function hydrateArcForTurn(chatState, runtimeData, globalSettings) {
+    if (!chatState?.activeArc || !runtimeData?.storyLexicon) return false;
+    const before = JSON.stringify(chatState.activeArc);
+    hydrateArcState(chatState, runtimeData.storyLexicon, {
+      dailyIsPureSolo: resolveDomainContext(globalSettings, chatState).isPureSolo === true,
+    });
+    return JSON.stringify(chatState.activeArc) !== before;
+  }
+
+  async function hydrateArc() {
+    const runtimeData = await getRuntimeData();
+    const chatState = getChatState(host);
+    const changed = hydrateArcForTurn(chatState, runtimeData, getGlobalSettings(host));
+    if (changed) {
+      saveChatState(host);
+      onStateUpdated?.();
+    }
+    return changed;
+  }
+
   // ---------- 决策管线 / 事务机 ----------
   async function handleGenerateInterceptor(chat, _contextSize, abort, type) {
     const guard = beginIntercept(abort);
@@ -411,6 +420,8 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
         ? stripInlineRoll(chat[probe.lastUserIndex].mes || '')
         : { rollSpec: null };
       const runtimeData = await getRuntimeData();
+      // 旧档迁移 / 切聊后：先补齐派生域与预抽手牌，再进入只读 prepare 管线。
+      if (hydrateArcForTurn(chatState, runtimeData, globalSettings)) saveChatState(host);
 
       const result = await runDecisionPipeline({
         host,
@@ -448,7 +459,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
         injectionMode: globalSettings.injectionMode || 'user_tail',
         turnHistory,
       });
-      if (result.cueText) debugLog('interceptor', `fired | type=${type || 'normal'} | mode=${result.arcDailyMode} | status=${result.status} | chars=${result.cueText.length}`);
+      if (result.cueText) debugLog('interceptor', `fired | type=${type || 'normal'} | valve=${result.valveMode} | status=${result.status} | chars=${result.cueText.length}`);
       onStateUpdated?.();
     } finally {
       guard.release();
@@ -491,28 +502,16 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     return results;
   }
 
-  // ---------- 删楼/分支回溯 ----------
+  // ---------- 删楼 / 回溯（v2.0 仅保留单层快照回滚，旧 cursor drift 已移除） ----------
   function checkArcTimelineDrift() {
-    const result = detectArcTimelineDrift(host?.chat, getChatState(host));
-    setEphemeralState('arcDrift', result?.drifted ? result : null);
-    return result;
+    return { drifted: false };
   }
 
   function rollbackArcToLatestFloor() {
-    const drift = getEphemeralState('arcDrift');
-    if (!drift?.targetCursor) return { ok: false, reason: 'no_drift' };
-    const res = rollbackArcToCursor(getChatState(host), drift.targetCursor);
-    if (res.ok) {
-      setEphemeralState('arcDrift', null);
-      saveChatState(host);
-      onStateUpdated?.();
-    }
-    return res;
+    return { ok: false, reason: 'unsupported' };
   }
 
   function dismissArcDrift() {
-    setEphemeralState('arcDrift', null);
-    onStateUpdated?.();
     return true;
   }
 
@@ -526,7 +525,15 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       reasonText: entry.title || '',
       summaryTitle: entry.title || '',
       charCount: entry.charCount || 0,
-      rawCue: entry.rawCue || '',
+      estTokens: Math.ceil(String(entry.rawCue || '').length / 1.5),
+      composedPrompt: entry.rawCue || '',
+      segmentsMeta: [],
+      valveMode: entry.valveMode || 'open',
+      eventDieTarget: entry.eventDieTarget || null,
+      storyHandSummary: entry.storyHandSummary || '',
+      dailySummary: entry.dailySummary || '',
+      decisionXray: null,
+      injectSlot: null,
       deliveryCheck: entry.deliveryCheck || null,
       diceRoll: entry.roll ?? null,
       diceTier: entry.tier || '',
@@ -577,8 +584,8 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     setDiceVisibility, rerollLastDiceForSwipe, getDiceState,
     toggleDiceAutoEveryTurn, rerollTopbarDice,
     isDailyEnabled, toggleDailyEnabled, rerollDailyCue,
-    setArcDailyMode, setDailySelectorMode, setRerollOnSwipe, setArcEngineMode,
-    toggleArcPaused, setArcPaused,
+    setDailySelectorMode, setRerollOnSwipe,
+    toggleArcPaused, setArcPaused, hydrateArc,
     getForceNextTrigger, setForceNextTrigger, toggleForceNextTrigger,
     getLastTurnReport, stageNextCue, discardStagedCue, toggleSkipNextTurn, rerollForSwipe,
     checkArcTimelineDrift, rollbackArcToLatestFloor, dismissArcDrift,

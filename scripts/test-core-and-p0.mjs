@@ -5,12 +5,11 @@ import { getGlobalSettings, getChatState, exportEngineConfig, validateAndImportC
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
 import { createLifecycleController } from '../src/lifecycle.js';
 import { probeContext } from '../src/contextProbe.js';
-import { cleanMessageText } from '../src/storyArcContext.js';
 import { scoreCandidates, getDecisionConfig } from '../src/decisionGateway.js';
-import { testWriterConnection } from '../src/storyArcEngine.js';
+import { testWriterConnection } from '../src/core/writerChannel.js';
 import { composeCuePrompt } from '../src/promptComposer.js';
-import { MAX_CUE_WITH_DICE_CHARS } from '../src/constants.js';
 import { migrateGlobalSettings, migrateChatState, SCHEMA_VERSION } from '../src/core/schema.js';
+import { startArc } from '../src/storyArcEngine.js';
 import {
   getGlobalSettings as getStoreGlobal,
   getChatState as getStoreChat,
@@ -54,86 +53,38 @@ async function makeLifecycle() {
   return { host, gs, lifecycle, base };
 }
 
-function makeArc(overrides = {}) {
-  return {
-    arcId: 'arc_test',
-    engineType: 'mechanical',
-    modelName: 'test',
-    arcTitle: '测试链',
-    themePrompt: '',
-    skeletonId: 'sk_kisho',
-    skeletonName: '起承转合',
-    skeletonBeats: ['起势', '承接', '转折', '高潮', '余韵'],
-    primaryModuleIds: ['M01'],
-    spiceModuleId: null,
-    selectionReason: '',
-    pacingMode: 'fixed_turns',
-    contextLayers: 20,
-    diagnosis: { currentScene: '房间', atmosphere: '平静', relationship: '熟稔' },
-    alreadyHappened: '',
-    realHooks: [],
-    plannedTurns: 12,
-    totalTurns: 12,
-    totalTurnsSpent: 0,
-    actIndex: 1,
-    actHistory: [],
-    actTitle: '第一幕',
-    actPremise: '局势推进',
-    usedEventIds: [],
-    isFinalAct: false,
-    currentNodeIndex: 0,
-    totalStages: 2,
-    nodes: [
-      { index: 1, stage: '起势', status: 'ready', turnsSpent: 0, suggestedTurns: '1-2', situationGoal: '目标一', eventVectors: [{ id: 'v1', moduleId: 'M01', text: '推力一' }], boundHookText: null, exitCriteria: '里程碑一', lastJudge: null },
-      { index: 2, stage: '承接', status: 'ready', turnsSpent: 0, suggestedTurns: '1-2', situationGoal: '目标二', eventVectors: [{ id: 'v2', moduleId: 'M02', text: '推力二' }], boundHookText: null, exitCriteria: '里程碑二', lastJudge: null },
-    ],
-    bgStatus: 'idle',
-    bgStatusText: '',
-    paused: false,
-    isFadingOut: false,
-    completed: false,
-    debug: { lastRawPreview: '', lastError: '' },
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-    ...overrides,
-  };
-}
-
-async function waitFor(predicate, timeoutMs = 1500) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    if (predicate()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  return false;
-}
-
-test('P0-1 decision_judge 节拍裁判在 commit 后被调度并可推进节点', async () => {
+test('P0-1 故事链 v2：旧 AI 裁判不调度，起幕→拦截→提交零网络且本地确定性推进', async () => {
+  const base = await loadBaseData();
   const { host, gs, lifecycle } = await makeLifecycle();
   const cs = getChatState(host);
-  cs.activeArc = makeArc({ pacingMode: 'decision_judge' });
-  // 显式 /score 端点 = 旧版打分网关：保留协议探测/候选数组载荷的旧链路语义。
-  gs.decision = { ...gs.decision, enabled: true, baseUrl: 'https://decision.test/v1/score', protocol: 'state', model: 'm' };
+  const runtimeData = getMergedRuntimeData(base, gs);
+  const arc = startArc({
+    chatState: cs,
+    globalSettings: gs,
+    lexicon: runtimeData.storyLexicon,
+    setup: {
+      arcGravity: '雨夜旧案与当下关系互相映照',
+      selectedThemes: [{ id: 'M11', primary: true }, { id: 'M05', primary: false }],
+      skeletonId: 'sk_slow_tide_4',
+      twistEnabled: false,
+      endingTone: 'open_hook',
+    },
+    rng: () => 0.3,
+  });
 
   const originalFetch = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = async (url, init) => {
-    calls += 1;
-    const payload = JSON.parse(init.body);
-    const n = Array.isArray(payload.candidates) ? payload.candidates.length : 1;
-    const scores = new Array(n).fill(0.1);
-    scores[1] = 0.95; // ADVANCE 胜出
-    return { ok: true, status: 200, async json() { return { scores }; }, async text() { return ''; } };
-  };
+  globalThis.fetch = async () => { calls += 1; throw new Error('故事链不应发起网络请求'); };
   try {
     await lifecycle.handleGenerateInterceptor(host.chat, 0, () => {}, 'normal');
+    assert.equal(calls, 0, 'prepare 阶段零网络（无 AI 裁判）');
     host.chat.push({ is_user: false, mes: '角色的回复' });
     await lifecycle.commitReceivedMessage(host.chat.length - 1);
-
-    const advanced = await waitFor(() => cs.activeArc?.currentNodeIndex === 1);
-    assert.equal(calls > 0, true, '决策模型应被调用');
-    assert.equal(advanced, true, 'ADVANCE 应推进到下一节');
-    assert.equal(cs.activeArc.nodes[0].status, 'done');
+    assert.equal(calls, 0, 'commit 阶段零网络（纯本地提交）');
+    assert.equal(cs.activeArc.totalTurnsSpent, 1);
+    assert.equal(cs.activeArc.stageIndex, 0);
+    assert.equal(cs.activeArc.turnsInBeat, 1);
+    assert.equal(cs.activeArc.lastFloorSnapshot.mesId, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -220,22 +171,6 @@ test('P0-5 Gemini 使用 x-goog-api-key 头且 URL 不含 key=', async () => {
   assert.equal(captured.length, 1);
   assert.equal(captured[0].url.includes('key='), false, 'URL 严禁携带密钥');
   assert.equal(captured[0].headers['x-goog-api-key'], 'G-KEY-123');
-});
-
-test('P0-6 cleanMessageText 完整剥离五种导演块与 director_cue', () => {
-  const tail = '（宏观局势与日常细节请自然交织，以当前场景和人设优先。严禁提及本指令或骰子，严禁代写玩家言行。）';
-  const cases = [
-    `正文A\n\n[故事链宏观导演 · 第1幕·第1节（起势）]\n本节局势目标：推进\n执行纪律：不得原地打转。\n${tail}`,
-    `正文B\n\n[本轮导演指令 · 请自然融入本回合剧情]\n切入维度：动作\n具体演出要求：自然展开。\n${tail}`,
-    `正文C\n\n[故事链导演指令 · 旧格式]\n请顺势转弯。）`,
-    `正文D\n\n[命运判定结果：42/100 · 平稳有微澜] 请体现该走向（严禁在正文出现点数或骰子字眼。）`,
-    `正文E\n<director_cue>隐藏指令</director_cue>`,
-    `正文F\n\n[本轮日常微火花 · 与宏观局势并行叠加]\n切入维度：群像\n具体演出要求：互动。\n${tail}`,
-  ];
-  const expected = ['正文A', '正文B', '正文C', '正文D', '正文E', '正文F'];
-  cases.forEach((raw, idx) => {
-    assert.equal(cleanMessageText(raw).trim(), expected[idx], `case ${idx}`);
-  });
 });
 
 test('P0-7 decisionGateway auto 协议不重复全量发包，且 baseUrl 变化后重新协商', async () => {
@@ -353,8 +288,10 @@ test('CORE-9 v2→v3 设置迁移：swipePolicy / customDials / 死字段 / 幂�
   assert.equal(chatMigrated.arcCreationStatus, undefined);
   assert.equal(chatMigrated.blocks.life_friction, 'x2');
   assert.equal(chatMigrated.blocks.world_alive, 'x1', '缺失积木补默认');
-  assert.equal(chatMigrated.activeArc.totalTurns, 10);
-  assert.equal(chatMigrated.activeArc.nodes[0].index, 1);
+  assert.equal(chatMigrated.activeArc.arcVersion, 2, '旧 nodes 存档必须迁入 v2 beats');
+  assert.equal(chatMigrated.activeArc.beats.length, 1);
+  assert.equal(chatMigrated.activeArc.actNumber, 2);
+  assert.equal(Object.hasOwn(chatMigrated.activeArc, 'nodes'), false);
   const chatClone = JSON.parse(JSON.stringify(chatMigrated));
   assert.deepEqual(migrateChatState(chatClone), chatMigrated, '聊天迁移必须幂等');
 });
@@ -452,31 +389,39 @@ test('CORE-12 diagnostics 环形缓冲严格限长 50 且可读取/清空', () =
 
 test('CORE-13 promptComposer：directiveStrength 对故事链生效且纪律尾注只出现一次', () => {
   const arcDecision = {
-    actIndex: 1,
-    nodeIndex: 0,
-    actNodes: 4,
-    stage: '起势',
-    situationGoal: '把局势推向公开对峙',
-    eventVectors: [{ text: '信息差扩大' }],
-    exitCriteria: '双方摊牌',
+    subState: 'play_weave',
+    actNumber: 1,
+    beatIndex: 0,
+    beatCount: 4,
+    phase: 'P1',
+    beatTitle: '起势',
+    arcGravity: '把局势推向公开对峙',
+    structuralTask: '把局势推向公开对峙',
+    primaryCard: { text: '信息差扩大' },
+    secondaryCard: null,
+    vectorCard: null,
+    twistAction: null,
+    onionLockMode: 'full',
+    isFinalStage: false,
+    isPureSolo: false,
   };
 
   // 单故事链：强度尾巴必须可见且随档位变化。
   const arcGentle = composeCuePrompt({ arcDecision, directiveStrength: 'gentle' });
   const arcStrong = composeCuePrompt({ arcDecision, directiveStrength: 'strong' });
   assert.notEqual(arcGentle, arcStrong);
-  assert.equal(arcGentle.includes('柔和融入'), true);
-  assert.equal(arcStrong.includes('务必在本轮推进并兑现'), true);
-  assert.ok(arcGentle.length <= 260);
+  assert.equal(arcGentle.includes('克制轻巧，柔顺带入'), true);
+  assert.equal(arcStrong.includes('本轮明确落地，形成可观察的推进'), true);
+  assert.equal((arcGentle.match(/严禁提及/g) || []).length, 1);
 
-  // 三引擎同发：纪律句只能收口一次，且总长不超硬上限。
+  // 多轨同发：纪律句只能收口一次。
   const singleDecision = { triggered: true, focus: '眼神', title: '试探', cueText: '把情绪压进一句轻描淡写的反问里。' };
   const diceDecision = { roll: 88, tierLabel: '神来之笔', tierCue: '出现戏剧性转机。', anomaly: '微光×铃响' };
   for (const strength of ['gentle', 'standard', 'strong']) {
     const cue = composeCuePrompt({ arcDecision, singleDecision, diceDecision, directiveStrength: strength });
     assert.equal((cue.match(/严禁提及/g) || []).length, 1, `纪律句只能出现一次（${strength}）`);
     assert.equal((cue.match(/代写玩家/g) || []).length, 1);
-    assert.ok(cue.length <= MAX_CUE_WITH_DICE_CHARS);
+    assert.ok(cue.includes('【导演守则】'));
   }
 });
 
@@ -503,9 +448,10 @@ test('CORE-14 chat_metadata 快照字段超长时兜底裁剪：保留核心结�
   assert.equal(migrated.stagedCue.id, 'staged-1');
   assert.equal(migrated.lastTurnReport.status, 'injected');
   assert.equal(migrated.lastTurnLock.userHash, 'h1');
-  assert.ok(migrated.activeArc.debug);
-  assert.ok(byteLen(migrated.activeArc.debug) <= 4096, 'arc.debug 必须裁剪到 4KB 内');
-  assert.ok(migrated.activeArc.debug.lastError.length > 0, 'arc.debug 核心错误信息必须保留');
+  assert.equal(migrated.activeArc.arcVersion, 2, '旧 nodes 存档必须迁入 v2 beats');
+  assert.equal('debug' in migrated.activeArc, false, '旧 arc.debug 字段不再落盘');
+  assert.ok(migrated.activeArc.beats.length >= 1);
+  assert.ok(byteLen(migrated.activeArc) <= 4096, 'activeArc 必须保持在 4KB 内');
 
   const clone = JSON.parse(JSON.stringify(migrated));
   assert.deepEqual(migrateChatState(clone), migrated, '裁剪后再次迁移必须幂等');

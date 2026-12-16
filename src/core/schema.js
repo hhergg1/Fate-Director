@@ -15,6 +15,7 @@ import {
   createDefaultBlocks,
 } from '../constants.js';
 import { MAX_PHASE_CURSOR, PHASE_CURSOR_IDS, normalizeMotifCooldowns } from '../scheduling.js';
+import { migrateLegacyArc } from './arcMigration.js';
 
 export const SCHEMA_VERSION = 3;
 
@@ -214,7 +215,8 @@ const CORE_PRIORITY_META_KEYS = new Set([
   'roll', 'tierLabel', 'tierShort', 'mode', 'arcDailyMode', 'cardId', 'title', 'moduleName',
   'singlePhase', 'singleLens', 'arcStep', 'arcCursor',
   'arcSubState', 'arcStage', 'arcCut', 'eventDieTarget',
-  'decisionXray',
+  'decisionXray', 'composedPrompt', 'segmentsMeta', 'valveMode', 'storyHandSummary', 'dailySummary',
+  'injectSlot', 'estTokens', 'charCount',
 ]);
 const LOW_PRIORITY_META_KEYS = new Set([
   'appendedTail', 'rawCue', 'tailPreview', 'debug', 'candidates', 'topCandidates',
@@ -310,36 +312,62 @@ export function capMetadataObject(value, maxBytes = MAX_METADATA_FIELD_BYTES) {
   return fallbackToCoreMetadata(shrunk, maxBytes);
 }
 
-// ---------- activeArc 规范化（自 storage.js 迁移） ----------
+// ---------- activeArc 规范化（v2.0 织布结构） ----------
 const normalizedArcObjects = new WeakSet();
 
-/** 故事链起幕模式：三态起幕 + AI 全权选库（仅旧档迁移会用）。 */
-export const ARC_MODES = Object.freeze(['lexicon_blend', 'custom_pure', 'custom_guided', 'ai_writer']);
+export const ARC_SUB_STATES = Object.freeze([
+  'plant', 'play_rest', 'play_weave', 'pivot',
+  'finale_plant', 'finale_afterglow_card', 'finale_afterglow',
+]);
+export const ARC_CARD_SUB_STATES = Object.freeze([
+  'plant', 'play_weave', 'pivot', 'finale_plant', 'finale_afterglow_card',
+]);
+export const ARC_ENDINGS = Object.freeze(['return_normal', 'open_hook', 'with_cost', 'aftershock']);
+export const ARC_PACES = Object.freeze(['natural', 'compact']);
+export const ARC_ONION_MODES = Object.freeze(['full', 'half', 'off']);
+export const ARC_MANUAL_OVERRIDES = Object.freeze(['force_rest', 'force_weave']);
+export const STORY_DOMAIN_IDS = Object.freeze(['life', 'romance', 'social', 'world']);
+export const STORY_VECTOR_IDS = Object.freeze(Array.from({ length: 14 }, (_, i) => `V${String(i + 1).padStart(2, '0')}`));
 
-/** 故事链 12 维周期 / 近 3 轮屏蔽 / 微词保留上限（与 arcRhythm.js 的常量一一对应）。 */
-const ARC_VECTOR_CYCLE_MAX = 12;
+const ARC_VECTOR_CYCLE_MAX = 14;
 const ARC_RECENT_VECTOR_MAX = 3;
 const ARC_USED_WORD_MAX = 24;
-const STORY_VECTOR_ID_RE = /^V\d{2}$/;
-const STORY_DOMAIN_IDS = ['life', 'romance', 'social', 'world'];
+const STORY_VECTOR_ID_RE = /^V(0[1-9]|1[0-4])$/;
+const STORY_MODULE_ID_RE = /^M(0[1-9]|[12]\d|3[0-7])$/;
+const STORY_CARD_ID_RE = /^M(0[1-9]|[12]\d|3[0-7])_P[1-4]_\d{3}$/;
+const STORY_TWIST_ID_RE = /^tw_([0-9]|1[0-6])$/;
+const STORY_LIFECYCLES = ['mid_ambush', 'two_stage', 'finale_encore'];
+const STORY_TONES = ARC_ENDINGS;
+const STORY_INTENSITIES = ['light', 'tension', 'intense'];
 
-/** 拐点暗牌：结构不完整时整张丢弃，绝不把半张脏牌写进存档。 */
-function normalizeArcTwist(value) {
-  const obj = asObjectOrNull(value);
-  if (!obj) return null;
-  const id = typeof obj.id === 'string' ? obj.id.slice(0, 40) : '';
-  if (!id) return null;
-  const target = Math.floor(Number(obj.targetStageIndex));
-  return {
-    id,
-    title: String(obj.title || '').slice(0, 40),
-    cue: String(obj.cue || '').slice(0, 120),
-    targetStageIndex: Number.isFinite(target) ? Math.max(0, Math.min(19, target)) : 0,
-    triggered: obj.triggered === true,
-  };
+const normalizeString = (value, max = 120) => (typeof value === 'string' ? value.slice(0, max) : '');
+const normalizeInt = (value, min, max, fallback = 0) => {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+};
+
+function normalizeSelectedThemes(value) {
+  const out = [];
+  if (!Array.isArray(value)) return out;
+  for (const item of value) {
+    const raw = item && typeof item === 'object' ? item : { id: item, primary: false };
+    const id = typeof raw.id === 'string' ? raw.id.slice(0, 4) : '';
+    if (!STORY_MODULE_ID_RE.test(id) || out.some((t) => t.id === id)) continue;
+    out.push({ id, primary: raw.primary === true });
+    if (out.length >= 5) break;
+  }
+  if (out.length === 0) return out;
+  let primaryCount = 0;
+  for (const theme of out) {
+    if (theme.primary) {
+      primaryCount += 1;
+      if (primaryCount > 2) theme.primary = false;
+    }
+  }
+  if (primaryCount === 0) out[0].primary = true;
+  return out;
 }
 
-/** 12 维 id 列表：只留 V01~V12、去重、保序、有界。 */
 function normalizeStoryVectorIds(value, max) {
   if (!Array.isArray(value)) return [];
   const out = [];
@@ -351,8 +379,7 @@ function normalizeStoryVectorIds(value, max) {
   return out;
 }
 
-/** 已用微词 id 列表：短字符串、去重、只保留最近 N 条。 */
-function normalizeStoryWordIds(value, max) {
+function normalizeStoryWordIds(value, max = ARC_USED_WORD_MAX) {
   if (!Array.isArray(value)) return [];
   const out = [];
   for (const item of value) {
@@ -365,85 +392,273 @@ function normalizeStoryWordIds(value, max) {
   return out;
 }
 
-export function normalizeActiveArc(arc) {
-  if (!arc || typeof arc !== 'object' || Array.isArray(arc)) return null;
-  if (normalizedArcObjects.has(arc)) return arc;
+function normalizeBeats(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (let idx = 0; idx < value.length && out.length < 8; idx += 1) {
+    const raw = asObjectOrNull(value[idx]);
+    if (!raw) continue;
+    const phase = ['P1', 'P2', 'P3', 'P4'].includes(raw.phase) ? raw.phase : 'P1';
+    const affinity = Array.isArray(raw.vectorAffinity)
+      ? [...new Set(raw.vectorAffinity.filter((id) => STORY_VECTOR_ID_RE.test(String(id))))].slice(0, 6)
+      : [];
+    out.push({
+      beatIndex: out.length,
+      title: normalizeString(raw.title, 40) || '节拍',
+      phase,
+      structuralTask: normalizeString(raw.structuralTask, 160),
+      vectorAffinity: affinity,
+      onionLockMode: ARC_ONION_MODES.includes(raw.onionLockMode) ? raw.onionLockMode : 'full',
+      isTwistAnchor: raw.isTwistAnchor === true,
+      beatFocusNote: normalizeString(raw.beatFocusNote, 120),
+    });
+  }
+  return out;
+}
 
-  arc.revision = Math.max(1, Number(arc.revision) || 1);
-  // 旧版纯向量微表情故事链（pickedVectors）与宏观局势模型不兼容，安全丢弃旧链。
-  const firstNode = Array.isArray(arc.nodes) ? arc.nodes[0] : null;
-  if (!firstNode || !Array.isArray(firstNode.eventVectors)) return null;
+function normalizeArcTwistV2(value, beatsLength) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const id = normalizeString(obj.id, 40);
+  const lifecycle = STORY_LIFECYCLES.includes(obj.lifecycle) ? obj.lifecycle : 'mid_ambush';
+  if (!id && !lifecycle) return null;
+  const last = Math.max(0, beatsLength - 1);
+  let target = normalizeInt(obj.targetStageIndex, 0, last, Math.max(0, last - 1));
+  if (lifecycle === 'finale_encore') target = last;
+  if (lifecycle === 'two_stage') {
+    if (last < 1) return null;
+    target = Math.max(1, Math.min(last, target));
+  }
+  const seedStageIndex = lifecycle === 'two_stage' ? Math.max(0, target - 1) : 0;
+  return {
+    id: id.slice(0, 40),
+    title: normalizeString(obj.title, 40),
+    lifecycle,
+    targetStageIndex: target,
+    seedStageIndex,
+    seedCue: normalizeString(obj.seedCue, 220),
+    revealCue: normalizeString(obj.revealCue, 220),
+    seeded: obj.seeded === true,
+    triggered: obj.triggered === true,
+  };
+}
 
-  arc.realHooks = Array.isArray(arc.realHooks) ? arc.realHooks : [];
-  arc.plannedTurns = Math.max(0, Number(arc.plannedTurns ?? arc.totalTurns) || 0);
-  arc.totalTurns = arc.plannedTurns;
-  // 节点数配置：旧档没有该字段时保持 'auto'，行为与旧逻辑 100% 等价。
-  const beatNum = Math.floor(Number(arc.beatCount));
-  arc.beatCount = arc.beatCount === 'auto' || arc.beatCount == null || !Number.isFinite(beatNum) || beatNum < 1
-    ? 'auto'
-    : Math.min(20, beatNum);
-  arc.totalTurnsSpent = Math.max(0, Number(arc.totalTurnsSpent) || 0);
-  arc.actIndex = Math.max(1, Number(arc.actIndex) || 1);
-  arc.actHistory = Array.isArray(arc.actHistory) ? arc.actHistory.filter((x) => typeof x === 'string').slice(-6) : [];
-  arc.usedEventIds = Array.isArray(arc.usedEventIds) ? arc.usedEventIds : [];
-  arc.actTitle = String(arc.actTitle || '');
-  arc.actPremise = String(arc.actPremise || '');
-  arc.alreadyHappened = String(arc.alreadyHappened || '');
-  // 外部工具或旧版本可能写坏 nodes（null / 字符串 / 缺失）：先过滤再读取，
-  // 绝不让一条坏数据把整个聊天状态迁移打崩。
-  arc.nodes = arc.nodes.filter((node) => node && typeof node === 'object').map((node, idx) => ({
-    ...node,
-    index: idx + 1,
-    status: node.status === 'done' ? 'done' : 'ready',
-    turnsSpent: Math.max(0, Number(node.turnsSpent) || 0),
-    suggestedTurns: String(node.suggestedTurns || '1-2'),
-    eventVectors: Array.isArray(node.eventVectors) ? node.eventVectors : [],
-    situationGoal: String(node.situationGoal || ''),
-    exitCriteria: String(node.exitCriteria || ''),
-    lastJudge: node.lastJudge || null,
-  }));
-  arc.totalStages = arc.nodes.length;
-  arc.isFinalAct = Boolean(arc.isFinalAct) || (arc.plannedTurns > 0 && arc.plannedTurns - arc.totalTurnsSpent <= 8);
-  arc.pacingMode = ['ai_judge', 'fixed_turns', 'manual', 'decision_judge'].includes(arc.pacingMode) ? arc.pacingMode : 'fixed_turns';
-  arc.bgStatus = 'idle';
-  arc.bgStatusText = '';
-  arc.paused = arc.paused === true;
-  arc.isFadingOut = Boolean(arc.isFadingOut);
-  // v5.1：主/调味模块与骨架突变器（旧档缺失时保持空值，绝不改写既有蓝图）。
-  arc.mainModule = typeof arc.mainModule === 'string' ? arc.mainModule : '';
-  arc.spiceModule = typeof arc.spiceModule === 'string' ? arc.spiceModule : '';
-  const twist = arc.twistModifier;
-  arc.twistModifier = twist && typeof twist === 'object' && typeof twist.id === 'string'
-    ? {
-      id: twist.id.slice(0, 40),
-      name: String(twist.name || '').slice(0, 40),
-      beats: Array.isArray(twist.beats) ? twist.beats.map(Number).filter((b) => Number.isFinite(b) && b >= 1 && b <= 5).slice(0, 5) : [],
-      directive: String(twist.directive || '').slice(0, 200),
-    }
-    : null;
-  // v7：三态起幕 / 主轴 / 烈度 / 暗牌 / 12 维周期 / 微词轮换（旧档缺省即默认，绝不回溯注入暗牌）。
-  const moduleIds = Array.isArray(arc.primaryModuleIds) ? arc.primaryModuleIds : [];
-  arc.arcMode = ARC_MODES.includes(arc.arcMode)
-    ? arc.arcMode
-    : (String(arc.themePrompt || '').trim() && moduleIds.length
-      ? 'custom_guided'
-      : (moduleIds.length ? 'lexicon_blend' : 'ai_writer'));
-  arc.arcGravity = String(arc.arcGravity || arc.themePrompt || '').slice(0, 120);
-  arc.intensityTier = ['light', 'tension', 'intense'].includes(arc.intensityTier) ? arc.intensityTier : 'tension';
-  arc.arcDomains = Array.isArray(arc.arcDomains)
+function normalizeCard(value, kind = 'module') {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const id = normalizeString(obj.id, 64);
+  if (!id) return null;
+  if (kind === 'module') {
+    const moduleId = normalizeString(obj.moduleId, 4) || (id.match(/^(M\d{2})/) || [])[1] || '';
+    return { id, moduleId, text: normalizeString(obj.text, 220) };
+  }
+  const dimId = normalizeString(obj.dimId, 4) || (id.match(/^(V\d{2})/) || [])[1] || '';
+  return { id, dimId, text: normalizeString(obj.text, 220) };
+}
+
+function normalizeTwistAction(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const mode = obj.mode === 'seed' ? 'seed' : obj.mode === 'reveal' ? 'reveal' : '';
+  if (!mode) return null;
+  return {
+    mode,
+    id: normalizeString(obj.id, 40),
+    title: normalizeString(obj.title, 60),
+    text: normalizeString(obj.text, 240),
+  };
+}
+
+function normalizePendingHand(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  if (!ARC_CARD_SUB_STATES.includes(obj.subState)) return null;
+  const primaryCard = normalizeCard(obj.primaryCard, 'module');
+  if (!primaryCard) return null;
+  const secondaryCard = normalizeCard(obj.secondaryCard, 'module');
+  const vectorCard = normalizeCard(obj.vectorCard, 'vector');
+  return {
+    handId: normalizeString(obj.handId, 64) || `hand_${primaryCard.id}_${obj.subState}`,
+    subState: obj.subState,
+    primaryCard,
+    secondaryCard: secondaryCard || null,
+    vectorCard: vectorCard || null,
+    twistAction: normalizeTwistAction(obj.twistAction),
+    locked: obj.locked === true,
+  };
+}
+
+function normalizeCompactHand(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  if (!ARC_CARD_SUB_STATES.includes(obj.subState)) return null;
+  const primary = asObjectOrNull(obj.primaryCard) || asObjectOrNull(obj.primary);
+  if (!primary) return null;
+  const primaryId = normalizeString(primary.id, 64);
+  if (!STORY_CARD_ID_RE.test(primaryId)) return null;
+  const compactCard = (card) => {
+    const c = asObjectOrNull(card);
+    if (!c) return null;
+    const id = normalizeString(c.id, 64);
+    if (!STORY_CARD_ID_RE.test(id)) return null;
+    return { id, moduleId: normalizeString(c.moduleId, 4) || id.slice(0, 3) };
+  };
+  const secondary = compactCard(obj.secondaryCard || obj.secondary);
+  const vectorRaw = asObjectOrNull(obj.vectorCard || obj.vector);
+  const vectorId = vectorRaw ? normalizeString(vectorRaw.id, 64) : '';
+  return {
+    handId: normalizeString(obj.handId, 64),
+    subState: obj.subState,
+    primaryCard: compactCard(primary),
+    secondaryCard: secondary,
+    vectorCard: STORY_VECTOR_ID_RE.test(vectorId.slice(0, 3)) && /^V\d{2}_\d{3}$/.test(vectorId)
+      ? { id: vectorId }
+      : null,
+    twistAction: normalizeTwistAction(obj.twistAction),
+    locked: obj.locked === true,
+  };
+}
+
+function normalizeFloorSnapshot(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const mesId = Number(obj.mesId);
+  if (!Number.isFinite(mesId)) return null;
+  const starvation = {};
+  const sourceStarvation = asObjectOrNull(obj.preStarvation) || {};
+  for (const [id, count] of Object.entries(sourceStarvation)) {
+    if (STORY_MODULE_ID_RE.test(id)) starvation[id] = normalizeInt(count, 0, 999, 0);
+  }
+  return {
+    mesId: Math.max(0, Math.floor(mesId)),
+    preStageIndex: normalizeInt(obj.preStageIndex, 0, 7, 0),
+    preTurnsInBeat: normalizeInt(obj.preTurnsInBeat, 0, 99999, 0),
+    preSubState: ARC_SUB_STATES.includes(obj.preSubState) ? obj.preSubState : 'plant',
+    prePivotArmed: obj.prePivotArmed === true,
+    preManualRestOverride: ARC_MANUAL_OVERRIDES.includes(obj.preManualRestOverride) ? obj.preManualRestOverride : null,
+    preTwistSeeded: obj.preTwistSeeded === true,
+    preTwistTriggered: obj.preTwistTriggered === true,
+    preStarvation: starvation,
+    preRecentVectorIds: normalizeStoryVectorIds(obj.preRecentVectorIds, ARC_RECENT_VECTOR_MAX),
+    preBeatFocusNote: normalizeString(obj.preBeatFocusNote, 120),
+    preTotalTurnsSpent: normalizeInt(obj.preTotalTurnsSpent, 0, 999999, 0),
+    preUsedWordIds: normalizeStoryWordIds(obj.preUsedWordIds, ARC_USED_WORD_MAX),
+    preUsedVectorCycle: normalizeStoryVectorIds(obj.preUsedVectorCycle, ARC_VECTOR_CYCLE_MAX),
+    rolledHand: normalizeCompactHand(obj.rolledHand),
+  };
+}
+
+function normalizeStarvation(value, themes) {
+  const obj = asObjectOrNull(value) || {};
+  const valid = new Set((themes || []).map((t) => t.id));
+  const out = {};
+  for (const [id, count] of Object.entries(obj)) {
+    if (!STORY_MODULE_ID_RE.test(id)) continue;
+    if (valid.size > 0 && !valid.has(id)) continue;
+    out[id] = normalizeInt(count, 0, 9999, 0);
+  }
+  for (const theme of themes || []) if (!(theme.id in out)) out[theme.id] = 0;
+  return out;
+}
+
+function normalizeLastArcSetup(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const themes = normalizeSelectedThemes(obj.themes || obj.selectedThemes);
+  const skeletonId = normalizeString(obj.skeletonId, 40);
+  if (themes.length === 0 || !/^sk_[a-z0-9_]+$/.test(skeletonId)) return null;
+  return {
+    themes,
+    skeletonId,
+    twistEnabled: obj.twistEnabled !== false,
+    endingTone: STORY_TONES.includes(obj.endingTone) ? obj.endingTone : 'return_normal',
+    paceMode: ARC_PACES.includes(obj.paceMode) ? obj.paceMode : 'natural',
+  };
+}
+
+/**
+ * activeArc 规范化：v2.0 新结构直接清洗，旧版 nodes 结构先经纯映射迁移。
+ * 返回值始终是纯机械结构，绝不把旧 AI 字段 / 旧节点结构写回存档。
+ *
+ * @param {object} raw
+ * @returns {object|null}
+ */
+export function normalizeActiveArc(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (normalizedArcObjects.has(raw)) return raw;
+
+  let arc = raw;
+  if (!Array.isArray(arc.beats) || !Array.isArray(arc.selectedThemes)) {
+    const migrated = migrateLegacyArc(raw);
+    if (!migrated) return null;
+    arc = migrated;
+  }
+
+  const beats = normalizeBeats(arc.beats);
+  if (beats.length === 0) return null;
+  let themes = normalizeSelectedThemes(arc.selectedThemes);
+  if (themes.length === 0) {
+    // 仅用于保住损坏存档的进度：起幕入口本身仍会严格拒绝空题材。
+    themes = [{ id: 'M01', primary: true }];
+  }
+  const stageIndex = normalizeInt(arc.stageIndex, 0, beats.length - 1, 0);
+  const skew = asObjectOrNull(arc.twist);
+  let twist = normalizeArcTwistV2(arc.twist, beats.length);
+  if (skew && twist && arc.twist?.lifecycle && !STORY_LIFECYCLES.includes(arc.twist.lifecycle)) {
+    twist = null;
+  }
+
+  const arcDomains = Array.isArray(arc.arcDomains)
     ? [...new Set(arc.arcDomains.filter((d) => STORY_DOMAIN_IDS.includes(d)))].slice(0, STORY_DOMAIN_IDS.length)
     : [];
-  arc.serialMode = arc.serialMode === true;
-  arc.twist = normalizeArcTwist(arc.twist);
-  arc.recentVectorIds = normalizeStoryVectorIds(arc.recentVectorIds, ARC_RECENT_VECTOR_MAX);
-  arc.usedVectorCycle = normalizeStoryVectorIds(arc.usedVectorCycle, ARC_VECTOR_CYCLE_MAX);
-  arc.usedWordIds = normalizeStoryWordIds(arc.usedWordIds, ARC_USED_WORD_MAX);
-  arc.debug = capMetadataObject(
-    arc.debug && typeof arc.debug === 'object' ? arc.debug : { lastRawPreview: '', lastError: '' },
-  );
-  // 只有完整规范化成功后才登记，避免中途异常把半成品误标为「已处理」。
-  normalizedArcObjects.add(arc);
-  return arc;
+  const intensityTier = STORY_INTENSITIES.includes(arc.intensityTier) ? arc.intensityTier : 'tension';
+  const pendingHand = normalizePendingHand(arc.pendingHand);
+  const out = {
+    arcVersion: 2,
+    actNumber: normalizeInt(arc.actNumber, 1, 99, 1),
+    paused: arc.paused === true,
+    arcGravity: normalizeString(arc.arcGravity, 160),
+    selectedThemes: themes,
+    skeletonId: /^sk_[a-z0-9_]+$/.test(String(arc.skeletonId || ''))
+      ? String(arc.skeletonId).slice(0, 40)
+      : 'sk_classic_4',
+    beats,
+    stageIndex,
+    turnsInBeat: normalizeInt(arc.turnsInBeat, 0, 99999, 0),
+    totalTurnsSpent: normalizeInt(arc.totalTurnsSpent, 0, 999999, 0),
+    paceMode: ARC_PACES.includes(arc.paceMode) ? arc.paceMode : 'natural',
+    pivotArmed: arc.pivotArmed === true,
+    manualRestOverride: ARC_MANUAL_OVERRIDES.includes(arc.manualRestOverride) ? arc.manualRestOverride : null,
+    endingTone: STORY_TONES.includes(arc.endingTone) ? arc.endingTone : 'return_normal',
+    arcDomains,
+    intensityTier,
+    starvation: normalizeStarvation(arc.starvation, themes),
+    twist,
+    recentVectorIds: normalizeStoryVectorIds(arc.recentVectorIds, ARC_RECENT_VECTOR_MAX),
+    usedVectorCycle: normalizeStoryVectorIds(arc.usedVectorCycle, ARC_VECTOR_CYCLE_MAX),
+    usedWordIds: normalizeStoryWordIds(arc.usedWordIds, ARC_USED_WORD_MAX),
+    pendingHand: ARC_CARD_SUB_STATES.includes(arc.pendingHand?.subState) ? pendingHand : null,
+    lastFloorSnapshot: normalizeFloorSnapshot(arc.lastFloorSnapshot),
+  };
+  normalizedArcObjects.add(out);
+  return out;
+}
+
+function normalizeLastConcludedArc(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const arcRaw = asObjectOrNull(obj.arc);
+  if (!arcRaw) return null;
+  const arc = normalizeActiveArc(arcRaw);
+  if (!arc) return null;
+  arc.pendingHand = null;
+  arc.lastFloorSnapshot = null;
+  return {
+    arc,
+    summary: normalizeString(obj.summary, 360),
+    actNumber: normalizeInt(obj.actNumber ?? arc.actNumber, 1, 99, 1),
+    concludedAt: normalizeInt(obj.concludedAt, 0, 9999999999999, 0),
+  };
 }
 
 // ---------- 全局设置 Schema ----------
@@ -484,6 +699,14 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   arcSpiceMix: { default: 'light', normalize: asEnum(['off', 'light', 'bold']) },
   // v7：新节切入 / 尾声收束时日常自动让路（护航态保留分域减法），旧档默认开启。
   arcYieldDaily: { default: true, normalize: asBool },
+  // v2.0：三档分流阀（smart = 护航/混音/全开随子态；unrestricted = 永远 6/6）。
+  arcDailyValveMode: { default: 'smart', normalize: asEnum(['smart', 'unrestricted']) },
+  // v2.0：故事链手牌是否跟随本层 Swipe/Regenerate 重抽。
+  arcRerollOnSwipe: { default: true, normalize: asBool },
+  // v2.0：新开一幕默认节奏。
+  arcDefaultPace: { default: 'natural', normalize: asEnum(['natural', 'compact']) },
+  // v2.0：上次开拍表单（不含主轴文本，避免自动带入主轴）。
+  lastArcSetup: { default: null, normalize: normalizeLastArcSetup },
   // v7：起幕烈度偏好（auto = 跟随日常模块软协同）与拐点暗牌开关。
   arcIntensityPreference: { default: 'auto', normalize: asEnum(['auto', 'light', 'tension', 'intense']) },
   arcTwistEnabled: { default: true, normalize: asBool },
@@ -613,6 +836,8 @@ export const CHAT_STATE_SCHEMA = {
   stagedCue: { default: null, normalize: (value) => capMetadataObject(value) },
   skipNextTurn: { default: false, normalize: asBool },
   lastTurnReport: { default: null, normalize: (value) => capMetadataObject(value) },
+  // v2.0：最近一次落幕的可恢复快照（供「补演 1 轮尾声 / 带着前情开下一幕」）。
+  lastConcludedArc: { default: null, normalize: normalizeLastConcludedArc },
   lastTurnLock: { default: null, normalize: (value) => capMetadataObject(value) },
   lastGroupUserHash: { default: '', normalize: asString },
   stagedRoll: { default: null, normalize: asObjectOrNull },
@@ -679,6 +904,11 @@ export function migrateGlobalSettings(raw) {
     if (!Number.isFinite(maxTokens) || [1600, 1800, 4096].includes(maxTokens)) {
       pre.architect = { ...asRecord(pre.architect), maxTokens: 0 };
     }
+  }
+
+  // v2.0：旧 arcYieldDaily 迁移为三档分流阀；旧字段保留但不再驱动运行时。
+  if (pre.arcDailyValveMode === undefined || pre.arcDailyValveMode === null) {
+    pre.arcDailyValveMode = pre.arcYieldDaily === false ? 'unrestricted' : 'smart';
   }
 
   delete pre.swipeLock;
@@ -757,6 +987,8 @@ export function migrateChatState(raw) {
   const src = asRecord(raw);
   const pre = { ...src };
   delete pre.arcCreationStatus;
+  // v2.0：旧聊天「只要故事链」映射为关闭该聊天的日常（仍可在 UI 重新打开）。
+  if (pre.arcDailyMode === 'arc_only' && pre.dailyEnabled !== false) pre.dailyEnabled = false;
   // v5.2：旧的 2 槽 activeSeeds → 单槽 activeForeshadowing（只保留最近到期的一条）。
   if (pre.activeForeshadowing == null && Array.isArray(pre.activeSeeds) && pre.activeSeeds.length > 0) {
     const seeds = pre.activeSeeds

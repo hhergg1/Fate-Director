@@ -1,6 +1,7 @@
 /**
- * v1.1.0 四合一导演大脑回归：
- * 单次 HTTP、≤60 题、四区独立结算、挂起路径、渠道容量、失败降级、精简 X-Ray。
+ * v2.0 三合一导演大脑回归：
+ * 单次 HTTP、≤60 题、A/B/C 三区独立结算、挂起路径、渠道容量、失败降级、精简 X-Ray。
+ * 故事链 AI 裁判（旧 Zone D）已彻底移除，由本地织布引擎替代。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,6 +44,8 @@ function makeSettings(overrides = {}) {
     enabled: true,
     providerId: 'subq',
     apiKey: 'test-key',
+    apiKeysByProvider: { subq: 'test-key' },
+    modelsByProvider: { subq: 'subq-snap-1.3' },
     model: 'subq-snap-1.3',
   };
   Object.assign(gs, overrides);
@@ -58,17 +61,34 @@ function makeChatState({ withArc = true } = {}) {
   cs.activeForeshadowing = { id: 'seed_01', turnsLeft: 0, plantedTurn: 1 };
   if (withArc) {
     cs.activeArc = {
-      arcId: 'arc-test',
-      actIndex: 1,
-      currentNodeIndex: 0,
+      arcVersion: 2,
+      actNumber: 1,
       paused: false,
-      isFadingOut: false,
-      bgStatus: 'idle',
-      pacingMode: 'decision_judge',
-      nodes: [
-        { index: 1, stage: '起势', status: 'ready', turnsSpent: 1, situationGoal: '让雨夜的对峙升温', exitCriteria: '双方说出真实来意', eventVectors: [] },
-        { index: 2, stage: '转折', status: 'ready', turnsSpent: 0, situationGoal: '揭开旧信', exitCriteria: '旧信被打开', eventVectors: [] },
+      arcGravity: '让雨夜的对峙升温',
+      selectedThemes: [{ id: 'M11', primary: true }],
+      skeletonId: 'sk_onion_5',
+      beats: [
+        { beatIndex: 0, title: '起势', phase: 'P1', structuralTask: '把对峙带入现场', onionLockMode: 'full', isTwistAnchor: false, beatFocusNote: '' },
+        { beatIndex: 1, title: '试探', phase: 'P2', structuralTask: '放大信息差', onionLockMode: 'full', isTwistAnchor: false, beatFocusNote: '' },
+        { beatIndex: 2, title: '转折', phase: 'P3', structuralTask: '揭开旧信', onionLockMode: 'half', isTwistAnchor: true, beatFocusNote: '' },
+        { beatIndex: 3, title: '余波', phase: 'P4', structuralTask: '收束并留下微变', onionLockMode: 'off', isTwistAnchor: false, beatFocusNote: '' },
       ],
+      stageIndex: 0,
+      turnsInBeat: 1,
+      totalTurnsSpent: 1,
+      paceMode: 'natural',
+      pivotArmed: false,
+      manualRestOverride: null,
+      endingTone: 'open_hook',
+      arcDomains: ['life', 'social'],
+      intensityTier: 'tension',
+      starvation: { M11: 0 },
+      twist: null,
+      recentVectorIds: [],
+      usedVectorCycle: [],
+      usedWordIds: [],
+      pendingHand: null,
+      lastFloorSnapshot: null,
     };
   }
   return cs;
@@ -94,7 +114,7 @@ async function setup() {
   return { gs, cs: makeChatState(), runtimeData: getMergedRuntimeData(base, gs) };
 }
 
-test('B-1 四区全开：严格 1 次 HTTP，noul 题数 ≤ 60', async () => {
+test('B-1 三区全开：严格 1 次 HTTP，noul 题数 ≤ 60，且绝不出现 Zone D 题', async () => {
   const { gs, cs, runtimeData } = await setup();
   const { fetchImpl, calls } = mockDecision(() => 0.2);
   const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
@@ -102,12 +122,13 @@ test('B-1 四区全开：严格 1 次 HTTP，noul 题数 ≤ 60', async () => {
   const questions = calls[0].body.questions;
   const ids = Object.keys(questions);
   assert.ok(ids.length <= BRAIN_MAX_QUESTIONS, `题数超限：${ids.length}`);
-  assert.ok(ids.every((id) => questions[id].type === 'noul'), '四区全部使用 noul 题');
-  for (const prefix of ['arc_advance', 'arc_wrap', 'foreshadow_warm', 'diag_']) {
+  assert.ok(ids.every((id) => questions[id].type === 'noul'), '三区全部使用 noul 题');
+  for (const prefix of ['daily_', 'foreshadow_warm', 'diag_']) {
     assert.ok(ids.some((id) => id.startsWith(prefix)), `缺少 ${prefix} 区题目`);
   }
+  assert.ok(!ids.some((id) => /^arc|judge|zone_d/i.test(id)), '不得再出现故事链裁判题');
   assert.ok(ids.includes('silence') && ids.includes('noise'));
-  assert.equal(res.meta.mode, '4-in-1');
+  assert.equal(res.meta.mode, '3-in-1');
   assert.equal(res.meta.questionCount, ids.length);
 });
 
@@ -120,7 +141,7 @@ test('B-2 Zone A 静默线胜出：本轮不插话', async () => {
   assert.equal(res.xray.intervention.silenceScore, 0.92);
 });
 
-test('B-3 Zone B 独立门槛：A 未出手时绝不挂减法', async () => {
+test('B-3 全开态 Zone B 独立门槛：A 未出手时不挂减法', async () => {
   const { gs, cs, runtimeData } = await setup();
   const { fetchImpl } = mockDecision((qid) => {
     if (qid === 'silence') return 0.95;
@@ -152,32 +173,33 @@ test('B-4 Zone C 到期回收：三分支择优，并与 A 区同轮并行（不
   assert.equal(res.xray.foreshadowBranch.branch, 'warm');
 });
 
-test('B-5 Zone D：故事链运行中达到阈值即推进 / 收束', async () => {
+test('B-5 Zone D 已移除：故事链不进入决策题、不产出 arcJudge，只保留本地纯机械推进', async () => {
   const { gs, cs, runtimeData } = await setup();
-  const advance = mockDecision((qid) => (qid === 'arc_advance' ? 0.9 : qid === 'arc_wrap' ? 0.1 : 0.1));
-  const a = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl: advance.fetchImpl, rng: () => 0.5 });
-  assert.equal(a.arcJudge.advanced, true);
-  assert.equal(a.arcJudge.decision, 'ADVANCE');
-  assert.equal(a.xray.arcJudge.advanced, true);
-
-  const wrap = mockDecision((qid) => (qid === 'arc_wrap' ? 0.95 : qid === 'arc_advance' ? 0.1 : 0.1));
-  const b = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl: wrap.fetchImpl, rng: () => 0.5 });
-  assert.equal(b.arcJudge.wrapped, true);
-  assert.equal(b.arcJudge.decision, 'WRAP');
+  const { fetchImpl, calls } = mockDecision(() => 0.9);
+  const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
+  assert.equal(calls.length, 1);
+  const ids = Object.keys(calls[0].body.questions);
+  assert.ok(!ids.some((id) => /arc|judge|zone_d/i.test(id)), '不得出现故事链裁判题');
+  assert.equal(res.arcJudge, undefined);
+  assert.equal(res.xray.arcJudge, undefined);
+  assert.equal(res.xray.mode, '3-in-1');
 });
 
-test('B-6 armedDailyCue：跳过 A/B/C，但仍保留 Zone D', async () => {
+test('B-6 armedDailyCue：跳过 A/B/C，且旧 Zone D 不再存在（零题）', async () => {
   const { gs, cs, runtimeData } = await setup();
   const plan = buildBrainPlan({
     host, chatState: cs, globalSettings: gs, runtimeData, probe,
     dailyCoreLocked: true, dailyActive: false, arc: cs.activeArc, rng: () => 0.5,
   });
   const ids = Object.keys(plan.questions);
-  assert.ok(ids.includes('arc_advance') && ids.includes('arc_wrap'), '故事链运行中仍允许仅跑 D');
+  assert.equal(ids.length, 0);
+  assert.ok(!ids.some((id) => /^arc|judge/i.test(id)), '故事链不进入决策题');
   assert.ok(!ids.some((id) => id.startsWith('daily_')), '不得再跑 A');
   assert.ok(!ids.some((id) => id.startsWith('diag_')), '不得再跑 B');
   assert.ok(!ids.some((id) => id.startsWith('foreshadow_')), '不得再跑 C');
   assert.equal(plan.zones.daily, null);
+  assert.equal(plan.zones.diagnosis, null);
+  assert.equal(plan.zones.foreshadow, null);
 });
 
 test('B-7 渠道容量：Ollama 32 题上限下仍只发一次 HTTP', async () => {
@@ -202,10 +224,11 @@ test('B-9 精简 X-Ray：每轨仅留短摘要与得分，且 lastTurnReport < 4
   const { fetchImpl } = mockDecision((qid) => (qid === 'silence' ? 0.1 : qid === 'diag_sub_05' ? 0.9 : 0.8));
   const res = await runDirectorBrain({ host, chatState: cs, globalSettings: gs, runtimeData, probe, fetchImpl, rng: () => 0.5 });
   const xray = res.xray;
-  assert.equal(xray.mode, '4-in-1');
-  for (const key of ['intervention', 'tracks', 'winner', 'diagnosis', 'foreshadowBranch', 'arcJudge']) {
+  assert.equal(xray.mode, '3-in-1');
+  for (const key of ['intervention', 'tracks', 'winner', 'diagnosis', 'foreshadowBranch', 'valveMode']) {
     assert.ok(key in xray, `X-Ray 缺字段 ${key}`);
   }
+  assert.equal('arcJudge' in xray, false);
   assert.deepEqual(Object.keys(xray.intervention).sort(), ['fired', 'intervened', 'silenceScore', 'topScore']);
   for (const row of xray.tracks) {
     assert.deepEqual(Object.keys(row).sort(), ['label', 'passed', 'score', 'threshold', 'track'], '每轨只留短摘要与得分');

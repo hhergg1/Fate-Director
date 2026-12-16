@@ -15,8 +15,7 @@ const VALID_THEME_IDS = new Set(THEMES.map((theme) => theme.id));
 
 const MODE_I18N = {
   local: { name: 'mode.local.short', desc: 'mode.local.desc' },
-  writer: { name: 'mode.writer.short', desc: 'mode.writer.desc' },
-  dual: { name: 'mode.dual.short', desc: 'mode.dual.desc' },
+  decision: { name: 'mode.decision.short', desc: 'mode.decision.desc' },
 };
 
 // 复用 style.css 里已有的 .fd-* 原子类，仅用少量内联样式补布局（不改 style.css）。
@@ -35,22 +34,13 @@ function themeIdOf(globalSettings) {
 }
 
 /**
- * 三种快捷运行模式的派生（只读，不落盘）：
- * - dual：决策模型已启用，且故事链走双核 / 决策极速；
- * - writer：故事链走纯 LLM，或已选非机械引擎但决策模型未启用（外部编剧在跑）；
- * - local：其余（纯机械或零外部通道）。
+ * 运行模式的派生（只读，不落盘）：
+ * - decision：日常决策模型已启用（Zone A/B/C）；
+ * - local：其余（机械故事链 + 本地随机/概率）。故事链 v2.0 始终为纯机械引擎。
  */
 export function deriveRunMode(globalSettings) {
   const gs = globalSettings || {};
-  const decisionEnabled = gs?.decision?.enabled === true;
-  // schema 的默认引擎就是 dual_core：缺省值按默认引擎解释，避免旧配置误判。
-  const arcEngineMode = gs.arcEngineMode || 'dual_core';
-  if (decisionEnabled && (arcEngineMode === 'dual_core' || arcEngineMode === 'decision_fast')) {
-    return 'dual';
-  }
-  if (arcEngineMode === 'llm_only' || (arcEngineMode !== 'mechanical' && !decisionEnabled)) {
-    return 'writer';
-  }
+  if (gs?.decision?.enabled === true) return 'decision';
   return 'local';
 }
 
@@ -144,10 +134,10 @@ export function createSettingsDrawer({
     const cs = safeChatState();
     const mode = deriveRunMode(gs);
     const arc = cs?.activeArc;
-    const arcText = arc && Array.isArray(arc.nodes) && arc.nodes.length
-      ? `故事链 ${Math.min((arc.currentNodeIndex || 0) + 1, arc.nodes.length)}/${arc.nodes.length} 节${arc.paused ? '（已暂停）' : ''}`
+    const arcText = arc && Array.isArray(arc.beats) && arc.beats.length
+      ? `故事链 ${Math.min((Number(arc.stageIndex) || 0) + 1, arc.beats.length)}/${arc.beats.length} 节${arc.paused ? '（已暂停）' : ''}`
       : '故事链未开启';
-    const decisionText = gs?.decision?.enabled ? 'AI 选卡已开' : 'AI 选卡未开';
+    const decisionText = gs?.decision?.enabled ? '日常决策已开' : '日常决策未开';
     const stateLine = `${t(MODE_I18N[mode].name)} · ${arcText} · ${decisionText}`;
 
     contentEl.innerHTML = `

@@ -231,7 +231,6 @@ export function formatArcCapsule({
 export const LENS_TONE = {
   F01: 'soft', F02: 'sharp', F03: 'sensory', F04: 'soft', F05: 'soft', F06: 'rhythm',
   F07: 'sharp', F08: 'sensory', F09: 'power', F10: 'sharp', F11: 'sharp', F12: 'power',
-  V06: 'soft', V07: 'rhythm',
 };
 
 const MODULE_LENS_TONES = {

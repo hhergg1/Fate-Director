@@ -1,0 +1,805 @@
+/**
+ * 故事链 v2.0 纯机械「织布引擎」。
+ *
+ * 本模块只做确定性状态推演与抽牌，不发起任何网络 / LLM / 后台任务：
+ *   - resolveArcSubState：实时子态（七枚举）
+ *   - drawArcHand：反饥饿题材轮转 + 落子/高潮双材编织 + 14 维 70/30 镜头 + 分阶段暗牌
+ *   - ensure / reroll / lock / focus / arm / skip / jump：手牌与挂挡操作
+ *   - hydrateArcState：读档 / 切聊后的派生字段与非破坏性补牌
+ *   - buildArcTurnDecision：给 promptComposer 的只读快照
+ */
+import {
+  ARC_CARD_SUB_STATES,
+  ARC_ENDINGS,
+  ARC_MANUAL_OVERRIDES,
+  ARC_ONION_MODES,
+  ARC_PACES,
+  ARC_SUB_STATES,
+  STORY_DOMAIN_IDS,
+  STORY_VECTOR_IDS,
+} from '../../core/schema.js';
+
+export const STORY_VECTOR_CYCLE_MAX = 14;
+export const STORY_RECENT_VECTOR_MAX = 3;
+export const STORY_USED_WORD_MAX = 24;
+export const STORY_RECYCLE_COOLDOWN = 5;
+
+export const SUB_STATE_LABELS = Object.freeze({
+  plant: '切入',
+  play_rest: '呼吸',
+  play_weave: '织招',
+  pivot: '落子',
+  finale_plant: '尾声',
+  finale_afterglow_card: '余韵牌',
+  finale_afterglow: '余韵',
+});
+
+export const SUB_STATE_ICONS = Object.freeze({
+  plant: '🌱',
+  play_rest: '🫧',
+  play_weave: '🧵',
+  pivot: '⚡',
+  finale_plant: '🎬',
+  finale_afterglow_card: '🃏',
+  finale_afterglow: '🌙',
+});
+
+export const HAND_STATE_LABELS = Object.freeze({
+  plant: '切入牌',
+  play_weave: '织招牌',
+  pivot: '落子双牌',
+  finale_plant: '尾声牌',
+  finale_afterglow_card: '余韵牌',
+});
+
+const INTENSITY_RANK = { light: 0, tension: 1, intense: 2 };
+const PHASE_ORDER = ['P1', 'P2', 'P3', 'P4'];
+const VECTOR_PHASE_FALLBACK = {
+  P1: ['V01', 'V03', 'V04', 'V06', 'V08', 'V09', 'V10', 'V13', 'V14'],
+  P2: ['V02', 'V03', 'V04', 'V05', 'V06', 'V07', 'V08', 'V09', 'V10', 'V11', 'V13', 'V14'],
+  P3: ['V01', 'V02', 'V03', 'V04', 'V05', 'V06', 'V07', 'V10', 'V11', 'V13', 'V14'],
+  P4: ['V03', 'V08', 'V09', 'V12'],
+};
+
+const asArray = (value) => (Array.isArray(value) ? value : value == null ? [] : [value]);
+const asText = (value, max = 240) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const clampInt = (value, min, max, fallback = 0) => {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+};
+
+function hashShort(text) {
+  let h = 2166136261;
+  const str = String(text ?? '');
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36).slice(0, 8);
+}
+
+function uniqueIds(list) {
+  const out = [];
+  for (const item of list || []) {
+    if (typeof item !== 'string' || !item || out.includes(item)) continue;
+    out.push(item);
+  }
+  return out;
+}
+
+function pickRandom(list, rng) {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const index = Math.max(0, Math.min(list.length - 1, Math.floor(Number(rng()) * list.length)));
+  return list[index] || null;
+}
+
+const lexiconIndexCache = new WeakMap();
+
+function phaseCardsOf(module, phase) {
+  const bucket = module?.phases?.[phase];
+  if (Array.isArray(bucket)) return bucket;
+  if (bucket && Array.isArray(bucket.vectors)) return bucket.vectors;
+  if (Array.isArray(module?.vectors)) return module.vectors.filter((entry) => entry?.phase === phase);
+  return [];
+}
+
+function getLexiconIndex(lexicon) {
+  if (!lexicon || typeof lexicon !== 'object') {
+    return {
+      modules: [], moduleById: new Map(), moduleCardById: new Map(), moduleNameById: new Map(),
+      dimensions: [], vectorCardById: new Map(), vectorDimById: new Map(),
+      skeletons: [], skeletonById: new Map(), twists: [], twistById: new Map(),
+      endingById: new Map(), endingTones: [],
+    };
+  }
+  if (lexiconIndexCache.has(lexicon)) return lexiconIndexCache.get(lexicon);
+  const modules = Array.isArray(lexicon.modules) ? lexicon.modules : [];
+  const moduleById = new Map(modules.map((m) => [m.id, m]));
+  const moduleCardById = new Map();
+  const moduleNameById = new Map();
+  for (const module of modules) {
+    moduleNameById.set(module.id, module.name || module.id);
+    for (const phase of PHASE_ORDER) {
+      for (const entry of phaseCardsOf(module, phase)) {
+        if (!entry || !entry.id) continue;
+        moduleCardById.set(entry.id, {
+          id: entry.id,
+          moduleId: module.id,
+          moduleName: module.name || module.id,
+          phase: entry.phase || phase,
+          text: asText(entry.text, 260),
+        });
+      }
+    }
+  }
+  const dimensions = Array.isArray(lexicon.dimensions) ? lexicon.dimensions : [];
+  const vectorCardById = new Map();
+  const vectorDimById = new Map();
+  for (const dim of dimensions) {
+    vectorDimById.set(dim.id, dim);
+    for (const entry of Array.isArray(dim.vectors) ? dim.vectors : []) {
+      if (!entry || !entry.id) continue;
+      vectorCardById.set(entry.id, {
+        id: entry.id,
+        dimId: dim.id,
+        dimName: dim.name || dim.id,
+        text: asText(entry.text, 260),
+      });
+    }
+  }
+  const skeletons = Array.isArray(lexicon.skeletons) ? lexicon.skeletons : [];
+  const twists = Array.isArray(lexicon.twists) ? lexicon.twists : [];
+  const endingTones = Array.isArray(lexicon.endingTones) ? lexicon.endingTones : [];
+  const index = {
+    modules,
+    moduleById,
+    moduleCardById,
+    moduleNameById,
+    dimensions,
+    vectorCardById,
+    vectorDimById,
+    skeletons,
+    skeletonById: new Map(skeletons.map((s) => [s.id, s])),
+    twists,
+    twistById: new Map(twists.map((t) => [t.id, t])),
+    endingTones,
+    endingById: new Map(endingTones.map((t) => [t.id, t])),
+  };
+  lexiconIndexCache.set(lexicon, index);
+  return index;
+}
+
+export function isCardSubState(subState) {
+  return ARC_CARD_SUB_STATES.includes(subState);
+}
+
+export function resolveArcSubState(activeArc) {
+  if (!activeArc || !Array.isArray(activeArc.beats) || activeArc.beats.length === 0) return 'plant';
+  const stage = clampInt(activeArc.stageIndex, 0, Math.max(0, activeArc.beats.length - 1), 0);
+  const turns = Math.max(0, Math.floor(Number(activeArc.turnsInBeat) || 0));
+  const finalStage = stage >= activeArc.beats.length - 1;
+  const manual = ARC_MANUAL_OVERRIDES.includes(activeArc.manualRestOverride)
+    ? activeArc.manualRestOverride
+    : null;
+  if (finalStage) {
+    if (turns === 0) return 'finale_plant';
+    if (manual === 'force_weave') return 'finale_afterglow_card';
+    return 'finale_afterglow';
+  }
+  if (turns === 0) return 'plant';
+  if (activeArc.pivotArmed === true) return 'pivot';
+  if (manual === 'force_rest') return 'play_rest';
+  if (manual === 'force_weave') return 'play_weave';
+  const twist = activeArc.twist;
+  if (
+    twist && twist.triggered !== true
+    && stage === twist.targetStageIndex
+    && (twist.lifecycle === 'mid_ambush' || twist.lifecycle === 'two_stage')
+    && turns === 1
+  ) {
+    return 'play_weave';
+  }
+  if (activeArc.paceMode === 'compact') return 'play_weave';
+  return turns % 2 === 1 ? 'play_rest' : 'play_weave';
+}
+
+/** @deprecated v7 名称兼容别名，等价于 resolveArcSubState。 */
+export const resolveArcTurnState = resolveArcSubState;
+
+export function computeArcDomains(selectedThemes, lexicon) {
+  const idx = getLexiconIndex(lexicon);
+  const out = new Set();
+  for (const theme of selectedThemes || []) {
+    const module = idx.moduleById.get(theme?.id);
+    for (const domain of asArray(module?.domains)) {
+      if (STORY_DOMAIN_IDS.includes(domain)) out.add(domain);
+    }
+  }
+  return STORY_DOMAIN_IDS.filter((domain) => out.has(domain));
+}
+
+export function computeIntensityTier(selectedThemes, lexicon) {
+  const idx = getLexiconIndex(lexicon);
+  const primaries = (selectedThemes || []).filter((theme) => theme?.primary === true);
+  const use = primaries.length > 0 ? primaries : (selectedThemes || []);
+  let rank = -1;
+  for (const theme of use) {
+    const module = idx.moduleById.get(theme?.id);
+    const tier = module?.intensity && INTENSITY_RANK[module.intensity] != null
+      ? INTENSITY_RANK[module.intensity]
+      : INTENSITY_RANK.tension;
+    if (tier > rank) rank = tier;
+  }
+  if (rank < 0) return 'tension';
+  return Object.keys(INTENSITY_RANK).find((key) => INTENSITY_RANK[key] === rank) || 'tension';
+}
+
+function sortedThemes(activeArc, lexicon) {
+  const idx = getLexiconIndex(lexicon);
+  const starve = activeArc?.starvation && typeof activeArc.starvation === 'object' ? activeArc.starvation : {};
+  return (activeArc?.selectedThemes || [])
+    .map((theme, order) => ({
+      ...theme,
+      order,
+      module: idx.moduleById.get(theme.id) || null,
+      score: (theme.primary ? 1.5 : 1.0) + Math.max(0, Number(starve[theme.id]) || 0) * 0.65,
+    }))
+    .filter((theme) => theme.module)
+    .sort((a, b) => b.score - a.score || (b.primary ? 1 : 0) - (a.primary ? 1 : 0) || a.order - b.order);
+}
+
+function isSoloOnlySelection(activeArc, lexicon, dailyIsPureSolo) {
+  if (dailyIsPureSolo) return true;
+  const idx = getLexiconIndex(lexicon);
+  const themes = Array.isArray(activeArc?.selectedThemes) ? activeArc.selectedThemes : [];
+  if (themes.length === 0) return false;
+  return themes.every((theme) => idx.moduleById.get(theme.id)?.soloOnly === true);
+}
+
+function allowedPhasesForDraw(phase) {
+  if (phase === 'P1') return ['P1', 'P2'];
+  if (phase === 'P2') return ['P2', 'P1', 'P3'];
+  if (phase === 'P3') return ['P3', 'P2'];
+  return ['P4'];
+}
+
+/**
+ * 单题材抽牌：当前相位 → 无倒挂相邻相位 → 同相位回收（近 5 轮冷却优先）。
+ * 绝不把 P4 借给 P1/P2/P3。
+ */
+function pickCardForModule(module, phase, usedWordIds, excludeIds, rng) {
+  const used = new Set(usedWordIds || []);
+  const excluded = new Set(excludeIds || []);
+  const phases = allowedPhasesForDraw(phase);
+  const allEntries = [];
+  const entriesByPhase = new Map();
+  for (const p of phases) {
+    const entries = phaseCardsOf(module, p)
+      .filter((entry) => entry && entry.id && !excluded.has(entry.id))
+      .map((entry) => ({
+        id: entry.id,
+        moduleId: module.id,
+        moduleName: module.name || module.id,
+        phase: entry.phase || p,
+        text: asText(entry.text, 260),
+      }));
+    entriesByPhase.set(p, entries);
+    allEntries.push(...entries);
+  }
+  // 第一层：当前相位
+  const fresh = (entriesByPhase.get(phase) || []).filter((entry) => !used.has(entry.id));
+  if (fresh.length > 0) return pickRandom(fresh, rng);
+  // 第二层：相邻无倒挂相位借牌
+  for (const p of phases.slice(1)) {
+    const borrow = (entriesByPhase.get(p) || []).filter((entry) => !used.has(entry.id));
+    if (borrow.length > 0) return pickRandom(borrow, rng);
+  }
+  // 第三层：回收已用池（保留最近冷却屏蔽）
+  const recentUsed = new Set((usedWordIds || []).slice(-STORY_RECYCLE_COOLDOWN));
+  const recycled = allEntries.filter((entry) => !recentUsed.has(entry.id));
+  if (recycled.length > 0) return pickRandom(recycled, rng);
+  // 第四层：冷却也清空后的最后兜底，保证绝不因抽空而报错
+  if (allEntries.length > 0) return pickRandom(allEntries, rng);
+  return null;
+}
+
+function pickThemesForHand(activeArc, lexicon, subState) {
+  const sorted = sortedThemes(activeArc, lexicon);
+  if (sorted.length === 0) return [];
+  const primaryPool = sorted.filter((item) => item.primary);
+  const firstPool = primaryPool.length > 0 ? primaryPool : sorted;
+  let first = firstPool[0] || null;
+  if (subState === 'play_weave' || subState === 'finale_afterglow_card') {
+    first = sorted[0] || null;
+  }
+  const wantsDouble = subState === 'pivot' || subState === 'finale_plant'
+    || (subState === 'play_weave' && activeArc?.beats?.[activeArc.stageIndex]?.phase === 'P3');
+  let second = null;
+  if (wantsDouble && sorted.length >= 2 && first) {
+    const rest = sorted.filter((item) => item.id !== first.id);
+    const flavors = rest.filter((item) => !item.primary);
+    const flavorPool = flavors.length > 0 ? flavors : rest;
+    second = flavorPool[0] || null;
+  }
+  return [first, second].filter(Boolean);
+}
+
+function vectorConflictSet(activeArc, lexicon, handModules) {
+  const idx = getLexiconIndex(lexicon);
+  const tags = new Set();
+  for (const moduleId of handModules) {
+    const module = idx.moduleById.get(moduleId);
+    for (const tag of asArray(module?.conflictTags)) {
+      if (typeof tag === 'string' && tag) tags.add(tag);
+    }
+  }
+  return tags;
+}
+
+function pickVectorDimension(activeArc, lexicon, beat, {
+  dailyIsPureSolo = false,
+  handModules = [],
+  excludeVectorIds = [],
+  usedWordIds = [],
+  rng = Math.random,
+} = {}) {
+  const idx = getLexiconIndex(lexicon);
+  const recent = new Set(asArray(activeArc.recentVectorIds));
+  const cycle = new Set(asArray(activeArc.usedVectorCycle));
+  const exclude = new Set(excludeVectorIds);
+  const usedWords = new Set(usedWordIds);
+  const conflicts = vectorConflictSet(activeArc, lexicon, handModules);
+  const soloOnly = isSoloOnlySelection(activeArc, lexicon, dailyIsPureSolo);
+  const phase = beat?.phase || 'P1';
+  const affinity = new Set(asArray(beat?.vectorAffinity));
+  const legal = [];
+  for (const dim of idx.dimensions) {
+    if (!STORY_VECTOR_IDS.includes(dim.id)) continue;
+    const allowedPhases = asArray(dim.phaseAffinity);
+    if (allowedPhases.length > 0 ? !allowedPhases.includes(phase) : !VECTOR_PHASE_FALLBACK[phase]?.includes(dim.id)) continue;
+    if (dim.id === 'V10' && soloOnly) continue;
+    const dimTags = asArray(dim.conflictTags);
+    if (dimTags.some((tag) => conflicts.has(tag))) continue;
+    legal.push(dim);
+  }
+  if (legal.length === 0) return null;
+  const notRecent = legal.filter((dim) => !recent.has(dim.id));
+  const poolBase = notRecent.length > 0 ? notRecent : legal;
+  const notCycle = poolBase.filter((dim) => !cycle.has(dim.id));
+  const usable = notCycle.length > 0 ? notCycle : poolBase;
+  const affinityPool = usable.filter((dim) => affinity.has(dim.id));
+  const crossPool = usable.filter((dim) => !affinity.has(dim.id));
+  const roll = Number(rng());
+  let pool = roll < 0.7 ? affinityPool : crossPool;
+  if (pool.length === 0) pool = roll < 0.7 ? crossPool : affinityPool;
+  if (pool.length === 0) pool = usable;
+  const dim = pickRandom(pool, rng);
+  if (!dim) return null;
+  const entries = (Array.isArray(dim.vectors) ? dim.vectors : [])
+    .filter((entry) => entry && entry.id && !exclude.has(entry.id) && !usedWords.has(entry.id))
+    .map((entry) => ({ id: entry.id, dimId: dim.id, dimName: dim.name || dim.id, text: asText(entry.text, 260) }));
+  if (entries.length === 0) {
+    const fallbackEntries = (Array.isArray(dim.vectors) ? dim.vectors : [])
+      .filter((entry) => entry && entry.id && !exclude.has(entry.id))
+      .map((entry) => ({ id: entry.id, dimId: dim.id, dimName: dim.name || dim.id, text: asText(entry.text, 260) }));
+    return pickRandom(fallbackEntries, rng);
+  }
+  return pickRandom(entries, rng);
+}
+
+function resolveTwistAction(activeArc, subState) {
+  const twist = activeArc?.twist;
+  if (!twist || twist.triggered === true) return null;
+  const stage = clampInt(activeArc.stageIndex, 0, Math.max(0, (activeArc.beats?.length || 1) - 1), 0);
+  const base = {
+    id: twist.id || '',
+    title: twist.title || '',
+  };
+  if (twist.lifecycle === 'two_stage') {
+    if (subState === 'plant' && stage === twist.seedStageIndex && twist.seeded !== true) {
+      return { ...base, mode: 'seed', text: twist.seedCue || '' };
+    }
+    if ((subState === 'pivot' || subState === 'play_weave') && stage === twist.targetStageIndex) {
+      return { ...base, mode: 'reveal', text: twist.revealCue || '' };
+    }
+    return null;
+  }
+  if (twist.lifecycle === 'mid_ambush') {
+    if ((subState === 'pivot' || subState === 'play_weave') && stage === twist.targetStageIndex) {
+      return { ...base, mode: 'reveal', text: twist.revealCue || '' };
+    }
+    return null;
+  }
+  if (twist.lifecycle === 'finale_encore' && subState === 'finale_plant') {
+    return { ...base, mode: 'reveal', text: twist.revealCue || '' };
+  }
+  return null;
+}
+
+/**
+ * 零副作用抽一手牌。返回 pendingHand 或 null（无牌态 / 无可用题材）。
+ *
+ * @param {object} activeArc
+ * @param {object} lexicon
+ * @param {{excludeCardIds?:string[],excludeVectorIds?:string[],dailyIsPureSolo?:boolean,rng?:Function,subState?:string}} [options]
+ */
+export function drawArcHand(activeArc, lexicon, options = {}) {
+  if (!activeArc || !Array.isArray(activeArc.beats) || activeArc.beats.length === 0) return null;
+  const subState = options.subState || resolveArcSubState(activeArc);
+  if (!isCardSubState(subState)) return null;
+  const stage = clampInt(activeArc.stageIndex, 0, Math.max(0, activeArc.beats.length - 1), 0);
+  const beat = activeArc.beats[stage] || activeArc.beats[0];
+  const rng = typeof options.rng === 'function' ? options.rng : Math.random;
+  const idx = getLexiconIndex(lexicon);
+  if (idx.modules.length === 0) return null;
+  const themes = pickThemesForHand(activeArc, lexicon, subState);
+  if (themes.length === 0) return null;
+  const usedWordIds = uniqueIds(activeArc.usedWordIds || []);
+  const exclude = new Set(options.excludeCardIds || []);
+  const drawn = [];
+  const handModules = [];
+  const primaryTheme = themes[0]?.module || null;
+  const primaryCard = primaryTheme
+    ? pickCardForModule(primaryTheme, beat.phase, usedWordIds, [...exclude, ...drawn], rng)
+    : null;
+  if (!primaryCard) return null;
+  drawn.push(primaryCard.id);
+  handModules.push(primaryCard.moduleId);
+  let secondaryCard = null;
+  if (themes[1]?.module) {
+    secondaryCard = pickCardForModule(themes[1].module, beat.phase, usedWordIds, [...exclude, ...drawn], rng);
+    if (secondaryCard) {
+      drawn.push(secondaryCard.id);
+      handModules.push(secondaryCard.moduleId);
+    }
+  }
+  const vectorCard = pickVectorDimension(activeArc, lexicon, beat, {
+    dailyIsPureSolo: options.dailyIsPureSolo === true,
+    handModules,
+    excludeVectorIds: options.excludeVectorIds || [],
+    usedWordIds,
+    rng,
+  });
+  const twistAction = resolveTwistAction(activeArc, subState);
+  const handId = `hand_${subState}_${hashShort([
+    activeArc.stageIndex,
+    activeArc.turnsInBeat,
+    primaryCard.id,
+    secondaryCard?.id || '',
+    vectorCard?.id || '',
+    twistAction?.mode || '',
+  ].join('|'))}`;
+  return {
+    handId,
+    subState,
+    primaryCard,
+    secondaryCard,
+    vectorCard,
+    twistAction,
+    locked: options.locked === true,
+  };
+}
+
+export function getArcHandCardIds(hand) {
+  if (!hand || typeof hand !== 'object') return [];
+  return [hand.primaryCard?.id, hand.secondaryCard?.id, hand.vectorCard?.id].filter((id) => typeof id === 'string' && id);
+}
+
+function handModulesCompatible(activeArc, hand, lexicon) {
+  if (!hand) return false;
+  const idx = getLexiconIndex(lexicon);
+  const allowed = new Set((activeArc.selectedThemes || []).map((theme) => theme.id));
+  const modules = [hand.primaryCard?.moduleId, hand.secondaryCard?.moduleId].filter(Boolean);
+  if (modules.length === 0 || modules.some((id) => !allowed.has(id) || !idx.moduleById.has(id))) return false;
+  if (hand.twistAction) {
+    const twist = activeArc.twist;
+    if (!twist || twist.id !== hand.twistAction.id) return false;
+    if (hand.twistAction.mode === 'reveal' && twist.triggered === true) return false;
+  }
+  return true;
+}
+
+/**
+ * 有牌态确保存在预抽手牌（可写 activeArc）；无牌态清空 pendingHand。
+ * 仅当状态不匹配、现有手牌失效、或 force 时重抽；旧牌 ID 默认排除。
+ */
+export function ensurePendingHand(activeArc, lexicon, options = {}) {
+  if (!activeArc) return null;
+  const state = options.subState || resolveArcSubState(activeArc);
+  if (!isCardSubState(state)) {
+    activeArc.pendingHand = null;
+    return null;
+  }
+  const current = activeArc.pendingHand;
+  const compatible = current
+    && current.subState === state
+    && handModulesCompatible(activeArc, current, lexicon);
+  if (compatible && options.force !== true) return current;
+  const oldIds = current && options.excludeOld !== false ? getArcHandCardIds(current) : [];
+  const oldVectorIds = current?.vectorCard?.id ? [current.vectorCard.id] : [];
+  const hand = drawArcHand(activeArc, lexicon, {
+    subState: state,
+    excludeCardIds: [...oldIds, ...(options.excludeCardIds || [])],
+    excludeVectorIds: [...oldVectorIds, ...(options.excludeVectorIds || [])],
+    dailyIsPureSolo: options.dailyIsPureSolo === true,
+    rng: options.rng,
+  });
+  activeArc.pendingHand = hand;
+  return hand;
+}
+
+export function rerollPendingHand(activeArc, lexicon, options = {}) {
+  if (!activeArc) return null;
+  const state = resolveArcSubState(activeArc);
+  if (!isCardSubState(state)) {
+    activeArc.pendingHand = null;
+    return null;
+  }
+  const old = activeArc.pendingHand && activeArc.pendingHand.subState === state ? activeArc.pendingHand : null;
+  const hand = drawArcHand(activeArc, lexicon, {
+    subState: state,
+    excludeCardIds: old ? getArcHandCardIds(old) : [],
+    excludeVectorIds: old?.vectorCard?.id ? [old.vectorCard.id] : [],
+    dailyIsPureSolo: options.dailyIsPureSolo === true,
+    rng: options.rng,
+  });
+  if (!hand) return null;
+  hand.twistAction = old?.twistAction || hand.twistAction;
+  hand.locked = false;
+  activeArc.pendingHand = hand;
+  return hand;
+}
+
+export function togglePendingHandLock(activeArc) {
+  if (!activeArc?.pendingHand) return false;
+  activeArc.pendingHand.locked = !activeArc.pendingHand.locked;
+  return activeArc.pendingHand.locked;
+}
+
+export function setCurrentBeatFocus(activeArc, text) {
+  if (!activeArc || !Array.isArray(activeArc.beats) || activeArc.beats.length === 0) return '';
+  const beat = activeArc.beats[clampInt(activeArc.stageIndex, 0, activeArc.beats.length - 1, 0)];
+  if (!beat) return '';
+  beat.beatFocusNote = asText(text, 120);
+  return beat.beatFocusNote;
+}
+
+export function armPivotNextTurn(activeArc, armed, lexicon, options = {}) {
+  if (!activeArc || !Array.isArray(activeArc.beats) || activeArc.beats.length === 0) return null;
+  const last = activeArc.beats.length - 1;
+  if (activeArc.stageIndex >= last) {
+    activeArc.pivotArmed = false;
+    return null;
+  }
+  activeArc.pivotArmed = armed === true;
+  return ensurePendingHand(activeArc, lexicon, {
+    force: true,
+    excludeOld: true,
+    dailyIsPureSolo: options.dailyIsPureSolo === true,
+    rng: options.rng,
+  });
+}
+
+export function skipToNextBeat(activeArc, lexicon, options = {}) {
+  if (!activeArc || !Array.isArray(activeArc.beats)) return false;
+  if (activeArc.stageIndex >= activeArc.beats.length - 1) return false;
+  activeArc.stageIndex += 1;
+  activeArc.turnsInBeat = 0;
+  activeArc.pivotArmed = false;
+  activeArc.manualRestOverride = null;
+  activeArc.lastFloorSnapshot = null;
+  activeArc.pendingHand = null;
+  ensurePendingHand(activeArc, lexicon, {
+    force: true,
+    dailyIsPureSolo: options.dailyIsPureSolo === true,
+    rng: options.rng,
+  });
+  return true;
+}
+
+export function jumpToFinale(activeArc, lexicon, options = {}) {
+  if (!activeArc || !Array.isArray(activeArc.beats) || activeArc.beats.length === 0) return false;
+  activeArc.stageIndex = activeArc.beats.length - 1;
+  activeArc.turnsInBeat = 0;
+  activeArc.pivotArmed = false;
+  activeArc.manualRestOverride = null;
+  activeArc.lastFloorSnapshot = null;
+  activeArc.pendingHand = null;
+  ensurePendingHand(activeArc, lexicon, {
+    force: true,
+    dailyIsPureSolo: options.dailyIsPureSolo === true,
+    rng: options.rng,
+  });
+  return true;
+}
+
+/** 从 compact snapshot 手牌（仅 ID）按词库还原为可复投 / 可展示的手牌。 */
+export function hydrateHandFromSnapshot(compactHand, lexicon) {
+  if (!compactHand || typeof compactHand !== 'object') return null;
+  if (!isCardSubState(compactHand.subState)) return null;
+  const idx = getLexiconIndex(lexicon);
+  const primary = idx.moduleCardById.get(compactHand.primaryCard?.id);
+  if (!primary) return null;
+  const secondary = compactHand.secondaryCard?.id ? idx.moduleCardById.get(compactHand.secondaryCard.id) : null;
+  const vector = compactHand.vectorCard?.id ? idx.vectorCardById.get(compactHand.vectorCard.id) : null;
+  return {
+    handId: compactHand.handId || '',
+    subState: compactHand.subState,
+    primaryCard: {
+      id: primary.id,
+      moduleId: primary.moduleId,
+      text: primary.text,
+    },
+    secondaryCard: secondary ? {
+      id: secondary.id,
+      moduleId: secondary.moduleId,
+      text: secondary.text,
+    } : null,
+    vectorCard: vector ? {
+      id: vector.id,
+      dimId: vector.dimId,
+      text: vector.text,
+    } : null,
+    twistAction: compactHand.twistAction || null,
+    locked: compactHand.locked === true,
+  };
+}
+
+/**
+ * 读档 / 切聊后的幂等会话补全：重算派生域 / 烈度 / 饥饿键，并补预抽手牌。
+ * 不覆盖已有有效手牌；若词库缺失则保持原样。
+ */
+export function hydrateArcState(chatState, lexicon, options = {}) {
+  const arc = chatState?.activeArc;
+  if (!arc || typeof arc !== 'object') return null;
+  const idx = getLexiconIndex(lexicon);
+  if (idx.modules.length > 0 && Array.isArray(arc.selectedThemes)) {
+    const valid = [];
+    for (const theme of arc.selectedThemes) {
+      if (theme && idx.moduleById.has(theme.id) && !valid.some((t) => t.id === theme.id)) {
+        valid.push({ id: theme.id, primary: theme.primary === true });
+      }
+      if (valid.length >= 5) break;
+    }
+    if (valid.length === 0) valid.push({ id: idx.moduleById.has('M01') ? 'M01' : idx.modules[0].id, primary: true });
+    let primaryCount = 0;
+    for (const theme of valid) {
+      if (theme.primary && ++primaryCount > 2) theme.primary = false;
+    }
+    if (!valid.some((t) => t.primary)) valid[0].primary = true;
+    arc.selectedThemes = valid;
+    arc.arcDomains = computeArcDomains(valid, lexicon);
+    arc.intensityTier = computeIntensityTier(valid, lexicon);
+    const starvation = {};
+    for (const theme of valid) {
+      starvation[theme.id] = Math.max(0, Math.floor(Number(arc.starvation?.[theme.id]) || 0));
+    }
+    arc.starvation = starvation;
+    if (!idx.skeletonById.has(arc.skeletonId)) arc.skeletonId = 'sk_classic_4';
+  }
+  const state = resolveArcSubState(arc);
+  if (isCardSubState(state)) {
+    ensurePendingHand(arc, lexicon, {
+      force: false,
+      excludeOld: false,
+      dailyIsPureSolo: options.dailyIsPureSolo === true,
+      rng: options.rng,
+    });
+  } else {
+    arc.pendingHand = null;
+  }
+  return arc;
+}
+
+export function buildArcBallast(activeArc, subState = null) {
+  const state = subState || resolveArcSubState(activeArc);
+  if (state !== 'play_rest' && state !== 'finale_afterglow') return '';
+  const gravity = String(activeArc?.arcGravity || '').replace(/\s+/g, '').replace(/[。！？!?，,；;：:「」『』]/g, '');
+  let text;
+  if (gravity) {
+    const clip = Array.from(gravity).slice(0, 13).join('');
+    text = `主线仍向「${clip}」延续。`;
+  } else {
+    text = '主线仍循既定方向安静延续。';
+  }
+  const chars = Array.from(text);
+  if (chars.length > 25) {
+    text = `${chars.slice(0, 23).join('')}。`;
+  }
+  return text;
+}
+
+function cardForDecision(card, idx, kind) {
+  if (!card) return null;
+  if (kind === 'vector') {
+    const found = idx.vectorCardById.get(card.id);
+    return {
+      id: card.id,
+      dimId: card.dimId || found?.dimId || '',
+      dimName: found?.dimName || '',
+      text: asText(card.text || found?.text, 260),
+    };
+  }
+  const found = idx.moduleCardById.get(card.id);
+  return {
+    id: card.id,
+    moduleId: card.moduleId || found?.moduleId || '',
+    moduleName: found?.moduleName || idx.moduleNameById.get(card.moduleId) || '',
+    phase: found?.phase || '',
+    text: asText(card.text || found?.text, 260),
+  };
+}
+
+/**
+ * 给 prompt / 检视器的只读快照。绝不抽新牌、不写 activeArc。
+ */
+export function buildArcTurnDecision(activeArc, lexicon, options = {}) {
+  if (!activeArc || !Array.isArray(activeArc.beats) || activeArc.beats.length === 0) return null;
+  const idx = getLexiconIndex(lexicon);
+  const subState = options.subState || resolveArcSubState(activeArc);
+  const stage = clampInt(activeArc.stageIndex, 0, activeArc.beats.length - 1, 0);
+  const beat = activeArc.beats[stage] || activeArc.beats[0];
+  const skeleton = idx.skeletonById.get(activeArc.skeletonId);
+  const ending = idx.endingById.get(activeArc.endingTone)
+    || idx.endingById.get(ARC_ENDINGS[0])
+    || { id: activeArc.endingTone || 'return_normal', name: '', icon: '', cue: '' };
+  const hand = isCardSubState(subState) && activeArc.pendingHand?.subState === subState
+    ? activeArc.pendingHand
+    : null;
+  const isFinal = stage === activeArc.beats.length - 1;
+  const ballast = buildArcBallast(activeArc, subState);
+  const selected = Array.isArray(activeArc.selectedThemes) ? activeArc.selectedThemes : [];
+  const allThemesSoloOnly = selected.length > 0
+    && selected.every((theme) => idx.moduleById.get(theme?.id)?.soloOnly === true);
+  const isPureSolo = options.isPureSolo === true || options.dailyIsPureSolo === true || allThemesSoloOnly;
+  return {
+    kind: 'arc',
+    active: true,
+    paused: activeArc.paused === true,
+    actNumber: Math.max(1, Number(activeArc.actNumber) || 1),
+    skeletonId: activeArc.skeletonId || '',
+    skeletonName: skeleton?.name || skeleton?.title || activeArc.skeletonId || '',
+    beatIndex: stage,
+    beatCount: activeArc.beats.length,
+    beatTitle: beat.title || '',
+    phase: beat.phase || 'P1',
+    stageIndex: stage,
+    subState,
+    hasCard: isCardSubState(subState),
+    isFinalStage: isFinal,
+    arcGravity: String(activeArc.arcGravity || ''),
+    structuralTask: beat.structuralTask || '',
+    beatFocusNote: beat.beatFocusNote || '',
+    primaryCard: cardForDecision(hand?.primaryCard, idx, 'module'),
+    secondaryCard: cardForDecision(hand?.secondaryCard, idx, 'module'),
+    vectorCard: cardForDecision(hand?.vectorCard, idx, 'vector'),
+    twistAction: hand?.twistAction ? { ...hand.twistAction } : null,
+    twistTitle: activeArc.twist?.title || '',
+    onionLockMode: ARC_ONION_MODES.includes(beat.onionLockMode) ? beat.onionLockMode : 'full',
+    endingTone: ARC_ENDINGS.includes(activeArc.endingTone) ? activeArc.endingTone : 'return_normal',
+    endingToneName: ending.name || '',
+    endingToneIcon: ending.icon || '',
+    endingToneCue: ending.cue || '',
+    ballast,
+    valveMode: options.valveMode || null,
+    isFinal: isFinal,
+    isPureSolo,
+    pacing: ARC_PACES.includes(activeArc.paceMode) ? activeArc.paceMode : 'natural',
+  };
+}
+
+export function summarizeArcHand(hand) {
+  if (!hand) return '';
+  const parts = [];
+  if (hand.primaryCard?.text) parts.push(asText(hand.primaryCard.text, 16));
+  if (hand.secondaryCard?.text) parts.push(asText(hand.secondaryCard.text, 16));
+  if (hand.vectorCard?.id) parts.push(hand.vectorCard.id.split('_')[0]);
+  if (hand.twistAction) parts.push(hand.twistAction.mode === 'seed' ? '暗牌埋线' : '暗牌翻盘');
+  return parts.join('＋').slice(0, 64);
+}
+
+export function resolveArcTwistAction(activeArc) {
+  return resolveTwistAction(activeArc, resolveArcSubState(activeArc));
+}
+
+export { getLexiconIndex };

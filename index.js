@@ -4,7 +4,7 @@ import { getMergedRuntimeData, loadBaseData } from './src/dataLoader.js';
 import { probeContext } from './src/contextProbe.js';
 import { detectInlineRoll, stripInlineRoll } from './src/inlineRollParser.js';
 import { createLifecycleController } from './src/lifecycle.js';
-import { abortArcTasks, advanceArcNode } from './src/storyArcEngine.js';
+import { setArcPaused, skipToNextBeat } from './src/storyArcEngine.js';
 import { clearDecisionPoolCache } from './src/singleTurnEngine.js';
 import { applyTheme } from './src/ui/themeManager.js';
 import { createStatusBadge } from './src/ui/statusBadge.js';
@@ -20,6 +20,8 @@ import {
 import { createMicroPanel } from './src/ui/microPanel.js';
 import { createWorkbenchModal } from './src/ui/workbenchModal.js';
 import { createArcReviewModal } from './src/ui/arcReviewModal.js';
+import { createHandPopover } from './src/ui/handPopover.js';
+import { createPromptInspectorModal } from './src/ui/promptInspectorModal.js';
 import { createSettingsDrawer } from './src/st/drawerSettings.js';
 import { registerFdSlashCommands } from './src/st/slashCommands.js';
 import { getDiagnostics, reportError } from './src/core/diagnostics.js';
@@ -73,6 +75,8 @@ let wandMenuEntry = null;
 let microPanel = null;
 let workbenchModal = null;
 let arcReviewModal = null;
+let handPopover = null;
+let promptInspector = null;
 let settingsDrawer = null;
 
 let lastL2Position = null;
@@ -116,6 +120,7 @@ function buildControlArgs() {
 /** L1 微面板 / 工作台 / 审稿室任一打开时，悬浮球与悬浮条都必须临时让位。 */
 function isAnyOverlayOpen() {
   if (microPanel?.isOpen?.()) return true;
+  if (promptInspector?.isOpen?.()) return true;
   if (typeof document !== 'undefined' && document.querySelector?.('.fd-modal-backdrop')) return true;
   return false;
 }
@@ -130,6 +135,9 @@ function refreshUI() {
   wandMenuEntry?.update();
   microPanel?.render();
   arcReviewModal?.render();
+  // 手牌浮层与总体注入检视器都在微面板 / 顶栏重绘之后同步，确保锚点与新状态一致。
+  handPopover?.refresh();
+  promptInspector?.render();
   // 楼层角标只在 l2Position 档位真正变化时全量重建（其余高频事件走 O(1) 单楼更新）。
   const l2Position = gs.l2Position || 'header';
   if (lastL2Position === null) {
@@ -217,6 +225,8 @@ async function initFateDirector() {
   if (!ctx) return;
 
   await ensureRuntimeData();
+  // 旧档迁移 / 切聊读档后先补全故事链派生域与预抽手牌，再渲染首帧 UI。
+  await lifecycle.hydrateArc();
   const gs = getGlobalSettings(host);
   applyTheme(gs.theme);
 
@@ -240,13 +250,34 @@ async function initFateDirector() {
     onSetDisplayMode: setDisplayMode,
   });
 
+  promptInspector = createPromptInspectorModal({
+    host,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    getLastReport: () => lifecycle.getLastTurnReport(),
+    getArmedDailyCue: () => lifecycle.getArmedDailyCue(),
+    getArmedRoll: () => lifecycle.getArmedRoll(),
+    getArmedEventRoll: () => lifecycle.getArmedEventRoll(),
+    onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
+  });
+
+  handPopover = createHandPopover({
+    host,
+    getGlobalSettings: () => getGlobalSettings(host),
+    getChatState: () => getChatState(host),
+    getRuntimeData: () => runtimeData,
+    getInFlight: () => lifecycle.getInFlightTurn(),
+    onStateChanged: refreshUI,
+    onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
+  });
+
   arcReviewModal = createArcReviewModal({
     host,
     getGlobalSettings: () => getGlobalSettings(host),
     getChatState: () => getChatState(host),
     getRuntimeData: () => runtimeData,
-    getProbe: () => probeContext(host),
-    onOpenWriterConfig: () => workbenchModal?.open('arc'),
+    getInFlight: () => lifecycle.getInFlightTurn(),
     onStateChanged: refreshUI,
     onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
   });
@@ -261,6 +292,8 @@ async function initFateDirector() {
     onStateChanged: refreshUI,
     onOpenWorkbench: (tab) => workbenchModal?.open(tab || 'rules'),
     onOpenArcReview: () => arcReviewModal?.open(),
+    onOpenPromptInspector: () => promptInspector?.open(),
+    onOpenHandPopover: (anchor) => handPopover?.open(anchor),
     onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
     onSetDisplayMode: setDisplayMode,
   });
@@ -311,7 +344,11 @@ async function initFateDirector() {
       refreshUI();
     },
     onToggleArc: async () => {
-      await lifecycle.toggleArcPaused();
+      const cs = getChatState(host);
+      const arc = cs?.activeArc;
+      if (!arc) return;
+      setArcPaused(arc, arc.paused !== true);
+      saveChatState(host);
       refreshUI();
     },
     onOpenArcPanel: (anchor) => microPanel?.openLauncher(anchor || statusBadge?.getAnchorElement()),
@@ -319,10 +356,7 @@ async function initFateDirector() {
       lifecycle.cancelArmedRoll();
       refreshUI();
     },
-    onSetArcDailyMode: (mode) => {
-      lifecycle.setArcDailyMode(mode);
-      refreshUI();
-    },
+    onToggleHandPopover: (anchor) => handPopover?.toggle(anchor),
     onSetDisplayMode: setDisplayMode,
   });
 
@@ -376,13 +410,7 @@ async function initFateDirector() {
         const cs = getChatState(host);
         const arc = cs.activeArc;
         if (!arc) return null;
-        await advanceArcNode(arc, {
-          chatState: cs,
-          globalSettings: getGlobalSettings(host),
-          runtimeData,
-          probe: probeContext(host),
-          host,
-        });
+        skipToNextBeat(arc, runtimeData?.storyLexicon || null);
         saveChatState(host);
         refreshUI();
         return arc;
@@ -391,8 +419,22 @@ async function initFateDirector() {
       diceVisibility: () => getGlobalSettings(host).dice?.visibilityMode || 'visible',
       onStateChanged: refreshUI,
       // 显式注入幂等的暂停/恢复：直接设定目标态，不依赖「翻转」语义。
-      arcPause: () => lifecycle.setArcPaused(true),
-      arcResume: () => lifecycle.setArcPaused(false),
+      arcPause: () => {
+        const cs = getChatState(host);
+        if (!cs?.activeArc) return null;
+        setArcPaused(cs.activeArc, true);
+        saveChatState(host);
+        refreshUI();
+        return cs.activeArc;
+      },
+      arcResume: () => {
+        const cs = getChatState(host);
+        if (!cs?.activeArc) return null;
+        setArcPaused(cs.activeArc, false);
+        saveChatState(host);
+        refreshUI();
+        return cs.activeArc;
+      },
     },
   });
 
@@ -465,10 +507,11 @@ async function initFateDirector() {
 
     if (event_types.CHAT_CHANGED) {
       eventSource.on(event_types.CHAT_CHANGED, () => {
-        abortArcTasks('all', 'chat_changed');
         lifecycle.clearLiveCue('chat_changed');
         // 新聊天必须重新读取自己的 chatMetadata（含已提交的 lastTurnReport），不能吃上一聊天的缓存。
         invalidateChatStateCache();
+        // 读档即补全目标聊天的故事链派生字段与缺失手牌（不覆盖有效手牌）。
+        lifecycle.hydrateArc().catch((err) => reportError('chat_changed.hydrateArc', err));
         // 进程内瞬态不属于任何聊天存档：切换聊天必须同时清空，防止串台。
         lifecycle.resetTransient();
         lifecycle.resetTurnMemory();
@@ -479,12 +522,13 @@ async function initFateDirector() {
         clearAllUndoTimers({ commitPending: true });
         closeMessageBadgePopover();
         microPanel?.close();
+        handPopover?.close();
+        promptInspector?.close();
         floatingDock?.syncDisplayMode({ closeMicroPanel: false });
         arcReviewModal?.close();
         statusBadge?.ensureMounted();
         settingsDrawer?.refresh();
         refreshUI();
-        lifecycle.checkArcTimelineDrift();
         renderAllMessageBadges({
           host,
           globalSettings: getGlobalSettings(host),
@@ -533,7 +577,6 @@ async function initFateDirector() {
     if (event_types.MESSAGE_DELETED) {
       eventSource.on(event_types.MESSAGE_DELETED, () => {
         lifecycle.clearLiveCue('message_deleted');
-        lifecycle.checkArcTimelineDrift();
         // 删楼后「本轮结果」必须回退到仍然存在的最新已提交楼层，而不是停留在被删楼层。
         lifecycle.reconcileAfterMessageDeleted();
         liveInlineRoll = null;
@@ -546,7 +589,6 @@ async function initFateDirector() {
           onRefresh: refreshUI,
         });
         setTimeout(() => {
-          lifecycle.checkArcTimelineDrift();
           refreshUI();
           renderAllMessageBadges({
             host,

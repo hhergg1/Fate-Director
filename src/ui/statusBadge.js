@@ -9,6 +9,7 @@ import { closeMessageBadgePopover } from './messageBadge.js';
 import { findLatestAiMessageEl, findLatestChatMessage } from './dom.js';
 import { createCapsuleKernel } from './capsuleKernel.js';
 import { APP_DISPLAY_NAME } from '../constants.js';
+import { HAND_STATE_LABELS, resolveArcSubState } from '../storyArcEngine.js';
 
 export function createStatusBadge({
   onTogglePanel,
@@ -24,7 +25,7 @@ export function createStatusBadge({
   onOpenArcPanel,
   onClearDice,
   onCancelArmedDaily,
-  onSetArcDailyMode,
+  onToggleHandPopover,
   onSetDisplayMode,
 }) {
   let lastArgs = null;
@@ -45,7 +46,6 @@ export function createStatusBadge({
     onOpenArcPanel,
     onClearDice,
     onCancelArmedDaily,
-    onSetArcDailyMode,
   });
 
   // ---------- 最新 AI 楼层三引擎交互控制条 ----------
@@ -89,14 +89,29 @@ export function createStatusBadge({
       onTogglePanel?.(palette);
     });
 
+    // 手牌小气泡：仅当故事链运行中且有预抽手牌时出现，紧贴故事链胶囊右侧。
+    const handBubble = document.createElement('button');
+    handBubble.type = 'button';
+    handBubble.className = 'fd-hand-bubble';
+    handBubble.setAttribute('aria-label', '查看本轮故事链手牌');
+    handBubble.title = '查看本轮故事链手牌';
+    handBubble.textContent = '🃏';
+    handBubble.style.display = 'none';
+    handBubble.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onToggleHandPopover?.(handBubble);
+    });
+
     // 三引擎胶囊各自就近承载自己的重抽 / 取消；不再保留任何全局孤立手抽按钮。
     el.appendChild(floatEntry);
     el.appendChild(view.groups.dice.group);
     el.appendChild(view.groups.daily.group);
     el.appendChild(view.groups.arc.group);
+    view.groups.arc.group.appendChild(handBubble);
     el.appendChild(palette);
 
-    return { el, ...view.groups, view, palette, warnDot, floatEntry };
+    return { el, ...view.groups, view, palette, warnDot, floatEntry, handBubble };
   }
 
   // 酒馆会把 #message_template 的 innerHTML 克隆进每一层消息：
@@ -232,6 +247,24 @@ export function createStatusBadge({
         : '';
     latestBar.warnDot.style.display = heat ? 'block' : 'none';
     latestBar.warnDot.className = `fd-mes-warn-dot${heat === 'nsfw' ? ' fd-mes-warn-nsfw' : heat === 'edge' ? ' fd-mes-warn-edge' : ''}`;
+    const arc = chatState.activeArc;
+    const hand = arc?.pendingHand;
+    const showHand = Boolean(
+      arc
+      && arc.paused !== true
+      && hand?.primaryCard
+      && typeof onToggleHandPopover === 'function',
+    );
+    if (latestBar.handBubble) {
+      latestBar.handBubble.style.display = showHand ? '' : 'none';
+      if (showHand) {
+        const subState = resolveArcSubState(arc);
+        const label = HAND_STATE_LABELS[subState] || '手牌';
+        latestBar.handBubble.title = `查看本轮故事链手牌（${label}）`;
+        latestBar.handBubble.setAttribute('aria-label', `查看本轮故事链手牌（${label}）`);
+        latestBar.handBubble.setAttribute('data-fd-hand-state', subState || '');
+      }
+    }
   }
 
   // ---------- 对外接口 ----------

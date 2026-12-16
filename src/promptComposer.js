@@ -1,454 +1,486 @@
-import { FORBIDDEN_CONTROL_TAGS, MAX_CUE_CHARS, MAX_CUE_WITH_DICE_CHARS } from './constants.js';
-import { NEUTRAL_DIRECTION_CLAUSE, stripImpersonationGuard } from './impersonation.js';
+/**
+ * 统一四轨导演总令（v2.0 五段式）。
+ *
+ * ① 【玩家行动裁决】 ② 【宏观主线节奏 / 宏观主线底色】 ③ 日常段
+ * ④ 【事件走势判定】 ⑤ 【导演守则】
+ *
+ * 所有生效内容由同一个 composer 生成，供实际注入与「总体注入」检视器共用；
+ * 预览模式可对尚未摇出的轨道输出 `[发送时动态抽选]` 占位。
+ */
+import { FORBIDDEN_CONTROL_TAGS } from './constants.js';
+import { stripImpersonationGuard } from './impersonation.js';
 
 export function sanitizeCueText(raw) {
   let out = String(raw || '');
   out = out.replace(/<<<\|[\s\S]*?\|>>>/g, '');
-  for (const tag of FORBIDDEN_CONTROL_TAGS) {
-    out = out.split(tag).join('');
-  }
+  for (const tag of FORBIDDEN_CONTROL_TAGS) out = out.split(tag).join('');
   out = out.replace(/<<<\||\|>>>/g, '');
   out = out.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
   return out;
 }
 
-/**
- * 统一导演简报（Unified Director Brief）· 五段式四轨总令。
- *
- * 叙事优先级金字塔：物理层（行动骰）> 战略层（故事链）> 战术层（日常）。
- * 所有生效轨道收口成**一份**连贯指令，空轨自动省略，纪律尾句只出现一次：
- *
- *   [玩家行动裁决] → [宏观主线节奏] → [本轮事件火花] → [事件走势判定] → [导演守则]
- */
-const STRENGTH_TAILS = {
-  gentle: {
-    single: '请顺应当前场景与人物性格轻巧带出这一处细节或互动，勿显突兀。',
-    arc: '请将上述局势柔和融入本轮行动或对话，贴合原设、不抢玩家反应权、不泄露大纲；若玩家转向他处，请按「{pivot}」顺势转弯。',
-  },
-  standard: {
-    single: '请结合当前场景、在场人物性格与前文自然具象化展开，使其成为本轮回复中真实发生的细节或互动转折，不要一笔带过或无视。',
-    arc: '请将上述局势自然织入本轮回复的行动、对话或环境变化中，务必贴合人物原设、不抢玩家反应权、不泄露幕后大纲；若玩家明确转向别处，请按「{pivot}」顺势软转弯。',
-  },
-  strong: {
-    single: '务必在本轮回复中明确落地并驱动互动转折，将其具体化为在场角色真实发生的行为或对话推进，禁止忽略或敷衍略过。',
-    arc: '务必在本轮推进并兑现上述核心局势，紧扣原设展现鲜明推力，不抢玩家反应权、不泄露幕后大纲；仅当玩家强硬偏离时，才按「{pivot}」顺势软转弯。',
-  },
-};
-
-/** 子态标签（与 arcRhythm.SUB_STATE_LABELS 同义；此处不 import 以保持 promptComposer 零依赖）。 */
-const SUB_STATE_LABELS = {
-  plant: '切入',
-  escalate: '加压',
-  pivot: '落子',
-  single_pivot: '单轮快切',
-  finale: '收束',
-};
-
-/** 事件骰四态在 UI / 报告里的可读标签。 */
-export const EVENT_TARGET_LABELS = {
+/** 事件骰四态的可读标签（UI / 报告共用）。 */
+export const EVENT_TARGET_LABELS = Object.freeze({
   both: '同步联动：故事链 + 日常火花',
   arc: '专注故事链节拍',
   daily: '专注日常火花',
   ambient: '外部局势',
-};
+});
 
-/** 剥洋葱锁：非尾声只保活，尾声正面回收。全部单/多人中性措辞。 */
-export const ONION_LOCK_LINE = '🧅 悬念保活：可局部松动，但核心悬念不清零，顺势力露更深一层（顺应当下自然渗透，不适配时只在环境或微反应留暗线余温）。';
-export const ONION_FINALE_LINE = '🔓 本节收束：正面回收核心悬念，留一点不可逆的余温或处境新常态。';
+export const EVENT_TARGET_SHORT = Object.freeze({
+  both: '联动',
+  arc: '主线',
+  daily: '日常',
+  ambient: '外部',
+});
 
-/** 剥洋葱锁 × 事件骰并存时的层级裁决律。 */
-export const ONION_EVENT_ARBITRATION = '剥洋葱锁守住宏观悬念不提前清零，事件骰决定本轮局部盈亏与烈度：高点给予痛快的阶段性突破或筹码并揭开更深一层格局，低点制造棘手波折与压力但不提前把整幕戏演死。';
-
-/**
- * v6.0 三类特殊日常模块的温和锚定口径。
- * 任务书里的旧名（solo_quiet / silent_healing）与词库真实 id 同时收录。
- */
+/** v6.0 三类特殊日常模块的温和锚定口径（真实 ID + 任务书旧别名）。 */
 export const GENTLE_MODULE_HINTS = Object.freeze({
-  banter_turn: '对话交锋的气氛与主线暗流',
+  banter_turn: '对话气氛与主线暗流',
   solo_ambient: '独处时的环境细微变化、心绪波动与主线线索',
   solo_quiet: '独处时的环境细微变化、心绪波动与主线线索',
   slice_vibe: '宁静氛围与主线余温',
   silent_healing: '宁静氛围与主线余温',
 });
 
-function trimChinese(text, max) {
-  const str = String(text || '').trim();
-  if (str.length <= max) return str;
-  const head = str.slice(0, max);
-  let cut = -1;
-  for (const p of ['。', '！', '？', '；', '…', '\n']) cut = Math.max(cut, head.lastIndexOf(p));
-  if (cut >= max * 0.5) return head.slice(0, cut + 1);
-  const comma = Math.max(head.lastIndexOf('，'), head.lastIndexOf('、'), head.lastIndexOf('：'));
-  if (comma >= max * 0.6) return `${head.slice(0, comma)}…`;
-  return `${head.replace(/[，、：；,\s]+$/, '')}…`;
-}
+export const SEGMENT_COLORS = Object.freeze({
+  playerDice: '#e0a458',
+  arc: '#a58be8',
+  daily: '#65b89f',
+  eventDice: '#e17a82',
+  rules: '#9aa3b5',
+});
 
-// ---------------------------------------------------------------- ① 玩家行动裁决
+const SUB_STATE_LABELS = Object.freeze({
+  plant: '切入',
+  play_rest: '呼吸',
+  play_weave: '织招',
+  pivot: '落子',
+  finale_plant: '尾声切入',
+  finale_afterglow_card: '余韵牌',
+  finale_afterglow: '无限余韵',
+});
 
-function buildPlayerDiceSection(dice) {
-  const intentPrefix = dice.intent ? `意图「${dice.intent}」` : '';
-  const anomalySuffix = dice.anomaly ? `，附带命运偏折(${dice.anomaly})` : '';
-  const difficulty = dice.difficultyLabel ? `${dice.difficultyLabel}·` : '';
-  return {
-    kind: 'dice',
-    priority: 3,
-    core: `[玩家行动裁决] 点数 ${dice.roll}/100（${difficulty}${dice.tierLabel || '判定'}） ${intentPrefix}${dice.tierCue || ''}${anomalySuffix}`.trim(),
-    meta: [],
-  };
-}
+const STRENGTH_LINES = Object.freeze({
+  gentle: '🎚️ 力度：克制轻巧，柔顺带入。',
+  standard: '🎚️ 力度：具体自然，织入本轮行动或对话。',
+  strong: '🎚️ 力度：本轮明确落地，形成可观察的推进。',
+});
 
-// ---------------------------------------------------------------- ② 宏观主线节奏
+const ONION_LINES = Object.freeze({
+  full: '🧅 剥洋葱锁：悬念保活，核心悬念禁提前清零，只顺势露出更深一层。',
+  half: '🧅 剥洋葱锁（半开）：允许在高潮处揭破核心，但善后与情绪余波留给尾声。',
+  off: '🔓 尾声铁律：正面回收并收束，不再抛出新的主坑。',
+});
 
-function buildArcSection(arc, { strength }) {
-  const meta = [];
-  if (arc.fadingOut) {
-    return {
-      kind: 'arc',
-      priority: 2,
-      core: [
-        '[宏观主线节奏 · 收束阶段]',
-        '本幕核心局势：顺势自然收拢当前剧情暗线与情绪余韵，不留生硬断口。',
-      ].join('\n'),
-      meta,
-    };
-  }
-  if (arc.pending) {
-    return {
-      kind: 'arc',
-      priority: 2,
-      core: [
-        `[宏观主线节奏 · 第${arc.actIndex || 1}幕·续编中]`,
-        '下一幕局势正在结合最新剧情实时滚动续编；本轮请顺应当前角色状态自然推进，避免无理由切景。',
-      ].join('\n'),
-      meta,
-    };
-  }
+const ONION_EVENT_ARBITRATION = '⚖️ 层级裁决：事件骰与暗牌只决定阶段盈亏与烈度，不得提前清零尚未到尾声的主线悬念；高潮可亮出局部筹码或揭开更深一层。';
 
-  const actNodes = arc.actNodes || '?';
-  const nodeLabel = `${(arc.nodeIndex ?? 0) + 1}/${actNodes}`;
-  const subState = arc.subState || 'escalate';
-  const subLabel = SUB_STATE_LABELS[subState] || '推进';
-  const tactic = subState === 'escalate' && arc.escalateTactic ? ` · ${arc.escalateTactic}` : '';
-  const core = [
-    `[宏观主线节奏 · 第${arc.actIndex || 1}幕·第${nodeLabel}节（${arc.stage || '推进'}）]`,
-  ];
-  if (arc.gravity) core.push(`🧲 主轴：${arc.gravity}`);
-  core.push(`本节：${subLabel}${tactic}`);
-
-  // meta 从「最该保留」到「最该先丢」排列：预算吃紧时从尾部 pop。
-  if (arc.onionLocked) meta.push(ONION_LOCK_LINE);
-  else meta.push(ONION_FINALE_LINE);
-  const cut = arc.cut;
-  if (cut?.dimId) {
-    const micro = arc.microWord?.text ? ` × 「${trimChinese(arc.microWord.text, 14)}」` : '';
-    meta.push(`🎯 切口：${cut.dimName || cut.dimId}〔${cut.dimId}〕${micro}`);
-  }
-  if (arc.twist?.title) meta.push(`🃏 暗牌：${arc.twist.title}（只写它造成的局势变化，不点破幕后）`);
-  if (arc.boundHookText) meta.push(`🧵 可顺手回收：${arc.boundHookText}`);
-  if (arc.themePrompt) meta.push(`🎨 主题：${arc.themePrompt}`);
-  if (arc.exitCriteria) meta.push(`🚪 里程碑：${arc.exitCriteria}`);
-  return { kind: 'arc', priority: 2, core: core.join('\n'), meta };
-}
-
-// ---------------------------------------------------------------- ③ 本轮事件火花
-
-/** 6 层职责正交：每层在通告单里的固定称谓（顺序即渲染优先级）。 */
-const DAILY_LAYER_LABELS = {
+const TRACK_LABELS = Object.freeze({
   cards: '主事件',
-  slots: '节奏参考',
-  contrast: '气氛反差',
+  slots: '节奏槽',
   furnace: '灵感佐料',
-  foreshadowing: '伏笔暗线（轻埋/回收）',
+  contrast: '错频反差',
+  foreshadowing: '跨轮伏笔',
   negativeConstraints: '写法硬约束',
-};
+});
 
-/** 通告单渲染顺序（与 DAILY_TRACKS 的界面网格顺序解耦：这里只关心注意力权重）。 */
-const DAILY_LAYER_ORDER = ['cards', 'slots', 'contrast', 'furnace', 'foreshadowing', 'negativeConstraints'];
+const DAILY_HEADINGS = Object.freeze({
+  openSingle: '【本轮日常火花】',
+  openMulti: '【本轮日常六轨交火】',
+  blend: '【日常协同催化（节流混音）】',
+});
 
-const DAILY_FUSION_HEADER = '[日常编排 · 融合指引]';
-const DAILY_FUSION_GUIDE = '本轮触发多项编排要素，请将它们自然融合成同一场连贯戏份，切勿生硬拆成多段无关事件；若细节有轻微冲突，以「主事件」与「写法硬约束」优先。';
+const asArray = (value) => (Array.isArray(value) ? value : []);
+const oneLine = (value, max = 260) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-/** 旧报告 / 挂起卡没有 items[]：按老字段还原成等价条目，行为 100% 不变。 */
-function legacyDailyItems(single) {
-  const items = [];
-  if (single.contrast) {
-    items.push({
-      track: 'contrast',
-      text: `外壳：${single.contrast.container || ''}｜内核：${single.contrast.payload || ''}；${single.cueText || ''}`,
-      contrast: single.contrast,
-    });
-  } else if (single.foreshadow) {
-    items.push({ track: 'foreshadowing', text: single.cueText || '', foreshadow: single.foreshadow });
-  } else {
-    items.push({ track: 'cards', text: single.cueText || '', title: single.title, focus: single.focus });
-  }
-  if (single.subtraction?.text) {
-    items.push({ track: 'negativeConstraints', text: single.subtraction.text, title: single.subtraction.label });
-  }
-  return items;
-}
-
-/** 单层内容：灵感佐料只准进神态措辞，硬约束永远置底。 */
-function dailyItemContent(item) {
-  const text = String(item.text || '').trim();
-  if (item.track === 'furnace') return `${text}（仅融入神态或措辞细节）`;
-  if (item.track === 'negativeConstraints') return `${text}（始终置底，吃满近因注意力）`;
-  if (item.track === 'contrast' && item.contrast) {
-    return `外壳「${item.contrast.container || ''}」× 内核「${item.contrast.payload || ''}」：${text}`;
-  }
-  return text;
-}
-
-/**
- * 日常段：
- * - 仅 1 层命中 → 沿用极简精炼单段（45–80 字，不加融合头）；
- * - ≥ 2 层命中 → 导演通告单分层模板，按 主事件 → 节奏参考 → 气氛反差 → 灵感佐料 → 伏笔暗线 → 写法硬约束 渲染。
- */
-function buildDailySection(single, strength, arcPresent) {
-  const focusName = single.focus || single.moduleName || '角色当下反应';
-  const title = single.title || '微导演调度';
-  const header = arcPresent ? '[本轮事件火花 · 与主线并行]' : '[本轮事件火花]';
-  const items = [...(Array.isArray(single.items) && single.items.length > 0 ? single.items : legacyDailyItems(single))]
-    .filter((item) => item && String(item.text || '').trim())
-    .sort((a, b) => DAILY_LAYER_ORDER.indexOf(a.track) - DAILY_LAYER_ORDER.indexOf(b.track));
-  const meta = [STRENGTH_TAILS[strength].single];
-  const hasConstraintItem = items.some((item) => item.track === 'negativeConstraints');
-  // 减法禁令若未作为独立层出现，仍作为修饰尾巴保留（旧路径）。
-  if (!hasConstraintItem && single.subtraction?.text) meta.push(`✂️ 导演减法（本轮唯一轻修饰）：${single.subtraction.text}`);
-  // 副透镜只做演出切角的半句微调：永远排在 meta 末尾，预算吃紧时第一个被裁掉。
-  if (single.lens?.name) meta.push(`演出切入：${single.lens.name}`);
-
-  const renderCore = (list) => {
-    if (list.length >= 2) {
-      return [
-        DAILY_FUSION_HEADER,
-        // 融合指引只是礼貌性说明：预算吃紧时它是第一个被牺牲的。
-        ...(guideDropped ? [] : [DAILY_FUSION_GUIDE]),
-        ...list.map((item) => `- ${DAILY_LAYER_LABELS[item.track] || '补充要素'}：${dailyItemContent(item)}`),
-      ].join('\n');
-    }
-    const only = list[0] || null;
-    if (only?.track === 'negativeConstraints') {
-      return [`${header} · 写法硬约束`, `[本轮导演减法 · ${only.title || '轻修饰'}]`, `具体演出要求：${only.text || ''}`].join('\n');
-    }
-    if (only?.track === 'contrast' && only.contrast) {
-      return [
-        `${header} · 错频对撞`,
-        `[本轮错频对撞 · ${only.contrast.title || '反差破功'}]`,
-        `外壳：${only.contrast.container || ''}｜内核：${only.contrast.payload || ''}`,
-        `具体演出要求：${only.text || ''}`,
-      ].join('\n');
-    }
-    if (only?.track === 'foreshadowing') {
-      return [
-        `${header} · 伏笔`,
-        `[本轮伏笔${only.foreshadow?.branch ? '回收' : '埋笔'} · ${only.foreshadow?.id || ''}]`,
-        `具体演出要求：${only.text || ''}`,
-      ].join('\n');
-    }
-    return [
-      header,
-      `切入维度：${only?.focus || focusName}｜方向：${only?.title || title}`,
-      `具体演出要求：${only?.text || ''}`,
-    ].join('\n');
-  };
-
-  const dropped = new Set();
-  let guideDropped = false;
-  const block = {
-    kind: 'daily',
-    priority: 1,
-    core: renderCore(items),
-    meta,
-    /**
-     * 预算吃紧时的降级：整层丢弃弱层，绝不让置底的硬约束 / 伏笔被腰斩。
-     * 返回 true 表示已丢一层，调用方应重新评估预算。
-     */
-    dropLayer() {
-      const remaining = items.filter((item) => !dropped.has(item.track));
-      if (remaining.length <= 1) return false;
-      // 先丢纯说明性的融合指引（保留标题与全部真实条目）。
-      if (!guideDropped && remaining.length >= 2) {
-        guideDropped = true;
-        block.core = renderCore(remaining);
-        return true;
+function collectDailyItems(singleDecision) {
+  if (!singleDecision || singleDecision.triggered !== true) return [];
+  const list = Array.isArray(singleDecision.items) && singleDecision.items.length > 0
+    ? singleDecision.items
+    : (() => {
+      if (singleDecision.kind === 'subtraction' || singleDecision.moduleId === 'negativeConstraints' || singleDecision.subtraction) {
+        return [{
+          track: 'negativeConstraints',
+          text: singleDecision.subtraction?.text || singleDecision.cueText || '',
+          title: singleDecision.subtraction?.label || singleDecision.title || '写法约束',
+          subtraction: singleDecision.subtraction || null,
+        }];
       }
-      for (const key of ['furnace', 'contrast', 'slots']) {
-        if (dropped.has(key)) continue;
-        if (!remaining.some((item) => item.track === key)) continue;
-        dropped.add(key);
-        block.core = renderCore(items.filter((item) => !dropped.has(item.track)));
-        return true;
+      if (singleDecision.foreshadow) {
+        return [{ track: 'foreshadowing', text: singleDecision.cueText || '', foreshadow: singleDecision.foreshadow }];
       }
-      return false;
-    },
-  };
-  return block;
+      if (singleDecision.contrast) {
+        return [{ track: 'contrast', text: singleDecision.cueText || '', contrast: singleDecision.contrast }];
+      }
+      return [{ track: 'cards', text: singleDecision.cueText || '', title: singleDecision.title || '', moduleId: singleDecision.moduleId || '', items: [] }];
+    })();
+  return list
+    .filter((item) => item && String(item.cueText || item.text || '').trim())
+    .map((item) => ({
+      ...item,
+      track: TRACK_LABELS[item.track] ? item.track : 'cards',
+      text: oneLine(item.cueText || item.text, 300),
+    }))
+    .sort((a, b) => DAILY_RENDER_ORDER.indexOf(a.track) - DAILY_RENDER_ORDER.indexOf(b.track));
 }
 
-// ---------------------------------------------------------------- ④ 事件走势判定
+/** 日常段固定阅读顺序（沿用 v6.0 通告单：事件→节奏→反差→佐料→伏笔；禁令进导演守则）。 */
+const DAILY_RENDER_ORDER = Object.freeze(['cards', 'slots', 'contrast', 'furnace', 'foreshadowing', 'negativeConstraints']);
 
-function buildEventSection(dice, { eventDieTarget = null, gentleModuleId = '', isPureSolo = false } = {}) {
-  const anomalySuffix = dice.anomaly ? `，附带命运偏折(${dice.anomaly})` : '';
-  const difficulty = dice.difficultyLabel ? `${dice.difficultyLabel}·` : '';
+function dailyItemLine(item) {
+  const text = item.text || '';
+  if (!text) return '';
+  if (item.track === 'contrast') {
+    const shell = item.contrast?.container ? `外壳「${oneLine(item.contrast.container, 40)}」× 内核「${oneLine(item.contrast.payload, 40)}」；` : '';
+    return `- 错频反差：${shell}${text}`;
+  }
+  if (item.track === 'furnace') return `- 灵感佐料（仅神态/措辞）：${text}`;
+  if (item.track === 'slots') return `- 节奏槽：${text}`;
+  if (item.track === 'foreshadowing') return `- 伏笔暗线：${text}`;
+  const title = item.title ? `${oneLine(item.title, 24)}：` : '';
+  return `- 主事件：${title}${text}`;
+}
+
+function collectGentleModuleId(singleDecision, dailyItems) {
+  const ids = [
+    singleDecision?.moduleId,
+    ...dailyItems.map((item) => item.moduleId),
+    ...([]),
+  ];
+  if (Array.isArray(singleDecision?.items)) {
+    for (const item of singleDecision.items) ids.push(item?.moduleId);
+  }
+  return ids.find((id) => id && GENTLE_MODULE_HINTS[id]) || '';
+}
+
+function summarizeDaily(singleDecision, dailyItems, valveMode) {
+  const parts = [];
+  const seen = new Set();
+  const push = (text) => {
+    const t = oneLine(text, 18);
+    if (!t || parts.length >= 6) return;
+    parts.push(t);
+    seen.add(t);
+  };
+  for (const item of dailyItems) {
+    const title = item.title || TRACK_LABELS[item.track] || item.track;
+    push(`${item.shortLabel || title}`);
+  }
+  if (parts.length === 0 && singleDecision?.triggered) push(TRACK_LABELS[singleDecision.kind] || singleDecision.title || '日常');
+  if (parts.length === 0) return valveMode === 'escort' ? '仅减法护航' : '';
+  return parts.join('+').slice(0, 96);
+}
+
+function summarizeArcHand(arc) {
+  if (!arc) return '';
+  const parts = [];
+  if (arc.primaryCard?.text) parts.push(`主:${oneLine(arc.primaryCard.text, 12)}`);
+  if (arc.secondaryCard?.text) parts.push(`副:${oneLine(arc.secondaryCard.text, 12)}`);
+  if (arc.vectorCard?.dimId) parts.push(arc.vectorCard.dimId);
+  if (arc.twistAction) parts.push(arc.twistAction.mode === 'seed' ? '埋线' : '翻牌');
+  return parts.join('｜').slice(0, 84);
+}
+
+function playerDiceLine(dice) {
+  if (!dice) return '';
+  const intent = dice.intent ? ` 意图「${oneLine(dice.intent, 20)}」` : '';
+  const anomaly = dice.anomaly ? `，附带命运偏折(${oneLine(dice.anomaly, 30)})` : '';
+  const difficulty = dice.difficultyLabel ? `${oneLine(dice.difficultyLabel, 12)}·` : '';
+  return `【玩家行动裁决】点数 ${dice.roll ?? '?'}/100（${difficulty}${oneLine(dice.tierLabel || '判定', 8)}）${intent}${oneLine(dice.tierCue || '', 160)}${anomaly}`.trim();
+}
+
+function eventDiceLine(dice) {
+  if (!dice) return '';
+  const anomaly = dice.anomaly ? `，附带命运偏折(${oneLine(dice.anomaly, 30)})` : '';
+  const difficulty = dice.difficultyLabel ? `${oneLine(dice.difficultyLabel, 12)}·` : '';
+  return `【事件走势判定】点数 ${dice.roll ?? '?'}/100（${difficulty}${oneLine(dice.tierLabel || '判定', 8)}）${oneLine(dice.tierCue || '', 160)}${anomaly}`.trim();
+}
+
+function eventAnchorLine({ eventDieTarget, gentleModuleId, isPureSolo, placeholders }) {
+  if (placeholders?.eventTarget) return '锚定：[发送时动态抽选]。';
   const target = eventDieTarget || 'ambient';
-  const meta = [];
   if (target === 'both') {
     if (gentleModuleId && GENTLE_MODULE_HINTS[gentleModuleId]) {
-      meta.push(`温和联动：本轮事件只作用于${GENTLE_MODULE_HINTS[gentleModuleId]}，绝不强塞突兀事故或凭空召来他人。`);
-    } else {
-      meta.push('同步联动：顺势让日常火花成为推进主线的意外契机，逆势让日常插曲把主线搅得更棘手；若触发拐点暗牌，以暗牌为主轴、日常为催化。');
+      return `温和联动：本轮事件只作用于${GENTLE_MODULE_HINTS[gentleModuleId]}，绝不强塞突兀事故或凭空召来他人。`;
     }
-  } else if (target === 'arc') {
-    meta.push(`锚定故事链：事件直接决定本节拍的展开顺逆与局势烈度${isPureSolo ? '（单人视角，用环境与心绪变化承载）' : ''}。`);
-  } else if (target === 'daily') {
-    meta.push('锚定日常：事件只作用于本轮日常火花的顺逆与情绪走向。');
-  } else {
-    meta.push('锚定环境：事件作用于当前环境与外部局势的自然变化。');
+    return '同步联动：让日常火花成为推进主线的契机；若触发暗牌，以暗牌为主轴、日常为催化。';
+  }
+  if (target === 'arc') {
+    return `锚定故事链：事件直接决定当前节拍的顺逆与局势烈度${isPureSolo ? '（单人视角，用环境与心绪承载）' : ''}。`;
+  }
+  if (target === 'daily') return '锚定日常：事件只作用于本轮日常火花的顺逆与情绪走向。';
+  return '锚定环境：事件作用于当前环境与外部局势的自然变化。';
+}
+
+function buildArcSegment(arcDecision) {
+  if (!arcDecision || arcDecision.active === false) return null;
+  const substateLabel = SUB_STATE_LABELS[arcDecision.subState] || arcDecision.subState || '推进';
+  if (arcDecision.subState === 'play_rest' || arcDecision.subState === 'finale_afterglow') {
+    const ballast = oneLine(arcDecision.ballast, 25) || '主线仍循既定方向安静延续。';
+    return {
+      key: 'arc',
+      label: '宏观主线底色',
+      source: '故事链 · 织布引擎',
+      text: `【宏观主线底色】${ballast}`,
+    };
+  }
+  const lines = [
+    `【宏观主线节奏】第${arcDecision.actNumber}幕 · 第${arcDecision.beatIndex + 1}/${arcDecision.beatCount}节（${arcDecision.phase} · ${oneLine(arcDecision.beatTitle, 20)}）· ${substateLabel}`,
+    `🧲 唯一主线：${oneLine(arcDecision.arcGravity, 120)}`,
+  ];
+  if (arcDecision.structuralTask) lines.push(`🎬 结构任务：${oneLine(arcDecision.structuralTask, 150)}`);
+  if (arcDecision.primaryCard?.text) {
+    const primary = oneLine(arcDecision.primaryCard.text, 180);
+    const secondary = arcDecision.secondaryCard?.text ? `｜✦质感：${oneLine(arcDecision.secondaryCard.text, 180)}` : '';
+    lines.push(`🧵 本轮织牌：★主材：${primary}${secondary}`);
+  }
+  if (arcDecision.vectorCard?.text) {
+    lines.push(`🎯 镜头切口：${oneLine(arcDecision.vectorCard.dimName || '', 20)}〔${arcDecision.vectorCard.dimId || ''}〕—「${oneLine(arcDecision.vectorCard.text, 170)}」`);
+  }
+  if (arcDecision.twistAction?.text) {
+    const prefix = arcDecision.twistAction.mode === 'seed' ? '🪡 暗牌埋线' : '🃏 暗牌翻盘';
+    lines.push(`${prefix}：${oneLine(arcDecision.twistAction.text, 220)}`);
+  }
+  if (arcDecision.beatFocusNote) lines.push(`✏️ 临时焦点：${oneLine(arcDecision.beatFocusNote, 100)}`);
+  if (arcDecision.isFinalStage && arcDecision.endingToneCue) {
+    const icon = arcDecision.endingToneIcon ? `${arcDecision.endingToneIcon} ` : '';
+    lines.push(`🌿 尾声风味（${icon}${oneLine(arcDecision.endingToneName || arcDecision.endingTone, 16)}）：${oneLine(arcDecision.endingToneCue, 120)}`);
   }
   return {
-    kind: 'eventDice',
-    priority: 3,
-    core: `[事件走势判定] 点数 ${dice.roll}/100（${difficulty}${dice.tierLabel || '判定'}）${dice.tierCue || ''}${anomalySuffix}`.trim(),
-    meta,
+    key: 'arc',
+    label: '宏观主线节奏',
+    source: '故事链 · 织布引擎',
+    text: lines.join('\n'),
   };
 }
 
-// ---------------------------------------------------------------- ⑤ 导演守则
-
-function buildRulesSection({ hasArc, hasDice, arbitration, allowPlayerImpersonation }) {
-  const meta = [];
-  if (arbitration) meta.push(`⚖️ ${ONION_EVENT_ARBITRATION}`);
-  if (!hasArc && !hasDice && !allowPlayerImpersonation) meta.push('保持自然叙述，不额外加戏。');
-  return { kind: 'rules', priority: 0, core: '[导演守则]', meta };
+function buildDailySegment({ singleDecision, dailyItems, valveMode, placeholders }) {
+  const positive = dailyItems.filter((item) => item.track !== 'negativeConstraints');
+  if (placeholders?.daily) {
+    const label = valveMode === 'blend' ? '日常协同催化（节流混音）' : '本轮日常火花';
+    const heading = valveMode === 'blend' ? DAILY_HEADINGS.blend : DAILY_HEADINGS.openSingle;
+    return {
+      key: 'daily',
+      label,
+      source: '日常 v6.0',
+      text: `${heading}[发送时动态抽选]`,
+      placeholder: true,
+    };
+  }
+  if (positive.length === 0) return null;
+  const heading = valveMode === 'blend'
+    ? DAILY_HEADINGS.blend
+    : (positive.length >= 2 ? DAILY_HEADINGS.openMulti : DAILY_HEADINGS.openSingle);
+  const label = valveMode === 'blend'
+    ? '日常协同催化（节流混音）'
+    : (positive.length >= 2 ? '本轮日常六轨交火' : '本轮日常火花');
+  const lines = [heading, ...positive.map(dailyItemLine).filter(Boolean)];
+  return {
+    key: 'daily',
+    label,
+    source: '日常 v6.0',
+    text: lines.join('\n'),
+  };
 }
 
-// ---------------------------------------------------------------- 组装
-
-function blockText(block, allowPlayerImpersonation = false) {
-  const text = sanitizeCueText([block.core, ...block.meta].filter(Boolean).join('\n'));
-  // 词卡/向量文本若自带防抢话字眼，只在运行时做轻量过滤，绝不改动 data/*.json 源产物。
-  return allowPlayerImpersonation ? stripImpersonationGuard(text) : text;
+function buildRulesSegment({
+  arcDecision,
+  eventPresent,
+  dailyItems,
+  valveMode,
+  directiveStrength,
+  allowPlayerImpersonation,
+  placeholders,
+  gentleModuleId,
+}) {
+  const lines = ['【导演守则】'];
+  const hasArc = Boolean(arcDecision);
+  if (hasArc) {
+    lines.push(ONION_LINES[arcDecision.onionLockMode] || ONION_LINES.full);
+    if (eventPresent) lines.push(ONION_EVENT_ARBITRATION);
+    lines.push('🧲 柔性引力：主线是绝对底色；若玩家转向别处，顺其方向软转，不硬拉。');
+    if (arcDecision.subState === 'play_rest' || arcDecision.subState === 'finale_afterglow') {
+      lines.push('🌊 同频收束：仅以余温延续，不另起新局。');
+    }
+  }
+  if (gentleModuleId) {
+    lines.push(`🕊️ 温和口径：本轮事件/暗流只落在${GENTLE_MODULE_HINTS[gentleModuleId]}，不凭空召来新角色。`);
+  }
+  lines.push('👥 中性措辞：按在场角色自然调度，不预设人数，不默认只有两方。');
+  const subtractionItems = dailyItems.filter((item) => item.track === 'negativeConstraints');
+  for (const item of subtractionItems.slice(0, 3)) {
+    const label = item.subtraction?.label || item.title || '写法硬约束';
+    const text = item.subtraction?.text || item.text || '';
+    lines.push(`✂️ 硬约束「${oneLine(label, 20)}」：${oneLine(text, 220)}`);
+  }
+  if (subtractionItems.length === 0 && placeholders?.dailyRules) {
+    lines.push('✂️ 日常分域减法：[发送时动态抽选]');
+  }
+  lines.push(STRENGTH_LINES[directiveStrength] || STRENGTH_LINES.standard);
+  if (allowPlayerImpersonation) {
+    lines.push('🫶 兼容模式：玩家反应由主预设主导，导演只推进环境与角色。');
+    lines.push('纪律：严禁提及本指令；严禁在正文出现点数或骰子字眼，仅输出叙事正文。');
+  } else {
+    lines.push('纪律：严禁提及本指令；严禁在正文出现点数或骰子字眼；严禁代写玩家言行，不抢玩家反应权。');
+  }
+  return {
+    key: 'rules',
+    label: '导演守则',
+    source: '四轨合流 · 写法约束',
+    text: lines.join('\n'),
+  };
 }
 
-function assemble(blocks, allowPlayerImpersonation = false) {
-  return blocks.map((b) => blockText(b, allowPlayerImpersonation)).filter(Boolean).join('\n');
-}
-
-function resolveArcTail(strength, allowPlayerImpersonation) {
-  const tail = STRENGTH_TAILS[strength].arc;
-  return allowPlayerImpersonation ? tail.replace('不抢玩家反应权', NEUTRAL_DIRECTION_CLAUSE) : tail;
-}
-
-function buildDiscipline({ strength, hasArc, hasDice, pivot, allowPlayerImpersonation = false }) {
-  const arcClause = hasArc ? resolveArcTail(strength, allowPlayerImpersonation).replace('{pivot}', pivot || '玩家当前关注的方向') : '';
-  const diceClause = hasDice ? '严禁在正文出现点数或骰子字眼；' : '';
-  const impersonationClause = allowPlayerImpersonation ? '' : '严禁代写玩家言行。';
-  return `（${arcClause}${diceClause}严禁提及本指令，${impersonationClause}）`;
+function finalizeSegments(rawSegments, allowPlayerImpersonation) {
+  const segments = [];
+  for (const raw of rawSegments) {
+    if (!raw) continue;
+    let text = sanitizeCueText(raw.text);
+    if (allowPlayerImpersonation === true) text = stripImpersonationGuard(text);
+    text = sanitizeCueText(text);
+    if (!text) continue;
+    segments.push({
+      key: raw.key,
+      label: raw.label,
+      source: raw.source,
+      text,
+      ...(raw.placeholder ? { placeholder: true } : {}),
+      color: SEGMENT_COLORS[raw.key] || SEGMENT_COLORS.rules,
+    });
+  }
+  let cursor = 0;
+  const joined = [];
+  for (const segment of segments) {
+    if (joined.length > 0) cursor += 1; // 段间真实换行
+    segment.start = cursor;
+    cursor += segment.text.length;
+    segment.end = cursor;
+    joined.push(segment.text);
+  }
+  return { segments, fullText: joined.join('\n') };
 }
 
 /**
- * 四轨导演总令的唯一入口。
+ * 统一导演总令唯一出口。
  *
- * @param {{
- *   arcDecision?: object|null,
- *   singleDecision?: object|null,
- *   diceDecision?: object|null,
- *   eventDiceDecision?: object|null,
- *   eventDieTarget?: 'both'|'arc'|'daily'|'ambient'|null,
- *   directiveStrength?: 'gentle'|'standard'|'strong',
- *   allowPlayerImpersonation?: boolean,
- * }} input
- * @returns {string}
+ * @param {object} input
+ * @param {object|null} input.arcDecision   buildArcTurnDecision 只读快照
+ * @param {object|null} input.singleDecision 日常决策（可含 items[]）
+ * @param {object|null} input.diceDecision   行动骰结果
+ * @param {object|null} input.eventDiceDecision 事件骰结果
+ * @param {'both'|'arc'|'daily'|'ambient'|null} input.eventDieTarget
+ * @param {'escort'|'blend'|'open'} input.valveMode
+ * @param {{playerDice?:boolean,eventDice?:boolean,daily?:boolean,dailyRules?:boolean,eventTarget?:boolean}|null} input.placeholders
  */
-export function composeCuePrompt({
+export function composeDirectorPrompt({
   arcDecision = null,
   singleDecision = null,
   diceDecision = null,
   eventDiceDecision = null,
   eventDieTarget = null,
+  valveMode = 'open',
   directiveStrength = 'standard',
   allowPlayerImpersonation = false,
-}) {
-  const strength = STRENGTH_TAILS[directiveStrength] ? directiveStrength : 'standard';
-  const allowImpersonation = allowPlayerImpersonation === true;
-  const blocks = [];
+  placeholders = null,
+  preview = false,
+} = {}) {
+  const allow = allowPlayerImpersonation === true;
+  const effectiveValve = ['escort', 'blend', 'open'].includes(valveMode) ? valveMode : 'open';
+  const dailyItems = collectDailyItems(singleDecision);
+  const gentleModuleId = collectGentleModuleId(singleDecision, dailyItems);
+  const raw = [];
+  const hasPlayerDice = Boolean(diceDecision) || placeholders?.playerDice === true;
+  const hasEventDice = Boolean(eventDiceDecision) || placeholders?.eventDice === true;
 
-  // ① 玩家行动裁决（行动骰）
-  if (diceDecision) blocks.push(buildPlayerDiceSection(diceDecision));
-  // ② 宏观主线节奏（故事链）
-  if (arcDecision) blocks.push(buildArcSection(arcDecision, { strength }));
-  // ③ 本轮事件火花（日常核心产出）
-  if (singleDecision?.triggered) blocks.push(buildDailySection(singleDecision, strength, Boolean(arcDecision)));
-  // ④ 事件走势判定（事件骰 × 四态锚定）
-  if (eventDiceDecision) {
-    // v6.0 三类特殊模块（纯对话 / 独处 / 留白治愈）并发时自动收敛为温和锚定口径。
-    const gentleCandidates = [
-      singleDecision?.moduleId,
-      ...(Array.isArray(singleDecision?.items) ? singleDecision.items.map((item) => item.moduleId) : []),
-    ];
-    const gentleModuleId = gentleCandidates.find((id) => id && GENTLE_MODULE_HINTS[id]) || '';
-    blocks.push(buildEventSection(eventDiceDecision, {
+  if (hasPlayerDice) {
+    raw.push({
+      key: 'playerDice',
+      label: '玩家行动裁决',
+      source: '玩家行动骰',
+      text: diceDecision ? playerDiceLine(diceDecision) : '【玩家行动裁决】[发送时动态抽选]',
+      ...(diceDecision ? {} : { placeholder: true }),
+    });
+  }
+  const arcSegment = buildArcSegment(arcDecision);
+  if (arcSegment) raw.push(arcSegment);
+
+  const dailySegment = buildDailySegment({ singleDecision, dailyItems, valveMode: effectiveValve, placeholders });
+  if (dailySegment) raw.push(dailySegment);
+
+  if (hasEventDice) {
+    const eventMeta = eventAnchorLine({
       eventDieTarget,
       gentleModuleId,
       isPureSolo: arcDecision?.isPureSolo === true,
-    }));
-  }
-  // ⑤ 导演守则（层级裁决 + 统一纪律）：只有在确实有内容要收口时才出现，空轮仍返回空串。
-  if (blocks.length > 0) {
-    blocks.push(buildRulesSection({
-      hasArc: Boolean(arcDecision),
-      hasDice: Boolean(diceDecision || eventDiceDecision),
-      arbitration: Boolean(arcDecision && eventDiceDecision && arcDecision.onionLocked),
-      allowPlayerImpersonation: allowImpersonation,
-    }));
-  }
-
-  const hardLimit = diceDecision || eventDiceDecision ? MAX_CUE_WITH_DICE_CHARS : MAX_CUE_CHARS;
-  const discipline = buildDiscipline({
-    strength,
-    hasArc: Boolean(arcDecision),
-    hasDice: Boolean(diceDecision || eventDiceDecision),
-    pivot: arcDecision?.pivot,
-    allowPlayerImpersonation: allowImpersonation,
-  });
-  const budget = Math.max(120, hardLimit - discipline.length - 1);
-
-  // ① 先丢故事链附加元信息（主线轴 / 切口 / 暗线 / 里程碑），保住子态与局势目标。
-  for (const block of blocks.filter((b) => b.kind === 'arc')) {
-    while (block.meta.length > 0 && assemble(blocks, allowImpersonation).length > budget) block.meta.pop();
-  }
-  // ② 再丢日常次要修饰（力度尾巴）。
-  for (const block of blocks.filter((b) => b.kind === 'daily')) {
-    while (block.meta.length > 0 && assemble(blocks, allowImpersonation).length > budget) block.meta.pop();
-  }
-  // ③ 再丢守则段的层级裁决句：它只是锦上添花，绝不能为它砍掉真实日常层。
-  for (const block of blocks.filter((b) => b.kind === 'rules')) {
-    while (block.meta.length > 0 && assemble(blocks, allowImpersonation).length > budget) block.meta.pop();
-  }
-  // ④ 最后对最长的非核心块做标点安全截断；物理层判定最后才动。
-  let guard = 0;
-  while (assemble(blocks, allowImpersonation).length > budget && guard < 40) {
-    guard += 1;
-    const ordered = [...blocks].sort((a, b) => {
-      const aDice = a.kind === 'dice' || a.kind === 'eventDice';
-      const bDice = b.kind === 'dice' || b.kind === 'eventDice';
-      if (aDice && !bDice) return 1;
-      if (bDice && !aDice) return -1;
-      return blockText(b, allowImpersonation).length - blockText(a, allowImpersonation).length;
+      placeholders,
     });
-    const target = ordered[0];
-    if (!target) break;
-    // 日常多层：先整层丢弱层（保留置底的硬约束 / 伏笔），再考虑硬截断。
-    if (target.kind === 'daily' && typeof target.dropLayer === 'function' && target.dropLayer()) continue;
-    const current = blockText(target, allowImpersonation);
-    const next = trimChinese(current, Math.max(60, current.length - 60));
-    if (next.length >= current.length) break;
-    target.core = next;
-    target.meta = [];
+    raw.push({
+      key: 'eventDice',
+      label: '事件走势判定',
+      source: '客观事件骰',
+      text: [`${eventDiceDecision ? eventDiceLine(eventDiceDecision) : '【事件走势判定】[发送时动态抽选]'}`, eventMeta].join('\n'),
+      ...(eventDiceDecision ? {} : { placeholder: true }),
+    });
   }
 
-  const body = assemble(blocks, allowImpersonation);
-  if (!body) return '';
-  return `${body}\n${discipline}`;
+  const anyContent = raw.length > 0;
+  if (anyContent) {
+    raw.push(buildRulesSegment({
+      arcDecision,
+      eventPresent: hasEventDice,
+      dailyItems,
+      valveMode: effectiveValve,
+      directiveStrength,
+      allowPlayerImpersonation: allow,
+      placeholders,
+      gentleModuleId,
+    }));
+  }
+  const { segments, fullText } = finalizeSegments(raw, allow);
+  const segmentsMeta = segments.map((segment) => ({
+    key: segment.key,
+    label: segment.label,
+    source: segment.source,
+    start: segment.start,
+    end: segment.end,
+    ...(segment.placeholder ? { placeholder: true } : {}),
+  }));
+  return {
+    fullText,
+    segments,
+    meta: {
+      valveMode: effectiveValve,
+      eventDieTarget: placeholders?.eventTarget ? null : (eventDieTarget || (hasEventDice ? 'ambient' : null)),
+      tracks: {
+        playerDice: hasPlayerDice,
+        arc: Boolean(arcSegment),
+        daily: Boolean(dailySegment),
+        eventDice: hasEventDice,
+      },
+      dailyTracks: [...new Set(dailyItems.map((item) => item.track))],
+      placeholders: placeholders ? { ...placeholders } : null,
+      preview: preview === true,
+      directiveStrength,
+      allowPlayerImpersonation: allow,
+      storyHandSummary: summarizeArcHand(arcDecision),
+      dailySummary: summarizeDaily(singleDecision, dailyItems, effectiveValve),
+      segmentsMeta,
+    },
+  };
+}
+
+/** 旧调用形态兼容 wrapper（新管线请用 composeDirectorPrompt 获取 segments）。 */
+export function composeCuePrompt(input = {}) {
+  return composeDirectorPrompt({
+    arcDecision: input.arcDecision || null,
+    singleDecision: input.singleDecision || null,
+    diceDecision: input.diceDecision || null,
+    eventDiceDecision: input.eventDiceDecision || null,
+    eventDieTarget: input.eventDieTarget || null,
+    valveMode: input.valveMode || 'open',
+    directiveStrength: input.directiveStrength || 'standard',
+    allowPlayerImpersonation: input.allowPlayerImpersonation === true,
+    placeholders: input.placeholders || null,
+    preview: input.preview === true,
+  }).fullText;
 }

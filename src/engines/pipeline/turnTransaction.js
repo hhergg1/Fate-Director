@@ -8,7 +8,7 @@
 import { PROMPT_TAG } from '../../constants.js';
 import { getChatState, saveChatState, saveGlobalSettings, appendHistory, writeFloorSnapshot } from '../../storage.js';
 import { createStagedRoll, getDiceSettings, rollEvent1d100, rollOnce, stageSwipeReroll } from '../../diceEngine.js';
-import { probeContext } from '../../contextProbe.js';
+import { resolveDomainContext } from '../../singleTurnEngine.js';
 import { recordDiagnostic } from '../../core/diagnostics.js';
 import {
   advancePhaseCursor,
@@ -18,15 +18,8 @@ import {
   isTerminalPhase,
 } from '../../scheduling.js';
 import {
-  advanceArcNode,
-  applyArcTurnDirective,
-  judgePacingAsync,
-  mutateArc,
-  resolveArcTurnState,
-  rollNextActWithAI,
-  shouldAutoRollNextAct,
-  createArcCursor,
-  ARC_BG_STATUS,
+  SUB_STATE_LABELS,
+  commitArcTurn,
 } from '../../storyArcEngine.js';
 
 export const TURN_STATES = Object.freeze({
@@ -129,6 +122,31 @@ function diceSnapshotDetail(dice) {
     visibility: dice.visibility === 'stealth' ? 'stealth' : 'visible',
     directive: dice.directive || dice.tierCue || '',
     anomalyText: dice.anomalyText || dice.anomaly || '',
+  };
+}
+
+/**
+ * 写入 lastTurnLock 的紧凑决策：只保留 swipe 复投需要的日常/骰子结果。
+ * 绝不携带 story arc 的 swipe 回滚计划或整手牌（那是运行时瞬态）。
+ */
+function compactLockDecision(decision) {
+  if (!decision || typeof decision !== 'object') return null;
+  return {
+    cueText: decision.cueText || '',
+    arcDecision: decision.arcDecision
+      ? {
+        kind: 'arc',
+        actNumber: decision.arcDecision.actNumber,
+        beatIndex: decision.arcDecision.beatIndex,
+        beatCount: decision.arcDecision.beatCount,
+        subState: decision.arcDecision.subState,
+      }
+      : null,
+    singleDecision: decision.singleDecision || null,
+    diceDecision: decision.diceDecision || null,
+    eventDiceDecision: decision.eventDiceDecision || null,
+    eventDieTarget: decision.eventDieTarget || null,
+    valveMode: decision.valveMode || 'open',
   };
 }
 
@@ -325,6 +343,7 @@ export function createTurnTransactionManager({
       dailyActive: pipelineResult.dailyActive,
       // 日常护航态：本轮重型日常让路给故事链，只保留分域减法。
       escort: pipelineResult.escort === true,
+      valveMode: pipelineResult.valveMode || pipelineResult.decision?.valveMode || 'open',
       turnHistory: context.turnHistory || null,
       reserved: { ...(pipelineResult.reservePlan || {}) },
       endedCleanupTimer: null,
@@ -463,6 +482,30 @@ export function createTurnTransactionManager({
       : Math.max(0, prevCooldown - 1);
   }
 
+  function applyShuffleUpdate(chatState, update) {
+    if (!update || typeof update !== 'object' || !update.moduleId) return;
+    if (!chatState.shuffleBags || typeof chatState.shuffleBags !== 'object') chatState.shuffleBags = {};
+    if (update.reset) chatState.shuffleBags[update.moduleId] = [];
+    if (!Array.isArray(chatState.shuffleBags[update.moduleId])) chatState.shuffleBags[update.moduleId] = [];
+    if (update.cardId && !chatState.shuffleBags[update.moduleId].includes(update.cardId)) {
+      chatState.shuffleBags[update.moduleId].push(update.cardId);
+    }
+  }
+
+  function applyForeshadowEffects(chatState, item) {
+    if (!item || typeof item !== 'object') return;
+    if (item.foreshadowConsumedId && chatState.activeForeshadowing?.id === item.foreshadowConsumedId) {
+      chatState.activeForeshadowing = null;
+    }
+    if (item.foreshadowPlanted) {
+      chatState.activeForeshadowing = {
+        id: item.foreshadowPlanted.id,
+        turnsLeft: Math.max(0, Number(item.foreshadowPlanted.turnsLeft) || 0),
+        plantedTurn: Math.max(0, Number(item.foreshadowPlanted.plantedTurn) || 0),
+      };
+    }
+  }
+
   // ---------- 提交 ----------
   async function commit(msgIndex, msgObj = null) {
     const chat = host?.chat || [];
@@ -507,7 +550,7 @@ export function createTurnTransactionManager({
 
     if (report) chatState.lastTurnReport = report;
     if (tx.isGroup && tx.userHash) chatState.lastGroupUserHash = tx.userHash;
-    if (tx.userHash) chatState.lastTurnLock = { userHash: tx.userHash, decision };
+    if (tx.userHash) chatState.lastTurnLock = { userHash: tx.userHash, decision: compactLockDecision(decision) };
     if (tx.turnHistory && tx.turnHistory.userHash === tx.userHash) {
       const cardId = decision?.singleDecision?.cardId;
       if (cardId) tx.turnHistory.triedCardIds.add(cardId);
@@ -539,7 +582,8 @@ export function createTurnTransactionManager({
 
     if (chatState.snoozeTurns > 0) chatState.snoozeTurns = Math.max(0, chatState.snoozeTurns - 1);
 
-    // v5.2 分支演化伏笔：只在真正落地且非 Swipe/Regen 时递减（同一楼层重录绝不重复扣减）。
+    // 分支演化伏笔：只在真正落地且非 Swipe/Regen / 非护航时递减（同一楼层重录绝不重复扣减）。
+    // 护航 1/6 期间伏笔轨被暂停：已有倒计时原地停留；已到期（<=0）顺延 1 轮，状态/域绝不丢失。
     if (
       !tx.isSwipeOrRegen
       && tx.dailyActive !== false
@@ -547,9 +591,8 @@ export function createTurnTransactionManager({
       && chatState.activeForeshadowing
     ) {
       const currentTurnsLeft = Number(chatState.activeForeshadowing.turnsLeft) || 0;
-      // 护航轮若伏笔恰好到期：顺延 1 轮（id / 域 / 埋设轮次完整保留），绝不在让路时丢线。
-      const nextTurnsLeft = tx.escort && currentTurnsLeft <= 0
-        ? 1
+      const nextTurnsLeft = tx.valveMode === 'escort'
+        ? (currentTurnsLeft <= 0 ? 1 : currentTurnsLeft)
         : Math.max(0, currentTurnsLeft - 1);
       chatState.activeForeshadowing = {
         ...chatState.activeForeshadowing,
@@ -561,23 +604,15 @@ export function createTurnTransactionManager({
     if (tx.dailyActive !== false && (!tx.isSwipeOrRegen || tx.reserved.usedStagedCue)) {
       if (st?.triggered) {
         chatState.emptyStreak = 0;
-        if (st.shuffleUpdate) {
-          const { moduleId, cardId, reset } = st.shuffleUpdate;
-          if (!chatState.shuffleBags || typeof chatState.shuffleBags !== 'object') chatState.shuffleBags = {};
-          if (reset) chatState.shuffleBags[moduleId] = [];
-          if (!Array.isArray(chatState.shuffleBags[moduleId])) chatState.shuffleBags[moduleId] = [];
-          if (!chatState.shuffleBags[moduleId].includes(cardId)) chatState.shuffleBags[moduleId].push(cardId);
+        // 多轨组合包：逐条落地洗牌袋与伏笔消费 / 埋设，不以领衔项吞掉其它轨。
+        const items = Array.isArray(st.items) && st.items.length > 0 ? st.items : [st];
+        for (const item of items) {
+          applyShuffleUpdate(chatState, item?.shuffleUpdate);
+          applyForeshadowEffects(chatState, item);
         }
-        if (st.foreshadowConsumedId && chatState.activeForeshadowing?.id === st.foreshadowConsumedId) {
-          chatState.activeForeshadowing = null;
-        }
-        if (st.foreshadowPlanted) {
-          chatState.activeForeshadowing = {
-            id: st.foreshadowPlanted.id,
-            turnsLeft: Math.max(0, Number(st.foreshadowPlanted.turnsLeft) || 0),
-            plantedTurn: Math.max(0, Number(st.foreshadowPlanted.plantedTurn) || 0),
-          };
-        }
+        // 兼容旧单轨对象：顶层字段也结算一次（幂等）。
+        applyShuffleUpdate(chatState, st.shuffleUpdate);
+        applyForeshadowEffects(chatState, st);
         if (globalSettings.cooldownOnHighLevel && (st.level === 'L2' || st.level === 'L3')) chatState.cooldownTurns = 1;
       } else {
         if (chatState.cooldownTurns > 0) chatState.cooldownTurns = Math.max(0, chatState.cooldownTurns - 1);
@@ -592,101 +627,46 @@ export function createTurnTransactionManager({
       dailyActive: tx.dailyActive !== false && !tx.isSwipeOrRegen,
     });
 
-    if (chatState.arcCooldownRemaining > 0) {
-      chatState.arcCooldownRemaining = Math.max(0, chatState.arcCooldownRemaining - 1);
-    }
-    const arc = chatState.activeArc;
-    let arcSnapshotStep = '';
-    if (arc && !arc.paused && decision?.arcDecision && !tx.isSwipeOrRegen) {
-      const actNodes = arc.nodes?.length || 1;
-      // ∞ 季播连载：一幕收束后必须继续，绝不因为淡出标记把整条链摘掉。
-      if (arc.isFadingOut && arc.serialMode) arc.isFadingOut = false;
-      if (arc.isFadingOut) {
-        arcSnapshotStep = `第${arc.actIndex || 1}幕 ${arc.currentNodeIndex + 1}/${actNodes}·收束`;
-        mutateArc(arc, (a) => { a.isFadingOut = true; });
-        chatState.activeArc = null;
-      } else {
-        const node = arc.nodes?.[arc.currentNodeIndex];
-        arcSnapshotStep = `第${arc.actIndex || 1}幕 ${arc.currentNodeIndex + 1}/${actNodes}`;
-        const arcCtx = {
-          chatState,
-          globalSettings,
-          host,
-          probe: probeContext(host),
-          getRuntimeData,
-        };
-        const runArcTask = (task) => {
-          Promise.resolve(task)
-            .then(() => {
-              saveChatState(host);
-              onStateUpdated?.();
-            })
-            .catch((err) => {
-              recordDiagnostic({
-                scope: 'turnTransaction.arcTask',
-                level: 'warn',
-                code: 'ARC_TASK_FAILED',
-                message: err?.message || 'arc task failed',
-                detail: { arcId: arc.arcId },
-              });
-            });
-        };
-
-        if (shouldAutoRollNextAct({ arc, cooldownRemaining: chatState.arcCooldownRemaining })) {
-          // 一幕演完且休整归零：自动续下一幕（∞ 季播连载的核心防死锁点）。
-          runArcTask(rollNextActWithAI(arc, arcCtx));
-        } else if (node && node.status === 'ready' && arc.bgStatus !== ARC_BG_STATUS.ROLLING_ACT) {
-          mutateArc(arc, (a) => {
-            const n = a.nodes?.[a.currentNodeIndex];
-            if (!n) return;
-            n.turnsSpent = (n.turnsSpent || 0) + 1;
-            a.totalTurnsSpent = (a.totalTurnsSpent || 0) + 1;
-            const planned = Math.max(0, Number(a.plannedTurns) || 0);
-            a.isFinalAct = planned > 0 && planned - a.totalTurnsSpent <= 8;
-            // 只有真正落地的回合才核销本轮机械拼装：
-            // 12 维周期 / 近 3 轮屏蔽 / 微词 / 暗牌全部在这里一次性写入。
-            applyArcTurnDirective(a, decision.arcDirective);
+    const arcInfo = decision?.arcDecision || null;
+    const arcSnapshotStep = arcInfo
+      ? `第${arcInfo.actNumber}幕·第${arcInfo.beatIndex + 1}/${arcInfo.beatCount}节·${SUB_STATE_LABELS[arcInfo.subState] || arcInfo.subState}`
+      : '';
+    // ---- 故事链：本地确定性提交（普通发送 / 命中本层的 Swipe 计划） ----
+    // 无后台 / 无 AI；prepare 已给出只读回滚计划，这里才原子落盘。
+    if (decision?.arcCommitEnabled && chatState.activeArc && !chatState.activeArc.paused) {
+      const useSwipe = Boolean(decision.arcSwipePlan?.matched);
+      const snapshotMes = Number(chatState.activeArc.lastFloorSnapshot?.mesId);
+      const targetMatches = !useSwipe || (Number.isFinite(snapshotMes) && snapshotMes === resolvedIndex);
+      if (targetMatches) {
+        try {
+          const runtimeData = await getRuntimeData();
+          const domainContext = resolveDomainContext(globalSettings, chatState);
+          commitArcTurn(chatState.activeArc, {
+            mesId: resolvedIndex,
+            rolledHand: decision.arcRolledHand || null,
+            swipePlan: useSwipe ? decision.arcSwipePlan : null,
+            lexicon: runtimeData?.storyLexicon || null,
+            dailyIsPureSolo: domainContext.isPureSolo === true,
           });
-          const pacingMode = arc.pacingMode || 'fixed_turns';
-          const brainJudge = decision?.arcJudge;
-          // 子态纯函数实时重算（不落任何子态标记）：决定本节该加压、落子还是收束。
-          const rhythm = resolveArcTurnState(arc);
-          // 四合一大脑已经在同一次请求里完成场记裁判：此处只落地结果，绝不再发第二次决策请求。
-          if (brainJudge && Number.isInteger(brainJudge.nodeIndex) && brainJudge.nodeIndex === arc.currentNodeIndex) {
-            mutateArc(arc, (a) => {
-              const n = a.nodes?.[a.currentNodeIndex];
-              if (!n) return;
-              n.lastJudge = {
-                decision: brainJudge.decision,
-                reason: `四合一 D ${Number(brainJudge.score || 0).toFixed(2)}`,
-                turn: n.turnsSpent || 0,
-              };
-              if (brainJudge.wrapped && !a.serialMode) a.isFadingOut = true;
-            });
-            if (brainJudge.advanced || rhythm.subState === 'finale') runArcTask(advanceArcNode(arc, arcCtx));
-          } else if (rhythm.subState === 'finale' && pacingMode !== 'manual') {
-            // 末节预算已尽：无论裁判模式都必须收束，绝不把整幕卡死在尾声。
-            runArcTask(advanceArcNode(arc, arcCtx));
-          } else if (pacingMode === 'fixed_turns') {
-            if (rhythm.subState === 'pivot' || rhythm.subState === 'single_pivot') runArcTask(advanceArcNode(arc, arcCtx));
-          } else if (pacingMode === 'ai_judge' || pacingMode === 'decision_judge') {
-            if (!arc.bgStatus || arc.bgStatus === ARC_BG_STATUS.IDLE) runArcTask(judgePacingAsync(arc, arcCtx));
-          }
+        } catch (err) {
+          recordDiagnostic({
+            scope: 'turnTransaction.commitArcTurn',
+            level: 'warn',
+            code: 'ARC_COMMIT_FAILED',
+            message: err?.message || 'arc commit failed',
+            detail: { msgIndex: resolvedIndex, swipe: useSwipe },
+          });
         }
       }
     }
-
-    const arcCursor = arc ? createArcCursor(chatState.activeArc || arc) : null;
 
     if (decision?.cueText) {
       const snapshotPayload = {
         mode: decision.arcDecision ? 'arc' : st?.triggered ? st.kind : 'dice',
         cardId: st?.cardId || '',
         deck: st?.moduleId || '',
-        title: decision.arcDecision
-          ? (decision.arcDecision.fadingOut
-            ? decision.arcDecision.arcTitle || '故事链收束'
-            : `第${decision.arcDecision.actIndex || 1}幕·第${(decision.arcDecision.nodeIndex ?? 0) + 1}节·${decision.arcDecision.stage || '推进'}`)
+        title: arcInfo
+          ? `第${arcInfo.actNumber}幕·第${arcInfo.beatIndex + 1}/${arcInfo.beatCount}节·${SUB_STATE_LABELS[arcInfo.subState] || arcInfo.subState}`
           : st?.title
             || (decision.diceDecision ? `命运 ${decision.diceDecision.roll}` : '')
             || (decision.eventDiceDecision ? `局势 ${decision.eventDiceDecision.roll}` : ''),
@@ -706,11 +686,8 @@ export function createTurnTransactionManager({
         // 多模块齐交火的身份戳：只存轨名，不占 200 字节摘要预算。
         dailyTracks: Array.isArray(st?.items) ? st.items.map((item) => item.track) : [],
         arcStep: arcSnapshotStep,
-        arcCursor,
-        brief: decision.arcDecision
-          ? (decision.arcDecision.situationGoal
-            || (decision.arcDecision.eventVectors || []).map((v) => v.text).join(' ＋ ')
-            || '故事链局势推进')
+        brief: arcInfo
+          ? (arcInfo.beatFocusNote || arcInfo.structuralTask || arcInfo.arcGravity || '主线推进').slice(0, 80)
           : st?.cueText || decision.diceDecision?.tierCue || decision.eventDiceDecision?.tierCue || '',
       };
       const compact = writeFloorSnapshot(msg, snapshotPayload);

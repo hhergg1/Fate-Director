@@ -9,6 +9,7 @@
 import { reportError } from '../core/diagnostics.js';
 import { t } from '../core/i18n.js';
 import { mutateArc } from '../engines/arc/arcStateMachine.js';
+import { skipToNextBeat } from '../storyArcEngine.js';
 import { APP_DISPLAY_NAME } from '../constants.js';
 
 const KNOWN_SUBCOMMANDS = new Set(['roll', 'draw', 'arc', 'snooze', 'status']);
@@ -99,29 +100,20 @@ function signedNumber(value) {
   return n > 0 ? `+${n}` : String(n);
 }
 
-/** 当前节点：优先 currentNodeIndex（0 基），越界时回退到第一个未完成节点。 */
-function resolveArcNode(arc) {
-  const nodes = Array.isArray(arc?.nodes) ? arc.nodes : [];
-  if (nodes.length === 0) return null;
-  const cursor = Number(arc?.currentNodeIndex);
-  if (Number.isInteger(cursor) && cursor >= 0 && cursor < nodes.length) return nodes[cursor];
-  return nodes.find((node) => node?.status !== 'done') || nodes[nodes.length - 1];
-}
-
-/** 例：第 1 幕 第 2/4 节 承接 · 暂停中 */
+/** 例：第 1 幕 · 第 2/4 节 · 裂痕击碎 · 暂停中 */
 function describeArcSummary(arc, chatState) {
   if (!arc || typeof arc !== 'object') return t('slash.status.arcNone');
-  const nodes = Array.isArray(arc.nodes) ? arc.nodes : [];
-  const node = resolveArcNode(arc);
-  const nodeIndex = Number(node?.index) || (node ? nodes.indexOf(node) + 1 : 0);
-  const total = Math.max(nodes.length, Number(arc.totalStages) || 0);
+  const beats = Array.isArray(arc.beats) ? arc.beats : [];
+  const total = beats.length;
+  const stageIndex = Math.max(0, Math.min(Number(arc.stageIndex) || 0, Math.max(0, total - 1)));
+  const beat = beats[stageIndex] || null;
   const parts = [];
 
-  const actIndex = Math.max(1, Number(arc.actIndex) || 1);
+  const actIndex = Math.max(1, Number(arc.actNumber) || 1);
   parts.push(t('slash.arc.act', { act: actIndex }));
-  if (node && total > 0) parts.push(t('slash.arc.node', { node: nodeIndex, total }));
-  if (node?.stage) parts.push(String(node.stage));
-  else if (arc.actTitle) parts.push(String(arc.actTitle));
+  if (total > 0) parts.push(t('slash.arc.node', { node: stageIndex + 1, total }));
+  if (beat?.title) parts.push(String(beat.title));
+  else if (arc.arcGravity) parts.push(String(arc.arcGravity).slice(0, 24));
 
   let summary = parts.join(' · ');
   if (arc.paused === true) summary += ` · ${t('slash.arc.paused')}`;
@@ -216,12 +208,21 @@ async function runArc(rest, deps) {
   const arc = chatState?.activeArc || null;
 
   if (action === 'next') {
-    if (typeof deps.arcNext !== 'function') {
+    let result = null;
+    if (typeof deps.arcNext === 'function') {
+      result = await deps.arcNext();
+    } else if (arc) {
+      // 未注入控制器时直接走纯机械跳节：立即推进、失效旧快照并预抽新节切入牌。
+      const lexicon = deps.lexicon || deps.getRuntimeData?.()?.storyLexicon || null;
+      skipToNextBeat(arc, lexicon);
+      deps.saveChatState?.();
+      deps.onStateChanged?.();
+      result = arc;
+    } else {
       return { ok: false, subcommand: 'arc', text: t('slash.arc.nextMissing') };
     }
-    const result = await deps.arcNext();
     const freshState = asObject(deps.getChatState());
-    const nextArc = freshState.activeArc || (result && typeof result === 'object' && Array.isArray(result.nodes) ? result : null);
+    const nextArc = freshState.activeArc || (result && typeof result === 'object' && Array.isArray(result.beats) ? result : null);
     return {
       ok: true,
       subcommand: 'arc',

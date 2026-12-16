@@ -19,13 +19,12 @@ import {
   stratifiedDecisionSample,
   tensionMultiplier,
 } from '../src/scheduling.js';
-import { MAX_CUE_CHARS, MODULE_ORDER } from '../src/constants.js';
+import { MODULE_ORDER } from '../src/constants.js';
 import { clearDataCache, getMergedRuntimeData, loadBaseData } from '../src/dataLoader.js';
 import { composeCuePrompt } from '../src/promptComposer.js';
-import { probeContext } from '../src/contextProbe.js';
 import { createLifecycleController } from '../src/lifecycle.js';
 import { getChatState, getGlobalSettings } from '../src/storage.js';
-import { createStoryArc, pickTwistModifier, resolveBeatAffinity } from '../src/storyArcEngine.js';
+import { startArc } from '../src/storyArcEngine.js';
 import { migrateChatState, normalizeActiveArc } from '../src/core/schema.js';
 
 /** 固定 seed 的确定性 rng（与 Math.random 完全隔离）。 */
@@ -166,20 +165,19 @@ test('S2-4 正交副透镜：柔性模块绝不配冲突透镜，预算截断优
   assert.equal(hits, 300);
   assert.equal(pickLens({ moduleId: 'slice_vibe', lensPool, rng, probability: 0 }), null);
 
-  // 短方向：透镜作为最低优先级半句正常出现。
+  // v2.0 统一总令：透镜仍保存在决策供报告读取，但不再拼进日常段正文。
   const shortPrompt = composeCuePrompt({
     singleDecision: { triggered: true, title: '轻声提醒', cueText: '轻声提醒对方注意脚下。', lens: { id: 'F08', name: '感官微距聚焦' } },
   });
-  assert.ok(shortPrompt.includes('演出切入：感官微距聚焦'));
+  assert.ok(shortPrompt.includes('轻声提醒对方注意脚下。'));
 
-  // 超长方向：预算吃紧，先丢透镜，主方向仍完整落地。
+  // 超长方向：统一总令不因旧 680 字预算腰斩主方向（整份报告另由 reportBudget 4096B 守护）。
   const huge = '这是一段极长的方向描述。'.repeat(40);
   const tightPrompt = composeCuePrompt({
     singleDecision: { triggered: true, moduleName: '留白治愈与空气滤镜', title: '超长方向', cueText: huge, lens: { id: 'F08', name: '感官微距聚焦' } },
   });
-  assert.ok(!tightPrompt.includes('演出切入'), '预算不足时必须先裁掉副透镜');
-  assert.ok(tightPrompt.includes('具体演出要求'), '主方向必须保留');
-  assert.ok(tightPrompt.length <= MAX_CUE_CHARS, `prompt 超长：${tightPrompt.length}`);
+  assert.ok(tightPrompt.includes('这是一段极长的方向描述。'));
+  assert.ok(tightPrompt.includes('【导演守则】'));
 });
 
 test('S2-5 七轨熔炉异组配对：每轨 200 次连续抽样恒满足 left.group !== right.group', async () => {
@@ -226,20 +224,9 @@ test('S2-6 决策候选分层投喂：四层各有产出，层短缺时配额自
   assert.deepEqual(stratifiedDecisionSample([], { rng: mulberry32(1) }), []);
 });
 
-test('S2-7 故事链装配：节拍亲和、突变器、70/30 混血与旧存档零报错', async () => {
+test('S2-7 故事链 v2 装配：旧档安全迁移、startArc 纯机械落拍与暗牌锚点', async () => {
   clearDataCache();
   const base = await loadBaseData();
-  const affinity = base.storyArcVectors.beatRoleAffinity;
-  assert.deepEqual(resolveBeatAffinity(affinity, 0, 4), affinity['1']);
-  assert.deepEqual(resolveBeatAffinity(affinity, 3, 4), affinity['5']);
-  assert.deepEqual(resolveBeatAffinity(null, 0, 4), []);
-
-  // 突变器：概率 0 必不出，概率 1 必出，且字段完整。
-  assert.equal(pickTwistModifier(base, mulberry32(1), 0), null);
-  const twist = pickTwistModifier(base, mulberry32(1), 1);
-  assert.ok(twist.id.startsWith('tw_'));
-  assert.ok(Array.isArray(twist.beats) && twist.beats.length > 0);
-  assert.ok(twist.directive.length > 0);
 
   // 旧存档：缺全部新字段时静默补默认，脏数据不抛异常。
   const migrated = migrateChatState({ blocks: { life_friction: 'x1' }, history: [{ cardId: 'a', deck: 'life_friction' }], version: 2 });
@@ -263,35 +250,41 @@ test('S2-7 故事链装配：节拍亲和、突变器、70/30 混血与旧存档
   assert.equal(dirty.postHighCooldown, 0);
 
   const legacyArc = normalizeActiveArc({ nodes: [{ eventVectors: [] }] });
-  assert.equal(legacyArc.twistModifier, null);
-  assert.equal(legacyArc.mainModule, '');
-  assert.equal(legacyArc.spiceModule, '');
+  assert.equal(legacyArc.arcVersion, 2);
+  assert.ok(legacyArc.beats.length >= 1);
+  assert.equal('twistModifier' in legacyArc, false);
+  assert.equal('nodes' in legacyArc, false);
+  assert.equal(legacyArc.selectedThemes[0].id, 'M01');
 
-  // 真实起一幕：机械路径零 API，主/调味模块与突变器必须落到 arc 上，且受影响节拍被改写。
+  // 真实起一幕：纯机械路径零 API，题材 / 骨架 / 手牌 / 暗牌立即落到 v2 arc 上。
   const host = createMockHost();
-  const arc = await createStoryArc({
+  const gs = getGlobalSettings(host);
+  const arc = startArc({
     chatState: getChatState(host),
-    globalSettings: getGlobalSettings(host),
-    runtimeData: base,
-    probe: probeContext(host),
-    host,
-    totalTurns: 8,
+    globalSettings: gs,
+    setup: {
+      arcGravity: '雨夜旧案与当下关系互相映照',
+      selectedThemes: [{ id: 'M11', primary: true }, { id: 'M05', primary: false }],
+      skeletonId: 'sk_slow_tide_4',
+      twistEnabled: true,
+      endingTone: 'open_hook',
+      paceMode: 'natural',
+    },
+    lexicon: base.storyLexicon,
     rng: mulberry32(9),
   });
-  assert.ok(arc.nodes.length > 0);
-  assert.equal(typeof arc.mainModule, 'string');
+  assert.equal(arc.arcVersion, 2);
+  assert.equal(arc.beats.length, 4);
+  assert.equal(arc.selectedThemes.length, 2);
+  assert.ok(arc.pendingHand, 'startArc 必须预抽首节手牌');
   if (arc.twist) {
     // 拐点暗牌：只在目标节的落子轮揭晓，绝不预先烘进任何节点目标。
     assert.ok(arc.twist.id.startsWith('tw_'));
     assert.ok(Number.isInteger(arc.twist.targetStageIndex) && arc.twist.targetStageIndex >= 0);
     assert.equal(arc.twist.triggered, false);
-    assert.ok(!arc.nodes.some((node) => String(node.situationGoal).includes('突变器')), '暗牌不得预先剧透');
-  } else if (arc.twistModifier) {
-    assert.ok(arc.twistModifier.id.startsWith('tw_'));
-    const affected = arc.nodes.filter((node) => arc.twistModifier.beats.includes(node.index));
-    assert.ok(affected.length > 0, '突变器必须落在至少一个节拍上');
-    assert.ok(affected.every((node) => node.situationGoal.includes('突变器')));
+    assert.ok(arc.beats.every((beat) => !String(beat.structuralTask || '').includes('突变器')), '暗牌不得预先剧透');
   }
+  assert.equal(arc.beats.length, base.storyLexicon.skeletons.find((s) => s.id === 'sk_slow_tide_4').beats.length);
 });
 
 test('S2-8 落地才推进：prepare 不写阶段游标/母题冷却，commit 才更新', async () => {

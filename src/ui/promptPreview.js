@@ -1,0 +1,349 @@
+/**
+ * 「总体注入」检视器的纯数据层（零写入、零网络、零随机）。
+ *
+ * - buildInspectorPreview：按当前 lock 手牌 / 已挂起日常 / 已挂起双轨骰 / 当前阀位
+ *   调用 composeDirectorPrompt 生成下轮预览；未确定的轨道输出 [发送时动态抽选]。
+ * - buildLastPromptView：把上轮真实报告解析为可渲染的分段；兼容旧报告的 rawCue。
+ */
+import { buildArcTurnDecision, resolveArcSubState } from '../engines/arc/arcWeave.js';
+import { resolveDailyValveMode, resolveEventDieTarget } from '../engines/arc/arcOrchestration.js';
+import { composeDirectorPrompt, SEGMENT_COLORS, EVENT_TARGET_SHORT, EVENT_TARGET_LABELS } from '../promptComposer.js';
+import { describeArmedRoll, getDiceSettings } from '../diceEngine.js';
+import { resolveDomainContext } from '../singleTurnEngine.js';
+
+const VALVE_SHORT = Object.freeze({ escort: '护航1/6', blend: '混音3/6', open: '全开6/6' });
+
+const HEADING_RULES = Object.freeze([
+  { key: 'playerDice', label: '玩家行动裁决', source: '玩家行动骰', re: /^【玩家行动裁决】/ },
+  { key: 'arc', label: '宏观主线节奏', source: '故事链 · 织布引擎', re: /^【宏观主线(?:节奏|底色)】/ },
+  { key: 'daily', label: '本轮日常火花', source: '日常 v6.0', re: /^【(?:本轮日常(?:火花|六轨交火)|日常协同催化（节流混音）)】/ },
+  { key: 'eventDice', label: '事件走势判定', source: '客观事件骰', re: /^【事件走势判定】/ },
+  { key: 'rules', label: '导演守则', source: '四轨合流 · 写法约束', re: /^【导演守则】/ },
+]);
+
+function asText(value, max = 400) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function isDailyLikelyAvailable(globalSettings, chatState, armedDailyCue) {
+  if (armedDailyCue) return true;
+  if (globalSettings?.enabled === false) return false;
+  if (chatState?.dailyEnabled === false) return false;
+  if (Number(chatState?.snoozeTurns) > 0) return false;
+  if (chatState?.skipNextTurn) return false;
+  const subs = globalSettings?.dailySubModules || {};
+  const anyTrack = ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']
+    .some((key) => subs[key] !== false);
+  return anyTrack;
+}
+
+function hasSomeDailyTrack(globalSettings, keys) {
+  const subs = globalSettings?.dailySubModules || {};
+  return keys.some((key) => subs[key] !== false);
+}
+
+/** 把已挂起的日常 cue（previewNextDailyCue 形状）还原为 composeDirectorPrompt 的 singleDecision。 */
+export function cueToSingleDecision(cue) {
+  if (!cue || typeof cue !== 'object') return null;
+  const items = Array.isArray(cue.items) ? cue.items.filter((item) => item && typeof item === 'object') : [];
+  const cueText = cue.cueText || cue.cue || '';
+  let finalItems = items;
+  if (finalItems.length === 0) {
+    if (cue.subtraction) {
+      finalItems = [{
+        track: 'negativeConstraints',
+        text: cue.subtraction.text || cueText || '',
+        title: cue.subtraction.label || cue.title || '写法约束',
+        subtraction: cue.subtraction,
+      }];
+    } else if (cue.foreshadow) {
+      finalItems = [{ track: 'foreshadowing', text: cueText || cue.foreshadow.text || '', foreshadow: cue.foreshadow }];
+    } else if (cue.contrast) {
+      finalItems = [{ track: 'contrast', text: cueText, contrast: cue.contrast }];
+    } else {
+      finalItems = [{
+        track: 'cards',
+        text: cueText || cue.cue || '',
+        title: cue.title || '',
+        moduleId: cue.moduleId || '',
+      }];
+    }
+  }
+  return {
+    triggered: true,
+    kind: cue.mode || 'card',
+    moduleId: cue.moduleId || '',
+    cardId: cue.cardId || '',
+    title: cue.title || '',
+    moduleName: cue.moduleName || '',
+    cueText,
+    items: finalItems,
+    subtraction: cue.subtraction || null,
+    foreshadow: cue.foreshadow || null,
+    contrast: cue.contrast || null,
+  };
+}
+
+function armedDiceDecision(info) {
+  if (!info || info.stealth === true || info.roll == null) return null;
+  return {
+    roll: info.roll,
+    difficultyLabel: info.difficultyLabel || '',
+    tierLabel: info.tierLabel || '',
+    tierShort: info.tierShort || '',
+    tierCue: info.directive || '',
+    directive: info.directive || '',
+    intent: info.intent || '',
+    anomaly: null,
+    stealth: false,
+  };
+}
+
+function firstText(value) {
+  if (typeof value === 'string') return value;
+  if (value && typeof value === 'object') {
+    for (const key of ['text', 'position', 'label', 'mode', 'slot']) {
+      if (typeof value[key] === 'string' && value[key]) return value[key];
+    }
+  }
+  return '';
+}
+
+/**
+ * 零副作用下轮预览。
+ *
+ * @param {object} input
+ * @param {object} input.chatState
+ * @param {object} input.globalSettings
+ * @param {object} [input.runtimeData]
+ * @param {object|null} [input.armedDailyCue]
+ * @param {object|null} [input.armedRoll]
+ * @param {object|null} [input.armedEventRoll]
+ */
+export function buildInspectorPreview({
+  chatState = {},
+  globalSettings = {},
+  runtimeData = null,
+  armedDailyCue = null,
+  armedRoll = null,
+  armedEventRoll = null,
+} = {}) {
+  const lex = runtimeData?.storyLexicon || null;
+  const arc = chatState?.activeArc || null;
+  const arcActive = Boolean(arc && arc.paused !== true);
+  const valveMode = resolveDailyValveMode(arcActive ? arc : null, globalSettings, { armedDailyCue });
+  const subState = arcActive ? resolveArcSubState(arc) : null;
+  const isPureSolo = resolveDomainContext(globalSettings || {}, chatState || {}).isPureSolo === true;
+  const arcDecision = arcActive ? buildArcTurnDecision(arc, lex, { valveMode, isPureSolo }) : null;
+
+  const diceSettings = getDiceSettings(globalSettings || {});
+  const playerEnabled = diceSettings.playerDiceEnabled !== false;
+  const eventEnabled = diceSettings.eventDiceEnabled === true;
+  // 先按当前全局设置解析已挂起骰；明骰才展示点数，暗骰一律保持动态占位。
+  const playerInfo = describeArmedRoll(armedRoll || chatState?.stagedRoll || null, chatState, runtimeData, globalSettings) || null;
+  const eventInfo = describeArmedRoll(armedEventRoll || null, chatState, runtimeData, globalSettings) || null;
+  const playerDecision = playerEnabled ? armedDiceDecision(playerInfo) : null;
+  const eventDecision = eventEnabled ? armedDiceDecision(eventInfo) : null;
+
+  const dailyAvailable = isDailyLikelyAvailable(globalSettings, chatState, armedDailyCue);
+  const dailyInEscort = valveMode === 'escort';
+  const dailyKeysAllowed = valveMode === 'escort'
+    ? ['negativeConstraints']
+    : valveMode === 'blend'
+      ? ['contrast', 'foreshadowing', 'negativeConstraints']
+      : ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints'];
+  const dailyTracksAvailable = dailyAvailable && hasSomeDailyTrack(globalSettings, dailyKeysAllowed);
+  const singleDecision = armedDailyCue ? cueToSingleDecision(armedDailyCue) : null;
+
+  const placeholders = {
+    playerDice: Boolean(playerEnabled && !playerDecision),
+    eventDice: Boolean(eventEnabled && !eventDecision),
+    daily: Boolean(!singleDecision && dailyTracksAvailable && !dailyInEscort),
+    dailyRules: Boolean(!singleDecision && dailyTracksAvailable),
+    eventTarget: false,
+  };
+
+  const estimateDailyCore = (() => {
+    if (singleDecision) {
+      if (singleDecision.triggered !== true) return false;
+      const items = Array.isArray(singleDecision.items) ? singleDecision.items : [];
+      if (items.length > 0) return items.some((item) => item && item.track !== 'negativeConstraints');
+      return singleDecision.kind !== 'subtraction'
+        && singleDecision.moduleId !== 'negativeConstraints'
+        && !singleDecision.subtraction;
+    }
+    return false;
+  })();
+
+  // 事件骰四态：日常未挂起时，both/daily/arc 取决于发送时的实际产出，预览标注动态。
+  let eventDieTarget = null;
+  if (eventEnabled) {
+    eventDieTarget = resolveEventDieTarget({
+      hasArcOutput: Boolean(arcDecision),
+      hasDailyCore: estimateDailyCore || Boolean(dailyTracksAvailable && !dailyInEscort),
+      escort: valveMode === 'escort',
+      valveMode,
+      subState,
+      armedDailyCue,
+    });
+    // 只要本轮日常仍需发送时摇骰，事件骰锚点就随日常是否出货而变（含已挂起事件骰）。
+    if (!singleDecision && dailyAvailable && dailyTracksAvailable && !dailyInEscort) {
+      placeholders.eventTarget = true;
+      eventDieTarget = null;
+    }
+  }
+
+  const composed = composeDirectorPrompt({
+    arcDecision,
+    singleDecision,
+    diceDecision: playerDecision,
+    eventDiceDecision: eventDecision,
+    eventDieTarget,
+    valveMode,
+    directiveStrength: globalSettings?.directiveStrength || 'standard',
+    allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
+    placeholders,
+    preview: true,
+  });
+
+  return {
+    ...composed,
+    preview: true,
+    valveMode,
+    valveShort: VALVE_SHORT[valveMode] || valveMode,
+    eventDieTarget: composed.meta?.eventDieTarget || null,
+    eventDieTargetShort: EVENT_TARGET_SHORT[composed.meta?.eventDieTarget] || '',
+    eventDieTargetLabel: EVENT_TARGET_LABELS[composed.meta?.eventDieTarget] || '',
+    arcSubState: subState,
+    hasArc: Boolean(arcDecision),
+    hasDailyCue: Boolean(singleDecision),
+    placeholders,
+    chars: composed.fullText.length,
+    estTokens: Math.ceil(composed.fullText.length / 1.5),
+  };
+}
+
+function normalizeSegmentOffsets(text, rawSegments) {
+  const out = [];
+  for (const item of Array.isArray(rawSegments) ? rawSegments : []) {
+    if (!item || typeof item !== 'object') continue;
+    let start = Number(item.start);
+    let end = Number(item.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || start >= text.length) continue;
+    start = Math.floor(start);
+    end = Math.min(text.length, Math.floor(end));
+    const segmentText = text.slice(start, end);
+    if (!segmentText.trim()) continue;
+    out.push({
+      key: item.key || 'segment',
+      label: item.label || item.key || '片段',
+      source: item.source || '',
+      text: segmentText,
+      start,
+      end,
+      placeholder: item.placeholder === true,
+      color: SEGMENT_COLORS[item.key] || SEGMENT_COLORS.rules,
+    });
+  }
+  return out;
+}
+
+/** 报告无 segmentsMeta（例如旧档）时，按五段标题在全文里重新切段。 */
+export function splitPromptByHeadings(text) {
+  const source = String(text || '');
+  if (!source.trim()) return [];
+  const hits = [];
+  let cursor = 0;
+  for (const line of source.split('\n')) {
+    for (const rule of HEADING_RULES) {
+      if (rule.re.test(line)) {
+        hits.push({ rule, start: cursor });
+        break;
+      }
+    }
+    cursor += line.length + 1;
+  }
+  if (hits.length === 0) return [];
+  return hits.map((hit, index) => {
+    const end = index + 1 < hits.length ? hits[index + 1].start : source.length;
+    const segmentText = source.slice(hit.start, end).replace(/\n$/, '');
+    return {
+      key: hit.rule.key,
+      label: hit.rule.label,
+      source: hit.rule.source,
+      text: segmentText,
+      start: hit.start,
+      end,
+      placeholder: false,
+      color: SEGMENT_COLORS[hit.rule.key] || SEGMENT_COLORS.rules,
+    };
+  });
+}
+
+function inferTracksFromSegments(segments) {
+  const keys = new Set((segments || []).map((segment) => segment.key));
+  return {
+    playerDice: keys.has('playerDice'),
+    arc: keys.has('arc'),
+    daily: keys.has('daily'),
+    eventDice: keys.has('eventDice'),
+  };
+}
+
+/**
+ * 上轮真实报告 → 检视器视图。兼容新报告（composedPrompt / segmentsMeta）
+ * 与旧报告（deliveryCheck.appendedTail / rawCue）。
+ */
+export function buildLastPromptView(report) {
+  if (!report || typeof report !== 'object') {
+    return {
+      available: false, text: '', segments: [], tracks: null, chars: 0, estTokens: 0,
+      valveMode: null, valveShort: '', eventDieTarget: null, injectSlot: '', decisionXray: null,
+      status: 'never',
+    };
+  }
+  const text = String(
+    report.composedPrompt
+    || report.deliveryCheck?.appendedTail
+    || report.rawCue
+    || '',
+  );
+  const segments = normalizeSegmentOffsets(text, report.segmentsMeta)
+    .concat([]);
+  const effectiveSegments = segments.length > 0 ? segments : splitPromptByHeadings(text);
+  const tracks = report.tracks && typeof report.tracks === 'object'
+    ? {
+      playerDice: report.tracks.playerDice === true,
+      arc: report.tracks.arc === true,
+      daily: report.tracks.daily === true,
+      eventDice: report.tracks.eventDice === true,
+    }
+    : (effectiveSegments.length > 0
+      ? inferTracksFromSegments(effectiveSegments)
+      : {
+        playerDice: report.diceRoll != null,
+        arc: Boolean(report.arcSubState || report.arcStage || report.storyHandSummary),
+        daily: Boolean(report.dailySummary || report.summaryTitle || report.dailyItems?.length),
+        eventDice: report.eventDiceRoll != null,
+      });
+  const valve = ['escort', 'blend', 'open'].includes(report.valveMode) ? report.valveMode : null;
+  const target = ['both', 'arc', 'daily', 'ambient'].includes(report.eventDieTarget) ? report.eventDieTarget : null;
+  return {
+    available: Boolean(text),
+    text,
+    segments: effectiveSegments,
+    tracks,
+    chars: Number(report.charCount) || text.length,
+    estTokens: Number(report.estTokens) || Math.ceil(text.length / 1.5),
+    valveMode: valve,
+    valveShort: valve ? (VALVE_SHORT[valve] || valve) : '',
+    eventDieTarget: target,
+    eventDieTargetShort: target ? (EVENT_TARGET_SHORT[target] || '') : '',
+    injectSlot: firstText(report.injectSlot || report.deliveryCheck?.position || report.injectionMode || ''),
+    decisionXray: report.decisionXray || report.dailyDecisionMeta || null,
+    status: report.status || (text ? 'injected' : 'skipped'),
+    summaryTitle: asText(report.summaryTitle || report.dailySummary || report.storyHandSummary || '', 80),
+  };
+}
+
+export { VALVE_SHORT };

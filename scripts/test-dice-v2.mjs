@@ -226,7 +226,11 @@ test('D2-7 双骰接入 swipePolicy：lock 复现、reroll 双双重掷且零调
   const locked = await runDecisionPipeline({
     host, chatState: cs, globalSettings: gs, runtimeData, probe, type: 'swipe', rng: mulberry32(1), turnHistory,
   });
-  assert.equal(locked.cueText, 'LOCKED CUE', 'lock 必须复现该楼层双骰结果');
+  // Swipe lock 复现的是双骰决策本身；统一总令会按当前 composer 重新渲染（故不再是旧 cue 字符串）。
+  assert.ok(locked.cueText.includes('点数 42/100'), 'lock 必须复现该楼层玩家骰结果');
+  assert.ok(locked.cueText.includes('点数 84/100'), 'lock 必须复现该楼层事件骰结果');
+  assert.ok(locked.cueText.includes('锁定玩家') && locked.cueText.includes('锁定事件'));
+  assert.equal(locked.decision.diceDecision, lockedDice);
   assert.equal(locked.decision.eventDiceDecision, lockedEvent);
 
   gs.swipePolicy = 'reroll';

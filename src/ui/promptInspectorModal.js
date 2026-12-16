@@ -1,0 +1,407 @@
+/**
+ * 独立全局「📥 总体注入」检视器。
+ *
+ * 顶部双视角：上轮实际发送 / 下轮实时预览。预览零副作用、零网络、零写入，
+ * 直接复用 composeDirectorPrompt 与当前锁定手牌 / 挂起日常 / 挂起骰子。
+ * 面板 position: fixed，动态计算 top / left / max-height，绝不写 bottom / inset。
+ */
+import { escapeHtml, bindEscapeToClose } from './dom.js';
+import { buildLastPromptView, buildInspectorPreview, VALVE_SHORT } from './promptPreview.js';
+import { EVENT_TARGET_SHORT } from '../promptComposer.js';
+
+const TRACK_META = Object.freeze([
+  { key: 'playerDice', icon: '🎲', label: '玩家行动骰' },
+  { key: 'arc', icon: '📖', label: '故事链' },
+  { key: 'daily', icon: '🃏', label: '日常 v6.0' },
+  { key: 'eventDice', icon: '🌍', label: '事件骰' },
+]);
+
+async function copyText(text) {
+  const nav = globalThis.navigator;
+  if (nav?.clipboard?.writeText) {
+    try {
+      await nav.clipboard.writeText(text);
+      return true;
+    } catch {
+      // 回退到临时 textarea。
+    }
+  }
+  if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false;
+  let area = null;
+  try {
+    area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', 'readonly');
+    area.style.position = 'fixed';
+    area.style.top = '0';
+    area.style.left = '0';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    return Boolean(document.execCommand('copy'));
+  } catch {
+    return false;
+  } finally {
+    area?.remove();
+  }
+}
+
+function fmt(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(2) : '0.00';
+}
+
+function xrayHtml(decisionMeta, open) {
+  if (!decisionMeta || typeof decisionMeta !== 'object') return '';
+  const lines = [];
+  if (decisionMeta.mode === 'local') {
+    lines.push('本地多元轨道 · 未调用决策模型（零请求）');
+  } else if (decisionMeta.mode === '4-in-1') {
+    const iv = decisionMeta.intervention || {};
+    lines.push(`介入判定 ${fmt(iv.topScore)} ${iv.intervened ? '>' : '≤'} 静默线 ${fmt(iv.silenceScore)} · ${iv.intervened ? '已介入' : '保持静默'}`);
+    for (const row of decisionMeta.tracks || []) {
+      lines.push(`${row.passed ? '✅' : '·'} ${row.track || row.name || '轨道'} ${fmt(row.score)} / 门槛 ${fmt(row.threshold)}`);
+    }
+    if (decisionMeta.winner) {
+      lines.push(`跨轨胜出：${decisionMeta.winner.label || decisionMeta.winner.track || '候选'} ${fmt(decisionMeta.winner.score)}${decisionMeta.runnerUp ? ` > ${decisionMeta.runnerUp.label || ''} ${fmt(decisionMeta.runnerUp.score)}` : ''}`);
+    }
+    if (decisionMeta.diagnosis) {
+      lines.push(`导演禁令：✂️ ${decisionMeta.diagnosis.label || ''} ${fmt(decisionMeta.diagnosis.score)}${decisionMeta.diagnosis.applied ? '' : '（互斥未挂）'}`);
+    }
+    if (decisionMeta.foreshadowBranch) {
+      lines.push(`伏笔分支：${decisionMeta.foreshadowBranch.branch || ''} ${fmt(decisionMeta.foreshadowBranch.score)}`);
+    }
+  } else {
+    const candidates = Array.isArray(decisionMeta.topCandidates) ? decisionMeta.topCandidates.slice(0, 3) : [];
+    for (const [index, candidate] of candidates.entries()) {
+      lines.push(`${index + 1}. ${candidate?.title || candidate?.id || '候选'}${candidate?.moduleName ? ` · ${candidate.moduleName}` : ''} · ${fmt(candidate?.score)} 分`);
+    }
+    if (decisionMeta.threshold != null) lines.push(`静默参考线 ${fmt(decisionMeta.threshold)}`);
+    if (decisionMeta.noiseScore != null || decisionMeta.sentinel != null) {
+      lines.push(`无关内容线 ${fmt(decisionMeta.noiseScore ?? decisionMeta.sentinel)}`);
+    }
+    if (decisionMeta.selectionReason) lines.push(`选择理由：${decisionMeta.selectionReason}`);
+    if (Array.isArray(decisionMeta.lines)) lines.push(...decisionMeta.lines.map((line) => String(line)));
+  }
+  if (lines.length === 0) lines.push('本轮没有可用的决策模型归因数据。');
+  return `
+    <details class="fd-xray fd-inspector-xray" ${open ? 'open' : ''}>
+      <summary>🧠 决策模型 X-Ray 归因</summary>
+      <div class="fd-xray-body">${lines.map((line) => `<div class="fd-xray-line">${escapeHtml(line)}</div>`).join('')}</div>
+    </details>`;
+}
+
+function tracksHtml(tracks) {
+  const flags = tracks && typeof tracks === 'object' ? tracks : {};
+  return `<div class="fd-inspector-tracks" aria-label="四轨参与情况">${TRACK_META.map((track) => `
+    <span class="fd-inspector-track${flags[track.key] ? ' fd-on' : ' fd-off'}">${track.icon} ${escapeHtml(track.label)}</span>`).join('')}</div>`;
+}
+
+function segmentsHtml(view) {
+  const segments = Array.isArray(view.segments) && view.segments.length > 0
+    ? view.segments
+    : (view.text ? [{ key: 'full', label: '完整总令', source: '同一份 composeDirectorPrompt 输出', text: view.text, color: '#9aa3b5' }] : []);
+  if (segments.length === 0) {
+    return '<div class="fd-inspector-empty">当前没有可展示的总令。发送一轮或开启故事链 / 日常 / 骰子后，这里会出现真实内容。</div>';
+  }
+  return `<div class="fd-inspector-segments">${segments.map((segment) => `
+    <section class="fd-inspector-seg" data-seg-key="${escapeHtml(segment.key || 'segment')}" style="--fd-seg-color:${escapeHtml(segment.color || '#9aa3b5')};">
+      <header class="fd-inspector-seg-head">
+        <span class="fd-inspector-seg-title">${escapeHtml(segment.label || segment.key || '片段')}</span>
+        ${segment.source ? `<span class="fd-inspector-seg-source">${escapeHtml(segment.source)}</span>` : ''}
+        ${segment.placeholder ? '<span class="fd-inspector-placeholder-tag">发送时动态抽选</span>' : ''}
+      </header>
+      <pre class="fd-inspector-seg-text">${escapeHtml(segment.text || '')}</pre>
+    </section>`).join('')}</div>`;
+}
+
+export function computeInspectorGeometry({ vw, vh } = {}) {
+  const width = Math.max(260, Math.min(780, Number(vw) - 16));
+  const left = Math.max(8, Math.round((Number(vw) - width) / 2));
+  const top = Number(vw) <= 680 ? 8 : 16;
+  const maxHeight = Math.max(220, Number(vh) - top - 8);
+  return { width: Math.round(width), left, top, maxHeight: Math.round(maxHeight) };
+}
+
+export function createPromptInspectorModal({
+  host,
+  getGlobalSettings,
+  getChatState,
+  getRuntimeData,
+  getLastReport,
+  getArmedDailyCue,
+  getArmedRoll,
+  getArmedEventRoll,
+  onOverlayVisibilityChanged,
+} = {}) {
+  let backdropEl = null;
+  let panelEl = null;
+  let isOpen = false;
+  let activeTab = 'last';
+  let xrayOpen = false;
+  let copyMessage = '';
+  let escapeUnsubscribe = null;
+  let resizeBound = false;
+
+  function safeCall(fn, fallback = null) {
+    try {
+      const value = typeof fn === 'function' ? fn() : fallback;
+      return value === undefined ? fallback : value;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function viewport() {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    return {
+      vw: Math.max(240, Number(vv?.width) || (typeof window !== 'undefined' ? window.innerWidth : 0) || 1024),
+      vh: Math.max(240, Number(vv?.height) || (typeof window !== 'undefined' ? window.innerHeight : 0) || 768),
+    };
+  }
+
+  function position() {
+    if (!panelEl) return;
+    const { vw, vh } = viewport();
+    const geo = computeInspectorGeometry({ vw, vh });
+    panelEl.style.width = `${geo.width}px`;
+    panelEl.style.maxWidth = `${Math.max(240, vw - 8)}px`;
+    panelEl.style.left = `${geo.left}px`;
+    panelEl.style.top = `${geo.top}px`;
+    panelEl.style.maxHeight = `${geo.maxHeight}px`;
+    panelEl.style.visibility = 'visible';
+  }
+
+  function onGeometryChange() {
+    if (isOpen) position();
+  }
+
+  function bindWindowListeners() {
+    if (resizeBound || typeof window === 'undefined') return;
+    resizeBound = true;
+    window.addEventListener('resize', onGeometryChange);
+    window.visualViewport?.addEventListener?.('resize', onGeometryChange);
+    window.visualViewport?.addEventListener?.('scroll', onGeometryChange);
+  }
+
+  function ensureEl() {
+    if (typeof document === 'undefined') return;
+    if (panelEl && document.body.contains(panelEl)) return;
+    backdropEl = document.createElement('div');
+    backdropEl.className = 'fd-root fd-prompt-inspector-backdrop';
+    backdropEl.style.display = 'none';
+    panelEl = document.createElement('div');
+    panelEl.className = 'fd-root fd-prompt-inspector';
+    panelEl.setAttribute('role', 'dialog');
+    panelEl.setAttribute('aria-modal', 'true');
+    panelEl.setAttribute('aria-label', '总体注入词（四轨导演总令）');
+    panelEl.style.display = 'none';
+    document.body.appendChild(backdropEl);
+    document.body.appendChild(panelEl);
+    backdropEl.addEventListener('click', (e) => {
+      if (e.target === backdropEl) close();
+    });
+    panelEl.addEventListener('click', handleClick);
+    panelEl.addEventListener('keydown', handleKeydown);
+    panelEl.addEventListener('toggle', (e) => {
+      if (e.target?.classList?.contains?.('fd-inspector-xray')) xrayOpen = Boolean(e.target.open);
+    }, true);
+    bindWindowListeners();
+  }
+
+  function buildState() {
+    const chatState = safeCall(getChatState, {}) || {};
+    const globalSettings = safeCall(getGlobalSettings, {}) || {};
+    const runtimeData = safeCall(getRuntimeData, null);
+    const report = safeCall(getLastReport, null) || chatState.lastTurnReport || null;
+    const lastView = buildLastPromptView(report);
+    const preview = buildInspectorPreview({
+      chatState,
+      globalSettings,
+      runtimeData,
+      armedDailyCue: safeCall(getArmedDailyCue, null),
+      armedRoll: safeCall(getArmedRoll, null),
+      armedEventRoll: safeCall(getArmedEventRoll, null),
+    });
+    return { chatState, globalSettings, runtimeData, report, lastView, preview };
+  }
+
+  function activeTabOf(state) {
+    if (activeTab === 'preview') return 'preview';
+    if (activeTab === 'last') return 'last';
+    return state.lastView.available ? 'last' : 'preview';
+  }
+
+  function headerMetaHtml(state, tab) {
+    if (tab === 'last') {
+      const view = state.lastView;
+      const parts = [];
+      parts.push(`注入位置：${escapeHtml(view.injectSlot || '默认')}`);
+      parts.push(`${escapeHtml(view.chars)} 字`);
+      parts.push(`≈ ${escapeHtml(view.estTokens)} tokens`);
+      if (view.valveMode) parts.push(`阀位：${escapeHtml(VALVE_SHORT[view.valveMode] || view.valveMode)}`);
+      if (view.eventDieTarget) parts.push(`事件骰：${escapeHtml(EVENT_TARGET_SHORT[view.eventDieTarget] || view.eventDieTarget)}`);
+      return `
+        <div class="fd-inspector-meta">
+          <span class="fd-inspector-meta-tag fd-on">📨 上轮真实发送</span>
+          ${parts.map((part) => `<span class="fd-inspector-meta-item">${part}</span>`).join('')}
+        </div>`;
+    }
+    const view = state.preview;
+    const parts = [`${escapeHtml(view.chars)} 字`, `≈ ${escapeHtml(view.estTokens)} tokens`];
+    if (view.valveMode) parts.push(`阀位：${escapeHtml(view.valveShort || view.valveMode)}`);
+    parts.push(view.eventDieTarget
+      ? `事件骰：${escapeHtml(EVENT_TARGET_SHORT[view.eventDieTarget] || view.eventDieTarget)}`
+      : '事件骰：发送时动态判定');
+    return `
+      <div class="fd-inspector-meta">
+        <span class="fd-inspector-meta-tag fd-preview">🔮 下轮实时预览 · 零副作用</span>
+        ${parts.map((part) => `<span class="fd-inspector-meta-item">${part}</span>`).join('')}
+        <span class="fd-inspector-meta-item fd-muted">未摇出的内容以 [发送时动态抽选] 标注</span>
+      </div>`;
+  }
+
+  function render() {
+    if (!panelEl || !isOpen) return;
+    const state = buildState();
+    panelEl.setAttribute('data-fd-theme', state.globalSettings.theme || 'native');
+    const tab = activeTabOf(state);
+    activeTab = tab;
+    const view = tab === 'last' ? state.lastView : state.preview;
+    const segments = tab === 'last'
+      ? { text: state.lastView.text, segments: state.lastView.segments }
+      : { text: state.preview.fullText, segments: state.preview.segments };
+    const tracks = tab === 'last' ? state.lastView.tracks : state.preview.meta?.tracks;
+    panelEl.innerHTML = `
+      <div class="fd-inspector-head">
+        <div class="fd-inspector-title-group">
+          <strong class="fd-inspector-title">📥 总体注入词（四轨导演总令）</strong>
+          <span class="fd-inspector-sub">实际注入与预览 100% 同源</span>
+        </div>
+        <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-inspector-action="close" aria-label="关闭总体注入词检视器">✕</button>
+      </div>
+      <div class="fd-inspector-tabs" role="tablist">
+        <button type="button" role="tab" class="fd-inspector-tab${tab === 'last' ? ' fd-active' : ''}" data-fd-inspector-tab="last" aria-selected="${tab === 'last' ? 'true' : 'false'}">📨 上轮实际发送${state.lastView.available ? '' : ' · 暂无'}</button>
+        <button type="button" role="tab" class="fd-inspector-tab${tab === 'preview' ? ' fd-active' : ''}" data-fd-inspector-tab="preview" aria-selected="${tab === 'preview' ? 'true' : 'false'}">🔮 下轮实时预览</button>
+      </div>
+      <div class="fd-inspector-body">
+        ${headerMetaHtml(state, tab)}
+        ${tracksHtml(tracks)}
+        ${tab === 'last' && !state.lastView.available
+          ? '<div class="fd-inspector-empty">还没有上一轮的真实注入记录。先发一条消息，或切到「下轮实时预览」查看本轮会发送什么。</div>'
+          : segmentsHtml(segments)}
+        ${tab === 'last' && state.lastView.available ? xrayHtml(state.lastView.decisionXray, xrayOpen) : ''}
+        ${tab === 'preview' ? '<div class="fd-inspector-preview-note">这是完全无副作用的预演：不会抽牌、不会摇骰、不会写入任何存档。改完手牌、挂起日常或调整开关后，再点开这里即可验证。</div>' : ''}
+      </div>
+      <div class="fd-inspector-foot">
+        <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" data-fd-inspector-action="copy" ${view.text ? '' : 'disabled'}>📋 一键复制完整总令</button>
+        ${copyMessage ? `<span class="fd-inspector-copy-msg">${escapeHtml(copyMessage)}</span>` : ''}
+        <span class="fd-inspector-foot-spacer"></span>
+        ${tab === 'last' ? '<span class="fd-muted-note">上轮实录</span>' : '<span class="fd-muted-note">预览不会发送</span>'}
+      </div>
+    `;
+  }
+
+  function renderWithScroll() {
+    if (!panelEl || !isOpen) return;
+    const before = panelEl.querySelector('.fd-inspector-body')?.scrollTop || 0;
+    render();
+    const after = panelEl.querySelector('.fd-inspector-body');
+    if (after) after.scrollTop = before;
+    position();
+  }
+
+  function handleClick(e) {
+    const tabBtn = e.target?.closest?.('[data-fd-inspector-tab]');
+    if (tabBtn) {
+      e.preventDefault();
+      activeTab = tabBtn.getAttribute('data-fd-inspector-tab') === 'preview' ? 'preview' : 'last';
+      copyMessage = '';
+      renderWithScroll();
+      return;
+    }
+    const actionBtn = e.target?.closest?.('[data-fd-inspector-action]');
+    if (!actionBtn) return;
+    e.preventDefault();
+    const action = actionBtn.getAttribute('data-fd-inspector-action');
+    if (action === 'close') {
+      close();
+      return;
+    }
+    if (action === 'copy') {
+      const state = buildState();
+      const text = activeTab === 'last' ? state.lastView.text : state.preview.fullText;
+      if (!text) return;
+      actionBtn.disabled = true;
+      copyText(text).then((ok) => {
+        copyMessage = ok ? '已复制完整总令' : '复制失败：当前环境不支持剪贴板';
+        renderWithScroll();
+      });
+    }
+  }
+
+  function handleKeydown(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  }
+
+  function open(initialTab) {
+    if (initialTab === 'preview' || initialTab === 'last') activeTab = initialTab;
+    else if (!isOpen) {
+      const state = buildState();
+      activeTab = state.lastView.available ? 'last' : 'preview';
+    }
+    ensureEl();
+    isOpen = true;
+    backdropEl.style.display = 'block';
+    panelEl.style.display = 'flex';
+    panelEl.style.visibility = 'hidden';
+    copyMessage = '';
+    if (!escapeUnsubscribe) escapeUnsubscribe = bindEscapeToClose(() => isOpen, close);
+    if (document?.body?.contains(panelEl)) {
+      // 保持节点顺序：遮罩永远在面板下方。
+      panelEl.style.zIndex = 'calc(var(--fd-z-modal) + 1)';
+    }
+    render();
+    position();
+    onOverlayVisibilityChanged?.();
+    panelEl.querySelector('[data-fd-inspector-action="close"]')?.focus?.({ preventScroll: true });
+  }
+
+  function close() {
+    if (!isOpen) return;
+    isOpen = false;
+    copyMessage = '';
+    escapeUnsubscribe?.();
+    escapeUnsubscribe = null;
+    if (panelEl) panelEl.style.display = 'none';
+    if (backdropEl) backdropEl.style.display = 'none';
+    onOverlayVisibilityChanged?.();
+  }
+
+  function refresh() {
+    if (!isOpen) return;
+    renderWithScroll();
+  }
+
+  function destroy() {
+    close();
+    backdropEl?.remove?.();
+    panelEl?.remove?.();
+    backdropEl = null;
+    panelEl = null;
+  }
+
+  return {
+    open,
+    close,
+    refresh,
+    render: refresh,
+    isOpen: () => isOpen,
+    getActiveTab: () => activeTab,
+    destroy,
+  };
+}

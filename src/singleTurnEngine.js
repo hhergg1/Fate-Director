@@ -91,8 +91,7 @@ export function previewNextDailyCue(chatState, globalSettings, runtimeData, opti
     rng,
     forceTrigger: true,
     noSeeds: true,
-    dailyFull: true,
-    arcActive: Boolean(options.arcActive),
+    valveMode: options.valveMode || 'open',
     excludeCardIds: options.excludeCardId ? [options.excludeCardId] : null,
     excludeContrastId: options.excludeContrastId || null,
     // 手抽永远要有可见结果：6 轨全未中时按概率加权保底抽中 1 轨。
@@ -125,23 +124,22 @@ export function previewNextDailyCue(chatState, globalSettings, runtimeData, opti
 }
 
 export function planSingleTurn(chatState, globalSettings, runtimeData, probe, options = {}) {
-  const arcActive = Boolean(options.arcActive);
-  // coexist_full：故事链激活时日常不降频、不锁 L1；其余模式沿用 arcSingleTurnFreq 与 L1 限制。
-  const arcSqueeze = arcActive && options.dailyFull !== true;
   const domainContext = options.domainContext || resolveDomainContext(globalSettings, chatState);
+  const valveMode = ['escort', 'blend', 'open'].includes(options.valveMode)
+    ? options.valveMode
+    : (options.escort === true ? 'escort' : 'open');
   return planDailyLocal({
     chatState, globalSettings, runtimeData, probe,
     rng: options.rng || Math.random,
     forceTrigger: Boolean(options.forceTrigger),
-    arcSqueeze,
     excludeCardIds: options.excludeCardIds || null,
     noSeeds: Boolean(options.noSeeds),
-    l1Only: arcSqueeze,
     excludeContrastId: options.excludeContrastId || null,
     guarantee: Boolean(options.guarantee),
     domainContext,
-    // 四轨编排：故事链让路轮只保留分域减法。
-    escort: options.escort === true,
+    // v2.0：三档分流阀（护航 / 混音 / 全开），不再靠降频或 L1-only 挤压日常。
+    valveMode,
+    escort: valveMode === 'escort',
     escortDomains: options.escortDomains || null,
   });
 }

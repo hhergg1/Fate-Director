@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MODULE_ORDER, MAX_CUE_CHARS, MAX_SUBTRACTION_CHARS } from '../src/constants.js';
+import { MODULE_ORDER, MAX_SUBTRACTION_CHARS } from '../src/constants.js';
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
 import { getGlobalSettings, getChatState } from '../src/storage.js';
 import { createLifecycleController } from '../src/lifecycle.js';
@@ -208,26 +208,29 @@ test('V52-7 6 轨全关：日常安全空跑、不抛错', async () => {
   assert.equal(lone.reason, 'empty_pool');
 });
 
-test('V52-8 Prompt 分层：单层不加融合头，多层按 6 层通告单顺序渲染', async () => {
+test('V52-8 五段总令日常段：单层日常火花，多层六轨交火并按固定轨序渲染', async () => {
   const base = await loadBaseData();
   const gs = settings();
   gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 1, negativeConstraints: 1 };
   const runtime = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
-  const LAYER_ORDER = ['主事件', '节奏参考', '气氛反差', '灵感佐料', '伏笔暗线', '写法硬约束'];
+  const LAYER_ORDER = ['- 主事件：', '- 节奏槽：', '- 错频反差：', '- 灵感佐料（仅神态/措辞）：', '- 伏笔暗线：'];
   let singles = 0;
   let multis = 0;
   for (let i = 0; i < 120; i += 1) {
     const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 1) });
     if (!res.triggered) continue;
     const cue = composeCuePrompt({ singleDecision: res, directiveStrength: 'standard' });
-    assert.ok(cue.length <= MAX_CUE_CHARS, `cue 超预算：${cue.length}`);
-    assert.ok(!cue.includes('[玩家行动判定]'), '日常块绝不可混入命运骰');
+    assert.ok(!cue.includes('【玩家行动裁决】'), '日常块绝不可混入命运骰');
     assert.ok((res.items || []).length >= 2, '全开时必须多轨齐交火');
     multis += 1;
-    assert.ok(cue.includes('[日常编排 · 融合指引]'), `多层必须带融合头：${cue}`);
-    const positions = LAYER_ORDER.map((label) => cue.indexOf(`- ${label}：`)).filter((idx) => idx >= 0);
-    assert.deepEqual(positions, [...positions].sort((a, b) => a - b), `6 层顺序错乱：${cue}`);
+    assert.ok(cue.includes('【本轮日常六轨交火】'), `多层必须走六轨交火段：${cue}`);
+    const positions = LAYER_ORDER.map((label) => cue.indexOf(label)).filter((idx) => idx >= 0);
+    assert.deepEqual(positions, [...positions].sort((a, b) => a - b), `日常轨序错乱：${cue}`);
+    if ((res.items || []).some((item) => item.track === 'negativeConstraints')) {
+      assert.ok(cue.includes('【导演守则】'));
+      assert.ok(cue.indexOf('✂️ 硬约束「') > cue.indexOf('【导演守则】'), `硬约束必须移入导演守则：${cue}`);
+    }
   }
   assert.ok(multis > 0, '必须覆盖多层齐交火路径');
 
@@ -238,7 +241,8 @@ test('V52-8 Prompt 分层：单层不加融合头，多层按 6 层通告单顺�
     if (!res.triggered) continue;
     const cue = composeCuePrompt({ singleDecision: res, directiveStrength: 'standard' });
     assert.equal((res.items || []).length, 1, '只开一轨时只能单层');
-    assert.ok(!cue.includes('[日常编排 · 融合指引]'), `单层不得带融合头：${cue}`);
+    assert.ok(cue.includes('【本轮日常火花】'), `单层必须渲染日常火花：${cue}`);
+    assert.ok(!cue.includes('【本轮日常六轨交火】') && !cue.includes('【日常协同催化（节流混音）】'), `单层不得冒充多层/混音头：${cue}`);
     singles += 1;
   }
   assert.ok(singles > 0, '必须覆盖单层路径');

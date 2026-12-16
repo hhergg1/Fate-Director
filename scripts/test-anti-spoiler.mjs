@@ -91,7 +91,8 @@ test('A3 落地 commit：本轮结果一次性揭晓（含可选副透镜），�
 
   const report = lifecycle.getLastTurnReport();
   assert.equal(report.status, 'injected');
-  assert.ok(report.rawCue.length > 0, '落地后必须完整展示本轮注入原文');
+  assert.ok(report.composedPrompt.length > 0, '落地后必须完整展示本轮注入原文');
+  assert.equal(Object.hasOwn(report, 'rawCue'), false, '报告不再双写旧 rawCue 字段');
   assert.ok(!SPOILER_WORDS.test(JSON.stringify(report)), '本轮结果不得夹带下一轮预告');
   assert.equal(report.singleLens?.name || null, expectedLens?.name || null, '副透镜必须与决策一致');
   assert.equal(lifecycle.getInFlightTurn(), null, '落地后在途状态必须清空');
@@ -147,5 +148,5 @@ test('A6 删除最新楼层：回退到空态「尚未开局」，不残留已�
   lifecycle.reconcileAfterMessageDeleted();
   const report = lifecycle.getLastTurnReport();
   assert.equal(report.status, 'never');
-  assert.equal(report.rawCue, '');
+  assert.equal(report.composedPrompt, '');
 });

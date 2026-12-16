@@ -6,7 +6,6 @@
  */
 import { MODULE_ORDER } from '../constants.js';
 import { describeArmedRoll, getDiceSettings } from '../diceEngine.js';
-import { getEphemeralState } from '../core/store.js';
 import { formatArcCapsule } from '../scheduling.js';
 import { showToastMessage } from './dom.js';
 
@@ -67,7 +66,6 @@ function stopEvent(e) {
  *   onOpenArcPanel?: Function,
  *   onClearDice?: Function,
  *   onCancelArmedDaily?: Function,
- *   onSetArcDailyMode?: Function,
  * }} callbacks
  */
 export function createCapsuleKernel(callbacks = {}) {
@@ -84,7 +82,6 @@ export function createCapsuleKernel(callbacks = {}) {
     onOpenArcPanel,
     onClearDice,
     onCancelArmedDaily,
-    onSetArcDailyMode,
   } = callbacks;
 
   let lastArgs = null;
@@ -110,21 +107,16 @@ export function createCapsuleKernel(callbacks = {}) {
         const enabled = await runAction('dice-switch', onTogglePlayerDice);
         notify(enabled ? '🎲 玩家行动骰已开启' : '🎲 玩家行动骰已关闭');
       } else if (key === 'daily') {
-        const arc = lastArgs?.chatState?.activeArc;
-        const arcActive = Boolean(arc && !arc.paused && lastArgs?.globalSettings?.enabled !== false && !(lastArgs?.chatState?.snoozeTurns > 0));
-        const mutedByArc = arcActive && (lastArgs?.chatState?.arcDailyMode || 'coexist_full') === 'arc_only';
-        await runAction('daily-switch', mutedByArc ? () => onSetArcDailyMode?.('coexist_full') : onToggleDaily);
+        await runAction('daily-switch', onToggleDaily);
         const cs = lastArgs?.chatState || {};
-        notify(mutedByArc
-          ? '📖 已切回日常并行'
-          : Number(cs.snoozeTurns) > 0
-            ? `💤 休眠中：还剩 ${Number(cs.snoozeTurns)} 轮`
-            : cs.skipNextTurn
-              ? '⏭️ 已跳过下轮'
-              : cs.dailyEnabled === false ? '🃏 日常已关闭' : '🃏 日常已开启');
+        notify(Number(cs.snoozeTurns) > 0
+          ? `💤 休眠中：还剩 ${Number(cs.snoozeTurns)} 轮`
+          : cs.skipNextTurn
+            ? '⏭️ 已跳过下轮'
+            : cs.dailyEnabled === false ? '🃏 日常已关闭' : '🃏 日常已开启');
       } else {
         await runAction('arc-switch', () => {
-          const hasArc = Boolean(lastArgs?.chatState?.activeArc?.nodes?.length);
+          const hasArc = Boolean(lastArgs?.chatState?.activeArc?.beats?.length);
           return hasArc ? onToggleArc?.() : onOpenArcPanel?.(viewBtn);
         });
         if (lastArgs?.chatState?.activeArc) {
@@ -139,7 +131,7 @@ export function createCapsuleKernel(callbacks = {}) {
     viewBtn.addEventListener('click', (e) => {
       stopEvent(e);
       if (key === 'arc') {
-        const hasArc = Boolean(lastArgs?.chatState?.activeArc?.nodes?.length);
+        const hasArc = Boolean(lastArgs?.chatState?.activeArc?.beats?.length);
         if (!hasArc) {
           onOpenArcPanel?.(viewBtn);
           return;
@@ -342,10 +334,7 @@ export function createCapsuleKernel(callbacks = {}) {
     const { globalSettings = {}, chatState = {}, runtimeData, lastReport, inFlight } = args;
     const enabled = chatState.dailyEnabled !== false;
     const blocked = globalSettings.enabled === false || chatState.snoozeTurns > 0 || Boolean(chatState.skipNextTurn);
-    const arc = chatState.activeArc;
-    const arcActive = Boolean(arc && !arc.paused && globalSettings.enabled !== false && !(chatState.snoozeTurns > 0));
-    const mutedByArc = arcActive && (chatState.arcDailyMode || 'coexist_full') === 'arc_only';
-    const active = enabled && !blocked && !mutedByArc;
+    const active = enabled && !blocked;
     // 玩家主动挂起的下轮日常卡：内容已知，直接翻牌展示。
     const armedDaily = args.armedDailyCue || null;
     let text = '🃏 关';
@@ -362,17 +351,16 @@ export function createCapsuleKernel(callbacks = {}) {
     } else if (chatState.skipNextTurn) {
       text = '⏭️ 跳过下轮';
       title = '已挂起：跳过下轮 · 点左段开关取消';
-    } else if (mutedByArc) {
-      text = '🃏 链中静音';
-      title = '故事链运行中，日常被设为静音（点左段开关一键切回并行并立即启用）';
     } else if (enabled && blocked) {
       text = '🃏 已暂停';
       title = '总开关已关闭 · 点左段开关重新开启';
     } else if (enabled) {
       if (lastReport && lastReport.status !== 'never') {
         if (lastReport.status === 'injected') {
-          text = formatDailyBundleText(lastReport.dailyItems) || `🃏 ${clampText(lastReport.summaryTitle || '本轮生效', 6)}`;
-          title = `本轮生效：${lastReport.summaryTitle || '已注入'}${formatDailyBundleTitle(lastReport.dailyItems) ? `\n${formatDailyBundleTitle(lastReport.dailyItems)}` : ''}`;
+          const dailyItems = Array.isArray(lastReport.dailyItems) ? lastReport.dailyItems : [];
+          const summary = lastReport.summaryTitle || lastReport.dailySummary || '本轮生效';
+          text = (dailyItems.length > 0 ? formatDailyBundleText(dailyItems) : '') || `🃏 ${clampText(summary, 6)}`;
+          title = `本轮生效：${lastReport.dailySummary || summary}${formatDailyBundleTitle(dailyItems) ? `\n${formatDailyBundleTitle(dailyItems)}` : ''}`;
         } else if (lastReport.dailyDecisionMeta?.silence) {
           text = '🃏 本轮静默';
           title = '本轮判断为不宜插话（自然推进）';
@@ -391,26 +379,27 @@ export function createCapsuleKernel(callbacks = {}) {
   function resolveArcView(args) {
     const { globalSettings = {}, chatState = {} } = args;
     const arc = chatState.activeArc;
-    const hasArc = Boolean(arc && Array.isArray(arc.nodes) && arc.nodes.length > 0);
+    const beats = Array.isArray(arc?.beats) ? arc.beats : [];
+    const hasArc = Boolean(arc && beats.length > 0);
     const paused = Boolean(hasArc && arc.paused);
     const blocked = !globalSettings.enabled || (chatState.snoozeTurns > 0);
-    const idx = hasArc ? Math.min((arc.currentNodeIndex || 0) + 1, arc.nodes.length) : 0;
-    const nodes = hasArc ? arc.nodes.length : 0;
-    const node = hasArc ? (arc.nodes[arc.currentNodeIndex] || arc.nodes[0]) : null;
-    const busy = Boolean(hasArc && ['rolling_act', 'judging', 'rerolling_node'].includes(arc.bgStatus));
-    // 起链进度是纯过程状态，存在瞬时 store（不落盘），绝不能读已废弃的 chatState 字段。
-    const creating = Boolean(getEphemeralState('arcCreationStatus')?.active);
+    const stageIndex = hasArc ? Math.max(0, Math.min(Number(arc.stageIndex) || 0, beats.length - 1)) : 0;
+    const idx = hasArc ? stageIndex + 1 : 0;
+    const nodes = beats.length;
+    const node = hasArc ? (beats[stageIndex] || beats[0]) : null;
+    const busy = false;
+    const creating = false;
 
-    // 迷雾模式只暴露进度数字；幕间休整时给出专用提示。
-    const fog = globalSettings.arcFogCapsule === true;
-    const rest = Math.max(0, Number(chatState.arcCooldownRemaining) || 0);
+    // 顶栏迷雾只暴露进度数字，避免提前泄露节拍名。
+    const fog = globalSettings.arcFogOfWar !== false;
+    const rest = 0;
     const text = formatArcCapsule({
       idx, nodes, stage: clampText(node?.stage || '推进', 7), fog, rest,
       paused, busy, creating, hasArc,
     });
 
     const title = hasArc
-      ? `第${arc.actIndex || 1}幕 · 第${idx}/${nodes}节 · ${node?.stage || '推进'}\n目标：${node?.situationGoal || '推进当前局势'}\n点击中段打开剧本大纲${blocked && !paused ? '（当前受总开关/休眠拦截）' : ''}`
+      ? `第${arc.actNumber || 1}幕 · 第${idx}/${nodes}节 · ${node?.title || '推进'}\n主线：${arc.arcGravity || '推进当前局势'}\n点击中段打开剧本大纲${blocked && !paused ? '（当前受总开关/休眠拦截）' : ''}`
       : '当前无活跃故事链，点击中段打开起链面板';
     return { text, active: hasArc && !paused && !blocked, hasArc, paused, title };
   }
