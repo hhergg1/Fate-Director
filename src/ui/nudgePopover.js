@@ -17,6 +17,9 @@ import {
 import { ARC_REMIND_INTERVAL_DEFAULT, normalizeArcRemindInterval } from '../core/schema.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
 import { escapeHtml, showToastMessage } from './dom.js';
+import { computeNudgeGeometry } from './popoverGeometry.js';
+
+export { computeNudgeGeometry };
 
 function clampText(value, max) {
   const chars = Array.from(String(value ?? '').replace(/\s+/g, ' ').trim());
@@ -30,31 +33,6 @@ function isPureSoloFor(globalSettings, chatState) {
   } catch {
     return false;
   }
-}
-
-/**
- * 纯几何计算：宽度约 280–310，375px 屏宽内左右钳制；固定锚在胶囊下方。
- * @returns {{top:number,left:number,maxHeight:number,width:number}}
- */
-export function computeNudgeGeometry({ anchorRect = null, vw = 1024, vh = 768 } = {}) {
-  const viewportW = Math.max(240, Number(vw) || 1024);
-  const viewportH = Math.max(240, Number(vh) || 768);
-  const width = Math.round(Math.min(304, Math.max(240, viewportW - 16)));
-  const ar = anchorRect || null;
-  const anchorBottom = ar && Number.isFinite(Number(ar.bottom)) ? Number(ar.bottom) : null;
-  const anchorLeft = ar && Number.isFinite(Number(ar.left)) ? Number(ar.left) : null;
-  const anchorWidth = ar && Number.isFinite(Number(ar.width)) ? Number(ar.width) : 0;
-  let top = anchorBottom !== null ? anchorBottom + 6 : 8;
-  top = Math.max(8, Math.min(top, Math.max(8, viewportH - 140)));
-  const maxHeight = Math.max(120, Math.floor(viewportH - top - 8));
-  let left;
-  if (anchorLeft !== null) {
-    left = anchorLeft + anchorWidth / 2 - width / 2;
-  } else {
-    left = (viewportW - width) / 2;
-  }
-  left = Math.min(Math.max(8, left), Math.max(8, viewportW - width - 8));
-  return { top: Math.round(top), left: Math.round(left), maxHeight, width };
 }
 
 export function createNudgePopover({
@@ -117,24 +95,22 @@ export function createNudgePopover({
     const rect = anchor && typeof anchor.getBoundingClientRect === 'function'
       ? anchor.getBoundingClientRect()
       : null;
-    const geo = computeNudgeGeometry({ anchorRect: rect, vw, vh });
+    // 先按目标宽度铺开并测自然高度，再让共享几何决定贴锚点下方还是自动上翻。
+    const width = computeNudgeGeometry({ vw, vh }).width;
+    rootEl.style.visibility = 'hidden';
+    rootEl.style.width = `${width}px`;
+    rootEl.style.maxHeight = 'none';
+    const measuredRect = typeof rootEl.getBoundingClientRect === 'function'
+      ? rootEl.getBoundingClientRect()
+      : null;
+    const measured = Math.max(Number(rootEl.scrollHeight) || 0, Number(measuredRect?.height) || 0);
+    const popoverHeight = measured > 0 ? Math.ceil(measured) : 150;
+    const geo = computeNudgeGeometry({ anchorRect: rect, vw, vh, popoverHeight });
     rootEl.style.width = `${geo.width}px`;
     rootEl.style.maxHeight = `${geo.maxHeight}px`;
     rootEl.style.left = `${geo.left}px`;
     rootEl.style.top = `${geo.top}px`;
-    // 极限情况下（胶囊贴近视口底部）优先翻到胶囊上方，避免与胶囊重叠；
-    // 仍只写 top/left/maxHeight，不使用 bottom/inset。
-    if (rect && Number.isFinite(Number(rect.top)) && Number.isFinite(Number(rect.bottom))) {
-      const desiredBelowTop = Math.round(Number(rect.bottom) + 6);
-      const contentHeight = Math.max(Number(rootEl.scrollHeight) || 0, rootEl.getBoundingClientRect().height || 0);
-      if (desiredBelowTop !== geo.top && contentHeight > 0 && desiredBelowTop + contentHeight > vh - 8) {
-        const topAbove = Math.round(Number(rect.top) - 6 - contentHeight);
-        if (topAbove >= 8) {
-          rootEl.style.top = `${topAbove}px`;
-          rootEl.style.maxHeight = `${Math.max(60, Math.floor(vh - topAbove - 8))}px`;
-        }
-      }
-    }
+    rootEl.style.visibility = 'visible';
   }
 
   function ensureEl() {
@@ -247,12 +223,11 @@ export function createNudgePopover({
   }
 
   function openFromCapsule(anchor = null) {
-    const opened = open(anchor || null);
-    if (!opened) {
-      // 已打开时点击胶囊保持打开；若已关闭则尽量按最新状态重开。
-      if (isAvailable()) return open(anchor || null);
+    if (isOpen) {
+      render();
+      return true;
     }
-    return opened;
+    return open(anchor || null);
   }
 
   /** 生成开始：只收起浮层，不触碰 activeArc.nextRemindTurn。 */

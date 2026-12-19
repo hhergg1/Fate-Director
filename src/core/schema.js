@@ -325,6 +325,73 @@ export const ARC_CARD_SUB_STATES = Object.freeze([
 export const ARC_ENDINGS = Object.freeze(['return_normal', 'open_hook', 'with_cost', 'aftershock']);
 export const ARC_PACES = Object.freeze(['natural', 'compact']);
 export const ARC_REMIND_INTERVAL_DEFAULT = 3;
+/** 手动暗线与伏笔备忘：最多 3 条，单条 30 字，只存文本、不触发网络。 */
+export const MAX_FORESHADOW_NOTES = 3;
+export const MAX_FORESHADOW_NOTE_CHARS = 30;
+export const FLOOR_CAPSULE_POSITIONS = Object.freeze(['name_row', 'below_text']);
+export const FLOATING_BAR_MODES = Object.freeze(['floating', 'docked_input']);
+
+export function normalizeForeshadowNotes(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const usedIds = new Set();
+  for (let i = 0; i < value.length && out.length < MAX_FORESHADOW_NOTES; i += 1) {
+    const raw = asObjectOrNull(value[i]);
+    if (!raw) continue;
+    const text = normalizeString(raw.text, 200).replace(/\s+/g, ' ').trim().slice(0, MAX_FORESHADOW_NOTE_CHARS);
+    if (!text) continue;
+    let id = normalizeString(raw.id, 32).trim() || `fs_${i + 1}`;
+    if (usedIds.has(id)) {
+      let suffix = 2;
+      while (usedIds.has(`${id}_${suffix}`) && suffix < 100) suffix += 1;
+      id = `${id}_${suffix}`.slice(0, 32);
+    }
+    usedIds.add(id);
+    out.push({ id, text, resolved: raw.resolved === true });
+  }
+  return out;
+}
+
+/** 追加一条手动暗线备忘：严格最多 3 条，空文本忽略。 */
+export function appendForeshadowNote(value, text, options = {}) {
+  const notes = normalizeForeshadowNotes(value);
+  if (notes.length >= MAX_FORESHADOW_NOTES) return notes;
+  const noteText = normalizeString(text, 200).replace(/\s+/g, ' ').trim().slice(0, MAX_FORESHADOW_NOTE_CHARS);
+  if (!noteText) return notes;
+  const used = new Set(notes.map((note) => note.id));
+  let id = normalizeString(options.id, 32).trim() || `fs_${notes.length + 1}`;
+  let suffix = 2;
+  while (used.has(id) && suffix < 100) {
+    id = `${String(options.id || `fs_${notes.length + 1}`).slice(0, 28)}_${suffix}`;
+    suffix += 1;
+  }
+  return normalizeForeshadowNotes([...notes, { id, text: noteText, resolved: options.resolved === true }]);
+}
+
+/** 勾选 / 取消一条暗线备忘的「已回收」状态。 */
+export function setForeshadowNoteResolved(value, id, resolved) {
+  return normalizeForeshadowNotes(value).map((note) => (
+    note.id === id ? { ...note, resolved: resolved === true } : note
+  ));
+}
+
+export function removeForeshadowNote(value, id) {
+  return normalizeForeshadowNotes(value).filter((note) => note.id !== id);
+}
+
+/** 悬浮条位置：归一化视口比例（0–1）；缺失或损坏回退 null（交给默认停靠位）。 */
+export function normalizeFloatingBarPos(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const xRatio = Number(obj.xRatio);
+  const yRatio = Number(obj.yRatio);
+  if (!Number.isFinite(xRatio) || !Number.isFinite(yRatio)) return null;
+  return {
+    xRatio: Math.max(0, Math.min(1, xRatio)),
+    yRatio: Math.max(0, Math.min(1, yRatio)),
+  };
+}
+
 /**
  * 推进提醒间隔：合法值仅为 0（关闭）或 1–20（整数，超过 20 夹到 20，负数/非数字回退）。
  * 缺失字段（老存档 / 新建对象）回退到 fallback（全局默认 3，开局默认继承设置）。
@@ -593,6 +660,7 @@ function normalizeLastArcSetup(value) {
     endingTone: STORY_TONES.includes(obj.endingTone) ? obj.endingTone : 'return_normal',
     paceMode: ARC_PACES.includes(obj.paceMode) ? obj.paceMode : 'natural',
     remindInterval: normalizeArcRemindInterval(obj.remindInterval, ARC_REMIND_INTERVAL_DEFAULT),
+    undercurrentMode: obj.undercurrentMode === true,
   };
 }
 
@@ -656,6 +724,8 @@ export function normalizeActiveArc(raw) {
     remindInterval,
     nextRemindTurn,
     pivotArmed: arc.pivotArmed === true,
+    undercurrentMode: arc.undercurrentMode === true,
+    foreshadowNotes: normalizeForeshadowNotes(arc.foreshadowNotes),
     manualRestOverride: ARC_MANUAL_OVERRIDES.includes(arc.manualRestOverride) ? arc.manualRestOverride : null,
     endingTone: STORY_TONES.includes(arc.endingTone) ? arc.endingTone : 'return_normal',
     arcDomains,
@@ -795,6 +865,10 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     yRatio: { default: 0.35, normalize: asClampNum(0.08, 0.88) },
     xRatio: { default: 0.72, normalize: asClampNum(0, 1) },
   },
+  // v1.3.2：楼层胶囊挂载位、悬浮条停靠方式与自由位置记忆（均为显示层偏好）。
+  floorCapsulePosition: { default: 'name_row', normalize: asEnum(FLOOR_CAPSULE_POSITIONS) },
+  floatingBarMode: { default: 'floating', normalize: asEnum(FLOATING_BAR_MODES) },
+  floatingBarPos: { default: null, normalize: (value) => normalizeFloatingBarPos(value) },
   mobileFloatTipDismissed: { default: false, normalize: asBool },
   // v5.1 一次性迁移标记：老配置的安全随机池补入新模块后置 true，之后用户的手动移除不再被覆盖。
   safeRandomPoolV51: { default: false, normalize: asBool },

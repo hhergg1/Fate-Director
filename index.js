@@ -164,6 +164,8 @@ const lifecycle = createLifecycleController({
 // Register interceptor synchronously so SillyTavern always resolves manifest.generate_interceptor
 globalThis.fateDirectorInterceptor = async function fateDirectorInterceptor(chat, contextSize, abort, type) {
   try {
+    // Clear-First：在加载运行时数据之前先移除旧槽提示，避免加载失败 fail-open 时把上一轮提示词带进新生成。
+    lifecycle.clearAllExtensionPrompts();
     await ensureRuntimeData();
     return await lifecycle.handleGenerateInterceptor(chat, contextSize, abort, type);
   } catch (err) {
@@ -353,8 +355,7 @@ async function initFateDirector() {
       const cs = getChatState(host);
       const arc = cs?.activeArc;
       if (!arc) return;
-      setArcPaused(arc, arc.paused !== true);
-      saveChatState(host);
+      lifecycle.setArcPaused(arc.paused !== true);
       refreshUI();
     },
     onOpenArcPanel: (anchor) => microPanel?.openLauncher(anchor || statusBadge?.getAnchorElement()),
@@ -415,6 +416,7 @@ async function initFateDirector() {
     onOpenArcReview: () => arcReviewModal?.open(),
     onOpenDiagnostics: () => workbenchModal?.open('debug'),
     getDiagnostics,
+    clearPrompts: () => lifecycle.clearAllExtensionPrompts(),
     onStateChanged: refreshUI,
   });
   settingsDrawer.mount();
@@ -444,19 +446,18 @@ async function initFateDirector() {
       arcPause: () => {
         const cs = getChatState(host);
         if (!cs?.activeArc) return null;
-        setArcPaused(cs.activeArc, true);
-        saveChatState(host);
+        lifecycle.setArcPaused(true);
         refreshUI();
         return cs.activeArc;
       },
       arcResume: () => {
         const cs = getChatState(host);
         if (!cs?.activeArc) return null;
-        setArcPaused(cs.activeArc, false);
-        saveChatState(host);
+        lifecycle.setArcPaused(false);
         refreshUI();
         return cs.activeArc;
       },
+      clearAllExtensionPrompts: () => lifecycle.clearAllExtensionPrompts(),
     },
   });
 
@@ -581,6 +582,13 @@ async function initFateDirector() {
           });
           nudgePopover?.notifyReady();
         }, 80);
+      });
+    }
+
+    if (event_types.CHAT_CREATED) {
+      eventSource.on(event_types.CHAT_CREATED, () => {
+        // 新开聊天：即使酒馆没有伴随 CHAT_CHANGED，也必须第一时间清空注入槽并中止旧聊天残留事务。
+        lifecycle.clearLiveCue('chat_changed');
       });
     }
 

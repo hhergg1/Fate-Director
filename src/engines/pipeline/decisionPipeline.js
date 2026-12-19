@@ -14,7 +14,11 @@ import {
   rollEvent1d100,
   stagedRollToDecision,
 } from '../../diceEngine.js';
-import { composeDirectorPrompt } from '../../promptComposer.js';
+import {
+  anyDailyTrackEnabled,
+  composeDirectorPrompt,
+  filterDailyDecisionTracks,
+} from '../../promptComposer.js';
 import { isDecisionAvailable } from '../../decisionGateway.js';
 import { enforceReportByteBudget } from '../../core/reportBudget.js';
 import {
@@ -43,6 +47,7 @@ export function mapSingleReasonToStatus(reason) {
   if (reason === 'snoozed') return 'skipped_snooze';
   if (reason === 'cooldown') return 'skipped_cooldown';
   if (reason === 'empty_pool' || reason === 'empty_cards') return 'skipped_empty';
+  if (reason === 'daily_all_off') return 'skipped_off';
   return 'skipped_prob';
 }
 
@@ -158,6 +163,7 @@ function skipResult({
   dailyItems = undefined,
   decisionXray = null,
   dailyDecisionMeta = null,
+  inert = false,
 }) {
   const report = enforceReportByteBudget({
     status,
@@ -193,6 +199,7 @@ function skipResult({
     escort,
     valveMode,
     stripInlineFromUserTail,
+    inert,
   };
 }
 
@@ -219,7 +226,24 @@ export async function runDecisionPipeline({
   fetchImpl = null,
 }) {
   const injectionMode = globalSettings?.injectionMode || 'user_tail';
-  const stripInlineFromUserTail = Boolean(inlineSpec);
+  const masterEnabled = globalSettings?.enabled !== false;
+  const rawDiceSettings = globalSettings?.dice || {};
+  // 与 promptComposer.resolvePromptGates 同口径：无进行中故事链或暂停中的故事链视同关闭。
+  const arcModuleEnabled = globalSettings?.arcEnabled !== false
+    && Boolean(chatState?.activeArc)
+    && chatState.activeArc.paused !== true;
+  const dailyTracksOn = anyDailyTrackEnabled(globalSettings);
+  const anyModuleEnabled = masterEnabled && (
+    arcModuleEnabled
+    || (chatState?.dailyEnabled !== false && dailyTracksOn)
+    || rawDiceSettings.playerDiceEnabled !== false
+    || rawDiceSettings.eventDiceEnabled === true
+  );
+  const playerDiceEnabled = masterEnabled && rawDiceSettings.playerDiceEnabled !== false;
+  const eventDiceEnabled = masterEnabled && rawDiceSettings.eventDiceEnabled === true;
+  const dailyModuleEnabled = masterEnabled && chatState?.dailyEnabled !== false && dailyTracksOn;
+  const inlineRollSpec = playerDiceEnabled ? inlineSpec : null;
+  const stripInlineFromUserTail = Boolean(inlineRollSpec);
   const injectSlot = buildInjectSlot(injectionMode);
   const isSwipeOrRegen = type === 'swipe' || type === 'regenerate';
 
@@ -239,28 +263,50 @@ export async function runDecisionPipeline({
     return { ...blocked, blocked: true };
   }
 
+  // P0 双闸门短路：总开关关闭，或故事链/日常/行动骰/事件骰四个子模块全部关闭时，
+  // 不读运行时/词库、不摇骰、不调决策模型，只提交一条空注入报告并保留全部挂起状态。
+  if (!masterEnabled || !anyModuleEnabled) {
+    const status = masterEnabled ? 'skipped_off' : 'skipped_disabled';
+    return skipResult({
+      status,
+      reasonText: masterEnabled
+        ? '全部注入模块均已关闭，本轮不注入、不消费挂起、不推进楼层。'
+        : `${SKIP_REASON_TEXT.skipped_disabled}（本轮不注入、不消费挂起、不推进楼层）`,
+      chatState,
+      valveMode: 'open',
+      reservePlan: baseReserve(chatState, { usedForce: false, usedSkipNextTurn: false }),
+      turnIndex: probe?.turnCount || 0,
+      isSwipeOrRegen,
+      dailyActive: false,
+      stripInlineFromUserTail,
+      injectSlot,
+      inert: true,
+    });
+  }
+
   const lexicon = runtimeData?.storyLexicon || null;
-  const stagedRoll = chatState?.stagedRoll || null;
+  const stagedRoll = playerDiceEnabled ? (chatState?.stagedRoll || null) : null;
   const stagedDecision = stagedRoll && stagedRoll.roll != null
     ? stagedRollToDecision(stagedRoll, { chatState, runtimeData, globalSettings })
     : null;
   const diceSettings = getDiceSettings(globalSettings);
-  const playerDiceEnabled = diceSettings.playerDiceEnabled !== false;
-  const eventDiceEnabled = diceSettings.eventDiceEnabled === true;
-  const autoDice = chatState?.diceAutoEveryTurn === true;
+  const armedEvent = eventDiceEnabled ? armedEventRoll : null;
+  const armedDailyForTurn = dailyModuleEnabled ? armedDailyCue : null;
+  const autoDice = playerDiceEnabled && chatState?.diceAutoEveryTurn === true;
   const autoSpec = autoDice && playerDiceEnabled ? { mode: 'normal', modifier: 0, intent: '' } : null;
-  const armedSpec = inlineSpec || armedOneShotRoll || null;
+  const armedPlayer = playerDiceEnabled ? armedOneShotRoll : null;
+  const armedSpec = inlineRollSpec || armedPlayer || null;
   const effectiveRollSpec = armedSpec || (stagedDecision
     ? { mode: stagedDecision.mode, modifier: stagedDecision.modifier, intent: stagedDecision.intent, scaleId: stagedDecision.dialId }
     : autoSpec);
-  const preRolledDice = !inlineSpec && stagedDecision ? stagedDecision : null;
-  const preRolledEvent = armedEventRoll && armedEventRoll.roll != null
-    ? describeArmedRoll(armedEventRoll, chatState, runtimeData, globalSettings)
+  const preRolledDice = !inlineRollSpec && stagedDecision ? stagedDecision : null;
+  const preRolledEvent = armedEvent && armedEvent.roll != null
+    ? describeArmedRoll(armedEvent, chatState, runtimeData, globalSettings)
     : null;
-  const eventSpec = armedEventRoll || (autoDice && eventDiceEnabled ? { mode: 'normal', modifier: 0, intent: '' } : null);
+  const eventSpec = armedEvent || (autoDice && eventDiceEnabled ? { mode: 'normal', modifier: 0, intent: '' } : null);
   const hasDice = Boolean(armedSpec || preRolledDice || (playerDiceEnabled && autoDice) || eventSpec || preRolledEvent);
 
-  // 三引擎独立判定：总开关/休眠仅暂停日常与故事链，1d100 永远独立。
+  // 总开关是唯一顶层闸门；休眠只暂停日常与故事链，动作/事件骰由各自子开关控制。
   const masterAwake = globalSettings?.enabled !== false && !(chatState?.snoozeTurns > 0);
   const domainContext = resolveDomainContext(globalSettings, chatState);
   const dailyIsPureSolo = domainContext.isPureSolo === true;
@@ -290,8 +336,8 @@ export async function runDecisionPipeline({
     }
   }
   const arcActive = Boolean(arcForTurn && arcForTurn.paused !== true);
-  const valveMode = arcActive
-    ? resolveDailyValveMode(arcForTurn, globalSettings, { armedDailyCue })
+  const valveMode = arcActive && dailyModuleEnabled
+    ? resolveDailyValveMode(arcForTurn, globalSettings, { armedDailyCue: armedDailyForTurn })
     : 'open';
   const escort = arcActive && valveMode === 'escort';
   const escortDomains = escort ? resolveEscortNegativeDomains(arcForTurn, domainContext.activeDomains) : null;
@@ -307,45 +353,61 @@ export async function runDecisionPipeline({
     && !isSwipeOrRegen
     && !effectiveRollSpec
     && !chatState?.stagedCue
-    && !armedDailyCue
+    && !armedDailyForTurn
     && probe?.lastUserHash
     && chatState?.lastGroupUserHash === probe.lastUserHash,
   );
   const dailyActive = Boolean(
     masterAwake
     && chatState?.dailyEnabled !== false
+    && dailyTracksOn
     && !chatState?.skipNextTurn
     && !groupDeduped,
   );
-  const activeStaged = dailyActive ? (chatState?.stagedCue || null) : null;
-  const armedDailyDecision = armedDailyCue
+  const filterStagedCue = (staged) => {
+    if (!staged) return null;
+    const original = staged.singleDecision || null;
+    if (!original) return null;
+    const filtered = filterDailyDecisionTracks(original, globalSettings);
+    if (!filtered) return null;
+    return filtered === original ? staged : { ...staged, singleDecision: filtered };
+  };
+  const activeStaged = dailyActive ? filterStagedCue(chatState?.stagedCue || null) : null;
+  const armedDecisionRaw = armedDailyForTurn && dailyActive
     ? {
       triggered: true,
-      kind: armedDailyCue.mode || 'card',
-      items: Array.isArray(armedDailyCue.items) ? armedDailyCue.items : [],
-      moduleId: armedDailyCue.moduleId || '',
-      moduleName: armedDailyCue.moduleName || '',
-      moduleIcon: armedDailyCue.moduleIcon || '🃏',
-      cardId: armedDailyCue.cardId || '',
-      title: armedDailyCue.title || '',
-      level: armedDailyCue.intensity || 'L1',
-      mood: armedDailyCue.mood || '',
-      focus: armedDailyCue.focus || '',
-      cueText: armedDailyCue.cue || '',
-      motifs: Array.isArray(armedDailyCue.motifs) ? armedDailyCue.motifs : [],
-      phase: armedDailyCue.phase || null,
-      lens: armedDailyCue.lens || null,
-      contrast: armedDailyCue.contrast || null,
-      subtraction: armedDailyCue.subtraction || null,
-      foreshadow: armedDailyCue.foreshadow || null,
-      shuffleUpdate: armedDailyCue.moduleId && armedDailyCue.moduleId !== 'contrast'
-        ? { moduleId: armedDailyCue.moduleId, cardId: armedDailyCue.cardId || '', reset: false }
+      kind: armedDailyForTurn.mode || 'card',
+      items: Array.isArray(armedDailyForTurn.items) ? armedDailyForTurn.items : [],
+      moduleId: armedDailyForTurn.moduleId || '',
+      moduleName: armedDailyForTurn.moduleName || '',
+      moduleIcon: armedDailyForTurn.moduleIcon || '🃏',
+      cardId: armedDailyForTurn.cardId || '',
+      title: armedDailyForTurn.title || '',
+      level: armedDailyForTurn.intensity || 'L1',
+      mood: armedDailyForTurn.mood || '',
+      focus: armedDailyForTurn.focus || '',
+      cueText: armedDailyForTurn.cue || '',
+      motifs: Array.isArray(armedDailyForTurn.motifs) ? armedDailyForTurn.motifs : [],
+      phase: armedDailyForTurn.phase || null,
+      lens: armedDailyForTurn.lens || null,
+      contrast: armedDailyForTurn.contrast || null,
+      subtraction: armedDailyForTurn.subtraction || null,
+      foreshadow: armedDailyForTurn.foreshadow || null,
+      shuffleUpdate: armedDailyForTurn.moduleId && armedDailyForTurn.moduleId !== 'contrast'
+        ? { moduleId: armedDailyForTurn.moduleId, cardId: armedDailyForTurn.cardId || '', reset: false }
         : null,
       armedDaily: true,
     }
     : null;
+  const armedDailyDecision = armedDecisionRaw
+    ? filterDailyDecisionTracks(armedDecisionRaw, globalSettings)
+    : null;
 
   const decisionOn = globalSettings?.dailySelectorMode === 'decision' && isDecisionAvailable(globalSettings);
+  const reserveBase = (extra = {}) => baseReserve(chatState, {
+    usedSkipNextTurn: Boolean(chatState?.skipNextTurn) && dailyModuleEnabled,
+    ...extra,
+  });
 
   // Swipe / 重生成联动：纯计算，不写回任何状态。
   let swipeStagedCue = activeStaged;
@@ -357,7 +419,7 @@ export async function runDecisionPipeline({
   const swipeRerollActive = Boolean(
     globalSettings?.swipePolicy === 'reroll'
     && isSwipeOrRegen
-    && !inlineSpec
+    && !inlineRollSpec
     && turnHistory
     && turnHistory.userHash === probe?.lastUserHash,
   );
@@ -389,7 +451,7 @@ export async function runDecisionPipeline({
         }
       }
     }
-    const wantDice = autoDice || turnHistory.originalRollMeta?.hadRoll === true;
+    const wantDice = playerDiceEnabled && (autoDice || turnHistory.originalRollMeta?.hadRoll === true);
     if (wantDice) {
       if (chatState?.stagedRoll?.manualStaged === true) {
         swipePreRolledDice = stagedRollToDecision(chatState.stagedRoll, { chatState, runtimeData, globalSettings });
@@ -405,10 +467,10 @@ export async function runDecisionPipeline({
       }
       swipeRollSpec = null;
     }
-    const wantEvent = eventDiceEnabled || turnHistory.originalRollMeta?.hadEvent === true;
+    const wantEvent = eventDiceEnabled;
     if (wantEvent) {
-      if (armedEventRoll?.manualStaged === true) {
-        swipePreRolledEvent = describeArmedRoll(armedEventRoll, chatState, runtimeData, globalSettings);
+      if (armedEvent?.manualStaged === true) {
+        swipePreRolledEvent = describeArmedRoll(armedEvent, chatState, runtimeData, globalSettings);
       } else {
         const meta = turnHistory.originalRollMeta?.eventRollMeta || {};
         swipePreRolledEvent = rollEvent1d100(meta, chatState, runtimeData, globalSettings, rng);
@@ -426,7 +488,7 @@ export async function runDecisionPipeline({
         reasonText: SKIP_REASON_TEXT.skipped_group_dedup,
         chatState,
         valveMode,
-        reservePlan: baseReserve(chatState),
+        reservePlan: reserveBase(),
         turnIndex: probe?.turnCount || 0,
         isSwipeOrRegen,
         dailyActive,
@@ -447,7 +509,7 @@ export async function runDecisionPipeline({
       reasonText: SKIP_REASON_TEXT[status] || '本轮机位为空',
       chatState,
       valveMode,
-      reservePlan: baseReserve(chatState),
+      reservePlan: reserveBase(),
       turnIndex: probe?.turnCount || 0,
       isSwipeOrRegen,
       dailyActive,
@@ -462,9 +524,9 @@ export async function runDecisionPipeline({
   const lockedLast = (
     (globalSettings?.swipePolicy || 'lock') === 'lock'
     && isSwipeOrRegen
-    && !inlineSpec
-    && !armedOneShotRoll
-    && !armedDailyCue
+    && !inlineRollSpec
+    && !armedPlayer
+    && !armedDailyForTurn
     && !swipeRerollActive
     && !swipeStagedCue
     && lastLock
@@ -473,11 +535,16 @@ export async function runDecisionPipeline({
     && lastLock.decision.cueText
     && (!lastLock.decision.arcDecision || arcActive)
     && (!lastLock.decision.singleDecision || dailyActive)
+    && (!lastLock.decision.singleDecision
+      || Boolean(filterDailyDecisionTracks(lastLock.decision.singleDecision, globalSettings)))
   ) ? lastLock.decision : null;
 
-  const usedForce = Boolean(forceNextTrigger);
+  const usedForce = Boolean(forceNextTrigger) && dailyModuleEnabled;
   const forceDaily = usedForce || swipeRerollActive || Boolean(swipeStagedCue?.manualStaged);
-  let singleDecision = armedDailyDecision || swipeStagedCue?.singleDecision || (lockedLast ? (lockedLast.singleDecision || null) : null);
+  let singleDecision = filterDailyDecisionTracks(
+    armedDailyDecision || swipeStagedCue?.singleDecision || (lockedLast ? (lockedLast.singleDecision || null) : null),
+    globalSettings,
+  );
   const coreLocked = Boolean(singleDecision);
   let decisionXray = null;
   let brainMeta = null;
@@ -507,7 +574,7 @@ export async function runDecisionPipeline({
           escort,
           valveMode,
           escortDomains,
-          armedDailyCue,
+          armedDailyCue: armedDailyForTurn,
           arcOverride: arcForTurn,
           excludeCardIds: swipeRerollExcludes,
           force: forceDaily,
@@ -543,20 +610,25 @@ export async function runDecisionPipeline({
       });
     }
   }
+  singleDecision = filterDailyDecisionTracks(singleDecision, globalSettings);
 
-  let diceDecision = lockedLast
-    ? (lockedLast.diceDecision || null)
-    : (swipePreRolledDice || (swipeRollSpec
-      ? roll1d100(swipeRollSpec, chatState, runtimeData, globalSettings, rng)
-      : null));
+  let diceDecision = playerDiceEnabled
+    ? (lockedLast
+      ? (lockedLast.diceDecision || null)
+      : (swipePreRolledDice || (swipeRollSpec
+        ? roll1d100(swipeRollSpec, chatState, runtimeData, globalSettings, rng)
+        : null)))
+    : null;
   if (diceDecision && !diceDecision.visibility) {
     diceDecision = { ...diceDecision, visibility: diceSettings.visibilityMode };
   }
-  let eventDiceDecision = lockedLast
-    ? (lockedLast.eventDiceDecision || null)
-    : (swipePreRolledEvent || (swipeEventSpec
-      ? rollEvent1d100(swipeEventSpec, chatState, runtimeData, globalSettings, rng)
-      : null));
+  let eventDiceDecision = eventDiceEnabled
+    ? (lockedLast
+      ? (lockedLast.eventDiceDecision || null)
+      : (swipePreRolledEvent || (swipeEventSpec
+        ? rollEvent1d100(swipeEventSpec, chatState, runtimeData, globalSettings, rng)
+        : null)))
+    : null;
   if (eventDiceDecision && !eventDiceDecision.visibility) {
     eventDiceDecision = {
       ...eventDiceDecision,
@@ -572,7 +644,7 @@ export async function runDecisionPipeline({
     escort,
     valveMode,
     subState: arcDecision?.subState || null,
-    armedDailyCue,
+    armedDailyCue: armedDailyForTurn,
   });
 
   const composed = composeDirectorPrompt({
@@ -584,22 +656,24 @@ export async function runDecisionPipeline({
     valveMode,
     directiveStrength: globalSettings?.directiveStrength || 'standard',
     allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
+    globalSettings,
+    chatState,
   });
   const cueText = composed.fullText;
   const promptMeta = composed.meta;
 
-  const reservePlan = baseReserve(chatState, {
-    stagedRollId: swipePreRolledDice ? (chatState?.stagedRoll?.id || null) : null,
+  const reservePlan = reserveBase({
+    stagedRollId: playerDiceEnabled && swipePreRolledDice ? (chatState?.stagedRoll?.id || null) : null,
     stagedCueId: swipeStagedCue && chatState?.stagedCue && swipeStagedCue === chatState.stagedCue
       ? (chatState.stagedCue.id || 'staged')
       : null,
-    usedStagedCue: Boolean(swipeStagedCue) && !armedDailyCue && swipeStagedCue === chatState?.stagedCue,
-    hadArmedRoll: Boolean(armedOneShotRoll) && !inlineSpec,
-    armedRollId: inlineSpec ? null : (armedOneShotRoll?.armedId || null),
-    hadArmedEventRoll: Boolean(armedEventRoll),
-    armedEventId: armedEventRoll?.armedId || null,
-    hadArmedDailyCue: Boolean(armedDailyCue),
-    armedDailyId: armedDailyCue?.armedId || null,
+    usedStagedCue: Boolean(swipeStagedCue) && !armedDailyForTurn && swipeStagedCue === chatState?.stagedCue,
+    hadArmedRoll: Boolean(armedPlayer) && !inlineRollSpec,
+    armedRollId: inlineRollSpec ? null : (armedPlayer?.armedId || null),
+    hadArmedEventRoll: Boolean(armedEvent),
+    armedEventId: armedEvent?.armedId || null,
+    hadArmedDailyCue: Boolean(armedDailyForTurn),
+    armedDailyId: armedDailyForTurn?.armedId || null,
     usedForce,
   });
 

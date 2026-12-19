@@ -33,6 +33,27 @@ export const TURN_STATES = Object.freeze({
 const TERMINAL_STATES = new Set([TURN_STATES.COMMITTED, TURN_STATES.ABORTED]);
 
 /**
+ * 清空本插件在扩展提示词槽里的残留文本。
+ * 只动 PROMPT_TAG 自己的键，绝不触碰酒馆内置提示词或其他插件槽位。
+ */
+export function clearAllExtensionPrompts(host) {
+  try {
+    const promptType = host?.extension_prompt_types?.IN_CHAT ?? 1;
+    host?.setExtensionPrompt?.(PROMPT_TAG, '', promptType, 0, false);
+    return true;
+  } catch (err) {
+    recordDiagnostic({
+      scope: 'turnTransaction.clearExtensionPrompts',
+      level: 'warn',
+      code: 'PROMPT_CLEAR_FAILED',
+      message: err?.message || 'setExtensionPrompt clear failed',
+      detail: null,
+    });
+    return false;
+  }
+}
+
+/**
  * 当前聊天身份指纹：优先 ST 的 chatId，其次角色/群组 + 首条消息指纹。
  * 注意：不含 chat.length，避免生成中新增楼层导致同聊天误判。
  */
@@ -326,6 +347,7 @@ export function createTurnTransactionManager({
 
   // ---------- 事务状态动作 ----------
   function prepare(pipelineResult, context = {}) {
+    clearAllExtensionPrompts(host);
     if (current && !TERMINAL_STATES.has(current.state)) abort('superseded');
 
     const tx = {
@@ -346,6 +368,7 @@ export function createTurnTransactionManager({
       valveMode: pipelineResult.valveMode || pipelineResult.decision?.valveMode || 'open',
       turnHistory: context.turnHistory || null,
       reserved: { ...(pipelineResult.reservePlan || {}) },
+      inert: pipelineResult.inert === true,
       endedCleanupTimer: null,
       createdAt: Date.now(),
     };
@@ -548,6 +571,14 @@ export function createTurnTransactionManager({
     const chatState = getChatState(host);
     const { decision, report } = tx;
 
+    // 双闸门短路轮：只记录「本轮空注入」报告，不更新锁定、不消费任何挂起与调度状态。
+    if (tx.inert) {
+      if (report) chatState.lastTurnReport = report;
+      saveChatState(host);
+      onStateUpdated?.();
+      return { committed: true, msgIndex: resolvedIndex, report, decision, inert: true };
+    }
+
     if (report) chatState.lastTurnReport = report;
     if (tx.isGroup && tx.userHash) chatState.lastGroupUserHash = tx.userHash;
     if (tx.userHash) chatState.lastTurnLock = { userHash: tx.userHash, decision: compactLockDecision(decision) };
@@ -577,8 +608,8 @@ export function createTurnTransactionManager({
     } else if (tx.reserved.usedStagedCue) {
       chatState.stagedCue = null;
     }
-    if (tx.reserved.usedForce || forceNextTrigger) forceNextTrigger = false;
-    if (tx.reserved.usedSkipNextTurn || chatState.skipNextTurn) chatState.skipNextTurn = false;
+    if (tx.reserved.usedForce) forceNextTrigger = false;
+    if (tx.reserved.usedSkipNextTurn) chatState.skipNextTurn = false;
 
     if (chatState.snoozeTurns > 0) chatState.snoozeTurns = Math.max(0, chatState.snoozeTurns - 1);
 
@@ -852,6 +883,7 @@ export function createTurnTransactionManager({
     const chatState = getChatState(host);
     const next = !(chatState.diceAutoEveryTurn === true);
     chatState.diceAutoEveryTurn = next;
+    clearAllExtensionPrompts(host);
     if (!next) {
       chatState.stagedRoll = null;
       armedOneShotRoll = null;
@@ -980,5 +1012,6 @@ export function createTurnTransactionManager({
     stageEventRoll,
     rerollTopbarEventDice,
     toggleArmedEventRoll,
+    clearAllExtensionPrompts: () => clearAllExtensionPrompts(host),
   };
 }

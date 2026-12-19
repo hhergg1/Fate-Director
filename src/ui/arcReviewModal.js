@@ -11,7 +11,16 @@ import {
   ARC_REMIND_QUICK_VALUES,
   formatRemindHint,
 } from '../constants.js';
-import { ARC_REMIND_INTERVAL_DEFAULT, normalizeArcRemindInterval } from '../core/schema.js';
+import {
+  ARC_REMIND_INTERVAL_DEFAULT,
+  MAX_FORESHADOW_NOTES,
+  MAX_FORESHADOW_NOTE_CHARS,
+  appendForeshadowNote,
+  normalizeArcRemindInterval,
+  normalizeForeshadowNotes,
+  removeForeshadowNote,
+  setForeshadowNoteResolved,
+} from '../core/schema.js';
 import {
   SUB_STATE_ICONS,
   SUB_STATE_LABELS,
@@ -132,6 +141,58 @@ export function createArcReviewModal({
     render();
   }
 
+  function applyReviewUndercurrent(enabled) {
+    if (isLocked()) return;
+    const { chatState } = readState();
+    const arc = chatState.activeArc;
+    if (!arc) return;
+    mutateArc(arc, (target) => { target.undercurrentMode = enabled === true; });
+    saveChatState(host);
+    onStateChanged?.();
+    render();
+  }
+
+  function addReviewMemo(rawText) {
+    if (isLocked()) return;
+    const { chatState } = readState();
+    const arc = chatState.activeArc;
+    if (!arc) return;
+    const next = appendForeshadowNote(arc.foreshadowNotes, rawText, {
+      id: `fs_${Date.now().toString(36)}_${(arc.foreshadowNotes?.length || 0) + 1}`,
+    });
+    if (next.length === normalizeForeshadowNotes(arc.foreshadowNotes).length) return;
+    mutateArc(arc, (target) => { target.foreshadowNotes = next; });
+    saveChatState(host);
+    onStateChanged?.();
+    render();
+  }
+
+  function setReviewMemoResolved(id, resolved) {
+    if (isLocked()) return;
+    const { chatState } = readState();
+    const arc = chatState.activeArc;
+    if (!arc) return;
+    mutateArc(arc, (target) => {
+      target.foreshadowNotes = setForeshadowNoteResolved(target.foreshadowNotes, id, resolved);
+    });
+    saveChatState(host);
+    onStateChanged?.();
+    render();
+  }
+
+  function removeReviewMemo(id) {
+    if (isLocked()) return;
+    const { chatState } = readState();
+    const arc = chatState.activeArc;
+    if (!arc) return;
+    mutateArc(arc, (target) => {
+      target.foreshadowNotes = removeForeshadowNote(target.foreshadowNotes, id);
+    });
+    saveChatState(host);
+    onStateChanged?.();
+    render();
+  }
+
   function syncReviewRemindUi(root, value) {
     const normalized = normalizeArcRemindInterval(value, ARC_REMIND_INTERVAL_DEFAULT);
     for (const btn of root.querySelectorAll('[data-fd-review-remind]')) {
@@ -179,8 +240,8 @@ export function createArcReviewModal({
           <span>🎯 ${escapeHtml((beat.vectorAffinity || []).join(' / ') || '自动镜头')}</span>
         </div>
         ${beat.structuralTask ? `<div class="fd-review-beat-task">${escapeHtml(beat.structuralTask)}</div>` : ''}
-        <label class="fd-review-focus-label" for="fd_review_beat_focus_${index}">✏️ 临时焦点（≤120 字）</label>
-        <input type="text" class="fd-input" id="fd_review_beat_focus_${index}" maxlength="120" data-fd-review-beat-focus="${index}" value="${escapeHtml(beat.beatFocusNote || '')}" placeholder="给这一节加一句临时重点，发送时跟随本幕节奏注入"${locked ? ' disabled' : ''}>
+        <label class="fd-review-focus-label" for="fd_review_beat_focus_${index}">✏️ 本节阶段目标（选填 · 防 AI 跳步抢跑）</label>
+        <input type="text" class="fd-input" id="fd_review_beat_focus_${index}" maxlength="120" data-fd-review-beat-focus="${index}" value="${escapeHtml(beat.beatFocusNote || '')}" placeholder="如：仅限摸清规矩与首次受阻"${locked ? ' disabled' : ''}>
       </div>`;
   }
 
@@ -233,6 +294,7 @@ export function createArcReviewModal({
     const pace = arc.paceMode === 'compact' ? 'compact' : 'natural';
     const paceCopy = ARC_PACE_COPY[pace];
     const remind = normalizeArcRemindInterval(arc.remindInterval, ARC_REMIND_INTERVAL_DEFAULT);
+    const notes = normalizeForeshadowNotes(arc.foreshadowNotes);
 
     backdrop.innerHTML = `
       <div class="fd-modal fd-arc-review-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 故事链剧本大纲">
@@ -250,11 +312,11 @@ export function createArcReviewModal({
           ${locked ? '<div class="fd-notice fd-notice-warn"><span class="fd-notice-text">⏳ 命运演算中：本轮落地前暂不可改大纲，避免与已发送的牌序错位。</span></div>' : ''}
           <section class="fd-card">
             <div class="fd-card-title">
-              <span>🧲 全幕唯一主线（最高锚点）</span>
+              <span>🧲 全幕长线远景</span>
               <span class="fd-muted-note">当前节奏：${escapeHtml(paceCopy.label)} · ${escapeHtml(endingLabel(lexicon, arc.endingTone))}</span>
             </div>
-            <input type="text" class="fd-input" id="fd_review_gravity" maxlength="160" value="${escapeHtml(arc.arcGravity || '')}" placeholder="一句话主轴：始终作为最高锚点"${locked ? ' disabled' : ''}>
-            <div class="fd-muted-note">主线是软引力：玩家转向别处时顺着方向软转，不硬拉。修改后立即落盘。</div>
+            <input type="text" class="fd-input" id="fd_review_gravity" maxlength="160" value="${escapeHtml(arc.arcGravity || '')}" placeholder="一句话写下全幕长线远景：故事的最终去向"${locked ? ' disabled' : ''}>
+            <div class="fd-muted-note">远景是软引力，不是本轮硬任务：角色先按自身逻辑行动，玩家转向别处时顺着方向软转，不硬拉。修改后立即落盘。</div>
           </section>
 
           <section class="fd-card fd-review-pacing-card" id="fd_review_pacing_card">
@@ -270,6 +332,13 @@ export function createArcReviewModal({
               </div>
             </div>
             <div class="fd-muted-note fd-arc-pace-hint" id="fd_review_pace_hint">${escapeHtml(paceCopy.desc)}</div>
+            <div class="fd-review-control-row fd-review-undercurrent-row">
+              <label class="fd-review-check">
+                <input type="checkbox" id="fd_review_undercurrent" ${arc.undercurrentMode === true ? 'checked' : ''}${locked ? ' disabled' : ''}>
+                <span>🌊 暗线潜行</span>
+              </label>
+              <span class="fd-muted-note">前期只埋细节不直奔主题，适合慢热与悬疑；P3/P4 自动解除</span>
+            </div>
             <div class="fd-review-control-row fd-review-remind-row">
               <span class="fd-review-control-label">⏰ 推进提醒（每 X 轮 / 0 关闭）</span>
               <div class="fd-arc-remind-quick">
@@ -281,6 +350,30 @@ export function createArcReviewModal({
               </label>
             </div>
             <div class="fd-muted-note" id="fd_review_remind_hint">${escapeHtml(formatRemindHint(remind))}</div>
+          </section>
+
+          <section class="fd-card fd-review-memo-card" id="fd_review_memo_card">
+            <div class="fd-card-title">
+              <span>🌊 暗线与伏笔备忘（${notes.length}/${MAX_FORESHADOW_NOTES}）</span>
+              <span class="fd-muted-note">≤${MAX_FORESHADOW_NOTE_CHARS} 字 / 条 · 已回收条目自动停止注入</span>
+            </div>
+            <div class="fd-review-memo-add">
+              <input type="text" class="fd-input" id="fd_review_memo_input" maxlength="${MAX_FORESHADOW_NOTE_CHARS}" placeholder="输入一条暗线或伏笔备忘（≤${MAX_FORESHADOW_NOTE_CHARS} 字）"${locked || notes.length >= MAX_FORESHADOW_NOTES ? ' disabled' : ''}>
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_review_memo_add" ${locked || notes.length >= MAX_FORESHADOW_NOTES ? 'disabled' : ''}>＋ 添加</button>
+            </div>
+            <div class="fd-review-memo-list">
+              ${notes.length === 0
+                ? '<div class="fd-muted-note">暂无备忘。前期记下想埋的暗线，后期自然会提醒 AI 顺势回收。</div>'
+                : notes.map((note) => `
+                  <div class="fd-review-memo-item${note.resolved ? ' fd-resolved' : ''}" data-fd-review-memo-item="${escapeHtml(note.id)}">
+                    <label class="fd-review-memo-check">
+                      <input type="checkbox" data-fd-review-memo-resolve="${escapeHtml(note.id)}"${note.resolved ? ' checked' : ''}${locked ? ' disabled' : ''}>
+                      <span>${escapeHtml(note.text)}</span>
+                    </label>
+                    <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-review-memo-remove="${escapeHtml(note.id)}" aria-label="删除备忘"${locked ? ' disabled' : ''}>✕</button>
+                  </div>`).join('')}
+            </div>
+            <div class="fd-muted-note">前期作为存根防忘，高潮与尾声自动提醒 AI 顺势回收。</div>
           </section>
 
           <section class="fd-card">
@@ -462,6 +555,32 @@ export function createArcReviewModal({
       if (isLocked()) return;
       applyReviewRemind(e.target.value);
     });
+    root.querySelector('#fd_review_undercurrent')?.addEventListener('change', (e) => {
+      applyReviewUndercurrent(e.target.checked === true);
+    });
+    const addMemo = () => {
+      const input = root.querySelector('#fd_review_memo_input');
+      const value = String(input?.value || '').trim();
+      if (!value) return;
+      addReviewMemo(value);
+      if (root.querySelector('#fd_review_memo_card')) root.querySelector('#fd_review_memo_input')?.focus?.();
+    };
+    root.querySelector('#fd_review_memo_add')?.addEventListener('click', addMemo);
+    root.querySelector('#fd_review_memo_input')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      addMemo();
+    });
+    for (const checkbox of root.querySelectorAll('[data-fd-review-memo-resolve]')) {
+      checkbox.addEventListener('change', (e) => {
+        setReviewMemoResolved(checkbox.getAttribute('data-fd-review-memo-resolve'), e.target.checked === true);
+      });
+    }
+    for (const button of root.querySelectorAll('[data-fd-review-memo-remove]')) {
+      button.addEventListener('click', () => {
+        removeReviewMemo(button.getAttribute('data-fd-review-memo-remove'));
+      });
+    }
 
     for (const input of root.querySelectorAll('[data-fd-review-beat-focus]')) {
       input.addEventListener('change', (e) => {

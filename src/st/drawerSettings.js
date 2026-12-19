@@ -10,6 +10,7 @@ import { THEMES } from '../constants.js';
 import { reportError } from '../core/diagnostics.js';
 import { t } from '../core/i18n.js';
 import { escapeHtml } from '../ui/dom.js';
+import { clearAllExtensionPrompts } from '../engines/pipeline/turnTransaction.js';
 
 const VALID_THEME_IDS = new Set(THEMES.map((theme) => theme.id));
 
@@ -63,6 +64,7 @@ export function createSettingsDrawer({
   onOpenDiagnostics,
   getDiagnostics,
   getErrorCount,
+  clearPrompts,
   onStateChanged,
 }) {
   let rootEl = null;
@@ -164,6 +166,8 @@ export function createSettingsDrawer({
   function toggleMaster() {
     const gs = safeGlobalSettings();
     gs.enabled = gs.enabled === false;
+    if (typeof clearPrompts === 'function') clearPrompts();
+    else clearAllExtensionPrompts(host);
     persistGlobal();
     onStateChanged?.();
     refresh();

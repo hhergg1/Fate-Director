@@ -850,6 +850,12 @@ export function buildArcTurnDecision(activeArc, lexicon, options = {}) {
     isFinal: isFinal,
     isPureSolo,
     pacing: ARC_PACES.includes(activeArc.paceMode) ? activeArc.paceMode : 'natural',
+    undercurrentMode: activeArc.undercurrentMode === true,
+    foreshadowNotes: Array.isArray(activeArc.foreshadowNotes)
+      ? activeArc.foreshadowNotes
+        .filter((note) => note && typeof note.text === 'string' && note.text.trim())
+        .map((note) => ({ id: note.id, text: asText(note.text, 30), resolved: note.resolved === true }))
+      : [],
   };
 }
 

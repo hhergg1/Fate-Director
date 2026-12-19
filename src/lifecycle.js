@@ -1,18 +1,17 @@
 /** 生命周期控制器（v3）：只负责编排；规划/事务/故事链分别委托 engines/pipeline 与 engines/arc。 */
-import { PROMPT_TAG } from './constants.js';
 import { getGlobalSettings, getChatState, saveChatState, saveGlobalSettings } from './storage.js';
 import { probeContext } from './contextProbe.js';
 import { stripInlineRoll } from './inlineRollParser.js';
 import { registerDiceRuntimeProvider } from './diceEngine.js';
 import { planSingleTurn, previewNextDailyCue, resolveDomainContext } from './singleTurnEngine.js';
-import { composeCuePrompt } from './promptComposer.js';
-import { reportError, debugLog } from './core/diagnostics.js';
+import { composeCuePrompt, resolvePromptGates } from './promptComposer.js';
+import { debugLog } from './core/diagnostics.js';
 import {
   hydrateArcState,
   setArcPaused as setArcPausedState,
 } from './storyArcEngine.js';
 import { runDecisionPipeline } from './engines/pipeline/decisionPipeline.js';
-import { createTurnTransactionManager } from './engines/pipeline/turnTransaction.js';
+import { createTurnTransactionManager, clearAllExtensionPrompts } from './engines/pipeline/turnTransaction.js';
 
 const PENDING_CLEAR_REASONS = new Set(['stopped', 'chat_changed', 'blocked_type', 'message_deleted']);
 
@@ -60,6 +59,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const gs = getGlobalSettings(host);
     gs.dice = gs.dice || {};
     gs.dice.playerDiceEnabled = value === true;
+    clearPromptsForDisabled('disabled');
     saveGlobalSettings(host);
     onStateUpdated?.();
     return gs.dice.playerDiceEnabled;
@@ -70,13 +70,19 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     return setPlayerDiceEnabled(!(gs.dice?.playerDiceEnabled !== false));
   }
 
-  function toggleEventDiceEnabled() {
+  function setEventDiceEnabled(value) {
     const gs = getGlobalSettings(host);
     gs.dice = gs.dice || {};
-    gs.dice.eventDiceEnabled = !(gs.dice.eventDiceEnabled === true);
+    gs.dice.eventDiceEnabled = value === true;
+    clearPromptsForDisabled('disabled');
     saveGlobalSettings(host);
     onStateUpdated?.();
     return gs.dice.eventDiceEnabled;
+  }
+
+  function toggleEventDiceEnabled() {
+    const gs = getGlobalSettings(host);
+    return setEventDiceEnabled(!(gs.dice?.eventDiceEnabled === true));
   }
 
   /**
@@ -108,7 +114,11 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const current = turn.getArmedDailyCue();
     return armNextDailyCue({ excludeCardId: current?.cardId || null });
   }
-  const toggleDiceAutoEveryTurn = () => turn.toggleDiceAutoEveryTurn();
+  const toggleDiceAutoEveryTurn = async () => {
+    const result = await turn.toggleDiceAutoEveryTurn();
+    clearPromptsForDisabled('disabled');
+    return result;
+  };
   const rerollTopbarDice = () => turn.rerollTopbarDice();
 
   // ---------- 设置开关 ----------
@@ -148,6 +158,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       wakeMasterIfNeeded();
       chatState.skipNextTurn = false;
     }
+    clearPromptsForDisabled('disabled');
     saveChatState(host);
     onStateUpdated?.();
     return { enabled: next, stagedCue: chatState.stagedCue || null };
@@ -173,6 +184,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const next = Boolean(paused);
     setArcPausedState(arc, next);
     if (!next) { wakeMasterIfNeeded(); cs.skipNextTurn = false; }
+    clearPromptsForDisabled('disabled');
     saveChatState(host); onStateUpdated?.(); return { paused: next, arc };
   }
 
@@ -218,12 +230,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   }
 
   function clearLiveCue(reason = '') {
-    try {
-      const promptType = host?.extension_prompt_types?.IN_CHAT ?? 1;
-      host?.setExtensionPrompt?.(PROMPT_TAG, '', promptType, 0, false);
-    } catch (err) {
-      reportError('lifecycle.clearLiveCue', err, { reason });
-    }
+    clearAllExtensionPrompts(host);
     if (PENDING_CLEAR_REASONS.has(reason)) {
       invalidateIntercept();
       turn.abort(reason);
@@ -232,6 +239,13 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
       resetTurnMemory();
       turn.resetTransient();
     }
+  }
+
+  /** 开关关闭/拦截器启动时的 Clear-First：清槽、吊销在途拦截并中止未提交事务。 */
+  function clearPromptsForDisabled(reason = 'disabled') {
+    clearAllExtensionPrompts(host);
+    invalidateIntercept();
+    turn.abort(reason);
   }
 
   /** 清空跨回合内存记忆：上一轮报告与同轮去重历史不得串到新聊天。 */
@@ -411,17 +425,25 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
 
   // ---------- 决策管线 / 事务机 ----------
   async function handleGenerateInterceptor(chat, _contextSize, abort, type) {
+    clearAllExtensionPrompts(host);
     const guard = beginIntercept(abort);
     try {
       const chatState = getChatState(host);
       const globalSettings = getGlobalSettings(host);
       const probe = probeContext(host, chat);
-      const inlineStripped = probe.lastUserIndex >= 0 && Array.isArray(chat) && chat[probe.lastUserIndex]
-        ? stripInlineRoll(chat[probe.lastUserIndex].mes || '')
-        : { rollSpec: null };
-      const runtimeData = await getRuntimeData();
-      // 旧档迁移 / 切聊后：先补齐派生域与预抽手牌，再进入只读 prepare 管线。
-      if (hydrateArcForTurn(chatState, runtimeData, globalSettings)) saveChatState(host);
+      const gates = resolvePromptGates({ globalSettings, chatState });
+      const modulesOn = gates.anyModuleEnabled;
+      let inlineSpec = null;
+      let runtimeData = null;
+      if (modulesOn) {
+        const inlineStripped = probe.lastUserIndex >= 0 && Array.isArray(chat) && chat[probe.lastUserIndex]
+          ? stripInlineRoll(chat[probe.lastUserIndex].mes || '')
+          : { rollSpec: null };
+        inlineSpec = inlineStripped.rollSpec || null;
+        runtimeData = await getRuntimeData();
+        // 旧档迁移 / 切聊后：先补齐派生域与预抽手牌，再进入只读 prepare 管线。
+        if (hydrateArcForTurn(chatState, runtimeData, globalSettings)) saveChatState(host);
+      }
 
       const result = await runDecisionPipeline({
         host,
@@ -430,7 +452,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
         runtimeData,
         probe,
         type,
-        inlineSpec: inlineStripped.rollSpec || null,
+        inlineSpec,
         armedOneShotRoll: turn.getArmedRoll(),
         armedEventRoll: turn.getArmedEventRoll(),
         armedDailyCue: turn.getArmedDailyCue(),
@@ -450,7 +472,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
         return;
       }
 
-      rememberTurn(probe.lastUserHash, result.decision);
+      if (!result.inert) rememberTurn(probe.lastUserHash, result.decision);
 
       if ((globalSettings.injectionMode || 'user_tail') !== 'd0_system') clearLiveCue('user_tail_mode');
       turn.prepare(result, {
@@ -467,6 +489,30 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   }
 
   function handleChatCompletionPromptReady(eventData) {
+    const pending = turn.getPendingTurn();
+    if (pending && !pending.inert && pending.cueText) {
+      const gates = resolvePromptGates({
+        globalSettings: getGlobalSettings(host),
+        chatState: getChatState(host),
+      });
+      const decision = pending.decision || {};
+      const keys = new Set((pending.report?.segmentsMeta || []).map((meta) => meta?.key).filter(Boolean));
+      const usesArc = keys.has('arc') || Boolean(decision.arcDecision);
+      const usesDaily = keys.has('daily') || Boolean(decision.singleDecision?.triggered);
+      const usesPlayerDice = keys.has('playerDice') || Boolean(decision.diceDecision);
+      const usesEventDice = keys.has('eventDice') || Boolean(decision.eventDiceDecision);
+      const gateMismatch = gates.disabled
+        || (usesArc && !gates.arcEnabled)
+        || (usesDaily && !gates.dailyEnabled)
+        || (usesPlayerDice && !gates.playerDiceEnabled)
+        || (usesEventDice && !gates.eventDiceEnabled);
+      if (gateMismatch) {
+        clearAllExtensionPrompts(host);
+        turn.abort('disabled');
+        onStateUpdated?.();
+        return { attached: false, reason: 'disabled' };
+      }
+    }
     const res = turn.attachToPromptReady(eventData);
     if (res.attached) onStateUpdated?.();
     return res;
@@ -578,7 +624,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     clearLiveCue, sweepPendingTurnAfterGenerationEnd, dryRunPreview,
     getArmedRoll, setArmedRoll, toggleArmedRoll,
     getArmedEventRoll, clearArmedEventRoll, stageEventRoll, rerollTopbarEventDice, toggleArmedEventRoll,
-    setPlayerDiceEnabled, togglePlayerDiceEnabled, toggleEventDiceEnabled,
+    setPlayerDiceEnabled, togglePlayerDiceEnabled, setEventDiceEnabled, toggleEventDiceEnabled,
     getArmedDailyCue, clearArmedDailyCue, cancelArmedDaily, cancelArmedRoll, armNextDailyCue, rerollArmedDailyCue,
     getStagedRoll, clearStagedRoll, stageDiceRoll, rerollStagedRoll,
     setDiceVisibility, rerollLastDiceForSwipe, getDiceState,
@@ -592,6 +638,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     reconcileAfterMessageDeleted, getInFlightTurn,
     resetTurnMemory, resetTransient,
     getTransactionState: () => turn.getTransactionState(),
+    clearAllExtensionPrompts: () => clearPromptsForDisabled('disabled'),
     getChatToken: () => turn.computeChatToken(),
     getTurnHistory: () => (turnHistory
       ? { userHash: turnHistory.userHash, triedCardIds: [...turnHistory.triedCardIds], originalRollMeta: turnHistory.originalRollMeta }

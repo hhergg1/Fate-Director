@@ -298,6 +298,7 @@ function copyArcFields(target, source) {
   for (const key of [
     'arcVersion', 'actNumber', 'paused', 'arcGravity', 'selectedThemes', 'skeletonId', 'beats',
     'stageIndex', 'turnsInBeat', 'totalTurnsSpent', 'paceMode', 'remindInterval', 'nextRemindTurn',
+    'undercurrentMode', 'foreshadowNotes',
     'pivotArmed', 'manualRestOverride',
     'endingTone', 'arcDomains', 'intensityTier', 'starvation', 'twist', 'recentVectorIds',
     'usedVectorCycle', 'usedWordIds', 'pendingHand', 'lastFloorSnapshot',

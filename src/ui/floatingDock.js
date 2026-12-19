@@ -8,7 +8,7 @@
  * 所有 fixed 元素只写 left / top，并显式 right/bottom:auto、transform:none：
  * 酒馆移动端 html 高度可能塌缩为 0，任何 bottom:0 / inset:0 都会飞出视口。
  */
-import { normalizeFloatingPos } from '../core/schema.js';
+import { normalizeFloatingBarPos, normalizeFloatingPos } from '../core/schema.js';
 import { saveGlobalSettings } from '../storage.js';
 import { showToastMessage } from './dom.js';
 import { APP_DISPLAY_NAME } from '../constants.js';
@@ -76,13 +76,39 @@ export function computeDesktopBarPosition({
   const width = clamp(Number(barWidth) || 520, 120, Math.max(120, vw - safe * 2));
   const height = clamp(Number(barHeight) || 36, 24, Math.max(24, vh - safe * 2));
   const x = clamp(Number(xRatio) || 0, 0, 1);
-  const y = clamp(Number(yRatio) || 0, 0.08, 0.88);
+  const y = clamp(Number(yRatio) || 0, 0, 1);
   return {
     left: Math.round(clamp(x * (vw - width), safe, Math.max(safe, vw - width - safe))),
     top: Math.round(clamp(y * (vh - height), safe, Math.max(safe, vh - height - safe))),
     width,
     height,
   };
+}
+
+/**
+ * 恢复电脑端自由悬浮条的保存位置：优先新字段 floatingBarPos，旧档回退
+ * floatingPos，再按当前视口重新计算并钳制在安全范围内（缩屏不会飞出）。
+ */
+export function resolveFloatingBarPosition({
+  floatingBarPos,
+  floatingPos,
+  viewportWidth,
+  viewportHeight,
+  barWidth = 520,
+  barHeight = 36,
+  margin = SAFE_MARGIN,
+} = {}) {
+  const stored = normalizeFloatingBarPos(floatingBarPos);
+  const legacy = normalizeFloatingPos(floatingPos && typeof floatingPos === 'object' ? floatingPos : {});
+  return computeDesktopBarPosition({
+    viewportWidth,
+    viewportHeight,
+    barWidth,
+    barHeight,
+    margin,
+    xRatio: stored ? stored.xRatio : legacy.xRatio,
+    yRatio: stored ? stored.yRatio : legacy.yRatio,
+  });
 }
 
 /**
@@ -154,7 +180,7 @@ export function resolveDesktopFloatingPosFromPoint({
   const topClamped = clamp(Number(top) || 0, safe, Math.max(safe, vh - height - safe));
   return {
     xRatio: leftClamped / Math.max(1, vw - width),
-    yRatio: clamp(topClamped / Math.max(1, vh - height), 0.08, 0.88),
+    yRatio: clamp(topClamped / Math.max(1, vh - height), 0, 1),
   };
 }
 
@@ -196,8 +222,11 @@ export function createFloatingDock({
   let documentClickListener = null;
   let resizeListener = null;
   let visualViewportListener = null;
+  let globalPointerEndListener = null;
   let lastMode = null;
   let overlayWasOpen = false;
+  let resizeTimer = null;
+  let dockedActive = false;
 
   function isDesktop() {
     return isDesktopViewport(viewportSize().width);
@@ -221,6 +250,47 @@ export function createFloatingDock({
       width: Number.isFinite(width) && width > 100 ? width : fallbackWidth,
       height: Number.isFinite(height) && height > 24 ? height : fallbackHeight,
     };
+  }
+
+  function resolveFormSheld() {
+    if (typeof document === 'undefined') return null;
+    try {
+      return document.getElementById?.('form_sheld')
+        || document.querySelector?.('#form_sheld')
+        || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function attachDockedBar(formEl) {
+    if (!miniBarEl || !formEl) return;
+    if (miniBarEl.parentNode !== formEl) {
+      if (typeof formEl.insertBefore === 'function') {
+        try {
+          formEl.insertBefore(miniBarEl, formEl.firstChild || null);
+        } catch {
+          formEl.appendChild?.(miniBarEl);
+        }
+      } else {
+        formEl.appendChild?.(miniBarEl);
+      }
+    }
+    miniBarEl.classList?.add?.('fd-floating-bar--docked');
+    dockedActive = true;
+  }
+
+  function leaveDocked() {
+    if (miniBarEl) {
+      miniBarEl.classList?.remove?.('fd-floating-bar--docked');
+      const parent = miniBarEl.parentNode;
+      if (parent && parent !== rootEl) {
+        if (typeof parent.removeChild === 'function') parent.removeChild(miniBarEl);
+        else miniBarEl.remove?.();
+      }
+      if (rootEl && miniBarEl.parentNode !== rootEl) rootEl.appendChild(miniBarEl);
+    }
+    dockedActive = false;
   }
 
   // ---------- DOM ----------
@@ -332,17 +402,25 @@ export function createFloatingDock({
   function teardownRoot() {
     clearTimeout(idleTimer);
     clearTimeout(snapTimer);
+    clearTimeout(resizeTimer);
     idleTimer = null;
     snapTimer = null;
+    resizeTimer = null;
     drag = null;
     expanded = false;
     if (view) kernel.destroyView(view);
     view = null;
+    if (miniBarEl?.parentNode && miniBarEl.parentNode !== rootEl) {
+      const parent = miniBarEl.parentNode;
+      if (typeof parent.removeChild === 'function') parent.removeChild(miniBarEl);
+      else miniBarEl.remove?.();
+    }
     rootEl?.remove?.();
     rootEl = null;
     orbEl = null;
     miniBarEl = null;
     capsulesEl = null;
+    dockedActive = false;
     unbindGlobalListeners();
   }
 
@@ -365,6 +443,13 @@ export function createFloatingDock({
       visualViewportListener = () => onViewportChange();
       window.visualViewport?.addEventListener?.('resize', visualViewportListener);
     }
+    if (typeof window !== 'undefined' && !globalPointerEndListener) {
+      // Pointer Events 不可用或捕获丢失时，鼠标 / 触摸松手仍必须落盘位置。
+      globalPointerEndListener = () => onPointerUp();
+      window.addEventListener('pointerup', globalPointerEndListener);
+      window.addEventListener('mouseup', globalPointerEndListener);
+      window.addEventListener('touchend', globalPointerEndListener);
+    }
   }
 
   function unbindGlobalListeners() {
@@ -378,12 +463,22 @@ export function createFloatingDock({
     }
     resizeListener = null;
     visualViewportListener = null;
+    if (globalPointerEndListener && typeof window !== 'undefined') {
+      window.removeEventListener?.('pointerup', globalPointerEndListener);
+      window.removeEventListener?.('mouseup', globalPointerEndListener);
+      window.removeEventListener?.('touchend', globalPointerEndListener);
+    }
+    globalPointerEndListener = null;
   }
 
   function onViewportChange() {
     if (!rootEl) return;
     if (isDesktop()) expanded = false;
-    syncLayout();
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      if (rootEl) syncLayout();
+    }, 80);
   }
 
   // ---------- 定位 ----------
@@ -399,13 +494,13 @@ export function createFloatingDock({
       const size = rectSize(miniBarEl, 520, 36);
       currentWidth = size.width;
       currentHeight = size.height;
-      const next = computeDesktopBarPosition({
+      const next = resolveFloatingBarPosition({
+        floatingBarPos: gs.floatingBarPos,
+        floatingPos: gs.floatingPos,
         viewportWidth: vw,
         viewportHeight: vh,
         barWidth: size.width,
         barHeight: size.height,
-        xRatio: pos.xRatio,
-        yRatio: pos.yRatio,
       });
       currentLeft = next.left;
       currentTop = next.top;
@@ -453,7 +548,7 @@ export function createFloatingDock({
   // ---------- 拖拽 ----------
 
   function beginDrag(e) {
-    if (!rootEl || (e.button != null && e.button !== 0)) return;
+    if (!rootEl || dockedActive || (e.button != null && e.button !== 0)) return;
     wake();
     drag = {
       id: e.pointerId,
@@ -476,7 +571,7 @@ export function createFloatingDock({
   }
 
   function onBarPointerDown(e) {
-    if (!isDesktop()) return;
+    if (dockedActive || !isDesktop()) return;
     if (e.target?.closest?.('button, input, a, [data-no-drag]')) return;
     beginDrag(e);
   }
@@ -520,7 +615,7 @@ export function createFloatingDock({
         barWidth: currentWidth,
         barHeight: currentHeight,
       });
-      gs.floatingPos = normalizeFloatingPos({ ...(gs.floatingPos || {}), ...pos });
+      gs.floatingBarPos = normalizeFloatingBarPos(pos);
       saveGlobalSettings(host);
       positionRoot();
     } else {
@@ -549,7 +644,7 @@ export function createFloatingDock({
   // ---------- 展开 / 收起（手机） ----------
 
   function expand() {
-    if (isDesktop()) return;
+    if (dockedActive || isDesktop()) return;
     expanded = true;
     orbEl?.setAttribute('aria-expanded', 'true');
     wake();
@@ -601,6 +696,7 @@ export function createFloatingDock({
   function applyTheme() {
     const theme = getGlobalSettings()?.theme || 'native';
     rootEl?.setAttribute('data-fd-theme', theme);
+    miniBarEl?.setAttribute('data-fd-theme', theme);
   }
 
   function wake() {
@@ -626,8 +722,24 @@ export function createFloatingDock({
     if (!rootEl) return;
     const desktop = isDesktop();
     const overlay = Boolean(isOverlayOpen?.());
+    const gs = getGlobalSettings() || {};
+    const wantsDocked = (gs.floatingBarMode || 'floating') === 'docked_input';
+    const formEl = wantsDocked ? resolveFormSheld() : null;
+    const useDocked = wantsDocked && Boolean(formEl);
     applyTheme();
     updateOrbStatus();
+
+    if (useDocked) {
+      overlayWasOpen = overlay;
+      expanded = false;
+      orbEl?.setAttribute?.('aria-expanded', 'false');
+      attachDockedBar(formEl);
+      if (orbEl) orbEl.style.display = 'none';
+      if (miniBarEl) miniBarEl.style.display = overlay ? 'none' : '';
+      rootEl.style.display = 'none';
+      return;
+    }
+    if (dockedActive) leaveDocked();
 
     if (overlay) {
       overlayWasOpen = true;
@@ -708,5 +820,6 @@ export function createFloatingDock({
     collapse,
     destroy,
     getRootElement: () => rootEl,
+    isDocked: () => dockedActive,
   };
 }

@@ -24,6 +24,7 @@ import { listAvailableProfiles, testWriterConnection } from '../core/writerChann
 import { callDecisionModel } from '../decisionAdapter.js';
 import { describeDecisionProvider, getDecisionProvider, listDecisionProviders } from '../decisionProviders.js';
 import { clearDecisionFailureCooldown, getDecisionReadiness } from '../decisionGateway.js';
+import { clearAllExtensionPrompts } from '../engines/pipeline/turnTransaction.js';
 import {
   DICE_TIER_COLORS,
   autoAlignDiceScale,
@@ -47,6 +48,8 @@ import {
   ARC_REMIND_INTERVAL_DEFAULT,
   createDefaultGlobalSettings,
   enforceUiDisplayInvariants,
+  FLOATING_BAR_MODES,
+  FLOOR_CAPSULE_POSITIONS,
   normalizeArcRemindInterval,
 } from '../core/schema.js';
 import { fetchModelList } from '../core/modelFetcher.js';
@@ -343,6 +346,10 @@ let cardDomainFilter = 'ALL';
   let pendingDeleteCardId = null;
   // 展开全文的卡片 id（跨 render 保留）。
   const expandedCardIds = new Set();
+  const clearPromptSlots = () => {
+    if (typeof lifecycle?.clearAllExtensionPrompts === 'function') return lifecycle.clearAllExtensionPrompts();
+    return clearAllExtensionPrompts(host);
+  };
 // 首屏全量渲染阈值：≤600 条一次画完（v6.0 共 516 卡）；更多则用 IntersectionObserver 滚动追加，绝不设不可达上限。
 const CARD_RENDER_ALL_LIMIT = 600;
   const CARD_RENDER_CHUNK = 200;
@@ -602,6 +609,28 @@ const CARD_RENDER_ALL_LIMIT = 600;
         { value: 'wand_only', label: '🪄 仅小魔棒' },
       ],
     });
+    const floorCapsuleSeg = segmented({
+      name: 'floor-capsule-position',
+      value: gs.floorCapsulePosition === 'below_text' ? 'below_text' : 'name_row',
+      attrName: 'data-fd-floor-capsule',
+      size: 'sm',
+      block: true,
+      options: [
+        { value: 'name_row', label: '消息名字行' },
+        { value: 'below_text', label: '正文下方' },
+      ],
+    });
+    const floatingBarSeg = segmented({
+      name: 'floating-bar-mode',
+      value: gs.floatingBarMode === 'docked_input' ? 'docked_input' : 'floating',
+      attrName: 'data-fd-floating-bar-mode',
+      size: 'sm',
+      block: true,
+      options: [
+        { value: 'floating', label: '自由悬浮（记住位置）' },
+        { value: 'docked_input', label: '停靠输入区上方' },
+      ],
+    });
 
     return `
       <div class="fd-hub-head">
@@ -625,6 +654,21 @@ const CARD_RENDER_ALL_LIMIT = 600;
             ? '仅小魔棒形态必须保留入口，否则将无法再打开面板（已自动锁定）。'
             : `关闭后扩展菜单里不再出现「${APP_DISPLAY_NAME}」一行。`,
           controlHtml: `<input type="checkbox" id="fd_show_wand_entry" ${gs.showWandEntry !== false || (gs.uiDisplayMode || 'floor') === 'wand_only' ? 'checked' : ''} ${(gs.uiDisplayMode || 'floor') === 'wand_only' ? 'disabled' : ''}>`,
+        })}
+        ${settingRow({
+          title: '楼层胶囊位置',
+          desc: '「消息名字行」在角色名右侧显示三引擎胶囊；「正文下方」挂到消息正文之后，避免窄屏挤占名字行。',
+          controlHtml: floorCapsuleSeg,
+        })}
+        ${settingRow({
+          title: '悬浮条显示方式',
+          desc: '自由悬浮可拖动并记住位置；停靠输入区上方会全宽贴合输入框工具区顶部，不遮挡既有按钮。仅「悬浮窗」形态生效，选择停靠会自动切到悬浮窗。',
+          controlHtml: floatingBarSeg,
+        })}
+        ${settingRow({
+          title: '重置悬浮条位置',
+          desc: '清除已记住的自由悬浮坐标并恢复默认位置；不改变当前显示形态。',
+          controlHtml: '<button type="button" class="fd-btn fd-mini-chip" id="fd_reset_floating_bar_pos" data-fd-reset-floating-bar>↺ 重置位置</button>',
         })}
       </section>
 
@@ -1725,7 +1769,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
     else paneHtml = renderRulesHub(gs, cs);
 
     backdrop.innerHTML = `
-      <div class="fd-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 深度工作台">
+      <div class="fd-modal fd-workbench-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 深度工作台">
         <div class="fd-modal-head">
           <strong class="fd-modal-title">${APP_DISPLAY_NAME} 工作台 <span class="fd-scope-badge">全局默认</span></strong>
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-modal-close" id="fd_wb_close" aria-label="关闭工作台">✕</button>
@@ -1841,6 +1885,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
         gs.dailySelectorMode = preset.dailySelectorMode;
         gs.decision = gs.decision || {};
         gs.decision.enabled = preset.decisionEnabled;
+        clearPromptSlots();
         saveGlobalSettings(host);
         onStateChanged?.();
         render();
@@ -2479,6 +2524,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
       gs.decision.enabled = true;
       clearDecisionFailureCooldown();
       syncLegacyDecisionFields();
+      clearPromptSlots();
       saveGlobalSettings(host);
       onStateChanged?.();
       render();
@@ -2488,6 +2534,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
       gs.decision.enabled = e.target.checked;
       if (e.target.checked) syncLegacyDecisionFields();
       clearDecisionFailureCooldown();
+      clearPromptSlots();
       saveGlobalSettings(host);
       onStateChanged?.();
       render();
@@ -2802,6 +2849,31 @@ const CARD_RENDER_ALL_LIMIT = 600;
       onStateChanged?.();
       render();
     });
+    bindSegmented('data-fd-floor-capsule', (value) => {
+      gs.floorCapsulePosition = FLOOR_CAPSULE_POSITIONS.includes(value) ? value : 'name_row';
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
+    bindSegmented('data-fd-floating-bar-mode', (value) => {
+      const nextMode = FLOATING_BAR_MODES.includes(value) ? value : 'floating';
+      gs.floatingBarMode = nextMode;
+      if (nextMode === 'docked_input' && gs.uiDisplayMode !== 'floating') {
+        gs.uiDisplayMode = 'floating';
+        enforceUiDisplayInvariants(gs);
+      }
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
+    backdrop.querySelector('#fd_reset_floating_bar_pos')?.addEventListener('click', () => {
+      const defaults = createDefaultGlobalSettings();
+      gs.floatingBarPos = null;
+      gs.floatingPos = defaults.floatingPos;
+      saveGlobalSettings(host);
+      onStateChanged?.();
+      render();
+    });
     backdrop.querySelector('#fd_show_wand_entry')?.addEventListener('change', (e) => {
       gs.showWandEntry = Boolean(e.target.checked);
       enforceUiDisplayInvariants(gs);
@@ -2876,6 +2948,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
           const num = backdrop.querySelector(`[data-fd-funnel-num="${key}"]`);
           if (range) range.disabled = !box.checked;
           if (num) num.disabled = !box.checked;
+          clearPromptSlots();
           saveGlobalSettings(host);
         });
       }

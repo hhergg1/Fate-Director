@@ -10,6 +10,7 @@
  */
 import { saveChatState } from '../storage.js';
 import { escapeHtml } from './dom.js';
+import { computeHandPopoverGeometry } from './popoverGeometry.js';
 import {
   HAND_STATE_LABELS,
   SUB_STATE_ICONS,
@@ -22,8 +23,15 @@ import {
   skipToNextBeat,
   togglePendingHandLock,
 } from '../storyArcEngine.js';
+import {
+  MAX_FORESHADOW_NOTES,
+  appendForeshadowNote,
+  normalizeForeshadowNotes,
+} from '../core/schema.js';
 import { VALVE_LABELS, resolveDailyValveMode } from '../engines/arc/arcOrchestration.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
+
+export { computeHandPopoverGeometry };
 
 function viewportSize() {
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
@@ -58,6 +66,8 @@ export function createHandPopover({
   let twistRevealed = false;
   let editingFocus = false;
   let focusDraft = '';
+  let memoExpanded = false;
+  let memoDraft = '';
 
   function currentArc() {
     return getChatState?.()?.activeArc || null;
@@ -91,6 +101,8 @@ export function createHandPopover({
     isOpen = false;
     editingFocus = false;
     focusDraft = '';
+    memoExpanded = false;
+    memoDraft = '';
     if (rootEl) {
       rootEl.style.display = 'none';
       rootEl.innerHTML = '';
@@ -103,39 +115,32 @@ export function createHandPopover({
     if (!rootEl || !isOpen) return;
     const { vw, vh } = viewportSize();
     const anchor = resolveAnchor();
-    const width = Math.min(330, Math.max(238, vw - 16));
+    const width = computeHandPopoverGeometry({ vw, vh }).width;
     rootEl.style.visibility = 'hidden';
     rootEl.style.display = 'flex';
     rootEl.style.width = `${width}px`;
     rootEl.style.maxHeight = 'none';
-    rootEl.style.left = '8px';
-    rootEl.style.top = '8px';
-    const measured = Math.max(80, rootEl.getBoundingClientRect?.().height || 0);
+    const measuredRect = typeof rootEl.getBoundingClientRect === 'function'
+      ? rootEl.getBoundingClientRect()
+      : null;
+    const measured = Math.max(
+      Number(rootEl.scrollHeight) || 0,
+      Number(measuredRect?.height) || 0,
+      80,
+    );
     const anchorRect = anchor && typeof anchor.getBoundingClientRect === 'function'
       ? anchor.getBoundingClientRect()
       : null;
-    const usable = Boolean(anchorRect && (anchorRect.width > 0 || anchorRect.height > 0));
-    let left;
-    let top;
-    if (usable) {
-      left = Math.min(Math.max(8, anchorRect.left), Math.max(8, vw - width - 8));
-      const placeBelow = anchorRect.bottom < vh * 0.55;
-      if (placeBelow) {
-        top = anchorRect.bottom + 6;
-      } else {
-        top = anchorRect.top - Math.min(measured, Math.max(120, vh - 16)) - 6;
-      }
-    } else {
-      left = Math.max(8, (vw - width) / 2);
-      top = 8;
-    }
-    const maxHeight = Math.max(160, vh - 16);
-    const effectiveHeight = Math.min(measured, maxHeight);
-    top = Math.max(8, Math.min(top, Math.max(8, vh - effectiveHeight - 8)));
-    const appliedMaxHeight = Math.max(140, vh - top - 8);
-    rootEl.style.left = `${Math.round(left)}px`;
-    rootEl.style.top = `${Math.round(top)}px`;
-    rootEl.style.maxHeight = `${Math.round(appliedMaxHeight)}px`;
+    const geo = computeHandPopoverGeometry({
+      anchorRect: anchorRect || null,
+      vw,
+      vh,
+      popoverHeight: Math.ceil(measured),
+    });
+    rootEl.style.left = `${geo.left}px`;
+    rootEl.style.top = `${geo.top}px`;
+    rootEl.style.width = `${geo.width}px`;
+    rootEl.style.maxHeight = `${geo.maxHeight}px`;
     rootEl.style.visibility = 'visible';
   }
 
@@ -224,6 +229,8 @@ export function createHandPopover({
       twistRevealed = false;
       editingFocus = false;
       focusDraft = '';
+      memoExpanded = false;
+      memoDraft = '';
     }
     const inFlight = Boolean(getInFlight?.());
     const fogOn = gs.arcFogOfWar !== false;
@@ -239,6 +246,8 @@ export function createHandPopover({
     const twistMasked = Boolean(twist) && !twistRevealed;
     const beat = arc.beats?.[Math.min(arc.stageIndex || 0, Math.max(0, (arc.beats?.length || 1) - 1))];
     const focusNote = beat?.beatFocusNote || '';
+    const allNotes = normalizeForeshadowNotes(arc.foreshadowNotes);
+    const unresolvedNotes = allNotes.filter((note) => note.resolved !== true);
     const disabledAttr = inFlight ? ' disabled aria-disabled="true"' : '';
     const actionTitle = inFlight ? '命运演算中，暂不可改牌' : '';
     const beats = Array.isArray(arc.beats) ? arc.beats : [];
@@ -287,6 +296,26 @@ export function createHandPopover({
         </div>`
       : '';
 
+    const memoHtml = unresolvedNotes.length > 0
+      ? `<div class="fd-hand-memo">
+          <div class="fd-hand-memo-head">
+            <span class="fd-hand-memo-label">🌊 暗线备忘（${unresolvedNotes.length}条）</span>
+            ${allNotes.length < MAX_FORESHADOW_NOTES
+              ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="memo-expand"${inFlight ? ' disabled aria-disabled="true"' : ''} title="记下一条想埋或想收的暗线（≤25 字）">＋ 记一条</button>`
+              : `<span class="fd-muted-note">已达 ${MAX_FORESHADOW_NOTES} 条上限</span>`}
+          </div>
+          ${memoExpanded && allNotes.length < MAX_FORESHADOW_NOTES
+            ? `<div class="fd-hand-memo-editor">
+                <input type="text" class="fd-input" id="fd_hand_memo_input" maxlength="25" value="${escapeHtml(memoDraft)}" placeholder="新增一条暗线备忘（≤25 字）"${disabledAttr}>
+                <div class="fd-hand-memo-actions">
+                  <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-hand-action="memo-add"${disabledAttr}>保存</button>
+                  <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-hand-action="memo-cancel">取消</button>
+                </div>
+              </div>`
+            : ''}
+        </div>`
+      : '';
+
     const focusEditor = editingFocus
       ? `<div class="fd-hand-focus-editor">
           <input type="text" class="fd-input" id="fd_hand_focus_input" maxlength="120" value="${escapeHtml(focusDraft)}" placeholder="本轮想加的一点戏 / 临时焦点（≤120 字）" ${disabledAttr}>
@@ -316,6 +345,7 @@ export function createHandPopover({
       <div class="fd-hand-body">
         ${cardsHtml}
         ${fogOverlay}
+        ${memoHtml}
       </div>
       <div class="fd-hand-actions">
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll" ${disabledAttr} title="${escapeHtml(actionTitle || '同相位换一张新牌（保留加戏与已激活暗牌）')}">🔄 换一招</button>
@@ -357,6 +387,21 @@ export function createHandPopover({
     }
     if (action === 'twist-hide') {
       twistRevealed = false;
+      render();
+      return;
+    }
+    if (action === 'memo-expand') {
+      memoExpanded = true;
+      render();
+      if (typeof document !== 'undefined') {
+        const input = rootEl?.querySelector('#fd_hand_memo_input');
+        input?.focus?.();
+      }
+      return;
+    }
+    if (action === 'memo-cancel') {
+      memoExpanded = false;
+      memoDraft = '';
       render();
       return;
     }
@@ -412,6 +457,22 @@ export function createHandPopover({
         commit();
         return;
       }
+      case 'memo-add': {
+        const input = typeof document !== 'undefined' ? rootEl?.querySelector('#fd_hand_memo_input') : null;
+        const value = String(input ? input.value : memoDraft || '').replace(/\s+/g, ' ').trim().slice(0, 25);
+        const notes = normalizeForeshadowNotes(arc.foreshadowNotes);
+        if (!value || notes.length >= MAX_FORESHADOW_NOTES) {
+          render();
+          return;
+        }
+        arc.foreshadowNotes = appendForeshadowNote(notes, value, {
+          id: `fs_${Date.now().toString(36)}_${notes.length + 1}`,
+        });
+        memoExpanded = false;
+        memoDraft = '';
+        commit();
+        return;
+      }
       case 'pivot': {
         armPivotNextTurn(arc, arc.pivotArmed !== true, lexicon, { dailyIsPureSolo });
         commit();
@@ -454,8 +515,21 @@ export function createHandPopover({
     });
     rootEl.addEventListener('input', (e) => {
       if (e.target?.id === 'fd_hand_focus_input') focusDraft = e.target.value;
+      if (e.target?.id === 'fd_hand_memo_input') memoDraft = e.target.value;
     });
     rootEl.addEventListener('keydown', (e) => {
+      if (e.target?.id === 'fd_hand_memo_input') {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          handleAction('memo-add');
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          handleAction('memo-cancel');
+        }
+        return;
+      }
       if (e.target?.id !== 'fd_hand_focus_input') return;
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -494,6 +568,8 @@ export function createHandPopover({
     isOpen = true;
     editingFocus = false;
     focusDraft = '';
+    memoExpanded = false;
+    memoDraft = '';
     ensureEl();
     bindRootEvents();
     render();

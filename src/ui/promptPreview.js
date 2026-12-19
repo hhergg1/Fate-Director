@@ -7,7 +7,18 @@
  */
 import { buildArcTurnDecision, resolveArcSubState } from '../engines/arc/arcWeave.js';
 import { resolveDailyValveMode, resolveEventDieTarget } from '../engines/arc/arcOrchestration.js';
-import { composeDirectorPrompt, SEGMENT_COLORS, EVENT_TARGET_SHORT, EVENT_TARGET_LABELS } from '../promptComposer.js';
+import {
+  PROMPT_DISABLED_TEXT,
+  SEGMENT_COLORS,
+  EVENT_TARGET_SHORT,
+  EVENT_TARGET_LABELS,
+  anyDailyTrackEnabled,
+  composeDirectorPrompt,
+  filterDailyDecisionTracks,
+  filterEffectiveDailyDecision,
+  isDailyTrackEnabled,
+  resolvePromptGates,
+} from '../promptComposer.js';
 import { describeArmedRoll, getDiceSettings } from '../diceEngine.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
 
@@ -26,20 +37,16 @@ function asText(value, max = 400) {
 }
 
 function isDailyLikelyAvailable(globalSettings, chatState, armedDailyCue) {
-  if (armedDailyCue) return true;
   if (globalSettings?.enabled === false) return false;
   if (chatState?.dailyEnabled === false) return false;
+  if (!anyDailyTrackEnabled(globalSettings)) return false;
   if (Number(chatState?.snoozeTurns) > 0) return false;
   if (chatState?.skipNextTurn) return false;
-  const subs = globalSettings?.dailySubModules || {};
-  const anyTrack = ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']
-    .some((key) => subs[key] !== false);
-  return anyTrack;
+  return true;
 }
 
 function hasSomeDailyTrack(globalSettings, keys) {
-  const subs = globalSettings?.dailySubModules || {};
-  return keys.some((key) => subs[key] !== false);
+  return keys.some((key) => isDailyTrackEnabled(globalSettings, key));
 }
 
 /** 把已挂起的日常 cue（previewNextDailyCue 形状）还原为 composeDirectorPrompt 的 singleDecision。 */
@@ -125,27 +132,37 @@ export function buildInspectorPreview({
   globalSettings = {},
   runtimeData = null,
   armedDailyCue = null,
+  stagedCue = null,
   armedRoll = null,
   armedEventRoll = null,
 } = {}) {
   const lex = runtimeData?.storyLexicon || null;
   const arc = chatState?.activeArc || null;
-  const arcActive = Boolean(arc && arc.paused !== true);
-  const valveMode = resolveDailyValveMode(arcActive ? arc : null, globalSettings, { armedDailyCue });
+  const gates = resolvePromptGates({ globalSettings, chatState });
+  const masterEnabled = gates.masterEnabled;
+  const arcActive = Boolean(gates.arcEnabled && arc && arc.paused !== true);
+  const dailyAvailable = gates.dailyEnabled && isDailyLikelyAvailable(globalSettings, chatState, armedDailyCue);
+  const armedCueAllowed = Boolean(dailyAvailable
+    && armedDailyCue
+    && filterDailyDecisionTracks(cueToSingleDecision(armedDailyCue), globalSettings));
+  const effectiveArmedDailyCue = armedCueAllowed ? armedDailyCue : null;
+  const stagedInput = stagedCue || chatState?.stagedCue || null;
+  const valveMode = dailyAvailable
+    ? resolveDailyValveMode(arcActive ? arc : null, globalSettings, { armedDailyCue: effectiveArmedDailyCue })
+    : 'open';
   const subState = arcActive ? resolveArcSubState(arc) : null;
   const isPureSolo = resolveDomainContext(globalSettings || {}, chatState || {}).isPureSolo === true;
   const arcDecision = arcActive ? buildArcTurnDecision(arc, lex, { valveMode, isPureSolo }) : null;
 
   const diceSettings = getDiceSettings(globalSettings || {});
-  const playerEnabled = diceSettings.playerDiceEnabled !== false;
-  const eventEnabled = diceSettings.eventDiceEnabled === true;
+  const playerEnabled = gates.playerDiceEnabled && diceSettings.playerDiceEnabled !== false;
+  const eventEnabled = gates.eventDiceEnabled && diceSettings.eventDiceEnabled === true;
   // 先按当前全局设置解析已挂起骰；明骰才展示点数，暗骰一律保持动态占位。
   const playerInfo = describeArmedRoll(armedRoll || chatState?.stagedRoll || null, chatState, runtimeData, globalSettings) || null;
   const eventInfo = describeArmedRoll(armedEventRoll || null, chatState, runtimeData, globalSettings) || null;
   const playerDecision = playerEnabled ? armedDiceDecision(playerInfo) : null;
   const eventDecision = eventEnabled ? armedDiceDecision(eventInfo) : null;
 
-  const dailyAvailable = isDailyLikelyAvailable(globalSettings, chatState, armedDailyCue);
   const dailyInEscort = valveMode === 'escort';
   const dailyKeysAllowed = valveMode === 'escort'
     ? ['negativeConstraints']
@@ -153,7 +170,12 @@ export function buildInspectorPreview({
       ? ['contrast', 'foreshadowing', 'negativeConstraints']
       : ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints'];
   const dailyTracksAvailable = dailyAvailable && hasSomeDailyTrack(globalSettings, dailyKeysAllowed);
-  const singleDecision = armedDailyCue ? cueToSingleDecision(armedDailyCue) : null;
+  const stagedSingle = dailyAvailable && stagedInput
+    ? filterDailyDecisionTracks(stagedInput.singleDecision || null, globalSettings)
+    : null;
+  const singleDecision = filterEffectiveDailyDecision(armedCueAllowed
+    ? cueToSingleDecision(effectiveArmedDailyCue)
+    : stagedSingle, gates, globalSettings);
 
   const placeholders = {
     playerDice: Boolean(playerEnabled && !playerDecision),
@@ -184,7 +206,7 @@ export function buildInspectorPreview({
       escort: valveMode === 'escort',
       valveMode,
       subState,
-      armedDailyCue,
+      armedDailyCue: effectiveArmedDailyCue,
     });
     // 只要本轮日常仍需发送时摇骰，事件骰锚点就随日常是否出货而变（含已挂起事件骰）。
     if (!singleDecision && dailyAvailable && dailyTracksAvailable && !dailyInEscort) {
@@ -204,6 +226,8 @@ export function buildInspectorPreview({
     allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
     placeholders,
     preview: true,
+    globalSettings,
+    chatState,
   });
 
   return {
@@ -218,6 +242,9 @@ export function buildInspectorPreview({
     hasArc: Boolean(arcDecision),
     hasDailyCue: Boolean(singleDecision),
     placeholders,
+    gates,
+    disabled: gates.disabled,
+    disabledReason: gates.disabled ? PROMPT_DISABLED_TEXT : '',
     chars: composed.fullText.length,
     estTokens: Math.ceil(composed.fullText.length / 1.5),
   };
@@ -299,7 +326,7 @@ export function buildLastPromptView(report) {
     return {
       available: false, text: '', segments: [], tracks: null, chars: 0, estTokens: 0,
       valveMode: null, valveShort: '', eventDieTarget: null, injectSlot: '', decisionXray: null,
-      status: 'never',
+      status: 'never', reasonText: '', empty: false, disabled: false,
     };
   }
   const text = String(
@@ -329,7 +356,9 @@ export function buildLastPromptView(report) {
   const valve = ['escort', 'blend', 'open'].includes(report.valveMode) ? report.valveMode : null;
   const target = ['both', 'arc', 'daily', 'ambient'].includes(report.eventDieTarget) ? report.eventDieTarget : null;
   return {
-    available: Boolean(text),
+    available: true,
+    empty: !text,
+    disabled: !text && report.status === 'injected',
     text,
     segments: effectiveSegments,
     tracks,
@@ -342,6 +371,7 @@ export function buildLastPromptView(report) {
     injectSlot: firstText(report.injectSlot || report.deliveryCheck?.position || report.injectionMode || ''),
     decisionXray: report.decisionXray || report.dailyDecisionMeta || null,
     status: report.status || (text ? 'injected' : 'skipped'),
+    reasonText: asText(report.reasonText || report.skipReason || '', 200),
     summaryTitle: asText(report.summaryTitle || report.dailySummary || report.storyHandSummary || '', 80),
   };
 }

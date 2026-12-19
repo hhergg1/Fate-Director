@@ -116,10 +116,15 @@ function segmentsHtml(view) {
 }
 
 export function computeInspectorGeometry({ vw, vh } = {}) {
-  const width = Math.max(260, Math.min(780, Number(vw) - 16));
-  const left = Math.max(8, Math.round((Number(vw) - width) / 2));
-  const top = Number(vw) <= 680 ? 8 : 16;
-  const maxHeight = Math.max(220, Number(vh) - top - 8);
+  const viewportW = Math.max(240, Number(vw) || 1024);
+  const viewportH = Math.max(240, Number(vh) || 768);
+  // 桌面临界（>=769px）随视口放宽；窄屏保持原来的近全宽弹窗。
+  const width = viewportW >= 769
+    ? Math.max(520, Math.min(820, Math.floor(viewportW * 0.54), viewportW - 32))
+    : Math.max(260, Math.min(780, viewportW - 16));
+  const left = Math.max(8, Math.round((viewportW - width) / 2));
+  const top = viewportW <= 680 ? 8 : 16;
+  const maxHeight = Math.max(220, viewportH - top - 8);
   return { width: Math.round(width), left, top, maxHeight: Math.round(maxHeight) };
 }
 
@@ -191,7 +196,7 @@ export function createPromptInspectorModal({
     backdropEl.className = 'fd-root fd-prompt-inspector-backdrop';
     backdropEl.style.display = 'none';
     panelEl = document.createElement('div');
-    panelEl.className = 'fd-root fd-prompt-inspector';
+    panelEl.className = 'fd-root fd-prompt-inspector fd-inspector-modal';
     panelEl.setAttribute('role', 'dialog');
     panelEl.setAttribute('aria-modal', 'true');
     panelEl.setAttribute('aria-label', '总体注入词（四轨导演总令）');
@@ -220,6 +225,7 @@ export function createPromptInspectorModal({
       globalSettings,
       runtimeData,
       armedDailyCue: safeCall(getArmedDailyCue, null),
+      stagedCue: chatState?.stagedCue || null,
       armedRoll: safeCall(getArmedRoll, null),
       armedEventRoll: safeCall(getArmedEventRoll, null),
     });
@@ -235,6 +241,13 @@ export function createPromptInspectorModal({
   function headerMetaHtml(state, tab) {
     if (tab === 'last') {
       const view = state.lastView;
+      if (view.empty) {
+        return `
+          <div class="fd-inspector-meta">
+            <span class="fd-inspector-meta-tag fd-off">🚫 上轮空注入</span>
+            <span class="fd-inspector-meta-item">${escapeHtml(view.reasonText || view.status || '未注入')}</span>
+          </div>`;
+      }
       const parts = [];
       parts.push(`注入位置：${escapeHtml(view.injectSlot || '默认')}`);
       parts.push(`${escapeHtml(view.chars)} 字`);
@@ -271,6 +284,7 @@ export function createPromptInspectorModal({
     const segments = tab === 'last'
       ? { text: state.lastView.text, segments: state.lastView.segments }
       : { text: state.preview.fullText, segments: state.preview.segments };
+    const copyValue = segments.text || view.fullText || view.text || '';
     const tracks = tab === 'last' ? state.lastView.tracks : state.preview.meta?.tracks;
     panelEl.innerHTML = `
       <div class="fd-inspector-head">
@@ -289,12 +303,16 @@ export function createPromptInspectorModal({
         ${tracksHtml(tracks)}
         ${tab === 'last' && !state.lastView.available
           ? '<div class="fd-inspector-empty">还没有上一轮的真实注入记录。先发一条消息，或切到「下轮实时预览」查看本轮会发送什么。</div>'
-          : segmentsHtml(segments)}
+          : (tab === 'last' && state.lastView.empty
+            ? `<div class="fd-inspector-empty fd-inspector-disabled">🚫 上轮为空注入：${escapeHtml(state.lastView.reasonText || state.lastView.status || '未注入')}</div>`
+            : (tab === 'preview' && state.preview.disabled
+            ? `<div class="fd-inspector-empty fd-inspector-disabled">🚫 ${escapeHtml(state.preview.disabledReason || '当前插件总开关或所有功能模块均已关闭，下一轮不会注入任何提示词')}</div>`
+            : segmentsHtml(segments)))}
         ${tab === 'last' && state.lastView.available ? xrayHtml(state.lastView.decisionXray, xrayOpen) : ''}
         ${tab === 'preview' ? '<div class="fd-inspector-preview-note">这是完全无副作用的预演：不会抽牌、不会摇骰、不会写入任何存档。改完手牌、挂起日常或调整开关后，再点开这里即可验证。</div>' : ''}
       </div>
       <div class="fd-inspector-foot">
-        <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" data-fd-inspector-action="copy" ${view.text ? '' : 'disabled'}>📋 一键复制完整总令</button>
+        <button type="button" class="fd-btn fd-btn-primary fd-mini-chip" data-fd-inspector-action="copy" ${copyValue ? '' : 'disabled'}>📋 一键复制完整总令</button>
         ${copyMessage ? `<span class="fd-inspector-copy-msg">${escapeHtml(copyMessage)}</span>` : ''}
         <span class="fd-inspector-foot-spacer"></span>
         ${tab === 'last' ? '<span class="fd-muted-note">上轮实录</span>' : '<span class="fd-muted-note">预览不会发送</span>'}

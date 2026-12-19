@@ -1,8 +1,8 @@
 # Fate & Weave 项目交接文档
 
-> 最后更新：2026-12-16
-> 公开发布版本：**v1.3.1**（上一发布 `v1.3.0` 标签保留；下文 7.x 小节中的 v3.x 为内部迭代历史记录）
-> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0 / 命运骰 2.0**（对应发布版本 1.3.1）
+> 最后更新：2026-12-20
+> 当前工作版本：**v1.3.2 专项**（工作区功能迭代；`manifest.json` 版本仍为 **1.3.1**，本次未 bump、仅本地 commit 不 push；公开已发布版本 **v1.3.1**，`v1.3.0` 标签保留）
+> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0 / 命运骰 2.0**
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -15,12 +15,13 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
-- `node --test scripts/test-*.mjs` → **216 / 216 全部通过（20 个测试文件）**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **49 个运行时模块全部通过**
-- 真实无头 Chrome（CDP）在 1280×800、375×812、375×667 的 E2E 全部通过，零浏览器异常；本轮新增出牌节奏、推进提醒、互斥与手牌快捷换节覆盖（详见第 8 节）。
+- `node --test scripts/test-*.mjs` → **235 / 235 全部通过（21 个测试文件）**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **50 个运行时模块全部通过**
+- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 v1.3.2 E2E 最终通过，零浏览器异常；本轮新增开关清零、防急推/暗线潜行/伏笔备忘与桌面 5 项显示验证（详见第 9 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
   - **发布版本为 1.3.1**；`manifest.json` 仅从 `1.3.0` 升级 `version` 到 `1.3.1`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布（出牌节奏修复 + 每 X 轮推进提醒 + 手牌快捷换节）已提交并推送至 `origin/main`，同时创建附注标签 `v1.3.1`；上一发布标签 `v1.3.0` 保持不动。
+  - **当前工作区为 v1.3.2 专项**：按任务要求只做本地 commit、不 push、不 bump 版本；`manifest.json` / 品牌 / `homePage` / `auto_update` 保持 1.3.1 发布态不变，全部变更见第 9 节。
   - **2026-12-16 发布修正记录**：此前曾误将 1.3.0 状态下的修复提交 `83638e1` 推送到 `origin/main`；现按用户要求回滚并从远程 main 历史移除，功能改动与 `1.3.1` 版本更新合并重做为发布提交后租约强推。`v1.3.0` 标签仍指向 `57b6c13`。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
 
@@ -38,7 +39,8 @@ Fate & Weave/
 ├── scripts/
 │   ├── build-lexicons.mjs        # 只读 lexicon_daily_pure.md（日常 v6.0）+ lexicon_story_arc_pure.md（故事链 v2.0）→ data/*.json
 │   ├── build-daily-readable.mjs  # 从 data/*.json 回写可读镜像；--check 校验零漂移
-│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，49 模块）
+│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，50 模块）
+│   ├── test-v132-regression.mjs  # v1.3.2 回归：开关清零/双闸门/纯减法屏蔽、防急推/潜行/伏笔、显示位置与几何（19）
 │   ├── test-story-lexicon-v2.mjs # 故事链 v2 词库：37 模块 / 14 维 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 约束（13）
 │   ├── test-weave-engine.mjs     # 织布引擎：手牌 / 七子态 / 相位 / 反饥饿 / V10/V12 / 暗牌 / Swipe / 结案 / 迁移（14）
 │   ├── test-weave-orchestration.mjs # 三档阀 / 事件骰四态 / 3 区 1 HTTP 大脑 / 五段总令 / 占位 / 预算（9）
@@ -475,3 +477,39 @@ node scripts/build-daily-readable.mjs --check
 - **明确未改**：工作台模型通道 API/Key/URL/Model/拉取/测试、Zone A/B/C 决策模型、故事链 v6.0/词库数据与 v2 机械规则、日常三档阀、双轨骰、单层快照机制、总体注入检视器、`manifest.json` 品牌 / `homePage` / `auto_update` 均未改；仅按发布要求将版本号由 1.3.0 升为 **1.3.1**。
 - **验证**：`node --test scripts/test-*.mjs` 216/216（20 文件）；`node scripts/check-imports.mjs` 49 模块 OK；无头 Chrome E2E 通过（375×667 / 375×812 / 1280×800，报告 974B <4096B）；`git diff --check` 干净；版本四处（manifest / README / i18n 抽屉副标题 / 工作台 `EXTENSION_VERSION`）对齐 `1.3.1`。
 - **发布**：功能改动与 1.3.1 版本更新合并为一个发布提交，commit message 保持 `fix(story-arc): fix compact pace toggle, clarify pace copy, and add configurable X-turn advance reminder popover`；以 `--force-with-lease` 推送 `origin/main`（移除原误推 `83638e1` 历史），并创建/推送附注标签 `v1.3.1`；`v1.3.0` 标签仍指向 `57b6c13`。
+
+## 9. 2026-12-20 v1.3.2 专项：开关清零 + 防急推/暗线潜行/伏笔备忘 + 桌面显示与主题适配
+
+> 版本说明：本节 **v1.3.2** 指工作区专项迭代；按任务要求本轮 **不 bump 版本、只本地提交、不 push**——`manifest.json` 仍为 `1.3.1`，已发布版本与 `v1.3.1` 标签保持不动。`README.md` 标题版本保持 `1.3.1` 以通过版三处一致的发布自检，功能说明已同步本轮更新。
+
+### 9.1 P0：开关关闭清零根治（Clear-First）
+- **唯一 Prompt Key**：全仓仍只使用 `src/constants.js` 的 `PROMPT_TAG = fate_director_live_cue`；所有清槽只清本插件槽位，不碰其他扩展。
+- **事务第一行清槽**：`turnTransaction.js` 导出 `clearAllExtensionPrompts(host)`，并在 `prepare()` 第一行调用；`inert` 分支只记录空报告，不消费锁/骰/挂起日常。
+- **拦截器关口前移**：`index.js` 全局拦截器在 `await ensureRuntimeData()` **之前**先调用 `lifecycle.clearAllExtensionPrompts()`；`handleGenerateInterceptor` 也再次保守清槽。
+- **事件清理**：`CHAT_CHANGED` / 新增 `CHAT_CREATED`、`GENERATION_ENDED`、`GENERATION_STOPPED` 经生命周期清槽；`GENERATION_STOPPED` 维持中止在途事务语义，`GENERATION_STARTED` **只收起提醒浮层**，不中止已 attach 的在途事务、不改弧状态，且 `PENDING_CLEAR_REASONS` 不含 `generation_started`。
+- **UI 开关入口**：微面板起幕/运行态总开关不再改写 `cs.dailyEnabled`/`arc.paused`，只更新 `gs.enabled` 并清槽；抽屉总开关改走 `lifecycle.clearAllExtensionPrompts()`；工作台/大纲等模块开关、暂停、骰子开关、切聊入口均清槽；故事链关闭/暂停时，原本给日常的纯减法也在 `composeDirectorPrompt` / 预览侧被屏蔽。
+- **闸门与零泄漏**：`resolvePromptGates` 解析总开关、日常（至少一轨开启）、故事链（需活动弧且未暂停）、行动骰、事件骰；总开关或全部模块关闭时跳过取数/词库/决策 HTTP，不读快照、不消费挂起；任一模块关闭时对应段不注入；全部关闭时 `fullText === ''`、`segments === []`，不输出空壳标题，预览/检视器显示禁用文案「当前插件总开关或所有功能模块均已关闭，下一轮不会注入任何提示词」。`handleChatCompletionPromptReady` 会按当前闸门复核已 attach 的提示词，失配则清槽并 `abort('disabled')`。
+- **检视器预览复制修复**：`promptInspectorModal.js` 复制按钮改为基于 `segments.text || view.fullText || view.text` 判定可用性，预览 Tab 也能一键复制完整总令；同时保留总体注入检视器既有结构。
+- **测试更新**：旧 `test-weave-orchestration` 中断言呼吸轮包含 `<arcGravity>` 的用例已按 P1 新规则改为验证呼吸轮不泄露 `<arcGravity>`；新增 `test-v132-regression.mjs` 覆盖 P0-1..P0-7。
+
+### 9.2 P1/P2：防急推、暗线潜行与伏笔备忘
+- **五段总令**（`promptComposer.js`）：P1/P2 注入「长线远景（非本轮任务）」「逻辑优先铁律」与阶段边界天花板（`ONION_LINES` 阶段锁），移除「禁另起无关事件」等催命措辞；`play_rest` 呼吸轮只输出「暗流静默」段，不泄露 `<arcGravity>` 原文；P3/P4 自然解除长线/潜行约束。
+- **暗线潜行**：`activeArc.undercurrentMode` 纳入 schema/迁移/快照；P1/P2 注入暗线潜行约束，P3/P4 自动解除。起幕表单与大纲顶部均有「🌊 暗线潜行」开关与说明。
+- **伏笔备忘**：`activeArc.foreshadowNotes` 最多 3 条、单条 30 字（`normalizeForeshadowNotes`、`appendForeshadowNote`、`removeForeshadowNote`、`setForeshadowNoteResolved`）；未回收条目 P1/P2 注入「暗线存根（保一致 · 暂勿点破）」，P3/P4 自动转为「待回收伏笔（顺势收网）」；`resolved: true` 后不再注入；本层 Swipe 回滚保留玩家新增备忘与 `beatFocusNote`（`preBeatFocusNote` / `preNextRemindTurn` 入快照，但回滚不覆盖玩家编辑）。
+- **UI 入口**：`arcReviewModal.js` 顶部新增「🌊 暗线与伏笔备忘（N/3）」区块（新增、勾选已回收灰显、删除、不超过 3 条、单条 30 字上限与说明），每节输入框标为「本节阶段目标（选填 · 防 AI 跳步抢跑）」并带示例 placeholder；`microPanel` 起幕新增暗线潜行勾选和一行轻说明；`handPopover` 在存在未回收备忘时显示「🌊 暗线备忘（N条）」，可展开新增 25 字内备忘（共享 3 条上限）。`beatFocusNote` 仍受单条长度归一化约束。
+- **未改动**：日常 v6.0 词库、故事链数据/机械织布规则、Zone A/B/C 决策模型与三档阀、双轨骰与单层快照机制保持不变；仅新增/扩展上文说明的字段与输出约束。
+
+### 9.3 P3：桌面端显示升级与主题适配
+- **设置字段**（`schema.js` + 工作台）：`floorCapsulePosition`（`name_row` / `below_text`，默认保持 `name_row`）、`floatingBarMode`（`floating` / `docked_input`，默认 `floating`）、`floatingBarPos`（`null | { xRatio, yRatio }`，归一化 0–1）；工作台「显示与界面」提供「楼层胶囊位置」「悬浮条显示方式」「重置悬浮条位置」，即时保存生效。
+- **桌面自适应**（仅 `@media (min-width: 769px)`）：统一 `--fd-fs-*` 语义字号，`--fd-fs-base: clamp(13px, 0.9vw, 15.5px)`；微面板 `clamp(420px, 40vw, 640px)`，工作台 `clamp(680px, 72vw, 1120px)`，检视器 `clamp(520px, 54vw, 820px)`；`<=768px` 保留紧凑尺寸与滚动体验。
+- **主题联动**：面板/浮层边框、投影、毛玻璃背景、状态胶囊文字与状态点接入 `--SmartTheme*` 变量并提供静态回退，使用 `@supports color-mix` 渐进增强；骰子条/状态胶囊不再硬编码深色实底。
+- **胶囊位置与防重复**：`statusBadge.js` 按 `floorCapsulePosition` 挂载到原名字行或 `.mes_text` 之后的 `.fd-mes-controls--below`；切换/流式重绘前清理该 `.mes` 内旧 `.fd-mes-controls`，保留最新楼层单条，`below_text` 下类切换与去重均在挂载时完成。
+- **浮层智能翻转**：手牌与推进提醒浮层共用 `src/ui/popoverGeometry.js`：基于 `visualViewport.height` 与实测高度，上方/下方空间比较决定位置，只输出动态 `top` / `left` / 宽度 / `max-height`，不写 `bottom: 0` / `inset: 0`；贴底锚点自动上翻、左右钳制在视口内。
+- **悬浮条停靠/位置记忆**：`floatingDock.js` 在 `docked_input` 下把迷你条全宽停靠在 `#form_sheld` 顶部（缺失时优雅回退自由悬浮）；自由悬浮拖拽在 `pointerup/mouseup/touchend` 将归一化比例写入 `gs.floatingBarPos`，初始化与 resize 防抖后按视口边界钳制还原。
+- **移动端修复**：375×667 视口下 L1 微面板贴近底部时，收紧 `.fd-l1-panel > .fd-l1-top` / `.fd-l1-body` / `.fd-l1-bottom` 的弹性与各自滚动约束，保证底部操作区可完整滚到。
+
+### 9.4 验证与已知边界
+- **单测**：`node --test scripts/test-*.mjs` → **235 / 235 全部通过（21 个测试文件）**；新增 `scripts/test-v132-regression.mjs` 19 条，覆盖 P0 清零/闸门、P1 长线/潜行/伏笔与 Swipe 保留、P3 位置/翻转/报告 <4096B、M1/M2 迁移与提醒间隔。`node scripts/check-imports.mjs` → **50 模块 OK**；`git diff --check` 干净。
+- **无头 Chrome E2E**：1920×1080、1280×800（暗/浅双主题）、375×667 共 **88 / 88 条断言通过**，无浏览器异常；覆盖桌面面板宽度/字号、主题变量、below_text 去重、贴底翻转与无 bottom/inset、拖拽位置记忆与 docked_input、开关清零/预览禁用文案、3 条伏笔备忘新增/回收/预览同步等。E2E 发现并修复两个真实缺陷：预览复制按钮误禁用；375×667 微面板底部操作区被裁切。
+- **已知边界**：自由悬浮窗形态沿用既有入口（手牌小气泡与提醒仍挂楼层胶囊，悬浮条本身不新增微点/手牌气泡），本轮显示升级的楼层胶囊/提醒/手牌验证在楼层顶栏形态下完成；真实 SillyTavern 宿主的 DOM 差异与移动端软键盘仍需用户覆盖复制后实机确认。
+- **收尾**：本轮只做本地提交，不 push、不创建新 tag；提交信息为 `fix(core,story-arc,ui): clear prompts when switches off, add anti-rush stage ceiling and foreshadow notes, and upgrade desktop/theme UI`。临时 E2E 目录 `.tmp/e2e` 与测试日志已在提交前清理。

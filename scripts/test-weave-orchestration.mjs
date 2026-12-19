@@ -437,7 +437,7 @@ test('P3 球压 ≤25 字、兼容抢话零残留、温和锚定与纯独处视�
   const longBallastDecision = buildArcTurnDecision(arc, LEX, { valveMode: 'open' });
   assert.ok(Array.from(longBallastDecision.ballast).length <= 25);
   const restPrompt = composeCuePrompt({ arcDecision: restDecision, singleDecision: null });
-  assert.ok(restPrompt.includes('【宏观主线底色】'));
+  assert.ok(restPrompt.includes('【暗流静默】'));
   assert.ok(!restPrompt.includes('【宏观主线节奏】'));
   assert.ok(!restPrompt.includes('🎬 结构任务'));
 

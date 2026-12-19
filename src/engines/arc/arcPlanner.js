@@ -256,7 +256,11 @@ export function validateArcSetup({ setup = {}, lexicon = null, globalSettings = 
 }
 
 /** 从蓝图生成仅用于表单预填的 setup（不启动）。 */
-export function buildSetupFromBlueprint(blueprint, { paceMode = 'natural', remindInterval = ARC_REMIND_INTERVAL_DEFAULT } = {}) {
+export function buildSetupFromBlueprint(blueprint, {
+  paceMode = 'natural',
+  remindInterval = ARC_REMIND_INTERVAL_DEFAULT,
+  undercurrentMode = false,
+} = {}) {
   if (!blueprint || typeof blueprint !== 'object') return null;
   const themes = (Array.isArray(blueprint.themes) ? blueprint.themes : []).map((theme) => ({
     id: theme.id,
@@ -270,6 +274,7 @@ export function buildSetupFromBlueprint(blueprint, { paceMode = 'natural', remin
     endingTone: blueprint.defaultEndingTone || 'return_normal',
     paceMode: ARC_PACES.includes(paceMode) ? paceMode : 'natural',
     remindInterval: normalizeArcRemindInterval(remindInterval, ARC_REMIND_INTERVAL_DEFAULT),
+    undercurrentMode: undercurrentMode === true,
     preferredTwistLifecycle: blueprint.recommendedTwistLifecycle || 'mid_ambush',
   };
 }
@@ -312,6 +317,7 @@ export function startArc({
     ARC_REMIND_INTERVAL_DEFAULT,
   );
   const remindInterval = normalizeArcRemindInterval(setup.remindInterval, globalRemind);
+  const undercurrentMode = setup.undercurrentMode === true;
   const priorAct = Number(chatState.lastConcludedArc?.actNumber);
   const actNumber = Number.isFinite(Number(setup.actNumber)) && Number(setup.actNumber) >= 1
     ? Math.min(99, Math.floor(Number(setup.actNumber)))
@@ -331,6 +337,8 @@ export function startArc({
     paceMode,
     remindInterval,
     nextRemindTurn: remindInterval > 0 ? remindInterval : null,
+    undercurrentMode,
+    foreshadowNotes: [],
     pivotArmed: false,
     manualRestOverride: null,
     endingTone,
@@ -356,6 +364,7 @@ export function startArc({
       endingTone,
       paceMode,
       remindInterval,
+      undercurrentMode,
     };
   }
   return arc;

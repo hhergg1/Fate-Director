@@ -185,34 +185,55 @@ export function createStatusBadge({
 
   function ensureLatestBar(latest) {
     purgeTemplateControls();
+    const position = lastArgs?.globalSettings?.floorCapsulePosition === 'below_text'
+      ? 'below_text'
+      : 'name_row';
+    const textEl = position === 'below_text'
+      ? (latest.el.querySelector('.mes_block .mes_text') || latest.el.querySelector('.mes_text'))
+      : null;
+    const desiredPosition = position === 'below_text' && textEl ? 'below_text' : 'name_row';
     if (
       latestBar
       && latestBar.id === latest.id
+      && latestBar.position === desiredPosition
       && latestBar.el.isConnected
       && latest.el.contains(latestBar.el)
+      && (desiredPosition !== 'below_text' || latestBar.el.previousElementSibling === textEl)
     ) {
       latest.el.classList.add('fd-mes-active');
+      latest.el.classList.toggle('fd-mes-below', desiredPosition === 'below_text');
       return;
     }
+    // 位置切换 / 流式重绘：先清掉该楼层旧位置的条，再严格挂到目标位置，避免重复。
+    latest.el.querySelectorAll?.('.fd-mes-controls')?.forEach?.((node) => node.remove());
     removeLatestBar();
 
     const bar = createLatestBar();
-    const chName = latest.el.querySelector('.mes_block .ch_name') || latest.el.querySelector('.ch_name');
-    const buttons = chName?.querySelector('.mes_buttons');
-    if (chName) {
-      if (buttons && buttons.parentElement === chName) chName.insertBefore(bar.el, buttons);
-      else chName.appendChild(bar.el);
-    } else {
-      const block = latest.el.querySelector('.mes_block') || latest.el;
-      block.appendChild(bar.el);
+    let mountedBelow = false;
+    if (desiredPosition === 'below_text' && textEl?.parentElement) {
+      textEl.insertAdjacentElement('afterend', bar.el);
+      mountedBelow = true;
     }
+    if (!mountedBelow) {
+      const chName = latest.el.querySelector('.mes_block .ch_name') || latest.el.querySelector('.ch_name');
+      const buttons = chName?.querySelector('.mes_buttons');
+      if (chName) {
+        if (buttons && buttons.parentElement === chName) chName.insertBefore(bar.el, buttons);
+        else chName.appendChild(bar.el);
+      } else {
+        const block = latest.el.querySelector('.mes_block') || latest.el;
+        block.appendChild(bar.el);
+      }
+    }
+    bar.el.classList.toggle('fd-mes-controls--below', mountedBelow);
 
     latest.el.classList.add('fd-mes-active');
+    latest.el.classList.toggle('fd-mes-below', mountedBelow);
     latest.el.querySelectorAll?.('.fd-l2-badge')?.forEach?.((node) => node.remove());
     // 同一时间只允许最新 AI 楼层存在一条交互条。
     purgeControlsOutside(bar.el);
 
-    latestBar = { ...bar, id: latest.id, mesEl: latest.el };
+    latestBar = { ...bar, id: latest.id, mesEl: latest.el, position: mountedBelow ? 'below_text' : 'name_row' };
     applyLatestChrome();
   }
 
@@ -220,6 +241,7 @@ export function createStatusBadge({
     if (typeof document !== 'undefined') {
       document.querySelectorAll?.('.fd-mes-controls')?.forEach?.((node) => node.remove());
       document.querySelectorAll?.('.fd-mes-active')?.forEach?.((node) => node.classList?.remove?.('fd-mes-active'));
+      document.querySelectorAll?.('.fd-mes-below')?.forEach?.((node) => node.classList?.remove?.('fd-mes-below'));
     }
     if (latestBar?.view) kernel.destroyView(latestBar.view);
     latestBar = null;

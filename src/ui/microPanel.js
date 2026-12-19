@@ -15,6 +15,8 @@ import {
   normalizeArcRemindInterval,
 } from '../core/schema.js';
 import { saveChatState, saveGlobalSettings } from '../storage.js';
+import { clearAllExtensionPrompts } from '../engines/pipeline/turnTransaction.js';
+import { resolvePromptGates } from '../promptComposer.js';
 import {
   DICE_DIFFICULTIES,
   PLAYER_FLAVOR_OPTIONS,
@@ -224,6 +226,11 @@ export function createMicroPanel({
   let launcherEndingTone = '';
   let launcherPreferredTwistLifecycle = 'mid_ambush';
   let launcherTwistEnabled = null;
+  let launcherUndercurrentMode = null;
+  const clearPromptSlots = () => {
+    if (typeof lifecycle?.clearAllExtensionPrompts === 'function') return lifecycle.clearAllExtensionPrompts();
+    return clearAllExtensionPrompts(host);
+  };
   let launcherPaceMode = null;
   let launcherRemindInterval = null;
   let launcherSandboxPhases = ['P1', 'P2', 'P3', 'P4'];
@@ -538,6 +545,7 @@ export function createMicroPanel({
       selectedThemes: launcherThemes.map((theme) => ({ id: theme.id, primary: theme.primary === true })),
       skeletonId: launcherSkeletonId,
       twistEnabled: launcherTwistEnabled ?? (globalSettings.arcTwistEnabled !== false),
+      undercurrentMode: launcherUndercurrentMode === true,
       preferredTwistLifecycle: launcherPreferredTwistLifecycle || 'mid_ambush',
       endingTone,
       paceMode: launcherPace(globalSettings),
@@ -647,11 +655,11 @@ export function createMicroPanel({
     const chip = (tab, cls, text) => `<button type="button" class="fd-preview-chip${cls ? ` ${cls}` : ''}" data-fd-goto="${tab}">${text}</button>`;
     const cancelChip = (kind, text) => `<button type="button" class="fd-preview-chip fd-staged" data-fd-cancel="${kind}" title="点击取消该待命干预">${text} ×</button>`;
     const chips = [];
-    const masterOn = globalSettings.enabled !== false;
+    const gates = resolvePromptGates({ globalSettings, chatState });
     const snoozed = Number(chatState.snoozeTurns) > 0;
 
     if (inFlight) chips.push('<span class="fd-preview-chip fd-active">⏳ 命运演算中…</span>');
-    if (!masterOn) chips.push(chip('vibe', 'fd-muted', `⏸ ${t('l1.preview.disabled')}`));
+    if (gates.disabled) chips.push(chip('vibe', 'fd-muted', `⏸ ${t('l1.preview.disabled')}`));
     if (snoozed) chips.push(chip('vibe', 'fd-staged', t('l1.preview.snooze', { turns: chatState.snoozeTurns })));
     if (chatState.skipNextTurn) chips.push(cancelChip('skip', '待命：跳过下轮'));
 
@@ -1015,6 +1023,7 @@ export function createMicroPanel({
     launcherEndingTone = '';
     launcherPreferredTwistLifecycle = 'mid_ambush';
     launcherTwistEnabled = null;
+    launcherUndercurrentMode = null;
     launcherPaceMode = null;
     launcherRemindInterval = null;
     launcherSandboxPhases = ['P1', 'P2', 'P3', 'P4'];
@@ -1169,6 +1178,7 @@ export function createMicroPanel({
     if (typeof setup.endingTone === 'string' && setup.endingTone) launcherEndingTone = setup.endingTone;
     if (typeof setup.preferredTwistLifecycle === 'string') launcherPreferredTwistLifecycle = setup.preferredTwistLifecycle;
     if (typeof setup.twistEnabled === 'boolean') launcherTwistEnabled = setup.twistEnabled;
+    if (typeof setup.undercurrentMode === 'boolean') launcherUndercurrentMode = setup.undercurrentMode;
     if (setup.paceMode === 'natural' || setup.paceMode === 'compact') launcherPaceMode = setup.paceMode;
     if (setup.remindInterval !== undefined && setup.remindInterval !== null && setup.remindInterval !== '') {
       launcherRemindInterval = normalizeArcRemindInterval(setup.remindInterval, ARC_REMIND_INTERVAL_DEFAULT);
@@ -1183,6 +1193,7 @@ export function createMicroPanel({
     const setup = buildSetupFromBlueprint(blueprint, {
       paceMode: launcherPace(globalSettings),
       remindInterval: launcherRemind(globalSettings),
+      undercurrentMode: launcherUndercurrentMode === true,
     });
     if (!setup) return;
     selectedBlueprintId = blueprint.id || '';
@@ -1363,6 +1374,7 @@ export function createMicroPanel({
     const pace = launcherPace(globalSettings);
     const remind = launcherRemind(globalSettings);
     const twistOn = launcherTwistEnabled ?? (globalSettings.arcTwistEnabled !== false);
+    const undercurrentOn = launcherUndercurrentMode === true;
     const missing = missingLauncherFields(globalSettings);
     const lastSetup = globalSettings.lastArcSetup || null;
     const selectedBlueprint = blueprints.find((bp) => bp.id === selectedBlueprintId) || null;
@@ -1397,7 +1409,7 @@ export function createMicroPanel({
 
           <div class="fd-arc-field">
             <label class="fd-launch-label" for="fd_arc_gravity">1. 核心主题 <span class="fd-required">必填</span></label>
-            <input type="text" class="fd-input" id="fd_arc_gravity" maxlength="160" value="${escapeHtml(launcherGravity)}" placeholder="一句话写下这一幕的唯一主线：谁、想要什么、卡在哪里" autocomplete="off">
+            <input type="text" class="fd-input" id="fd_arc_gravity" maxlength="160" value="${escapeHtml(launcherGravity)}" placeholder="一句话写下这一幕的长线远景：谁、想要什么、卡在哪里" autocomplete="off">
             ${buildGravityRefsHtml(lexicon)}
           </div>
 
@@ -1430,6 +1442,9 @@ export function createMicroPanel({
             <label class="fd-arc-option" title="开启后，每幕会按骨架锚点与所选蓝图挂载一张分阶段暗牌">
               <input type="checkbox" id="fd_arc_twist_enabled" ${twistOn ? 'checked' : ''}> 🃏 暗牌
             </label>
+            <label class="fd-arc-option" title="前期只埋细节不直奔主题，适合慢热与悬疑">
+              <input type="checkbox" id="fd_arc_undercurrent_mode" ${undercurrentOn ? 'checked' : ''}> 🌊 暗线潜行
+            </label>
             <label class="fd-arc-option fd-arc-ending-label">
               <span>尾声风味</span>
               <select class="fd-input fd-arc-ending-select" id="fd_arc_ending_tone">
@@ -1437,6 +1452,7 @@ export function createMicroPanel({
               </select>
             </label>
           </div>
+          <div class="fd-muted-note fd-arc-undercurrent-hint">🌊 暗线潜行：前期只埋细节不直奔主题，适合慢热与悬疑（进入高潮与尾声自动解除）。</div>
 
           <div class="fd-arc-pace-block">
             <span class="fd-launch-label">🎴 出牌节奏</span>
@@ -2062,13 +2078,10 @@ export function createMicroPanel({
     // ---------- 头部 ----------
     el.querySelector('#fd_main_switch')?.addEventListener('click', () => {
       const gs = getGlobalSettings();
-      const cs = getChatState();
       gs.enabled = !gs.enabled;
-      // 总开关作为三引擎的门控：关闭时同步收起日常与暂停故事链，避免顶栏显示与实跑错位。
-      cs.dailyEnabled = gs.enabled;
-      if (cs.activeArc) cs.activeArc.paused = !gs.enabled;
+      // 总开关只做统一遮罩，不改写日常/故事链子开关与暂停状态。
+      clearPromptSlots();
       saveGlobalSettings(host);
-      saveChatState(host);
       onStateChanged?.();
       render();
     });
@@ -2367,6 +2380,7 @@ export function createMicroPanel({
         const num = el.querySelector(`[data-fd-engine-num="${key}"]`);
         if (range) range.disabled = !box.checked;
         if (num) num.disabled = !box.checked;
+        clearPromptSlots();
         saveGlobalSettings(host);
         syncAllOffRow();
       });
@@ -2413,6 +2427,7 @@ export function createMicroPanel({
         cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true,
       };
       gs.dailyModuleRates = { ...DEFAULT_DAILY_MODULE_RATES };
+      clearPromptSlots();
       saveGlobalSettings(host);
       onStateChanged?.();
       render();
@@ -2437,6 +2452,7 @@ export function createMicroPanel({
         cs.blocks[m.id] = 'x1';
       }
       cs.activePresetId = '';
+      clearPromptSlots();
       saveChatState(host);
       onStateChanged?.();
       render();
@@ -2447,6 +2463,7 @@ export function createMicroPanel({
       const cs = getChatState();
       for (const m of MODULE_ORDER) cs.blocks[m.id] = 'off';
       cs.activePresetId = '';
+      clearPromptSlots();
       saveChatState(host);
       onStateChanged?.();
       render();
@@ -2466,6 +2483,7 @@ export function createMicroPanel({
         cs.blocks[m.id] = 'x1';
       }
       cs.activePresetId = '';
+      clearPromptSlots();
       saveChatState(host);
       onStateChanged?.();
       render();
@@ -2895,6 +2913,7 @@ export function createMicroPanel({
           earlyFinaleConfirm = false;
           if (arc) {
             jumpToFinale(arc, arcLexicon(getRuntimeData()), { dailyIsPureSolo: isPureSolo() });
+            clearPromptSlots();
             saveAndRefresh();
           } else {
             render();
@@ -2909,7 +2928,12 @@ export function createMicroPanel({
         if (target.id === 'fd_arc_pause') {
           const arc = getChatState()?.activeArc;
           if (!arc) return;
-          toggleArcPaused(arc);
+          if (typeof lifecycle.setArcPaused === 'function') {
+            lifecycle.setArcPaused(!arc.paused);
+          } else {
+            toggleArcPaused(arc);
+            clearPromptSlots();
+          }
           saveAndRefresh();
           return;
         }
@@ -2922,6 +2946,7 @@ export function createMicroPanel({
         if (target.id === 'fd_arc_cancel_yes') {
           const cs = getChatState();
           cancelActiveArc(cs);
+          clearPromptSlots();
           cancelArcConfirm = false;
           saveAndRefresh();
           return;
@@ -2961,6 +2986,7 @@ export function createMicroPanel({
               : null;
             launcherPreferredTwistLifecycle = prev.twist?.lifecycle || 'mid_ambush';
             launcherTwistEnabled = Boolean(prev.twist);
+            launcherUndercurrentMode = prev.undercurrentMode === true;
             const prevPhases = (prev.beats || []).map((beat) => beat.phase).filter((phase) => ['P1', 'P2', 'P3', 'P4'].includes(phase));
             launcherSandboxPhases = prevPhases.length >= 2 ? prevPhases.slice(0, 8) : ['P1', 'P2', 'P3', 'P4'];
           }
@@ -3017,6 +3043,10 @@ export function createMicroPanel({
       }
       if (t.id === 'fd_arc_twist_enabled') {
         launcherTwistEnabled = Boolean(t.checked);
+        return;
+      }
+      if (t.id === 'fd_arc_undercurrent_mode') {
+        launcherUndercurrentMode = Boolean(t.checked);
         return;
       }
       if (t.hasAttribute?.('data-fd-sandbox-phase')) {
@@ -3150,9 +3180,15 @@ export function createMicroPanel({
       render();
     });
     el.querySelector('#fd_event_dice_enable')?.addEventListener('click', () => {
-      const gs = getGlobalSettings();
-      gs.dice.eventDiceEnabled = true;
-      saveGlobalSettings(host);
+      if (typeof lifecycle.setEventDiceEnabled === 'function') {
+        lifecycle.setEventDiceEnabled(true);
+      } else {
+        const gs = getGlobalSettings();
+        gs.dice = gs.dice || {};
+        gs.dice.eventDiceEnabled = true;
+        clearPromptSlots();
+        saveGlobalSettings(host);
+      }
       onStateChanged?.();
       render();
     });

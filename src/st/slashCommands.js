@@ -243,6 +243,7 @@ async function runArc(rest, deps) {
     // 允许宿主注入自己的 mutateArc（便于测试与并发锁），缺省用引擎实现。
     const mutate = typeof deps.mutateArc === 'function' ? deps.mutateArc : mutateArc;
     mutate(arc, (a) => { a.paused = wantsPause; });
+    deps.clearAllExtensionPrompts?.();
     deps.saveChatState?.();
   }
   deps.onStateChanged?.();
@@ -313,6 +314,7 @@ function runStatus(deps) {
  * @param {() => any} [deps.arcNext] 推进故事链下一节。
  * @param {() => any} [deps.arcPause] 暂停故事链（缺省时经 mutateArc 翻转 activeArc.paused）。
  * @param {() => any} [deps.arcResume] 恢复故事链（缺省时经 mutateArc 翻转 activeArc.paused）。
+ * @param {() => void} [deps.clearAllExtensionPrompts] 缺省暂停/恢复分支的提示词槽清空回调。
  * @param {(arc: object, mutator: (arc: object) => void) => object} [deps.mutateArc]
  *        回退分支使用的 activeArc 变更入口（缺省用引擎实现，自动递增 revision）。
  * @param {() => void} [deps.onStateChanged] 状态落盘后通知宿主刷新 UI。

@@ -7,7 +7,7 @@
  * 所有生效内容由同一个 composer 生成，供实际注入与「总体注入」检视器共用；
  * 预览模式可对尚未摇出的轨道输出 `[发送时动态抽选]` 占位。
  */
-import { FORBIDDEN_CONTROL_TAGS } from './constants.js';
+import { FORBIDDEN_CONTROL_TAGS, DAILY_TRACK_KEYS } from './constants.js';
 import { stripImpersonationGuard } from './impersonation.js';
 
 export function sanitizeCueText(raw) {
@@ -68,10 +68,27 @@ const STRENGTH_LINES = Object.freeze({
 });
 
 const ONION_LINES = Object.freeze({
-  full: '🧅 剥洋葱锁：悬念保活，核心悬念禁提前清零，只顺势露出更深一层。',
-  half: '🧅 剥洋葱锁（半开）：允许在高潮处揭破核心，但善后与情绪余波留给尾声。',
-  off: '🔓 尾声铁律：正面回收并收束，不再抛出新的主坑。',
+  full: '【阶段天花板】当前仍处于前期铺垫与积累阶段，现实条件尚未成熟，不具备直接达成远景终局的可能。本轮最多只允许推进一个局部筹码、暴露一道新阻碍或埋下暗流，严禁提前解决核心矛盾或包饺子收尾。',
+  half: '【阶段天花板】当前已到高潮拐点：允许核心冲突爆发或关键破局落地，但善后、代价与关系新常态必须留待尾声。',
+  off: '【尾声铁律】已解除阶段天花板：正面回收并收束，不再抛出新的主坑。',
 });
+
+const LONG_TERM_ARC_FRAME = '这只是多集长剧的远景去向，绝非本轮须完成的目标。';
+const CHARACTER_LOGIC_LOCK = '所有角色必须严格遵循自身性格、立场与现实逻辑行事，严禁为迎合远景让 NPC 降智、强行送助攻或跳过应有的阻碍与日常铺垫。';
+const LOGIC_PRIORITY_LINE = '逻辑优先铁律：角色逻辑、现实因果与既有伏笔优先于远景推进；宁可慢一拍，也不得让 NPC 降智或跳过应有铺垫。';
+const ARC_REST_SILENCE_LINE = '【暗流静默】长线远景暂退为背景底色，本轮专注眼前日常与人物自身逻辑，不必刻意推进主线。';
+const UNDERCURRENT_LINE = '【暗线潜行】本轮请将长线与本轮织入切口压在水面之下，只通过边缘细节、人物微反应或潜台词悄悄渗透，切勿让角色直白挑破主题或突兀转折。';
+
+function isEarlyPhase(phase) {
+  return phase === 'P1' || phase === 'P2';
+}
+
+function unresolvedForeshadowTexts(arcDecision) {
+  const notes = Array.isArray(arcDecision?.foreshadowNotes) ? arcDecision.foreshadowNotes : [];
+  return notes
+    .filter((note) => note && note.resolved !== true && String(note.text || '').trim())
+    .map((note) => oneLine(note.text, 30));
+}
 
 const ONION_EVENT_ARBITRATION = '⚖️ 层级裁决：事件骰与暗牌只决定阶段盈亏与烈度，不得提前清零尚未到尾声的主线悬念；高潮可亮出局部筹码或揭开更深一层。';
 
@@ -93,7 +110,128 @@ const DAILY_HEADINGS = Object.freeze({
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const oneLine = (value, max = 260) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-function collectDailyItems(singleDecision) {
+/** 预览/注入共用的空态说明（双闸门关闭时展示）。 */
+export const PROMPT_DISABLED_TEXT = '当前插件总开关或所有功能模块均已关闭，下一轮不会注入任何提示词';
+
+function dailySubModulesOf(globalSettings) {
+  const subs = globalSettings?.dailySubModules;
+  return subs && typeof subs === 'object' ? subs : null;
+}
+
+/** 某一日常轨是否开启；缺失设置时按兼容默认全开处理。 */
+export function isDailyTrackEnabled(globalSettings, trackKey) {
+  const subs = dailySubModulesOf(globalSettings);
+  return !subs || subs[trackKey] !== false;
+}
+
+/** 六轨中是否至少还有一轨开启；缺失设置时按兼容默认全开处理。 */
+export function anyDailyTrackEnabled(globalSettings) {
+  const subs = dailySubModulesOf(globalSettings);
+  return !subs || DAILY_TRACK_KEYS.some((key) => subs[key] !== false);
+}
+
+function dailyItemTrack(item) {
+  if (!item || typeof item !== 'object') return 'cards';
+  if (item.track) return item.track;
+  if (item.subtraction) return 'negativeConstraints';
+  if (item.foreshadow) return 'foreshadowing';
+  if (item.contrast) return 'contrast';
+  return 'cards';
+}
+
+/**
+ * 按六轨开关过滤收窄一条日常决策（已挂起/手抽/旧锁决策同样受限）。
+ * 全部条目都被关闭时返回 null，确保上游不会把空壳当作有效日常。
+ */
+export function filterDailyDecisionTracks(decision, globalSettings) {
+  if (!decision || typeof decision !== 'object' || decision.triggered !== true) return decision;
+  const subs = dailySubModulesOf(globalSettings);
+  if (!subs) return decision;
+  const items = Array.isArray(decision.items) ? decision.items : [];
+  if (items.length > 0) {
+    const filtered = items.filter((item) => item && isDailyTrackEnabled(globalSettings, dailyItemTrack(item)));
+    if (filtered.length === 0) return null;
+    if (filtered.length === items.length) return decision;
+    return { ...decision, items: filtered };
+  }
+  let track = 'cards';
+  if (decision.kind === 'subtraction' || decision.moduleId === 'negativeConstraints' || decision.subtraction) {
+    track = 'negativeConstraints';
+  } else if (decision.foreshadow) {
+    track = 'foreshadowing';
+  } else if (decision.contrast) {
+    track = 'contrast';
+  }
+  return isDailyTrackEnabled(globalSettings, track) ? decision : null;
+}
+
+/**
+ * 单条纯减法决策只可能来自「护航/混音」阀位遗留。故事链关闭或暂停（gates.arcEnabled=false）
+ * 时不得再以 escort 减法泄漏进总令；正常日常组合包中的减法仍随六轨保留。
+ */
+export function isStandaloneSubtractionDecision(decision) {
+  if (!decision || decision.triggered !== true) return false;
+  const items = Array.isArray(decision.items) ? decision.items : [];
+  if (items.length > 0) {
+    return items.every((item) => item && (item.track === 'negativeConstraints' || item.subtraction));
+  }
+  return decision.kind === 'subtraction' || decision.moduleId === 'negativeConstraints' || Boolean(decision.subtraction);
+}
+
+/** 组合层有效日常决策：先按六轨子开关过滤，再在故事链关闭/暂停时剔除 escort 遗留纯减法。 */
+export function filterEffectiveDailyDecision(decision, gates, globalSettings = null) {
+  const filtered = filterDailyDecisionTracks(decision, globalSettings);
+  if (!filtered) return null;
+  if (gates && gates.arcEnabled === false && isStandaloneSubtractionDecision(filtered)) return null;
+  return filtered;
+}
+
+/**
+ * 统一的四轨功能闸门。只读取设置与聊天状态，不写任何东西。
+ * globalSettings 为空（旧调用/纯 composer 单测）时按全部开启处理，保持向后兼容。
+ */
+export function resolvePromptGates({ globalSettings = null, chatState = null } = {}) {
+  const hasSettings = Boolean(globalSettings && typeof globalSettings === 'object');
+  const gs = hasSettings ? globalSettings : {};
+  const cs = chatState && typeof chatState === 'object' ? chatState : {};
+  const masterEnabled = hasSettings ? gs.enabled !== false : true;
+  const arcEnabled = masterEnabled && (hasSettings ? gs.arcEnabled !== false : true)
+    && (hasSettings ? Boolean(cs.activeArc) : true)
+    && cs.activeArc?.paused !== true;
+  const dailyEnabled = masterEnabled && (hasSettings
+    ? (cs.dailyEnabled !== false && anyDailyTrackEnabled(gs))
+    : true);
+  const playerDiceEnabled = masterEnabled && (hasSettings ? gs.dice?.playerDiceEnabled !== false : true);
+  const eventDiceEnabled = masterEnabled && (hasSettings ? gs.dice?.eventDiceEnabled === true : true);
+  const anyModuleEnabled = arcEnabled || dailyEnabled || playerDiceEnabled || eventDiceEnabled;
+  return {
+    masterEnabled,
+    arcEnabled,
+    dailyEnabled,
+    playerDiceEnabled,
+    eventDiceEnabled,
+    anyModuleEnabled,
+    disabled: !masterEnabled || !anyModuleEnabled,
+  };
+}
+
+/** 事件骰四态锚定在子模块关闭后降级，避免指向已关闭的轨道。 */
+function gateEventTarget(target, gates) {
+  if (!gates.eventDiceEnabled) return null;
+  if (target === 'both') {
+    if (gates.arcEnabled && gates.dailyEnabled) return 'both';
+    return gates.arcEnabled ? 'arc' : (gates.dailyEnabled ? 'daily' : 'ambient');
+  }
+  if (target === 'arc' && !gates.arcEnabled) {
+    return gates.dailyEnabled ? 'daily' : 'ambient';
+  }
+  if (target === 'daily' && !gates.dailyEnabled) {
+    return gates.arcEnabled ? 'arc' : 'ambient';
+  }
+  return target || 'ambient';
+}
+
+function collectDailyItems(singleDecision, globalSettings = null) {
   if (!singleDecision || singleDecision.triggered !== true) return [];
   const list = Array.isArray(singleDecision.items) && singleDecision.items.length > 0
     ? singleDecision.items
@@ -116,6 +254,7 @@ function collectDailyItems(singleDecision) {
     })();
   return list
     .filter((item) => item && String(item.cueText || item.text || '').trim())
+    .filter((item) => !globalSettings || isDailyTrackEnabled(globalSettings, dailyItemTrack(item)))
     .map((item) => ({
       ...item,
       track: TRACK_LABELS[item.track] ? item.track : 'cards',
@@ -203,7 +342,7 @@ function eventAnchorLine({ eventDieTarget, gentleModuleId, isPureSolo, placehold
     if (gentleModuleId && GENTLE_MODULE_HINTS[gentleModuleId]) {
       return `温和联动：本轮事件只作用于${GENTLE_MODULE_HINTS[gentleModuleId]}，绝不强塞突兀事故或凭空召来他人。`;
     }
-    return '同步联动：让日常火花成为推进主线的契机；若触发暗牌，以暗牌为主轴、日常为催化。';
+    return '同步联动：让日常火花与长线远景自然呼应；若触发暗牌，以暗牌为主轴、日常为催化。';
   }
   if (target === 'arc') {
     return `锚定故事链：事件直接决定当前节拍的顺逆与局势烈度${isPureSolo ? '（单人视角，用环境与心绪承载）' : ''}。`;
@@ -215,7 +354,15 @@ function eventAnchorLine({ eventDieTarget, gentleModuleId, isPureSolo, placehold
 function buildArcSegment(arcDecision) {
   if (!arcDecision || arcDecision.active === false) return null;
   const substateLabel = SUB_STATE_LABELS[arcDecision.subState] || arcDecision.subState || '推进';
-  if (arcDecision.subState === 'play_rest' || arcDecision.subState === 'finale_afterglow') {
+  if (arcDecision.subState === 'play_rest') {
+    return {
+      key: 'arc',
+      label: '宏观主线静默',
+      source: '故事链 · 织布引擎',
+      text: ARC_REST_SILENCE_LINE,
+    };
+  }
+  if (arcDecision.subState === 'finale_afterglow') {
     const ballast = oneLine(arcDecision.ballast, 25) || '主线仍循既定方向安静延续。';
     return {
       key: 'arc',
@@ -226,8 +373,15 @@ function buildArcSegment(arcDecision) {
   }
   const lines = [
     `【宏观主线节奏】第${arcDecision.actNumber}幕 · 第${arcDecision.beatIndex + 1}/${arcDecision.beatCount}节（${arcDecision.phase} · ${oneLine(arcDecision.beatTitle, 20)}）· ${substateLabel}`,
-    `🧲 唯一主线：${oneLine(arcDecision.arcGravity, 120)}`,
   ];
+  if (arcDecision.beatFocusNote) {
+    lines.push(`【本节阶段边界】本节只聚焦推进「${oneLine(arcDecision.beatFocusNote, 100)}」，切勿越过本节目标直接跳向终局。`);
+  }
+  lines.push(`【长线远景（非本轮任务）】${oneLine(arcDecision.arcGravity, 120)}——${LONG_TERM_ARC_FRAME}${CHARACTER_LOGIC_LOCK}`);
+  lines.push(LOGIC_PRIORITY_LINE);
+  if (arcDecision.undercurrentMode === true && isEarlyPhase(arcDecision.phase)) {
+    lines.push(UNDERCURRENT_LINE);
+  }
   if (arcDecision.structuralTask) lines.push(`🎬 结构任务：${oneLine(arcDecision.structuralTask, 150)}`);
   if (arcDecision.primaryCard?.text) {
     const primary = oneLine(arcDecision.primaryCard.text, 180);
@@ -241,7 +395,6 @@ function buildArcSegment(arcDecision) {
     const prefix = arcDecision.twistAction.mode === 'seed' ? '🪡 暗牌埋线' : '🃏 暗牌翻盘';
     lines.push(`${prefix}：${oneLine(arcDecision.twistAction.text, 220)}`);
   }
-  if (arcDecision.beatFocusNote) lines.push(`✏️ 临时焦点：${oneLine(arcDecision.beatFocusNote, 100)}`);
   if (arcDecision.isFinalStage && arcDecision.endingToneCue) {
     const icon = arcDecision.endingToneIcon ? `${arcDecision.endingToneIcon} ` : '';
     lines.push(`🌿 尾声风味（${icon}${oneLine(arcDecision.endingToneName || arcDecision.endingTone, 16)}）：${oneLine(arcDecision.endingToneCue, 120)}`);
@@ -298,9 +451,17 @@ function buildRulesSegment({
   if (hasArc) {
     lines.push(ONION_LINES[arcDecision.onionLockMode] || ONION_LINES.full);
     if (eventPresent) lines.push(ONION_EVENT_ARBITRATION);
-    lines.push('🧲 柔性引力：主线是绝对底色；若玩家转向别处，顺其方向软转，不硬拉。');
+    lines.push('🧭 柔性引力：角色逻辑与当下情境优先于长线远景；若玩家转向别处，顺着人物动机自然延展，不硬拉回主线。');
     if (arcDecision.subState === 'play_rest' || arcDecision.subState === 'finale_afterglow') {
       lines.push('🌊 同频收束：仅以余温延续，不另起新局。');
+    }
+    const notes = unresolvedForeshadowTexts(arcDecision);
+    if (notes.length > 0) {
+      if (isEarlyPhase(arcDecision.phase)) {
+        lines.push(`【暗线存根（保一致 · 暂勿点破）】${notes.join('；')}`);
+      } else {
+        lines.push(`【待回收伏笔（顺势收网）】${notes.join('；')}——请在本节顺着自然逻辑将上述未解暗线逐步收回并给出交代。`);
+      }
     }
   }
   if (gentleModuleId) {
@@ -383,56 +544,75 @@ export function composeDirectorPrompt({
   allowPlayerImpersonation = false,
   placeholders = null,
   preview = false,
+  globalSettings = null,
+  chatState = null,
 } = {}) {
   const allow = allowPlayerImpersonation === true;
-  const effectiveValve = ['escort', 'blend', 'open'].includes(valveMode) ? valveMode : 'open';
-  const dailyItems = collectDailyItems(singleDecision);
-  const gentleModuleId = collectGentleModuleId(singleDecision, dailyItems);
+  const gates = resolvePromptGates({ globalSettings, chatState });
+  const effectiveArc = gates.arcEnabled ? arcDecision : null;
+  const effectiveSingle = gates.dailyEnabled ? filterEffectiveDailyDecision(singleDecision, gates, globalSettings) : null;
+  const effectiveDice = gates.playerDiceEnabled ? diceDecision : null;
+  const effectiveEventDice = gates.eventDiceEnabled ? eventDiceDecision : null;
+  const effectivePlaceholders = placeholders
+    ? {
+      ...placeholders,
+      playerDice: placeholders.playerDice === true && gates.playerDiceEnabled,
+      eventDice: placeholders.eventDice === true && gates.eventDiceEnabled,
+      daily: placeholders.daily === true && gates.dailyEnabled,
+      dailyRules: placeholders.dailyRules === true && gates.dailyEnabled,
+      eventTarget: placeholders.eventTarget === true && gates.eventDiceEnabled,
+    }
+    : null;
+  const rawValve = ['escort', 'blend', 'open'].includes(valveMode) ? valveMode : 'open';
+  const effectiveValve = (!gates.arcEnabled || !effectiveArc || !gates.dailyEnabled) ? 'open' : rawValve;
+  const dailyItems = collectDailyItems(effectiveSingle, globalSettings);
+  const gentleModuleId = collectGentleModuleId(effectiveSingle, dailyItems);
   const raw = [];
-  const hasPlayerDice = Boolean(diceDecision) || placeholders?.playerDice === true;
-  const hasEventDice = Boolean(eventDiceDecision) || placeholders?.eventDice === true;
+  const hasPlayerDice = Boolean(effectiveDice) || effectivePlaceholders?.playerDice === true;
+  const hasEventDice = Boolean(effectiveEventDice) || effectivePlaceholders?.eventDice === true;
+  const effectiveEventTarget = gateEventTarget(eventDieTarget, gates);
 
   if (hasPlayerDice) {
     raw.push({
       key: 'playerDice',
       label: '玩家行动裁决',
       source: '玩家行动骰',
-      text: diceDecision ? playerDiceLine(diceDecision) : '【玩家行动裁决】[发送时动态抽选]',
-      ...(diceDecision ? {} : { placeholder: true }),
+      text: effectiveDice ? playerDiceLine(effectiveDice) : '【玩家行动裁决】[发送时动态抽选]',
+      ...(effectiveDice ? {} : { placeholder: true }),
     });
   }
-  const arcSegment = buildArcSegment(arcDecision);
+  const arcSegment = buildArcSegment(effectiveArc);
   if (arcSegment) raw.push(arcSegment);
 
-  const dailySegment = buildDailySegment({ singleDecision, dailyItems, valveMode: effectiveValve, placeholders });
+  const dailySegment = buildDailySegment({ singleDecision: effectiveSingle, dailyItems, valveMode: effectiveValve, placeholders: effectivePlaceholders });
   if (dailySegment) raw.push(dailySegment);
 
   if (hasEventDice) {
     const eventMeta = eventAnchorLine({
-      eventDieTarget,
+      eventDieTarget: effectiveEventTarget,
       gentleModuleId,
-      isPureSolo: arcDecision?.isPureSolo === true,
-      placeholders,
+      isPureSolo: effectiveArc?.isPureSolo === true,
+      placeholders: effectivePlaceholders,
     });
     raw.push({
       key: 'eventDice',
       label: '事件走势判定',
       source: '客观事件骰',
-      text: [`${eventDiceDecision ? eventDiceLine(eventDiceDecision) : '【事件走势判定】[发送时动态抽选]'}`, eventMeta].join('\n'),
-      ...(eventDiceDecision ? {} : { placeholder: true }),
+      text: [`${effectiveEventDice ? eventDiceLine(effectiveEventDice) : '【事件走势判定】[发送时动态抽选]'}`, eventMeta].join('\n'),
+      ...(effectiveEventDice ? {} : { placeholder: true }),
     });
   }
 
   const anyContent = raw.length > 0;
   if (anyContent) {
     raw.push(buildRulesSegment({
-      arcDecision,
+      arcDecision: effectiveArc,
       eventPresent: hasEventDice,
       dailyItems,
       valveMode: effectiveValve,
       directiveStrength,
       allowPlayerImpersonation: allow,
-      placeholders,
+      placeholders: effectivePlaceholders,
       gentleModuleId,
     }));
   }
@@ -450,7 +630,7 @@ export function composeDirectorPrompt({
     segments,
     meta: {
       valveMode: effectiveValve,
-      eventDieTarget: placeholders?.eventTarget ? null : (eventDieTarget || (hasEventDice ? 'ambient' : null)),
+      eventDieTarget: effectivePlaceholders?.eventTarget ? null : (effectiveEventTarget || (hasEventDice ? 'ambient' : null)),
       tracks: {
         playerDice: hasPlayerDice,
         arc: Boolean(arcSegment),
@@ -458,12 +638,14 @@ export function composeDirectorPrompt({
         eventDice: hasEventDice,
       },
       dailyTracks: [...new Set(dailyItems.map((item) => item.track))],
-      placeholders: placeholders ? { ...placeholders } : null,
+      placeholders: effectivePlaceholders ? { ...effectivePlaceholders } : null,
       preview: preview === true,
       directiveStrength,
       allowPlayerImpersonation: allow,
-      storyHandSummary: summarizeArcHand(arcDecision),
-      dailySummary: summarizeDaily(singleDecision, dailyItems, effectiveValve),
+      gates,
+      disabled: gates.disabled,
+      storyHandSummary: summarizeArcHand(effectiveArc),
+      dailySummary: summarizeDaily(effectiveSingle, dailyItems, effectiveValve),
       segmentsMeta,
     },
   };
@@ -482,5 +664,7 @@ export function composeCuePrompt(input = {}) {
     allowPlayerImpersonation: input.allowPlayerImpersonation === true,
     placeholders: input.placeholders || null,
     preview: input.preview === true,
+    globalSettings: input.globalSettings || null,
+    chatState: input.chatState || null,
   }).fullText;
 }
