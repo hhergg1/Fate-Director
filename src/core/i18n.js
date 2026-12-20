@@ -52,7 +52,7 @@ export const ZH_CN = {
 
   // ---------- 抽屉卡片 ----------
   'drawer.title': APP_DISPLAY_NAME,
-  'drawer.subtitle': 'v1.3.1',
+  'drawer.subtitle': 'v1.3.2',
   'drawer.quick.microPanel': '打开微面板',
   'drawer.quick.workbench': '深度工作台',
   'drawer.quick.arcReview': '故事链剧本大纲',

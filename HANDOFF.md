@@ -1,8 +1,8 @@
 # Fate & Weave 项目交接文档
 
 > 最后更新：2026-12-20
-> 当前工作版本：**v1.3.2 专项**（工作区功能迭代；`manifest.json` 版本仍为 **1.3.1**，本次未 bump、仅本地 commit 不 push；公开已发布版本 **v1.3.1**，`v1.3.0` 标签保留）
-> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0 / 命运骰 2.0**
+> 公开发布版本：**v1.3.2**（`manifest.json` `version: 1.3.2`；上一发布 `v1.3.1` 与 `v1.3.0` 标签保留）
+> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0 / 命运骰 2.0**（对应发布版本 1.3.2）
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -10,7 +10,7 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.3.1`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.3.2`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
@@ -20,8 +20,8 @@
 - 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 v1.3.2 E2E 最终通过，零浏览器异常；本轮新增开关清零、防急推/暗线潜行/伏笔备忘与桌面 5 项显示验证（详见第 9 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
-  - **发布版本为 1.3.1**；`manifest.json` 仅从 `1.3.0` 升级 `version` 到 `1.3.1`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布（出牌节奏修复 + 每 X 轮推进提醒 + 手牌快捷换节）已提交并推送至 `origin/main`，同时创建附注标签 `v1.3.1`；上一发布标签 `v1.3.0` 保持不动。
-  - **当前工作区为 v1.3.2 专项**：按任务要求只做本地 commit、不 push、不 bump 版本；`manifest.json` / 品牌 / `homePage` / `auto_update` 保持 1.3.1 发布态不变，全部变更见第 9 节。
+  - **发布版本为 1.3.2**；`manifest.json` 仅从 `1.3.1` 升级 `version` 到 `1.3.2`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布（Clear-First 开关清零、防急推/暗线潜行/伏笔备忘、桌面显示与主题适配，详见第 9 节）已提交并推送至 `origin/main`，同时创建附注标签 `v1.3.2`；上一发布标签 `v1.3.1` 与 `v1.3.0` 保持不动。
+  - **上一发布 v1.3.1（2026-12-16）**：`manifest.json` 从 `1.3.0` 升级到 `1.3.1`，发布内容为出牌节奏修复 + 每 X 轮推进提醒 + 手牌快捷换节；`v1.3.1` 标签指向 `8dd1e1b`，`v1.3.0` 标签指向 `57b6c13`。
   - **2026-12-16 发布修正记录**：此前曾误将 1.3.0 状态下的修复提交 `83638e1` 推送到 `origin/main`；现按用户要求回滚并从远程 main 历史移除，功能改动与 `1.3.1` 版本更新合并重做为发布提交后租约强推。`v1.3.0` 标签仍指向 `57b6c13`。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
 
@@ -31,7 +31,7 @@
 
 ```text
 Fate & Weave/
-├── manifest.json                 # ST 扩展清单（version 1.3.1，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.3.2，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
@@ -480,7 +480,7 @@ node scripts/build-daily-readable.mjs --check
 
 ## 9. 2026-12-20 v1.3.2 专项：开关清零 + 防急推/暗线潜行/伏笔备忘 + 桌面显示与主题适配
 
-> 版本说明：本节 **v1.3.2** 指工作区专项迭代；按任务要求本轮 **不 bump 版本、只本地提交、不 push**——`manifest.json` 仍为 `1.3.1`，已发布版本与 `v1.3.1` 标签保持不动。`README.md` 标题版本保持 `1.3.1` 以通过版三处一致的发布自检，功能说明已同步本轮更新。
+> 版本说明：本节 **v1.3.2** 已作为正式发布版本完成发布——`manifest.json` `version` 从 `1.3.1` 升级为 `1.3.2`（`homePage` / `auto_update` / 品牌与 storage keys 未改），`README.md` 标题版本同步 `1.3.2`，功能提交与升版提交已推送 `origin/main` 并创建附注标签 `v1.3.2`；上一发布 `v1.3.1` 与 `v1.3.0` 标签保持不动。
 
 ### 9.1 P0：开关关闭清零根治（Clear-First）
 - **唯一 Prompt Key**：全仓仍只使用 `src/constants.js` 的 `PROMPT_TAG = fate_director_live_cue`；所有清槽只清本插件槽位，不碰其他扩展。
@@ -512,4 +512,4 @@ node scripts/build-daily-readable.mjs --check
 - **单测**：`node --test scripts/test-*.mjs` → **235 / 235 全部通过（21 个测试文件）**；新增 `scripts/test-v132-regression.mjs` 19 条，覆盖 P0 清零/闸门、P1 长线/潜行/伏笔与 Swipe 保留、P3 位置/翻转/报告 <4096B、M1/M2 迁移与提醒间隔。`node scripts/check-imports.mjs` → **50 模块 OK**；`git diff --check` 干净。
 - **无头 Chrome E2E**：1920×1080、1280×800（暗/浅双主题）、375×667 共 **88 / 88 条断言通过**，无浏览器异常；覆盖桌面面板宽度/字号、主题变量、below_text 去重、贴底翻转与无 bottom/inset、拖拽位置记忆与 docked_input、开关清零/预览禁用文案、3 条伏笔备忘新增/回收/预览同步等。E2E 发现并修复两个真实缺陷：预览复制按钮误禁用；375×667 微面板底部操作区被裁切。
 - **已知边界**：自由悬浮窗形态沿用既有入口（手牌小气泡与提醒仍挂楼层胶囊，悬浮条本身不新增微点/手牌气泡），本轮显示升级的楼层胶囊/提醒/手牌验证在楼层顶栏形态下完成；真实 SillyTavern 宿主的 DOM 差异与移动端软键盘仍需用户覆盖复制后实机确认。
-- **收尾**：本轮只做本地提交，不 push、不创建新 tag；提交信息为 `fix(core,story-arc,ui): clear prompts when switches off, add anti-rush stage ceiling and foreshadow notes, and upgrade desktop/theme UI`。临时 E2E 目录 `.tmp/e2e` 与测试日志已在提交前清理。
+- **发布**：功能提交 `9d8ef69`（`fix(core,story-arc,ui): clear prompts when switches off, add anti-rush stage ceiling and foreshadow notes, and upgrade desktop/theme UI`）与版本升版提交一并推送 `origin/main`，并创建/推送附注标签 `v1.3.2`；版本四处（manifest / README / i18n 抽屉副标题 / 工作台 `EXTENSION_VERSION`）对齐 `1.3.2`，`v1.3.1` / `v1.3.0` 标签保持不动。临时 E2E 目录 `.tmp/e2e` 与测试日志已在提交前清理。

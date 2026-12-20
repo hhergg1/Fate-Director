@@ -58,7 +58,7 @@ import { fetchModelList } from '../core/modelFetcher.js';
 const domainOfModule = (moduleId) => MODULE_ORDER.find((m) => m.id === moduleId)?.domain || '';
 
 /** 扩展版本：manifest 由打包流程维护，排障报告这里用兜底展示值。 */
-const EXTENSION_VERSION = '1.3.1';
+const EXTENSION_VERSION = '1.3.2';
 
 // ---------- 纯函数工具（可导出复用，不在顶层触碰 DOM / 全局设置） ----------
 
