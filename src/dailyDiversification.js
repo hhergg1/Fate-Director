@@ -211,21 +211,45 @@ export function drawFurnaceSparks(mod, runtimeData, rng = Math.random, domainCon
   // 纯独处态只走旅途 / 探索轨，杜绝多人意象。
   if (domainContext?.isPureSolo) trackKey = furnace.journey ? 'journey' : 'general';
 
-  const track = furnace[trackKey] || furnace.general;
-  if (!track?.action?.length || !track?.image?.length) return null;
+  const officialTrack = furnace[trackKey] || furnace.general;
+  // 自定义熔炉没有官方轨道键，与官方轨道词库合并后一起参与双词抽取。
+  const trackKeys = new Set(['general', 'intimate', 'dramatic', 'combat', 'journey', 'social', 'craft']);
+  const customTracks = Object.entries(furnace)
+    .filter(([key, group]) => group && group._source === 'custom' && !trackKeys.has(key)
+      && domainAllowed(group.domains, domainContext, { strict: false }))
+    .map(([, group]) => group);
+  const parts = [officialTrack, ...customTracks]
+    .filter((track) => Array.isArray(track?.action) && track.action.length > 0
+      && Array.isArray(track?.image) && track.image.length > 0);
+  if (parts.length === 0) return null;
+
+  const action = [];
+  const image = [];
+  const actionGroups = [];
+  const imageGroups = [];
+  for (const track of parts) {
+    for (let i = 0; i < track.action.length; i += 1) {
+      action.push(track.action[i]);
+      actionGroups.push(track.actionGroups?.[i] || `G${(i % 4) + 1}`);
+    }
+    for (let i = 0; i < track.image.length; i += 1) {
+      image.push(track.image[i]);
+      imageGroups.push(track.imageGroups?.[i] || `G${(i % 4) + 1}`);
+    }
+  }
 
   const pair = pickFurnacePair({
-    action: track.action,
-    image: track.image,
-    actionGroups: track.actionGroups,
-    imageGroups: track.imageGroups,
+    action,
+    image,
+    actionGroups,
+    imageGroups,
     rng,
   });
   if (!pair) return null;
   const a1 = pair.left;
   const i1 = pair.right;
-  let a2 = track.action[Math.floor(rng() * track.action.length)];
-  if (a2 === a1 && track.action.length > 1) a2 = track.action[(track.action.indexOf(a1) + 1) % track.action.length];
+  let a2 = action[Math.floor(rng() * action.length)];
+  if (a2 === a1 && action.length > 1) a2 = action[(action.indexOf(a1) + 1) % action.length];
 
   return {
     id: `furnace_${trackKey}`,
@@ -283,6 +307,7 @@ function baseDecision(mod, extra) {
     moduleId: mod?.id || '',
     moduleName: mod?.name || '',
     moduleIcon: mod?.icon || '🃏',
+    moduleShort: mod?.short || String(mod?.name || '').slice(0, 4),
     level: 'L1',
     ...extra,
   };
@@ -477,7 +502,7 @@ export function rollTrackRate(rate, rng = Math.random) {
 function toItem(track, decision) {
   if (!decision) return null;
   const meta = DAILY_TRACK_BY_KEY[track] || {};
-  const moduleShort = MODULE_ORDER.find((m) => m.id === decision.moduleId)?.short || '';
+  const moduleShort = decision.moduleShort || MODULE_ORDER.find((m) => m.id === decision.moduleId)?.short || String(decision.moduleName || '').slice(0, 4);
   return {
     ...decision,
     track,

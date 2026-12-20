@@ -21,6 +21,7 @@ import {
   validateAndImportPack,
 } from '../storage.js';
 import { listAvailableProfiles, testWriterConnection } from '../core/writerChannel.js';
+import { invalidateLexiconCache } from '../core/lexiconRegistry.js';
 import { callDecisionModel } from '../decisionAdapter.js';
 import { describeDecisionProvider, getDecisionProvider, listDecisionProviders } from '../decisionProviders.js';
 import { clearDecisionFailureCooldown, getDecisionReadiness } from '../decisionGateway.js';
@@ -35,6 +36,7 @@ import {
   validateDiceScale,
 } from '../diceEngine.js';
 import { applyTheme } from './themeManager.js';
+import { createWorkshopView } from './workshopView.js';
 import {
   bindEscapeToClose,
   escapeHtml,
@@ -250,15 +252,18 @@ function downloadTextFile(filename, text, mime = 'application/json;charset=utf-8
  * 返回 { tab, subTab?, focusCard? }；未知 id 一律回落 rules，绝不产生死链。
  *
  * @param {unknown} tab 旧/新页签 id
- * @returns {{ tab: 'rules'|'models'|'studio'|'debug', subTab?: 'cards'|'dice', focusCard?: 'writer'|'decision'|'lock' }}
+ * @returns {{ tab: 'rules'|'models'|'studio'|'debug', subTab?: 'studio'|'cards'|'dice', focusCard?: 'writer'|'decision'|'lock' }}
  */
 export function resolveWorkbenchTarget(tab) {
   const map = {
     overview: { tab: 'rules' }, appearance: { tab: 'rules' }, rules: { tab: 'rules' },
     lock: { tab: 'rules', focusCard: 'lock' },
     arc: { tab: 'rules' }, decision: { tab: 'models', focusCard: 'decision' },
-    models: { tab: 'models' }, cards: { tab: 'studio', subTab: 'cards' }, dice: { tab: 'studio', subTab: 'dice' },
-    studio: { tab: 'studio' }, data: { tab: 'debug' }, diagnostics: { tab: 'debug' }, debug: { tab: 'debug' },
+    models: { tab: 'models' },
+    // 新创意工坊为默认落点：旧入口 cards / studio 都进入 3 主轨工坊；旧卡池保留为显式入口 cardpool。
+    cards: { tab: 'studio', subTab: 'studio' }, studio: { tab: 'studio', subTab: 'studio' },
+    cardpool: { tab: 'studio', subTab: 'cards' }, dice: { tab: 'studio', subTab: 'dice' },
+    data: { tab: 'debug' }, diagnostics: { tab: 'debug' }, debug: { tab: 'debug' },
   };
   const key = String(tab ?? '');
   // 用 hasOwnProperty 而不是直接取值：避免 '__proto__' / 'constructor' 等原型键被误当成落点。
@@ -321,6 +326,9 @@ export function createWorkbenchModal({
   getGlobalSettings,
   getChatState,
   getRuntimeData,
+  getWorkshopLexicon,
+  onTrial,
+  onArmTrial,
   rebuildRuntimeData,
   onStateChanged,
   onOverlayVisibilityChanged,
@@ -328,8 +336,10 @@ export function createWorkbenchModal({
 }) {
   let backdrop = null;
   let activeHub = 'rules';
-  let activeSubTab = 'cards';
+  let activeSubTab = 'studio';
   let focusCard = null;
+  // 新创意工坊视图（状态跨 workbench 重绘保留；工作台关闭时清理编辑/试演浮层）。
+  let workshopView = null;
   // 上一次真正绘制的「中心:子页」：同页重渲染保留滚动位置，切页归零。
   let lastRenderedHubKey = null;
   let dryRunResults = [];
@@ -385,6 +395,75 @@ const CARD_RENDER_ALL_LIMIT = 600;
   const segmented = (opts) => renderSegmented(opts);
   const settingRow = (opts) => renderSettingRow(opts);
 
+  // ---------- 新创意工坊接线（v1.4.0） ----------
+
+  /**
+   * 统一提交入口：先落盘设置 + 聊天态，再失效词库缓存，最后通知主程序重建 runtimeData / 重绘。
+   * 注意顺序：invalidateLexiconCache() 必须在 onStateChanged() 之前，否则 refreshUI 会读到旧合并视图。
+   */
+  function commitWorkbench({ render: shouldRender = true } = {}) {
+    saveGlobalSettings(host);
+    saveChatState(host);
+    invalidateLexiconCache();
+    onStateChanged?.();
+    if (shouldRender) render();
+  }
+
+  /**
+   * 新建/复制自定义日常大类或新卡后，保证该大类在聊天态里默认低权 'x1'（开箱即亮）。
+   * 只在不存在 / 'off' 时补默认值；绝不覆盖用户已有的权重或显式屏蔽（'blocked'）。
+   */
+  function ensureModuleWeight(moduleId) {
+    const id = String(moduleId || '');
+    if (!id) return;
+    let cs = null;
+    try { cs = getChatState(); } catch { cs = null; }
+    if (!cs || typeof cs !== 'object') return;
+    if (!cs.blocks || typeof cs.blocks !== 'object') cs.blocks = {};
+    const cur = cs.blocks[id];
+    if (cur === undefined || cur === null || cur === '' || cur === 'off') {
+      cs.blocks[id] = 'x1';
+      saveChatState(host);
+    }
+  }
+
+  /** 新创意工坊视图单例：显式注入读写/试演回调，避免视图层依赖全局状态。 */
+  function ensureWorkshopView() {
+    if (workshopView) return workshopView;
+    workshopView = createWorkshopView({
+      getGlobalSettings,
+      getChatState,
+      getRuntimeData,
+      getWorkshopLexicon: typeof getWorkshopLexicon === 'function' ? getWorkshopLexicon : undefined,
+      onTrial: typeof onTrial === 'function' ? onTrial : undefined,
+      onArmTrial: typeof onArmTrial === 'function' ? onArmTrial : undefined,
+      ensureModuleWeight,
+      commit: (opts = {}) => commitWorkbench(opts),
+      rerender: () => render(),
+      scrollTop: (value) => {
+        const pane = backdrop?.querySelector('.fd-modal-pane');
+        if (pane) pane.scrollTop = Number(value) || 0;
+      },
+      setSubTab: (tab) => {
+        if (['studio', 'cards', 'dice'].includes(tab)) { activeSubTab = tab; render(); }
+      },
+    });
+    return workshopView;
+  }
+
+  /**
+   * 在当前 pane 的 #fd_ws_host 挂载新工坊：bind 只对 host 元素绑定一次委托，
+   * 之后 view.rerender 走整个 workbench render()（保留 activeId 焦点恢复与滚动位置）。
+   */
+  function mountWorkshop() {
+    if (!backdrop || activeHub !== 'studio' || activeSubTab !== 'studio') return;
+    const hostEl = backdrop.querySelector('#fd_ws_host');
+    if (!hostEl) return;
+    const view = ensureWorkshopView();
+    view.bind(hostEl);
+    hostEl.innerHTML = view.render(getGlobalSettings(), getChatState(), getRuntimeData());
+  }
+
   function close() {
     // 关窗立即中止在飞的模型拉取，避免结果回写到已关闭的弹窗。
     writerModelAbort?.abort();
@@ -397,6 +476,20 @@ const CARD_RENDER_ALL_LIMIT = 600;
     escapeUnsubscribe = null;
     backdrop?.remove();
     backdrop = null;
+    // 工作台关闭后不保留编辑/试演/手机二级钻取态：下次打开回到工坊主列表。
+    if (workshopView) {
+      try {
+        const st = workshopView.getState();
+        if (st) {
+          st.editor = null;
+          st.trial = null;
+          st.mobileOpen = false;
+          st.reasonKey = '';
+          st.pendingDelete = null;
+          st.pendingUninstall = null;
+        }
+      } catch { /* 忽略状态清理失败 */ }
+    }
     onOverlayVisibilityChanged?.();
   }
 
@@ -1570,7 +1663,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
     return `
       <div class="fd-hub-head">
         <div class="fd-hub-title">🎨 创意工坊</div>
-        <span class="fd-muted-note">卡池词库 · 命运刻度</span>
+        <span class="fd-muted-note">词库工坊 · 旧卡池 · 命运刻度</span>
       </div>
       ${segmented({
         name: 'studio-sub',
@@ -1578,11 +1671,16 @@ const CARD_RENDER_ALL_LIMIT = 600;
         attrName: 'data-fd-subtab',
         block: true,
         options: [
-          { value: 'cards', label: '🃏 日常卡池' },
+          { value: 'studio', label: '🛠 创意工坊' },
+          { value: 'cards', label: '🃏 旧卡池（兼容）' },
           { value: 'dice', label: '🎲 命运刻度 DIY' },
         ],
       })}
-      ${activeSubTab === 'dice' ? renderDicePane(gs, runtimeData) : renderCardsPane(gs, cs, runtimeData)}
+      ${activeSubTab === 'dice'
+        ? renderDicePane(gs, runtimeData)
+        : activeSubTab === 'cards'
+          ? renderCardsPane(gs, cs, runtimeData)
+          : '<div id="fd_ws_host" class="fd-ws-host"></div>'}
     `;
   }
 
@@ -1784,6 +1882,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
     `;
 
     bindEvents();
+    mountWorkshop();
     const paneAfter = backdrop.querySelector('.fd-modal-pane');
     if (paneAfter) paneAfter.scrollTop = keepScroll ? scrollBefore : 0;
     if (activeId) {
@@ -1828,7 +1927,8 @@ const CARD_RENDER_ALL_LIMIT = 600;
     }
     for (const sub of backdrop.querySelectorAll('[data-fd-subtab]')) {
       sub.addEventListener('click', () => {
-        activeSubTab = sub.getAttribute('data-fd-subtab') === 'dice' ? 'dice' : 'cards';
+        const next = sub.getAttribute('data-fd-subtab');
+        activeSubTab = ['studio', 'cards', 'dice'].includes(next) ? next : 'studio';
         render();
       });
     }

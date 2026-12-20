@@ -1,0 +1,1178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { getGlobalSettings, getChatState } from '../src/storage.js';
+import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
+import { createDefaultGlobalSettings, createDefaultChatState } from '../src/core/schema.js';
+import { getMergedDailyLexicon, getMergedStoryLexicon, invalidateLexiconCache } from '../src/core/lexiconRegistry.js';
+import { validatePack } from '../src/core/workshopValidator.js';
+import { createWorkbenchModal, resolveWorkbenchTarget } from '../src/ui/workbenchModal.js';
+import {
+  createWorkshopView, prepareData, shimFromRuntime, collectBoardEntries, filterBoardEntries,
+  paginateEntries, countSection, applyWorkshopAction, mergeImportedPack, buildTrialPayload,
+  isArmableTrial, normalizeForeshadowMode, mergeForeshadowTrialResults, PAGE_SIZE, TRACKS, SECTIONS,
+  SECTION_GUIDE, LOCAL_USER_PACK_ID,
+} from '../src/ui/workshopView.js';
+import {
+  createEditorState, applyEditorInput, applyEditorAction, buildEditorPayload, renderWorkshopEditor,
+  syncEditorLive, randomizePreview, buildDraftPreview, buildDraftLint, splitWords, collectAllSlotTables,
+  renderSlotTemplate, highlightSlotTokens, parseGroupsToText, furnaceWords, furnaceDuplicateInfo,
+  DOMAIN_OPTIONS, PHASE_META, domainLabel, editorTitle,
+} from '../src/ui/workshopEditorModal.js';
+import { buildAiExpansionPrompt, extractPackJson, collectPromptReference } from '../src/ui/workshopPrompt.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '..');
+const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+
+
+// ===================== 极简可查询假 DOM（与浏览器一致的节点树 + 冒泡） =====================
+
+class FakeClassList {
+  constructor() { this.set = new Set(); }
+  add(...names) { for (const n of names) if (n) this.set.add(n); }
+  remove(...names) { for (const n of names) this.set.delete(n); }
+  contains(name) { return this.set.has(name); }
+  toggle(name, force) {
+    const on = force === undefined ? !this.set.has(name) : Boolean(force);
+    if (on) this.set.add(name); else this.set.delete(name);
+    return on;
+  }
+}
+
+function decodeEntities(text) {
+  return String(text ?? '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+const VOID_TAGS = new Set(['input', 'br', 'img', 'hr', 'meta', 'link', 'source', 'area', 'base', 'col', 'embed', 'param', 'track', 'wbr']);
+
+function parseHtmlInto(doc, root, html) {
+  const source = String(html ?? '');
+  const stack = [root];
+  const tokenRe = /<!--[\s\S]*?-->|<\/([a-zA-Z][\w-]*)\s*>|<([a-zA-Z][\w-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>|([^<]+)/g;
+  let m;
+  while ((m = tokenRe.exec(source))) {
+    if (m[0].startsWith('<!--')) continue;
+    if (m[1]) {
+      const tag = m[1].toLowerCase();
+      for (let i = stack.length - 1; i > 0; i -= 1) {
+        if (stack[i].tagName.toLowerCase() === tag) { stack.length = i; break; }
+      }
+      continue;
+    }
+    if (m[2]) {
+      const el = doc.createElement(m[2]);
+      const attrRe = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+      let a;
+      while ((a = attrRe.exec(m[3] || ''))) {
+        const name = a[1];
+        const value = decodeEntities(a[2] ?? a[3] ?? a[4] ?? '');
+        if (name === 'class') el.className = value;
+        else el.setAttribute(name, value);
+      }
+      stack[stack.length - 1].appendChild(el);
+      if (!m[4] && !VOID_TAGS.has(el.tagName.toLowerCase())) stack.push(el);
+      continue;
+    }
+    if (m[5] !== undefined) stack[stack.length - 1].appendText(decodeEntities(m[5]));
+  }
+  return root;
+}
+
+let fakeDocument = null;
+
+class FakeElement {
+  constructor(tagName) {
+    this.tagName = String(tagName || 'div').toUpperCase();
+    this.parentNode = null;
+    this.children = [];
+    this.classList = new FakeClassList();
+    this.style = {
+      setProperty(name, value) { this[String(name)] = String(value); },
+      removeProperty(name) { delete this[String(name)]; },
+      getPropertyValue(name) { return this[String(name)] ?? ''; },
+    };
+    this.dataset = {};
+    this.attrs = new Map();
+    this.listeners = new Map();
+    this._text = '';
+    this.value = '';
+    this.checked = false;
+    this.disabled = false;
+    this.selected = false;
+    this.clientHeight = 800;
+    this.clientWidth = 1200;
+  }
+
+  set className(value) { this.classList.set = new Set(String(value || '').split(/\s+/).filter(Boolean)); }
+  get className() { return [...this.classList.set].join(' '); }
+
+  set id(value) { this.setAttribute('id', value); }
+  get id() { return this.getAttribute('id') || ''; }
+
+  get parentElement() { return this.parentNode; }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
+  get offsetWidth() { return 0; }
+  get offsetHeight() { return 0; }
+
+  setAttribute(name, value) { this.attrs.set(String(name), String(value)); }
+  getAttribute(name) { return this.attrs.has(String(name)) ? this.attrs.get(String(name)) : null; }
+  removeAttribute(name) { this.attrs.delete(String(name)); }
+
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  append(...nodes) { for (const node of nodes) this.appendChild(node); }
+  appendText(text) { this._text += String(text); }
+  insertBefore(child, ref) {
+    child.parentNode = this;
+    const index = this.children.indexOf(ref);
+    if (index < 0) this.children.push(child); else this.children.splice(index, 0, child);
+    return child;
+  }
+  prepend(child) { return this.insertBefore(child, this.children[0] || null); }
+  remove() {
+    if (!this.parentNode) return;
+    const index = this.parentNode.children.indexOf(this);
+    if (index >= 0) this.parentNode.children.splice(index, 1);
+    this.parentNode = null;
+  }
+  contains(node) {
+    if (node === this) return true;
+    return this.children.some((child) => child.contains(node));
+  }
+  get isConnected() {
+    let node = this;
+    while (node.parentNode) node = node.parentNode;
+    return node === fakeDocument;
+  }
+  focus() {
+    if (fakeDocument) fakeDocument.activeElement = this;
+  }
+  blur() {
+    if (fakeDocument && fakeDocument.activeElement === this) fakeDocument.activeElement = null;
+  }
+  select() {}
+  setSelectionRange() {}
+  scrollIntoView() {}
+  scrollTo() {}
+
+  set textContent(value) { this.children = []; this._text = String(value ?? ''); }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
+
+  set innerHTML(value) {
+    this.children = [];
+    this._text = '';
+    parseHtmlInto(globalThis.document, this, String(value ?? ''));
+  }
+  get innerHTML() { return this._text + this.children.map((c) => c.outerHTML).join(''); }
+  get outerHTML() {
+    const tag = this.tagName.toLowerCase();
+    const attrs = [...this.attrs.entries()].map(([k, v]) => (v === '' ? ` ${k}` : ` ${k}="${v}"`)).join('');
+    const cls = this.className ? ` class="${this.className}"` : '';
+    return `<${tag}${cls}${attrs}>${this.innerHTML}</${tag}>`;
+  }
+
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  removeEventListener(type, fn) {
+    const list = this.listeners.get(type) || [];
+    const index = list.indexOf(fn);
+    if (index >= 0) list.splice(index, 1);
+  }
+  matches(token) { return matchesToken(this, token); }
+  closest(selector) {
+    let node = this;
+    while (node) {
+      if (node.matches?.(selector)) return node;
+      node = node.parentNode;
+    }
+    return null;
+  }
+  querySelectorAll(selector) { return queryAll(this, selector); }
+  querySelector(selector) { return queryAll(this, selector)[0] || null; }
+  getBoundingClientRect() { return { top: 10, left: 10, bottom: 30, right: 60, width: 50, height: 20 }; }
+}
+
+function matchesToken(el, token) {
+  const sel = String(token || '').trim();
+  if (!sel || !el?.tagName) return false;
+  const tag = sel.match(/^([a-zA-Z][\w-]*)/);
+  if (tag && el.tagName.toLowerCase() !== tag[1].toLowerCase()) return false;
+  const idMatch = sel.match(/#([\w-]+)/);
+  if (idMatch && el.getAttribute('id') !== idMatch[1]) return false;
+  for (const cls of sel.match(/\.[\w-]+/g) || []) {
+    if (!el.classList.contains(cls.slice(1))) return false;
+  }
+  for (const attr of sel.match(/\[[^\]]+\]/g) || []) {
+    const inner = attr.slice(1, -1);
+    const eq = inner.indexOf('=');
+    if (eq < 0) {
+      if (el.getAttribute(inner) === null) return false;
+    } else {
+      const name = inner.slice(0, eq).trim();
+      const value = inner.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+      if (String(el.getAttribute(name)) !== value) return false;
+    }
+  }
+  return true;
+}
+
+function queryAll(root, selector) {
+  const parts = String(selector || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return [];
+  const out = [];
+  const matchesChain = (el) => {
+    if (!matchesToken(el, parts[parts.length - 1])) return false;
+    let node = el.parentNode;
+    for (let i = parts.length - 2; i >= 0; i -= 1) {
+      while (node && !matchesToken(node, parts[i])) node = node.parentNode;
+      if (!node) return false;
+      node = node.parentNode;
+    }
+    return true;
+  };
+  const walk = (node) => {
+    for (const child of node.children) {
+      if (matchesChain(child)) out.push(child);
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function installFakeDom() {
+  const documentElement = new FakeElement('html');
+  documentElement.setAttribute('data-fd-theme', 'native');
+  const body = new FakeElement('body');
+  const head = new FakeElement('head');
+  const doc = new FakeElement('#document');
+  doc.appendChild(documentElement);
+  documentElement.appendChild(head);
+  documentElement.appendChild(body);
+  doc.documentElement = documentElement;
+  doc.body = body;
+  doc.head = head;
+  doc.activeElement = null;
+  doc.createElement = (tag) => new FakeElement(tag);
+  doc.addEventListener = FakeElement.prototype.addEventListener.bind(doc);
+  doc.removeEventListener = FakeElement.prototype.removeEventListener.bind(doc);
+  doc.querySelectorAll = (selector) => queryAll(doc, selector);
+  doc.querySelector = (selector) => queryAll(doc, selector)[0] || null;
+  doc.getElementById = (id) => queryAll(doc, `#${id}`)[0] || null;
+  fakeDocument = doc;
+
+  const previousDocument = globalThis.document;
+  const previousWindow = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    PointerEvent: function PointerEvent() {},
+    addEventListener() {},
+    removeEventListener() {},
+    getSelection: () => null,
+  };
+  return {
+    document: doc,
+    body,
+    restore() {
+      globalThis.document = previousDocument;
+      globalThis.window = previousWindow;
+      fakeDocument = null;
+    },
+  };
+}
+
+function buildEvent(target, type, extra = {}) {
+  const path = [];
+  let node = target;
+  while (node) { path.push(node); node = node.parentNode; }
+  return {
+    type,
+    target,
+    currentTarget: target,
+    composedPath: () => path,
+    preventDefault() {},
+    stopPropagation() { this._stopped = true; },
+    ...extra,
+  };
+}
+
+function dispatchEvent(target, type, extra = {}) {
+  const event = buildEvent(target, type, extra);
+  let node = target;
+  while (node) {
+    for (const fn of node.listeners?.get(type) || []) fn(event);
+    if (!event._stopped && typeof node.onclick === 'function') node.onclick(event);
+    if (event._stopped) break;
+    node = node.parentNode;
+  }
+  return event;
+}
+
+function dispatchClick(target) {
+  assert.ok(target, 'dispatchClick: target missing');
+  return dispatchEvent(target, 'click');
+}
+
+function dispatchInput(target, value) {
+  assert.ok(target, 'dispatchInput: target missing');
+  target.value = value;
+  return dispatchEvent(target, 'input');
+}
+
+function dispatchChange(target, { value, checked } = {}) {
+  assert.ok(target, 'dispatchChange: target missing');
+  if (value !== undefined) target.value = value;
+  if (checked !== undefined) target.checked = checked;
+  return dispatchEvent(target, 'change');
+}
+
+function dispatchKeydown(target, key) {
+  assert.ok(target, 'dispatchKeydown: target missing');
+  return dispatchEvent(target, 'keydown', {
+    key,
+    keyCode: key === 'Escape' ? 27 : key === 'Enter' ? 13 : 0,
+  });
+}
+
+function click(root, selector) {
+  const el = selector === undefined
+    ? root
+    : (typeof selector === 'string' ? root.querySelector(selector) : selector);
+  assert.ok(el, `缺少可点击元素：${selector ?? root}`);
+  dispatchClick(el);
+  return el;
+}
+
+function change(root, selector, options) {
+  const el = typeof selector === 'string' ? root.querySelector(selector) : selector;
+  assert.ok(el, `缺少可变更元素：${selector}`);
+  dispatchChange(el, options);
+  return el;
+}
+
+function setValue(root, selector, value) {
+  const el = typeof selector === 'string' ? root.querySelector(selector) : selector;
+  assert.ok(el, `缺少输入元素：${selector}`);
+  return dispatchInput(el, value);
+}
+
+function createMockHost({ chat = [{ is_user: true, mes: '开场第一句' }], chatId = 'chat-A' } = {}) {
+  let currentChatId = chatId;
+  const host = {
+    chat,
+    chatMetadata: {},
+    extensionSettings: {},
+    extensionPrompts: {},
+    extension_prompt_types: { IN_CHAT: 1 },
+    groupId: null,
+    groups: [],
+    characters: [{ name: 'Alice', description: 'Calm maid.', personality: 'Rational' }],
+    characterId: 0,
+    name1: 'User',
+    name2: 'Alice',
+    getContext: () => ({
+      chatId: currentChatId,
+      chat: host.chat,
+      chatMetadata: host.chatMetadata,
+      extensionSettings: host.extensionSettings,
+      groupId: host.groupId,
+      characterId: host.characterId,
+      name2: host.name2,
+    }),
+    setChatId(id) { currentChatId = id; },
+    setExtensionPrompt(key, val) { host.extensionPrompts[key] = val; },
+    saveSettingsDebounced() {},
+    saveMetadata() {},
+    getRequestHeaders() { return { 'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf-test' }; },
+  };
+  return host;
+}
+
+
+// ===================== 工作坊 UI 测试辅助 =====================
+
+const BASE = await loadBaseData();
+
+function fullLex(gs) {
+  return {
+    daily: getMergedDailyLexicon(BASE, gs, { activeOnly: false }),
+    story: getMergedStoryLexicon(BASE.storyLexicon, gs, { activeOnly: false }),
+  };
+}
+
+function activeLex(gs) {
+  return {
+    daily: getMergedDailyLexicon(BASE, gs, { activeOnly: true }),
+    story: getMergedStoryLexicon(BASE.storyLexicon, gs, { activeOnly: true }),
+  };
+}
+
+function partsOf(gs) {
+  const w = gs.workshop || {};
+  return {
+    packs: Array.isArray(w.packs) ? w.packs : Object.values(w.packs || {}),
+    local: (Array.isArray(w.packs) ? w.packs : Object.values(w.packs || {})).find((p) => p && p.packId === LOCAL_USER_PACK_ID) || null,
+    overrides: w.officialOverrides || {},
+    disabled: w.disabledIds || {},
+  };
+}
+
+function makeViewHarness(opts = {}) {
+  const { onTrial, onArmTrial, trialResult, noCallbacks = false } = opts;
+  const dom = installFakeDom();
+  const host = createMockHost();
+  const gs = getGlobalSettings(host);
+  const cs = getChatState(host);
+  let runtimeData = getMergedRuntimeData(BASE, gs);
+  const calls = { trial: [], armTrial: [], commit: 0, stateChanged: 0, subTab: [], weights: [], scroll: [] };
+  let rebuilds = 0;
+  const rebuild = () => {
+    invalidateLexiconCache();
+    runtimeData = getMergedRuntimeData(BASE, gs);
+    rebuilds += 1;
+  };
+  const viewOptions = {
+    getGlobalSettings: () => gs,
+    getChatState: () => cs,
+    getRuntimeData: () => runtimeData,
+    getWorkshopLexicon: () => fullLex(gs),
+    ensureModuleWeight: (id) => {
+      calls.weights.push(id);
+      if (!cs.blocks || typeof cs.blocks !== 'object') cs.blocks = {};
+      const cur = cs.blocks[id];
+      if (cur === undefined || cur === null || cur === '' || cur === 'off') cs.blocks[id] = 'x1';
+    },
+    commit: () => {
+      calls.commit += 1;
+      rebuild();
+      calls.stateChanged += 1;
+    },
+    rerender: () => { hostEl.innerHTML = view.render(); },
+    scrollTop: (v) => { calls.scroll.push(v); },
+    setSubTab: (t) => { calls.subTab.push(t); },
+  };
+  if (!noCallbacks) {
+    viewOptions.onTrial = onTrial || (async (payload) => {
+      calls.trial.push(payload);
+      return trialResult || { ok: true, mode: 'preview', prompt: '[Fate & Weave 导演总令]\n模拟试演总令', message: '试演预览已生成' };
+    });
+    viewOptions.onArmTrial = onArmTrial || (async (payload) => {
+      calls.armTrial.push(payload);
+      return trialResult || { ok: true, armed: true, prompt: '[Fate & Weave 导演总令]\n模拟挂起总令', message: '已挂起下一次试演' };
+    });
+  }
+  const view = createWorkshopView(viewOptions);
+  const hostEl = new FakeElement('div');
+  hostEl.id = 'fd_ws_host';
+  dom.body.appendChild(hostEl);
+  const mount = () => { hostEl.innerHTML = view.render(); };
+  view.bind(hostEl);
+  mount();
+  return { dom, host, gs, cs, view, hostEl, calls, mount, rebuild, getRuntime: () => runtimeData, rebuilds: () => rebuilds };
+}
+
+function q(root, selector) {
+  const el = root.querySelector(selector);
+  assert.ok(el, `缺少元素：${selector}`);
+  return el;
+}
+
+function qa(root, selector) {
+  return root.querySelectorAll(selector);
+}
+
+function clickEl(root, selector) {
+  const el = typeof selector === 'string' ? q(root, selector) : selector;
+  dispatchClick(el);
+  return el;
+}
+
+function setInput(root, selector, value) {
+  const el = typeof selector === 'string' ? q(root, selector) : selector;
+  return dispatchInput(el, value);
+}
+
+function setChange(root, selector, options) {
+  const el = typeof selector === 'string' ? q(root, selector) : selector;
+  return dispatchChange(el, options);
+}
+
+// ===================== 1. 结构、计数与懒渲染 =====================
+
+test('轨道与板块结构：3 主轨、日常 7 板块、故事链 6 板块', () => {
+  assert.deepEqual(TRACKS.map((t) => t.id), ['daily', 'story', 'pack']);
+  assert.equal(TRACKS[0].label, '日常工坊');
+  assert.equal(TRACKS[0].icon, '🧰');
+  assert.equal(TRACKS[1].label, '故事链工坊');
+  assert.equal(TRACKS[1].icon, '📖');
+  assert.equal(TRACKS[2].label, '扩展包 & AI 制卡');
+  assert.equal(TRACKS[2].icon, '📦');
+  assert.equal(SECTIONS.daily.length, 7);
+  assert.equal(SECTIONS.story.length, 6);
+  assert.deepEqual(SECTIONS.daily.map((s) => s.id), ['modules', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negative', 'vector']);
+  assert.deepEqual(SECTIONS.story.map((s) => s.id), ['themes', 'dimensions', 'skeletons', 'blueprints', 'twists', 'endings']);
+  for (const sec of [...SECTIONS.daily, ...SECTIONS.story]) {
+    assert.ok(SECTION_GUIDE[sec.id] && SECTION_GUIDE[sec.id].timing, `缺少机制速览：${sec.id}`);
+  }
+});
+
+test('prepareData + countSection：官方词库生效数/总数真实', () => {
+  const gs = createDefaultGlobalSettings();
+  const data = prepareData(fullLex(gs), gs);
+  const expect = {
+    modules: [516, 516], slots: [30, 30], furnace: [7, 7], contrast: [16, 16], foreshadowing: [28, 28], negative: [40, 40], vector: [16, 16],
+    themes: [37, 37], dimensions: [14, 14], skeletons: [10, 10], blueprints: [28, 28], twists: [16, 16], endings: [28, 28],
+  };
+  for (const [track, secs] of Object.entries(SECTIONS)) {
+    for (const sec of secs) {
+      const c = countSection(data, track, sec.id);
+      assert.deepEqual([c.enabled, c.total], expect[sec.id], `${sec.id} 计数`);
+      const entries = collectBoardEntries(data, track, sec.id, {});
+      assert.equal(entries.length, c.total, `${sec.id} 板面条目数`);
+      for (const e of entries) {
+        assert.ok(e.key && e.kind && e.item && typeof e.title === 'string', `${sec.id} 条目字段`);
+      }
+    }
+  }
+});
+
+test('懒渲染与分页：516 张日常卡只先渲染 24 张（不一次铺满 DOM）', () => {
+  const gs = createDefaultGlobalSettings();
+  const data = prepareData(fullLex(gs), gs);
+  const all = collectBoardEntries(data, 'daily', 'modules', {});
+  assert.equal(all.length, 516);
+  const p1 = paginateEntries(all, PAGE_SIZE);
+  assert.equal(p1.visible.length, 24);
+  assert.equal(p1.total, 516);
+  assert.equal(p1.hasMore, true);
+  assert.equal(p1.remaining, 492);
+  const many = paginateEntries(all, 600);
+  assert.equal(many.visible.length, 516);
+  assert.equal(many.hasMore, false);
+});
+
+test('筛选：全部/只看自建/已改写/已屏蔽 + 搜索', () => {
+  const gs = createDefaultGlobalSettings();
+  gs.workshop = { packs: [], officialOverrides: { daily: { 'card:life_friction_01': { text: '改写后的正文' } }, storyArc: {} }, disabledIds: { daily: ['life_friction_02'], storyArc: [] } };
+  const data = prepareData(fullLex(gs), gs);
+  const all = collectBoardEntries(data, 'daily', 'modules', {});
+  assert.equal(filterBoardEntries(all, { filter: 'all' }).length, 516);
+  assert.equal(filterBoardEntries(all, { filter: 'modified' }).length, 1);
+  assert.equal(filterBoardEntries(all, { filter: 'modified' })[0].key, 'dailyCard:life_friction_01');
+  assert.equal(filterBoardEntries(all, { filter: 'disabled' }).length, 1);
+  assert.equal(filterBoardEntries(all, { filter: 'disabled' })[0].key, 'dailyCard:life_friction_02');
+  assert.equal(filterBoardEntries(all, { filter: 'custom' }).length, 0);
+  const hit = filterBoardEntries(all, { filter: 'all', search: 'life_friction_01' });
+  assert.ok(hit.length >= 1 && hit.some((e) => e.key === 'dailyCard:life_friction_01'));
+  // 自建卡
+  gs.workshop.packs = [{ id: LOCAL_USER_PACK_ID, name: '自建', enabled: true, daily: { customModules: [{ id: 'cm_test', name: '测试大类', icon: '🧪', domains: ['life'], cards: [] }], cards: [{ id: 'uc_test_1', moduleId: 'cm_test', title: '自建测试卡', text: '自建正文', level: 'L1' }], slotTables: {}, slots: [], furnaces: [], contrasts: [], foreshadowings: [], negatives: [], vectors: [] }, storyArc: {} }];
+  const data2 = prepareData(fullLex(gs), gs);
+  const all2 = collectBoardEntries(data2, 'daily', 'modules', {});
+  const custom = filterBoardEntries(all2, { filter: 'custom' });
+  assert.equal(custom.length, 1);
+  assert.equal(custom[0].key, 'dailyCard:uc_test_1');
+  assert.equal(custom[0].title, '自建测试卡');
+});
+
+// ===================== 2. 写动作：applyWorkshopAction 与存储形状 =====================
+
+test('新建自定义日常大类 / 卡片：写入 local_user_pack 增量，不拷贝官方词库', () => {
+  const gs = createDefaultGlobalSettings();
+  let res = applyWorkshopAction(gs, { type: 'create', kind: 'dailyModule', value: { id: 'cm_late_tea', name: '深夜茶室', icon: '🍵', domains: ['life', 'emotion'], description: '夜里的茶室', safeRandom: true, allowSolo: true } });
+  assert.equal(res.ok, true);
+  const p1 = partsOf(gs);
+  assert.equal(p1.local.daily.customModules.length, 1);
+  assert.equal(p1.local.daily.customModules[0].allowSolo, true);
+  assert.equal(p1.local.daily.customModules[0].id, 'cm_late_tea');
+  // 官方词库没有进入 gs.workshop
+  assert.equal(p1.local.daily.cards.length, 0);
+  assert.ok(!JSON.stringify(gs.workshop).includes('life_friction_01'));
+  res = applyWorkshopAction(gs, { type: 'create', kind: 'dailyCard', value: { id: 'uc_late_1', moduleId: 'cm_late_tea', title: '第一杯', text: '她推门进来，只点了一杯热茶。', level: 'L1', intensity: 2 } });
+  assert.equal(res.ok, true);
+  assert.equal(partsOf(gs).local.daily.cards.length, 1);
+  // 自建大类 + 卡片进入 full 合并视图
+  const lex = fullLex(gs);
+  assert.ok(lex.daily.modules.some((m) => m.id === 'cm_late_tea'));
+  assert.ok(lex.daily.modules.find((m) => m.id === 'cm_late_tea').cards.some((c) => c.id === 'uc_late_1'));
+});
+
+test('官方改写 / 恢复原版：只写 officialOverrides，恢复后清除', () => {
+  const gs = createDefaultGlobalSettings();
+  let data = prepareData(fullLex(gs), gs);
+  assert.equal(collectBoardEntries(data, 'daily', 'modules', {})[0].overridden, false);
+  let res = applyWorkshopAction(gs, { type: 'override', kind: 'dailyCard', id: 'life_friction_01', patch: { text: '我改写的官方正文' } });
+  assert.equal(res.ok, true);
+  assert.deepEqual(Object.keys(partsOf(gs).overrides.daily), ['card:life_friction_01']);
+  const full = fullLex(gs);
+  const ov = full.daily.modules.flatMap((m) => m.cards || []).filter((c) => c.id === 'life_friction_01');
+  assert.ok(ov.length >= 1);
+  data = prepareData(full, gs);
+  const entry = collectBoardEntries(data, 'daily', 'modules', {}).find((e) => e.key === 'dailyCard:life_friction_01');
+  assert.equal(entry.overridden, true);
+  assert.ok(entry.item.text.includes('我改写的官方正文'));
+  res = applyWorkshopAction(gs, { type: 'restore', kind: 'dailyCard', item: { id: 'life_friction_01' } });
+  assert.equal(res.ok, true);
+  assert.equal(Object.keys(partsOf(gs).overrides.daily).length, 0);
+  const after = collectBoardEntries(prepareData(fullLex(gs), gs), 'daily', 'modules', {}).find((e) => e.key === 'dailyCard:life_friction_01');
+  assert.equal(after.overridden, false);
+  assert.ok(!after.item.text.includes('我改写的官方正文'));
+});
+
+test('屏蔽 / 恢复：写入 disabledIds.daily 且 full 视图保留 _disabled；不激活即从 active 视图消失', () => {
+  const gs = createDefaultGlobalSettings();
+  let res = applyWorkshopAction(gs, { type: 'disable', kind: 'dailyCard', item: { id: 'life_friction_02' } });
+  assert.equal(res.ok, true);
+  assert.deepEqual(partsOf(gs).disabled.daily, ['life_friction_02']);
+  const full = fullLex(gs);
+  const hit = full.daily.modules.flatMap((m) => m.cards || []).find((c) => c.id === 'life_friction_02');
+  assert.ok(hit && hit._disabled === true);
+  const active = activeLex(gs);
+  assert.ok(!active.daily.modules.flatMap((m) => m.cards || []).some((c) => c.id === 'life_friction_02'), '已屏蔽卡不应出现在 active 合并视图');
+  const data = prepareData(full, gs);
+  const entry = collectBoardEntries(data, 'daily', 'modules', {}).find((e) => e.key === 'dailyCard:life_friction_02');
+  assert.equal(entry.item._disabled, true);
+  res = applyWorkshopAction(gs, { type: 'enable', kind: 'dailyCard', item: { id: 'life_friction_02' } });
+  assert.equal(res.ok, true);
+  assert.equal(partsOf(gs).disabled.daily.length, 0);
+  assert.ok(activeLex(gs).daily.modules.flatMap((m) => m.cards || []).some((c) => c.id === 'life_friction_02'));
+});
+
+test('复制到自建 / 删除自建：copy 保留 allowSolo，delete 只删自建不碰官方', () => {
+  const gs = createDefaultGlobalSettings();
+  let res = applyWorkshopAction(gs, { type: 'copy', kind: 'dailyModule', item: { id: 'life_friction', name: '生活摩擦', icon: '🧺', domains: ['life', 'emotion'], description: '说明', safeRandom: true, allowSolo: true }, existingIds: ['life_friction'] });
+  assert.equal(res.ok, true);
+  const copy = partsOf(gs).local.daily.customModules[0];
+  assert.equal(copy.allowSolo, true);
+  assert.ok(copy.name.includes('副本'));
+  // 复制官方卡到自建
+  const officialCard = fullLex(gs).daily.modules.flatMap((m) => m.cards || []).find((c) => c.id === 'life_friction_01');
+  res = applyWorkshopAction(gs, { type: 'copy', kind: 'dailyCard', item: officialCard, context: { moduleId: 'cm_life_friction' }, existingIds: ['life_friction_01'] });
+  assert.equal(res.ok, true);
+  const cardCopies = partsOf(gs).local.daily.cards;
+  assert.equal(cardCopies.length, 1);
+  // 官方卡自带 moduleId，副本留在原大类（registry 会把自建卡挂回同 moduleId 大类）
+  assert.equal(cardCopies[0].moduleId, 'life_friction');
+  // 删除自建卡
+  res = applyWorkshopAction(gs, { type: 'delete', kind: 'dailyCard', item: cardCopies[0] });
+  assert.equal(res.ok, true);
+  assert.equal(partsOf(gs).local.daily.cards.length, 0);
+  // 删除自建大类
+  res = applyWorkshopAction(gs, { type: 'delete', kind: 'dailyModule', item: { id: copy.id, _packId: LOCAL_USER_PACK_ID } });
+  assert.equal(res.ok, true);
+  assert.equal(partsOf(gs).local.daily.customModules.length, 0);
+  // 删除不存在的官方 id 不会误删 official
+  assert.ok(fullLex(gs).daily.modules.some((m) => m.id === 'life_friction'));
+});
+
+test('故事链：新建自定义题材（P1-P4 phases + allowSolo）、题材卡内联改写、暗牌 two_stage、骨架/蓝图/尾声/主轴', () => {
+  const gs = createDefaultGlobalSettings();
+  const phases = { P1: [{ id: 'XM_ct_rain_P1_001', phase: 'P1', text: '门铃响了三次，她站在雨里。' }], P2: [], P3: [], P4: [] };
+  let res = applyWorkshopAction(gs, { type: 'create', kind: 'storyTheme', value: { id: 'XM_ct_rain', name: '雨夜来客', icon: '🌧️', family: 'custom', familyName: '自定义题材', intensity: 'tension', domains: ['life', 'relationship'], allowSolo: false, description: '雨夜里的旧识重逢', phases } });
+  assert.equal(res.ok, true);
+  assert.equal(partsOf(gs).local.storyArc.customThemes.length, 1);
+  // normalizeStoryTheme 强制 XM_ 前缀，自建题材带 family='custom'
+  assert.equal(partsOf(gs).local.storyArc.customThemes[0].id, 'XM_ct_rain');
+  assert.equal(partsOf(gs).local.storyArc.customThemes[0].family, 'custom');
+  const theme = fullLex(gs).story.customThemes.find((t) => t.id === 'XM_ct_rain');
+  assert.ok(theme);
+  assert.ok(theme.phases && Array.isArray(theme.phases.P1));
+  // 1) 内联题材卡（随题材料 phases 存储）—— 进入 P1 板面并标记 inline
+  const data1 = prepareData(fullLex(gs), gs);
+  const inlineEntry = collectBoardEntries(data1, 'story', 'themes', { navFilter: { type: 'theme', value: 'XM_ct_rain' }, phaseFilter: 'P1' })
+    .find((e) => e.key === 'storyThemeCard:XM_ct_rain_P1_001');
+  assert.ok(inlineEntry, '自建题材内联卡应进入 P1 板面');
+  assert.equal(inlineEntry.item._inlineLocation, 'inline');
+  res = applyWorkshopAction(gs, { type: 'update', kind: 'storyThemeCard', item: { id: 'XM_ct_rain_P1_001', moduleId: 'XM_ct_rain', phase: 'P1', _packId: LOCAL_USER_PACK_ID }, value: { text: '门铃响了三次，她站在雨里，手里攥着旧钥匙。', phase: 'P1', moduleId: 'XM_ct_rain' }, context: { inlineLocation: 'inline' } });
+  assert.equal(res.ok, true);
+  assert.equal(partsOf(gs).local.storyArc.customThemes[0].phases.P1[0].text, '门铃响了三次，她站在雨里，手里攥着旧钥匙。');
+  // 2) 包级题材卡（themeCards 存储，_inlineLocation 为空）—— 同样进入 P2 板面
+  res = applyWorkshopAction(gs, { type: 'create', kind: 'storyThemeCard', value: { id: 'XM_ct_rain_P2_001', moduleId: 'XM_ct_rain', phase: 'P2', text: '她递来一把湿伞，伞柄刻着旧名字。' } });
+  assert.equal(res.ok, true);
+  assert.equal(partsOf(gs).local.storyArc.themeCards.length, 1);
+  const data2 = prepareData(fullLex(gs), gs);
+  const p2Entry = collectBoardEntries(data2, 'story', 'themes', { navFilter: { type: 'theme', value: 'XM_ct_rain' }, phaseFilter: 'P2' })
+    .find((e) => e.key === 'storyThemeCard:XM_ct_rain_P2_001');
+  assert.ok(p2Entry, '自建题材包级卡应进入 P2 板面');
+  assert.equal(p2Entry.item._inlineLocation, '');
+  res = applyWorkshopAction(gs, { type: 'update', kind: 'storyThemeCard', item: { id: 'XM_ct_rain_P2_001', moduleId: 'XM_ct_rain', phase: 'P2', _packId: LOCAL_USER_PACK_ID, _inlineLocation: '' }, value: { text: '她递来一把湿伞，伞柄刻着旧名字，还有一道裂纹。', phase: 'P2', moduleId: 'XM_ct_rain' }, context: { inlineLocation: '' } });
+  assert.equal(res.ok, true);
+  assert.equal(partsOf(gs).local.storyArc.themeCards[0].text, '她递来一把湿伞，伞柄刻着旧名字，还有一道裂纹。');
+  // 暗牌 two_stage：seedCue + revealCue
+  res = applyWorkshopAction(gs, { type: 'create', kind: 'twist', value: { id: 'tw_rain', title: '雨伞归属', two_stage: true, lifecycle: 'mid_ambush', seedCue: '前兆：她多带了一把伞。', revealCue: '揭晓：伞柄刻着旧名字。', intensity: 'tension', allowSolo: false } });
+  assert.equal(res.ok, true);
+  const twist = fullLex(gs).story.twists.find((t) => t.id === 'tw_rain');
+  assert.ok(twist);
+  assert.ok(twist.seedCue && twist.revealCue, 'two_stage 暗牌保留 seedCue/revealCue');
+  // 骨架
+  res = applyWorkshopAction(gs, { type: 'create', kind: 'skeleton', value: { id: 'sk_test', name: '四拍测试骨架', description: '测试', beats: [{ title: '起', phase: 'P1', task: '建立', onionLockMode: 'locked', anchors: [] }, { title: '承', phase: 'P2', task: '加压', onionLockMode: 'half', anchors: [] }, { title: '转', phase: 'P3', task: '回收', onionLockMode: 'open', anchors: [] }, { title: '合', phase: 'P4', task: '落定', onionLockMode: 'open', anchors: [] }] } });
+  assert.equal(res.ok, true);
+  assert.equal(fullLex(gs).story.skeletons.filter((s) => s.id === 'sk_test').length, 1);
+  // 尾声风味 & 主轴参考
+  res = applyWorkshopAction(gs, { type: 'create', kind: 'endingTone', value: { id: 'et_test', name: '微苦回甘', tail: 'B', description: '余味', cue: '收束', text: '微苦之后有回甘' } });
+  assert.equal(res.ok, true);
+  res = applyWorkshopAction(gs, { type: 'create', kind: 'gravityRef', value: { id: 'gr_test', name: '旧物引力', reference: '参考', description: '主轴参考' } });
+  assert.equal(res.ok, true);
+  // endingTone 归一化为 tone_ 前缀；gravityRef 在合并视图键为 gravityReferences
+  assert.ok(fullLex(gs).story.endingTones.some((x) => x.id === 'tone_et_test' || x.id === 'et_test'));
+  assert.ok(fullLex(gs).story.gravityReferences.some((x) => x.id === 'gr_test'));
+});
+
+test('槽位 / 熔炉 / 错频 / 伏笔 / 减法 / 16维向量 的新建与覆盖', () => {
+  const gs = createDefaultGlobalSettings();
+  const cases = [
+    ['slot', { id: 'slot_custom_1', name: '雨夜槽位', template: '她看着{{slot:日常微触发}}，沉默了一会儿。', domains: ['life'], allowSolo: false }],
+    ['furnace', { id: 'furnace_custom_1', name: '雨夜熔炉', action: ['推门', '收伞', '擦头发', '倒茶'], image: ['雨声', '灯光', '雾气', '水痕'], domains: ['life'] }],
+    ['contrast', { id: 'contrast_custom_1', title: '温柔 × 尖锐', container: '温柔', payload: '尖锐', cue: '关心的话说得像审问', domains: ['emotion'] }],
+    ['foreshadowing', { id: 'foreshadow_custom_1', name: '旧钥匙伏笔', stage1: '轻埋前兆', stage2: '回收', branches: { warm: '温暖分支', comedic: '喜剧分支', suspense: '悬疑分支' }, domains: ['life'] }],
+    ['negative', { id: 'negative_custom_1', label: '避免说教', symptomPrompt: '像在讲道理', constraintText: '禁止总结陈词', domains: ['life'] }],
+    ['dailyVector', { id: 'F99', name: '自定义引力', label: '自定义引力', description: '测试向量', tags: ['测试'] }],
+  ];
+  for (const [kind, value] of cases) {
+    const res = applyWorkshopAction(gs, { type: 'create', kind, value });
+    assert.equal(res.ok, true, `${kind} 新建失败：${res.message}`);
+  }
+  const full = fullLex(gs);
+  const data = prepareData(full, gs);
+  assert.ok(collectBoardEntries(data, 'daily', 'slots', {}).some((e) => e.key === 'slot:slot_custom_1'));
+  assert.ok(collectBoardEntries(data, 'daily', 'furnace', {}).some((e) => e.key === 'furnace:furnace_custom_1'));
+  assert.ok(collectBoardEntries(data, 'daily', 'contrast', {}).some((e) => e.key === 'contrast:contrast_custom_1'));
+  assert.ok(collectBoardEntries(data, 'daily', 'foreshadowing', {}).some((e) => e.key === 'foreshadowing:foreshadow_custom_1'));
+  assert.ok(collectBoardEntries(data, 'daily', 'negative', {}).some((e) => e.key === 'negative:negative_custom_1'));
+  assert.ok(collectBoardEntries(data, 'daily', 'vector', {}).some((e) => e.key === 'dailyVector:F99'));
+  // 官方槽位模板覆盖 → officialOverrides.daily['slot:tpl_01']
+  const res = applyWorkshopAction(gs, { type: 'override', kind: 'slot', id: 'tpl_01', patch: { template: '覆盖：{{slot:日常微触发}} 与 {{slot:温软与轻快余韵}}', name: '日常微摩擦（改写）' } });
+  assert.equal(res.ok, true);
+  assert.ok(partsOf(gs).overrides.daily['slot:tpl_01']);
+  const ov = prepareData(fullLex(gs), gs);
+  const slotEntry = collectBoardEntries(ov, 'daily', 'slots', {}).find((e) => e.key === 'slot:tpl_01');
+  assert.equal(slotEntry.overridden, true);
+  assert.ok(slotEntry.item.template.includes('覆盖：'));
+});
+
+test('熔炉幽灵卡：屏蔽后 full 视图不返回该组时，视图用 disabledIds 补「已屏蔽」幽灵卡并可恢复', () => {
+  const gs = createDefaultGlobalSettings();
+  // 真实屏蔽一个熔炉组
+  let res = applyWorkshopAction(gs, { type: 'disable', kind: 'furnace', item: { id: 'social' } });
+  assert.equal(res.ok, true);
+  const full = fullLex(gs);
+  const data = prepareData(full, gs);
+  const entries = collectBoardEntries(data, 'daily', 'furnace', {});
+  const blocked = entries.find((e) => e.key === 'furnace:social');
+  assert.ok(blocked, '被屏蔽熔炉组应保留在画布中');
+  assert.equal(blocked.item._disabled, true, 'registry 完整视图应标记 _disabled');
+  // 完整视图缺失该组时（如仅拿到 active-only 视图）由 prepareData 补幽灵卡
+  const ghostData = prepareData({ daily: { ...full.daily, furnace: {} }, story: full.story }, gs);
+  const ghost = collectBoardEntries(ghostData, 'daily', 'furnace', {}).find((e) => e.key === 'furnace:social');
+  assert.ok(ghost, '被屏蔽熔炉组在完整视图缺失时应以幽灵卡形式出现在画布');
+  assert.equal(ghost.item._ghost, true);
+  // 恢复
+  res = applyWorkshopAction(gs, { type: 'enable', kind: 'furnace', item: { id: 'social' } });
+  assert.equal(res.ok, true);
+  const after = collectBoardEntries(prepareData(fullLex(gs), gs), 'daily', 'furnace', {});
+  assert.ok(after.some((e) => e.key === 'furnace:social' && !e.item._ghost && e.item._disabled !== true), '恢复后不再是屏蔽/幽灵卡');
+});
+
+test('槽位词表：新建自建表 / 覆盖官方表 / 恢复原版 / 屏蔽幽灵表', () => {
+  const gs = createDefaultGlobalSettings();
+  let res = applyWorkshopAction(gs, { type: 'saveSlotTable', name: '雨夜词表', words: ['雨声', '伞骨', '湿发', '路灯'], source: 'new' });
+  assert.equal(res.ok, true);
+  assert.deepEqual(partsOf(gs).local.daily.slotTables['雨夜词表'], ['雨声', '伞骨', '湿发', '路灯']);
+  let tables = collectAllSlotTables(fullLex(gs), gs);
+  assert.ok(tables.some((t) => t.name === '雨夜词表' && t.source !== 'official'));
+  assert.equal(tables.filter((t) => t.source === 'official').length, 20);
+  // 官方表覆盖
+  res = applyWorkshopAction(gs, { type: 'saveSlotTable', name: '日常微触发', words: ['新触发一', '新触发二', '新触发三', '新触发四'], source: 'official' });
+  assert.equal(res.ok, true);
+  assert.deepEqual(partsOf(gs).overrides.daily['slotTable:日常微触发'], ['新触发一', '新触发二', '新触发三', '新触发四']);
+  tables = collectAllSlotTables(fullLex(gs), gs);
+  const hit = tables.find((t) => t.name === '日常微触发');
+  assert.deepEqual(hit.words, ['新触发一', '新触发二', '新触发三', '新触发四']);
+  // 恢复官方表
+  res = applyWorkshopAction(gs, { type: 'restore', kind: 'slotTable', item: { name: '日常微触发' } });
+  assert.equal(res.ok, true);
+  assert.ok(!('slotTable:日常微触发' in partsOf(gs).overrides.daily));
+  // 屏蔽官方表 → 幽灵
+  res = applyWorkshopAction(gs, { type: 'disable', kind: 'slotTable', item: { name: '日常微触发' } });
+  assert.equal(res.ok, true);
+  assert.ok(partsOf(gs).disabled.daily.includes('slotTable:日常微触发'));
+  const ghost = collectBoardEntries(prepareData(fullLex(gs), gs), 'daily', 'slots', {}).find((e) => e.kind === 'slotTable');
+  assert.ok(ghost, '被屏蔽词表应显示为幽灵卡');
+  assert.equal(ghost.item._ghost, true);
+  res = applyWorkshopAction(gs, { type: 'enable', kind: 'slotTable', item: { name: '日常微触发' } });
+  assert.equal(res.ok, true);
+  assert.ok(!partsOf(gs).disabled.daily.includes('slotTable:日常微触发'));
+});
+
+test('扩展包写动作：导入合并（同 packId 保留用户权重与屏蔽）、启用/停用、卸载', () => {
+  const gs = createDefaultGlobalSettings();
+  const pack = {
+    schema: 'fate_weave_pack_v1', packId: 'pack_rain', name: '雨夜扩展包', version: '1.0.0', author: '测试',
+    daily: { cards: [{ id: 'uc_rain_1', moduleId: 'life_friction', title: '雨夜卡片', text: '雨下了一整夜。', level: 'L1' }] },
+    storyArc: { twists: [{ id: 'tw_rain_pack', title: '雨夜暗牌', lifecycle: 'mid_ambush', seedCue: '前兆', revealCue: '揭晓', intensity: 'tension' }] },
+  };
+  // 预置用户权重 + 屏蔽
+  if (!gs.workshop) gs.workshop = {};
+  gs.workshop.disabledIds = { daily: ['uc_rain_1'], storyArc: [] };
+  if (!gs.workshop.chatWeights) gs.workshop.chatWeights = {};
+  let res = applyWorkshopAction(gs, { type: 'pack-import', pack, merge: true });
+  assert.equal(res.ok, true, res.message);
+  const p = partsOf(gs).packs.find((x) => x.packId === 'pack_rain');
+  assert.ok(p, '导入包应进入 gs.workshop.packs');
+  assert.ok(p.daily.cards.some((c) => c.id === 'uc_rain_1'));
+  assert.ok(partsOf(gs).disabled.daily.includes('uc_rain_1'), '导入后保留用户屏蔽');
+  // 同 packId 再次导入（更新）：覆盖/合并后用户屏蔽仍保留
+  const pack2 = { ...pack, version: '1.1.0', daily: { cards: [{ id: 'uc_rain_1', moduleId: 'life_friction', title: '雨夜卡片（新版）', text: '雨下了一整夜，她没有回头。', level: 'L2' }, { id: 'uc_rain_2', moduleId: 'life_friction', title: '第二张', text: '伞尖滴水。', level: 'L1' }] } };
+  res = applyWorkshopAction(gs, { type: 'pack-import', pack: pack2, merge: true });
+  assert.equal(res.ok, true);
+  const p2 = partsOf(gs).packs.find((x) => x.packId === 'pack_rain');
+  assert.equal(p2.daily.cards.length, 2);
+  assert.ok(partsOf(gs).disabled.daily.includes('uc_rain_1'), '升级后仍保留用户屏蔽');
+  // 停用 → 热装载不生效
+  res = applyWorkshopAction(gs, { type: 'pack-toggle', packId: 'pack_rain', enabled: false });
+  assert.equal(res.ok, true);
+  const disabledLex = activeLex(gs);
+  assert.ok(!disabledLex.daily.modules.flatMap((m) => m.cards || []).some((c) => c.id === 'uc_rain_2'), '停用包不进 active 视图');
+  res = applyWorkshopAction(gs, { type: 'pack-toggle', packId: 'pack_rain', enabled: true });
+  assert.equal(res.ok, true);
+  assert.ok(activeLex(gs).daily.modules.flatMap((m) => m.cards || []).some((c) => c.id === 'uc_rain_2'));
+  // 基础卸载（activeArc 引用二次确认在视图层测试）
+  res = applyWorkshopAction(gs, { type: 'pack-uninstall', packId: 'pack_rain' });
+  assert.equal(res.ok, true);
+  assert.ok(!partsOf(gs).packs.some((x) => x.packId === 'pack_rain'));
+});
+
+test('扩展包卸载（视图层）：activeArc 引用该包题材时需二次确认，再点才移除', async () => {
+  const h = makeViewHarness();
+  const gs = h.gs;
+  const cs = h.cs;
+  gs.workshop = gs.workshop || {};
+  gs.workshop.packs = [{
+    packId: 'pack_rain', name: '雨夜扩展包', version: '1.0.0', author: '测试', enabled: true,
+    daily: { cards: [{ id: 'uc_rain_1', moduleId: 'life_friction', title: '雨夜卡片', text: '雨下了一整夜。', level: 'L1' }] },
+    storyArc: { twists: [], customThemes: [{ id: 'ct_rain_pack', name: '雨夜来客', icon: '🌧️', family: 'custom', familyName: '自定义题材', intensity: 'light', domains: ['life'], phases: { P1: [], P2: [], P3: [], P4: [] } }] },
+  }];
+  gs.workshop.officialOverrides = { daily: {}, storyArc: {} };
+  gs.workshop.disabledIds = { daily: [], storyArc: [] };
+  gs.activeArc = { active: true, themeId: 'ct_rain_pack', paused: false };
+  cs.activeArc = { active: true, selectedThemes: ['ct_rain_pack'], skeletonId: null, twist: null, endingTone: null };
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="pack"]');
+  const btn = () => h.hostEl.querySelector('[data-fd-ws-act="pack-uninstall"][data-fd-ws-fv="pack_rain"]');
+  assert.ok(btn(), '扩展包列表应显示卸载按钮');
+  clickEl(h.hostEl, btn());
+  await Promise.resolve();
+  assert.ok(partsOf(gs).packs.some((x) => x.packId === 'pack_rain'), '首次点击不应直接卸载');
+  assert.ok(/确认卸载/.test(btn().textContent || ''), '按钮应变成确认卸载');
+  assert.ok(h.hostEl.querySelector('.fd-ws-notice-strong'), '应展示引用提示');
+  clickEl(h.hostEl, btn());
+  await Promise.resolve();
+  assert.ok(!partsOf(gs).packs.some((x) => x.packId === 'pack_rain'), '再次点击后应卸载');
+  assert.equal(h.calls.commit, 1, '卸载后应提交保存');
+  assert.ok(h.calls.stateChanged >= 1, '应触发 onStateChanged/重建');
+});
+
+// ===================== E2E 回归：粘贴导入 / AI 主题方向 / 题材编辑器实时预览 =====================
+
+test('扩展包粘贴框：input 写回 state，预检通过后确认导入并热装载（E2E 回归）', async () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="pack"]');
+  const rawEl = q(h.hostEl, '#fd_ws_import_raw');
+  assert.ok(rawEl, '应渲染粘贴 JSON 文本框');
+  const pack = {
+    schema: 'fate_weave_pack_v1', packId: 'pack_paste_e2e', name: '粘贴导入包', version: '1.0.0', author: '测试',
+    daily: { cards: [{ id: 'uc_paste_1', moduleId: 'life_friction', title: '雨夜粘贴卡', text: '雨停之后，她把伞留在了门口，谁也没有先开口。', level: 'L1' }] },
+    storyArc: { twists: [{ id: 'tw_paste_1', name: '粘贴暗牌', lifecycle: 'mid_ambush', intensity: 'tension', allowSolo: false, seedCue: '花盆底下压着一张去往海边的旧车票。', revealCue: '车票背面写着她的名字与一个早已拆掉的站台。' }] },
+  };
+  // 模拟 E2E：仅派发 input 事件（不触发 change），然后点预检
+  setInput(h.hostEl, '#fd_ws_import_raw', JSON.stringify(pack));
+  clickEl(h.hostEl, '[data-fd-ws-act="import-check"]');
+  await Promise.resolve();
+  const panel = q(h.hostEl, '#fd_ws_import_panel');
+  assert.ok(/粘贴导入包/.test(panel.innerHTML), '预检清单应展示包信息');
+  assert.ok(/pack_paste_e2e/.test(panel.innerHTML), '预检清单应展示 packId');
+  const confirm = q(h.hostEl, '[data-fd-ws-act="import-confirm"]');
+  assert.equal(confirm.getAttribute('disabled'), null, '预检通过后确认按钮应可用');
+  clickEl(h.hostEl, confirm);
+  await Promise.resolve();
+  const saved = partsOf(h.gs).packs.find((p) => p.packId === 'pack_paste_e2e');
+  assert.ok(saved, '确认后应保存到 gs.workshop.packs');
+  assert.equal(saved.enabled, true);
+  assert.ok(h.calls.commit >= 1, '导入后应提交保存');
+  assert.ok(h.calls.stateChanged >= 1, '导入后应触发 onStateChanged/重建');
+  assert.ok(activeLex(h.gs).daily.modules.flatMap((m) => m.cards || []).some((c) => c.id === 'uc_paste_1'), '热装载后新卡应进入 active 视图');
+  assert.ok(activeLex(h.gs).story.twists.some((t) => t.id === 'tw_paste_1'), '热装载后新暗牌应进入 active 视图');
+});
+
+test('扩展包粘贴框：非法 JSON 阻断并给出错误（不保存）', async () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="pack"]');
+  setInput(h.hostEl, '#fd_ws_import_raw', '{"schema":"wrong_schema","packId":"bad","daily":{"cards":[{"id":"x"}]}}');
+  clickEl(h.hostEl, '[data-fd-ws-act="import-check"]');
+  await Promise.resolve();
+  const panel = q(h.hostEl, '#fd_ws_import_panel');
+  assert.ok(/预检未通过|阻断/.test(panel.innerHTML), '应展示阻断错误');
+  const confirm = q(h.hostEl, '[data-fd-ws-act="import-confirm"]');
+  assert.ok(confirm.getAttribute('disabled') !== null, '阻断错误时确认按钮必须禁用');
+  assert.ok(!partsOf(h.gs).packs.some((p) => p.packId === 'bad'), '不得保存阻断包');
+});
+
+test('AI 提示词：主题方向输入写回 state，生成结果包含方向与规范（E2E 回归）', async () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="pack"]');
+  const dir = '雨夜旧书店里的旧信与重逢';
+  // 模拟 E2E：在 #fd_ws_ai_direction 输入后直接点生成
+  setInput(h.hostEl, '#fd_ws_ai_direction', dir);
+  clickEl(h.hostEl, '[data-fd-ws-act="ai-generate"]');
+  await Promise.resolve();
+  const out = h.hostEl.querySelector('#fd_ws_ai_output');
+  assert.ok(out, '应渲染提示词输出框');
+  const text = out.innerHTML || out.value || '';
+  assert.ok(text.includes(dir), '生成的提示词应包含主题方向输入');
+  assert.ok(/FateWeavePack v1/.test(text), '应包含 FateWeavePack v1 规范');
+  assert.ok(/0\s*字数/.test(text), '应包含 0 字数限制规范');
+  assert.ok(/P1/.test(text) && /P4/.test(text), '应包含 P1–P4 分布规范');
+  assert.ok(/生活/.test(text) || /life_friction/.test(text), '应包含当前合并库真实域/模块参考');
+  // 输入框在重绘后仍保留方向
+  const dirInput = q(h.hostEl, '#fd_ws_ai_direction');
+  assert.equal(dirInput.getAttribute('value'), dir, '重绘后方向输入值不丢');
+  // 再点一次生成不应二次把方向拼坏
+  clickEl(h.hostEl, '[data-fd-ws-act="ai-generate"]');
+  await Promise.resolve();
+  assert.ok((q(h.hostEl, '#fd_ws_ai_output').innerHTML || '').includes(dir));
+});
+
+test('题材编辑器：编辑自建题材时改 phases.P1 / name，右栏实时预览立即更新（E2E 回归）', async () => {
+  const h = makeViewHarness();
+  // 先在本地包中建一个自建题材（带 P1 卡）
+  applyWorkshopAction(h.gs, {
+    type: 'create', kind: 'storyTheme',
+    value: {
+      id: 'XM_ct_rain', name: '雨夜来客', icon: '🌧️', family: 'custom', familyName: '自定义题材', intensity: 'tension',
+      domains: ['life', 'relationship'], allowSolo: false, description: '雨夜里的旧识重逢',
+      phases: { P1: [{ id: 'XM_ct_rain_P1_001', phase: 'P1', text: '门铃响了三次，她站在雨里。' }], P2: [], P3: [], P4: [] },
+    },
+  });
+  h.rebuild();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
+  // 题材板默认分页（37 官方 + 自建 > 24），从左侧「我的自定义」点进自建题材（与 E2E 导航一致）
+  clickEl(h.hostEl, '[data-fd-ws-act="nav-theme"][data-fd-ws-fv="XM_ct_rain"]');
+  const card = q(h.hostEl, '[data-fd-ws-card="storyTheme:XM_ct_rain"]');
+  assert.ok(card, '自建题材应出现在题材板面');
+  dispatchClick(card.querySelector('[data-fd-ws-act="edit"]'));
+  await Promise.resolve();
+  const form = q(h.hostEl, '#fd_ws_editor_form');
+  assert.ok(form, '应打开题材编辑器');
+  const preview = q(h.hostEl, '#fd_ws_editor_preview_body');
+  const before = preview.innerHTML;
+  assert.ok(before.includes('门铃响了三次'), '编辑态初始预览应展示现有 P1 题材卡');
+  // 模拟 E2E：在 #fd_ws_f_phases_P1 输入新文本并派发 input（立即读取预览，不等防抖）
+  const next = '新输入：她把湿透的信封推过柜台，信封上写着旧名字。';
+  setInput(h.hostEl, '#fd_ws_f_phases_P1', next);
+  const previewNow = q(h.hostEl, '#fd_ws_editor_preview_body').innerHTML;
+  assert.ok(previewNow.includes('新输入'), '输入后预览应立即包含新文本（不得等防抖）');
+  assert.ok(previewNow.includes('她把湿透的信封推过柜台'), '预览应展示新输入的完整内容');
+  assert.notEqual(previewNow, before, '预览内容应发生变化');
+  // 改名称 / 说明同样实时进预览
+  setInput(h.hostEl, '#fd_ws_f_name', '雨夜旧书店');
+  setInput(h.hostEl, '#fd_ws_f_description', '旧识带着一封没寄出的信重逢');
+  const preview2 = q(h.hostEl, '#fd_ws_editor_preview_body').innerHTML;
+  assert.ok(preview2.includes('雨夜旧书店'), '名称输入应实时进入预览');
+  assert.ok(preview2.includes('旧识带着一封没寄出的信重逢'), '说明输入应实时进入预览');
+});
+
+test('题材编辑器：官方题材改写表单也渲染 P1–P4 相位文本框，输入即时进入预览并产出 themeCard 覆盖', () => {
+  const gs = createDefaultGlobalSettings();
+  const lex = fullLex(gs);
+  const official = lex.story.modules.find((t) => t.id === 'M01');
+  assert.ok(official, '应存在官方题材 M01');
+  const ectx = { lex, gs, chatState: createDefaultChatState() };
+  const ed = createEditorState({ kind: 'storyTheme', mode: 'edit', item: official }, ectx);
+  const html = renderWorkshopEditor(ed, ectx);
+  assert.ok(/id="fd_ws_f_phases_P1"/.test(html), '官方题材编辑应渲染 P1 相位文本框（E2E 会在 #fd_ws_f_phases_P1 输入）');
+  const firstCard = official.phases?.P1?.[0];
+  assert.ok(firstCard, '官方题材 M01 应有 P1 卡');
+  assert.ok(html.includes(firstCard.text.slice(0, 8)), '相位框应预填现有 P1 卡正文');
+  // 改 P1 文本 → 预览立即变化；payload 产出 themeCard 覆盖
+  applyEditorInput(ed, { dataset: { fdF: 'phases.P1' }, value: `改写后的卡：${firstCard.text}` }, ectx);
+  const pv = buildDraftPreview(ed, ectx);
+  assert.ok(pv.fullText.includes('改写后的卡'), '官方题材草稿输入应即时进入预览');
+  const payload = buildEditorPayload(ed, ectx);
+  assert.ok(payload.ok, '官方题材草稿应可保存');
+  assert.ok(Array.isArray(payload.value.__themeCardOverrides) && payload.value.__themeCardOverrides.some((c) => c.id === firstCard.id), '应变更为 themeCard:ID 覆盖项');
+  assert.equal(payload.value.__themeCardOverrides[0].text, `改写后的卡：${firstCard.text}`, '覆盖文本应为输入的新文本');
+  // 旧预览回退不再需要：无草稿输入时也展示现有官方 P1 卡
+  const ed2 = createEditorState({ kind: 'storyTheme', mode: 'edit', item: official }, ectx);
+  const pv2 = buildDraftPreview(ed2, ectx);
+  assert.ok(pv2.fullText.includes(String(firstCard.text).slice(0, 10)), '未改动时预览应展示现有官方 P1 题材卡');
+});
+
+// ===== v1.4.0 补充：E2E 官方题材编辑闭环 / 试演回调 / 移动端钻取 / 红线 =====
+
+test('E2E：故事链→题材→编辑官方题材→改 #fd_ws_f_phases_P1→保存写 themeCard 覆盖→相位 Tab 可见已改写→恢复原版', async () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
+  const card = q(h.hostEl, '[data-fd-ws-card="storyTheme:M01"]');
+  dispatchClick(card.querySelector('[data-fd-ws-act="edit"]'));
+  await Promise.resolve();
+  const official = fullLex(h.gs).story.modules.find((t) => t.id === 'M01');
+  const first = official.phases.P1[0];
+  const ta = q(h.hostEl, '#fd_ws_f_phases_P1');
+  assert.ok(ta, '官方题材编辑器应有 P1 相位文本框');
+  const previewBefore = q(h.hostEl, '#fd_ws_editor_preview_body').innerHTML;
+  const newText = `E2E 新文本：${String(first.text).slice(0, 12)}`;
+  setInput(h.hostEl, '#fd_ws_f_phases_P1', newText);
+  const previewAfter = q(h.hostEl, '#fd_ws_editor_preview_body').innerHTML;
+  assert.ok(previewAfter.includes('E2E 新文本'), '输入后预览应立即出现新文本');
+  assert.notEqual(previewAfter, previewBefore, '预览应发生变化');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save"]');
+  await Promise.resolve();
+  assert.equal(h.hostEl.querySelector('#fd_ws_editor_form'), null, '保存后编辑器应关闭');
+  const map = h.gs.workshop.officialOverrides.storyArc;
+  assert.ok(map[`themeCard:${first.id}`], '应写入 themeCard:ID 覆盖');
+  assert.equal(map[`themeCard:${first.id}`].text, newText, '覆盖文本应为新输入');
+  assert.ok(h.calls.commit >= 1 && h.rebuilds() >= 1, '保存后应 commit + 重建 runtime');
+  // 相位 Tab 查看 P1 题材卡：应显示已改写 + 恢复按钮
+  clickEl(h.hostEl, '[data-fd-ws-act="phase"][data-fd-ws-fv="P1"]');
+  const tcard = q(h.hostEl, `[data-fd-ws-card="storyThemeCard:${first.id}"]`);
+  assert.ok(tcard.innerHTML.includes('已改写'), '已覆盖的题材卡应显示已改写来源徽章');
+  assert.ok(tcard.innerHTML.includes('E2E 新文本'), '卡片正文应为覆盖后的新文本');
+  const restoreBtn = tcard.querySelector('[data-fd-ws-act="restore"]');
+  assert.ok(restoreBtn, '已改写官方题材卡应有恢复原版按钮');
+  dispatchClick(restoreBtn);
+  await Promise.resolve();
+  assert.equal(h.gs.workshop.officialOverrides.storyArc[`themeCard:${first.id}`], undefined, '恢复原版应清除 themeCard 覆盖');
+  const tcard2 = q(h.hostEl, `[data-fd-ws-card="storyThemeCard:${first.id}"]`);
+  assert.ok(!tcard2.innerHTML.includes('E2E 新文本'), '恢复后卡片应回到官方原文本');
+  assert.ok(!tcard2.innerHTML.includes('已改写'), '恢复后不应再标记已改写');
+});
+
+test('题材编辑器：官方题材新增行保存为自建题材卡（moduleId=官方题材），不覆盖整题', async () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
+  const card = q(h.hostEl, '[data-fd-ws-card="storyTheme:M01"]');
+  dispatchClick(card.querySelector('[data-fd-ws-act="edit"]'));
+  await Promise.resolve();
+  const official = fullLex(h.gs).story.modules.find((t) => t.id === 'M01');
+  const first = official.phases.P1[0];
+  const oldText = q(h.hostEl, '#fd_ws_f_phases_P1').value || q(h.hostEl, '#fd_ws_f_phases_P1').textContent || '';
+  assert.ok(oldText.includes(String(first.text).slice(0, 8)), '相位框应预填现有 P1 文本');
+  setInput(h.hostEl, '#fd_ws_f_phases_P1', `${oldText}\n新增的雨夜卡：她把伞留在门口，说不用还。`);
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save"]');
+  await Promise.resolve();
+  const pack = h.gs.workshop.packs.local_user_pack || h.gs.workshop.packs.find?.((p) => p.packId === 'local_user_pack');
+  const local = Array.isArray(h.gs.workshop.packs) ? h.gs.workshop.packs.find((p) => p.packId === 'local_user_pack') : pack;
+  assert.ok(local, '应存在 local_user_pack');
+  const added = (local.storyArc.themeCards || []).filter((c) => c.moduleId === 'M01');
+  assert.equal(added.length, 1, '新增行应保存为 1 张自建题材卡');
+  assert.ok(added[0].text.includes('新增的雨夜卡'), '新增卡正文应正确');
+  assert.equal(local.storyArc.customThemes.length, 0, '不应把官方题材整体复制为自建题材');
+  // 覆盖只包含改动的第一行
+  assert.equal(h.gs.workshop.officialOverrides.storyArc[`themeCard:${first.id}`], undefined, '首行文本未变，不应写覆盖');
+});
+
+test('试演：可挂起项走 onArmTrial，不可挂起资产走 onTrial 预览；回调缺失时回退只读 runWorkshopTrial', async () => {
+  const h = makeViewHarness();
+  const lex = fullLex(h.gs);
+  const dailyCard = lex.daily.modules[0].cards[0];
+  await h.view.runTrial('dailyCard', dailyCard);
+  assert.equal(h.calls.armTrial.length, 1, '日常卡试演应走 onArmTrial');
+  assert.equal(h.calls.trial.length, 0, '日常卡试演不应走只读 onTrial');
+  assert.equal(h.calls.armTrial[0].scope, 'daily');
+  assert.equal(h.calls.armTrial[0].track, 'cards');
+  assert.equal(h.view.getState().trial.mode, 'arm');
+  // 题材卡（可挂起）
+  const tc = { id: 'M01_P1_001', moduleId: 'M01', phase: 'P1', text: '雨夜卡' };
+  await h.view.runTrial('storyThemeCard', tc, { themeId: 'M01' });
+  assert.equal(h.calls.armTrial.length, 2, '题材卡试演应走 onArmTrial');
+  assert.equal(h.calls.armTrial[1].scope, 'storyArc');
+  assert.equal(h.calls.armTrial[1].kind, 'themeCard');
+  // 不可挂起资产（骨架）走只读预览 onTrial
+  const sk = lex.story.skeletons[0];
+  await h.view.runTrial('skeleton', sk);
+  assert.equal(h.calls.trial.length, 1, '骨架试演应走 onTrial 只读预览');
+  assert.equal(h.calls.trial[0].kind, 'skeleton');
+  assert.equal(h.view.getState().trial.mode, 'preview');
+  assert.ok(h.hostEl.innerHTML.includes('fd-ws-trial'), '试演结果面板应渲染');
+  // 回调缺失：回退 runWorkshopTrial 只读，不抛错、面板可显示
+  const h2 = makeViewHarness({ noCallbacks: true });
+  await h2.view.runTrial('skeleton', sk);
+  const t2 = h2.view.getState().trial;
+  assert.ok(t2 && t2.loading === false, '兜底试演应完成');
+  assert.ok(t2.mode === 'preview', '兜底试演应为只读预览');
+  assert.ok(h2.hostEl.innerHTML.includes('fd-ws-trial'), '兜底试演也应渲染结果面板');
+  // 伏笔：回调缺失时兜底只读预览，不挂起
+  const fsItem = lex.daily.foreshadowings[0];
+  await h2.view.runTrial('foreshadowing', fsItem, { foreshadowMode: 'plant' });
+  const t3 = h2.view.getState().trial;
+  assert.ok(t3 && t3.loading === false, '伏笔兜底试演应完成');
+  assert.equal(t3.foreshadowMode, 'plant');
+  assert.equal(t3.mode, 'preview', '回调缺失时伏笔只做只读预览');
+});
+
+test('移动端二级钻取：初始只显示大类列表，点板块进入画布并出现「← 返回大类列表」，返回后恢复', () => {
+  const h = makeViewHarness();
+  h.mount();
+  let s = h.view.getState();
+  assert.equal(s.mobileOpen, false, '初始 mobileOpen 应为 false');
+  let nav = q(h.hostEl, 'nav.fd-ws-nav');
+  let main = q(h.hostEl, 'main.fd-ws-main');
+  assert.ok(!nav.className.includes('fd-ws-mobile-hidden'), '初始导航应可见');
+  assert.ok(main.className.includes('fd-ws-mobile-hidden'), '初始画布应隐藏（手机端先显示大类列表）');
+  const secBtn = q(h.hostEl, 'nav.fd-ws-nav [data-fd-ws-act="section"][data-fd-ws-fv="slots"]');
+  dispatchClick(secBtn);
+  s = h.view.getState();
+  assert.equal(s.mobileOpen, true, '点击板块应进入画布');
+  nav = q(h.hostEl, 'nav.fd-ws-nav');
+  main = q(h.hostEl, 'main.fd-ws-main');
+  assert.ok(nav.className.includes('fd-ws-mobile-hidden'), '进入画布后导航应隐藏');
+  assert.ok(!main.className.includes('fd-ws-mobile-hidden'), '进入画布后画布应可见');
+  const back = q(h.hostEl, '[data-fd-ws-act="mobile-back"]');
+  assert.ok(back.textContent.includes('← 返回大类列表'), '画布顶部应有返回按钮');
+  dispatchClick(back);
+  s = h.view.getState();
+  assert.equal(s.mobileOpen, false, '点返回应回到大类列表');
+  assert.ok(q(h.hostEl, 'main.fd-ws-main').className.includes('fd-ws-mobile-hidden'), '返回后画布隐藏');
+});
+
+test('红线：新工坊源码无 AI 编剧/节点/重构本幕/强制推进/+1 轮等禁用文案；不拷贝官方词库', () => {
+  const files = ['src/ui/workshopView.js', 'src/ui/workshopEditorModal.js', 'src/ui/workshopPrompt.js', 'src/ui/workbenchModal.js', 'src/ui/microPanel.js'];
+  const forbidden = /AI 编剧|AI编剧|🤖 AI|重构本幕|createStoryArc|advanceArcNode|reweaveCurrentAct|arcPrompts|fd_arc_extend|\+1 轮|\+1轮/;
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    assert.equal(forbidden.test(src), false, `${f} 不得包含禁用文案/ID`);
+  }
+  // 工坊 CSS：禁止 position:fixed 与 bottom:0/inset:0 组合；含响应式与动效克制
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const wsMarker = css.indexOf('v1.4.0 创意工坊（fd-ws-*）');
+  assert.ok(wsMarker > 0, 'style.css 应包含 v1.4.0 创意工坊样式段');
+  const wsStart = css.lastIndexOf('/*', wsMarker);
+  const wsCss = css.slice(Math.max(0, wsStart)).replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal(/bottom\s*:\s*0/.test(wsCss), false, '创意工坊样式不得写 bottom:0');
+  assert.equal(/inset\s*:\s*0/.test(wsCss), false, '创意工坊样式不得写 inset:0');
+  assert.equal(/position\s*:\s*fixed/.test(wsCss), false, '创意工坊样式段不应新增 position:fixed 元素');
+  assert.ok(/@media\s*\(min-width:\s*769px\)/.test(wsCss), '应有桌面 clamp 宽度媒体查询');
+  assert.ok(/@media\s*\(max-width:\s*768px\)/.test(wsCss), '应有手机 <=768px 二级钻取媒体查询');
+  assert.ok(/clamp\(/.test(wsCss), '桌面宽度应使用 clamp');
+  assert.ok(/touch-action:\s*pan-y/.test(css), '保持 touch-action: pan-y');
+  assert.ok(/prefers-reduced-motion/.test(css), '保持 prefers-reduced-motion');
+});

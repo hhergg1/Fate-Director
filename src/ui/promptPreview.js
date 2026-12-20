@@ -151,7 +151,7 @@ export function buildInspectorPreview({
     ? resolveDailyValveMode(arcActive ? arc : null, globalSettings, { armedDailyCue: effectiveArmedDailyCue })
     : 'open';
   const subState = arcActive ? resolveArcSubState(arc) : null;
-  const isPureSolo = resolveDomainContext(globalSettings || {}, chatState || {}).isPureSolo === true;
+  const isPureSolo = resolveDomainContext(globalSettings || {}, chatState || {}, runtimeData).isPureSolo === true;
   const arcDecision = arcActive ? buildArcTurnDecision(arc, lex, { valveMode, isPureSolo }) : null;
 
   const diceSettings = getDiceSettings(globalSettings || {});

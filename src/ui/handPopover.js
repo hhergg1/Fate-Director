@@ -40,9 +40,9 @@ function viewportSize() {
   return { vw, vh };
 }
 
-function isSoloContext(globalSettings, chatState) {
+function isSoloContext(globalSettings, chatState, runtimeData = null) {
   try {
-    return resolveDomainContext(globalSettings, chatState)?.isPureSolo === true;
+    return resolveDomainContext(globalSettings, chatState, runtimeData)?.isPureSolo === true;
   } catch {
     return false;
   }
@@ -412,7 +412,7 @@ export function createHandPopover({
     const lexicon = getRuntimeData?.()?.storyLexicon || null;
     const gs = getGlobalSettings?.() || {};
     const cs = getChatState?.() || {};
-    const dailyIsPureSolo = isSoloContext(gs, cs);
+    const dailyIsPureSolo = isSoloContext(gs, cs, getRuntimeData?.());
     switch (action) {
       case 'twist-peek':
         twistRevealed = true;

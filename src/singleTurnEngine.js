@@ -40,19 +40,33 @@ function weightOf(value) {
  * @param {string[]|Set<string>} [blockedModules] 额外屏蔽列表（'blocked' 状态会自动计入）
  * @returns {{ activeModules: string[], activeDomains: string[], isPureSolo: boolean }}
  */
-export function resolveActiveDomains(moduleWeights = {}, blockedModules = []) {
+export function resolveActiveDomains(moduleWeights = {}, blockedModules = [], modules = null) {
   const blocked = new Set(blockedModules || []);
   const activeModules = [];
   const activeDomains = new Set();
-  for (const mod of MODULE_ORDER) {
+  const allowSoloIds = new Set();
+  // runtimeData.singleTurnPool.modules 可能含官方模块、旧 customCards 归属模块与工坊自定义大类。
+  // 未传入时退回官方静态 MODULE_ORDER，保持纯函数与旧测试调用兼容。
+  const catalog = Array.isArray(modules) && modules.length > 0 ? modules : MODULE_ORDER;
+  for (const mod of catalog) {
+    if (!mod || !mod.id) continue;
     if (blocked.has(mod.id)) continue;
     const state = moduleWeights?.[mod.id];
     if (state === 'blocked') continue;
     if (weightOf(state) <= 0) continue;
     activeModules.push(mod.id);
-    activeDomains.add(mod.domain);
+    if (mod.allowSolo === true) allowSoloIds.add(mod.id);
+    const domains = Array.isArray(mod.domains) && mod.domains.length > 0
+      ? mod.domains
+      : (mod.domain ? [mod.domain] : []);
+    for (const domain of domains) {
+      if (typeof domain === 'string' && domain) activeDomains.add(domain);
+    }
   }
-  const isPureSolo = activeModules.length === 1 && activeModules[0] === 'solo_ambient';
+  // 纯单人独处态：solo_ambient 开启，且其余同时启用的自建大类都声明了 allowSolo。
+  // 未声明 allowSolo 的模块会打破纯单人态（保持旧行为）；仅 solo_ambient 独启也保持旧行为。
+  const isPureSolo = activeModules.includes('solo_ambient')
+    && activeModules.every((id) => id === 'solo_ambient' || allowSoloIds.has(id));
   return { activeModules, activeDomains: [...activeDomains], isPureSolo };
 }
 
@@ -65,9 +79,12 @@ export function resolveActiveDomains(moduleWeights = {}, blockedModules = []) {
  * @param {object} chatState
  * @returns {{ activeModules: string[], activeDomains: string[], isPureSolo: boolean }}
  */
-export function resolveDomainContext(globalSettings, chatState) {
+export function resolveDomainContext(globalSettings, chatState, runtimeOrModules = null) {
   const locked = globalSettings?.moduleLockEnabled === false ? [] : (globalSettings?.lockedModuleIds || []);
-  return resolveActiveDomains(chatState?.blocks || {}, locked);
+  const modules = Array.isArray(runtimeOrModules)
+    ? runtimeOrModules
+    : (runtimeOrModules?.singleTurnPool?.modules || null);
+  return resolveActiveDomains(chatState?.blocks || {}, locked, modules);
 }
 
 
@@ -124,7 +141,7 @@ export function previewNextDailyCue(chatState, globalSettings, runtimeData, opti
 }
 
 export function planSingleTurn(chatState, globalSettings, runtimeData, probe, options = {}) {
-  const domainContext = options.domainContext || resolveDomainContext(globalSettings, chatState);
+  const domainContext = options.domainContext || resolveDomainContext(globalSettings, chatState, runtimeData);
   const valveMode = ['escort', 'blend', 'open'].includes(options.valveMode)
     ? options.valveMode
     : (options.escort === true ? 'escort' : 'open');
@@ -219,9 +236,10 @@ function packDecisionContext(host, layers = 4, maxChars = 1200) {
   return parts.join('\n');
 }
 
-function buildDecksSignature(chatState, globalSettings) {
+function buildDecksSignature(chatState, globalSettings, modules = null) {
   const blocks = chatState?.blocks || {};
-  const active = MODULE_ORDER
+  const catalog = Array.isArray(modules) && modules.length > 0 ? modules : MODULE_ORDER;
+  const active = catalog
     .filter((m) => ['x1', 'x2', 'x3'].includes(blocks[m.id]))
     .map((m) => `${m.id}${blocks[m.id] === 'x3' ? '3' : blocks[m.id] === 'x2' ? '2' : '1'}`)
     .sort();
@@ -321,7 +339,7 @@ function meanStd(values) {
 }
 
 async function ensureDecisionPool({ chatState, globalSettings, runtimeData, probe, host, rng, excludeIds, force, l1Only = false, signal = null }) {
-  const key = `${probe?.lastUserHash || ''}|${buildDecksSignature(chatState, globalSettings)}|${l1Only ? 'l1' : 'full'}`;
+  const key = `${probe?.lastUserHash || ''}|${buildDecksSignature(chatState, globalSettings, runtimeData?.singleTurnPool?.modules)}|${l1Only ? 'l1' : 'full'}`;
   const excludes = new Set(excludeIds || []);
 
   if (decisionPoolCache && decisionPoolCache.key === key) {

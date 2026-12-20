@@ -20,6 +20,7 @@ import {
   STORY_DOMAIN_IDS,
   STORY_VECTOR_IDS,
 } from '../../core/schema.js';
+import { isAnyStoryVectorId, isAnyToneId } from '../../constants.js';
 
 export const STORY_VECTOR_CYCLE_MAX = 14;
 export const STORY_RECENT_VECTOR_MAX = 3;
@@ -275,10 +276,13 @@ export function computeArcDomains(selectedThemes, lexicon) {
   for (const theme of selectedThemes || []) {
     const module = idx.moduleById.get(theme?.id);
     for (const domain of asArray(module?.domains)) {
-      if (STORY_DOMAIN_IDS.includes(domain)) out.add(domain);
+      if (typeof domain === 'string' && domain) out.add(domain);
     }
   }
-  return STORY_DOMAIN_IDS.filter((domain) => out.has(domain));
+  return [
+    ...STORY_DOMAIN_IDS.filter((domain) => out.has(domain)),
+    ...[...out].filter((domain) => !STORY_DOMAIN_IDS.includes(domain)).sort(),
+  ];
 }
 
 export function computeIntensityTier(selectedThemes, lexicon) {
@@ -417,9 +421,9 @@ function pickVectorDimension(activeArc, lexicon, beat, {
   const affinity = new Set(asArray(beat?.vectorAffinity));
   const legal = [];
   for (const dim of idx.dimensions) {
-    if (!STORY_VECTOR_IDS.includes(dim.id)) continue;
+    if (!isAnyStoryVectorId(dim.id)) continue;
     const allowedPhases = asArray(dim.phaseAffinity);
-    if (allowedPhases.length > 0 ? !allowedPhases.includes(phase) : !VECTOR_PHASE_FALLBACK[phase]?.includes(dim.id)) continue;
+    if (allowedPhases.length > 0 && !allowedPhases.includes(phase)) continue;
     if (dim.id === 'V10' && soloOnly) continue;
     const dimTags = asArray(dim.conflictTags);
     if (dimTags.some((tag) => conflicts.has(tag))) continue;
@@ -841,7 +845,7 @@ export function buildArcTurnDecision(activeArc, lexicon, options = {}) {
     twistAction: hand?.twistAction ? { ...hand.twistAction } : null,
     twistTitle: activeArc.twist?.title || '',
     onionLockMode: ARC_ONION_MODES.includes(beat.onionLockMode) ? beat.onionLockMode : 'full',
-    endingTone: ARC_ENDINGS.includes(activeArc.endingTone) ? activeArc.endingTone : 'return_normal',
+    endingTone: isAnyToneId(activeArc.endingTone) ? activeArc.endingTone : 'return_normal',
     endingToneName: ending.name || '',
     endingToneIcon: ending.icon || '',
     endingToneCue: ending.cue || '',

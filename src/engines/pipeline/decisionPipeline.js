@@ -51,6 +51,45 @@ export function mapSingleReasonToStatus(reason) {
   return 'skipped_prob';
 }
 
+/**
+ * 挂起试演载荷引用了已停用/卸载扩展包的条目时，静默作废该试演，
+ * 让引擎安全回退到当前有效词库，绝不崩在缺失条目或已删除的大类上。
+ * 非试演的普通挂起槽保持既有语义（返回 true）。
+ */
+export function isArmedTrialCueStillAvailable(cue, runtimeData) {
+  if (!cue || typeof cue !== 'object' || cue.trial !== true) return true;
+  const meta = cue.trialMeta;
+  if (!meta || typeof meta !== 'object') return true;
+  const itemId = String(meta.itemId || '').trim();
+  if (!itemId) return true;
+  const pool = runtimeData?.singleTurnPool || {};
+  const equipment = runtimeData?.furnaceAndSlots || {};
+  const hasId = (list) => Array.isArray(list) && list.some((x) => x && (
+    String(x.id || '') === itemId || String(x.trackKey || '') === itemId || String(x.name || '') === itemId
+  ));
+  switch (meta.track) {
+    case 'cards':
+      return Array.isArray(pool.modules) && pool.modules.some((m) => hasId(m?.cards));
+    case 'slots':
+      return hasId(equipment.slotTemplates);
+    case 'furnace': {
+      const map = equipment.furnace;
+      if (!map || typeof map !== 'object') return false;
+      return Object.entries(map).some(([key, value]) => String(key) === itemId || (value && (
+        String(value.id || '') === itemId || String(value.trackKey || '') === itemId || String(value.name || '') === itemId
+      )));
+    }
+    case 'contrast':
+      return hasId(pool.contrastFormulas);
+    case 'foreshadowing':
+      return hasId(pool.delayedSeeds);
+    case 'negativeConstraints':
+      return hasId(pool.negativeConstraints);
+    default:
+      return false;
+  }
+}
+
 export function diceReportFields(dice) {
   if (!dice) return {};
   return {
@@ -291,7 +330,9 @@ export async function runDecisionPipeline({
     : null;
   const diceSettings = getDiceSettings(globalSettings);
   const armedEvent = eventDiceEnabled ? armedEventRoll : null;
-  const armedDailyForTurn = dailyModuleEnabled ? armedDailyCue : null;
+  const armedDailyForTurn = dailyModuleEnabled && isArmedTrialCueStillAvailable(armedDailyCue, runtimeData)
+    ? armedDailyCue
+    : null;
   const autoDice = playerDiceEnabled && chatState?.diceAutoEveryTurn === true;
   const autoSpec = autoDice && playerDiceEnabled ? { mode: 'normal', modifier: 0, intent: '' } : null;
   const armedPlayer = playerDiceEnabled ? armedOneShotRoll : null;
@@ -308,7 +349,7 @@ export async function runDecisionPipeline({
 
   // 总开关是唯一顶层闸门；休眠只暂停日常与故事链，动作/事件骰由各自子开关控制。
   const masterAwake = globalSettings?.enabled !== false && !(chatState?.snoozeTurns > 0);
-  const domainContext = resolveDomainContext(globalSettings, chatState);
+  const domainContext = resolveDomainContext(globalSettings, chatState, runtimeData);
   const dailyIsPureSolo = domainContext.isPureSolo === true;
 
   // ---- 故事链：普通发送只读当前 pendingHand；Swipe 使用纯回滚计划（不改 state） ----
@@ -658,6 +699,7 @@ export async function runDecisionPipeline({
     allowPlayerImpersonation: globalSettings?.allowPlayerImpersonation === true,
     globalSettings,
     chatState,
+    allowRulesOnly: Boolean(armedDailyForTurn),
   });
   const cueText = composed.fullText;
   const promptMeta = composed.meta;

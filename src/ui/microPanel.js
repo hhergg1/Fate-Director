@@ -231,6 +231,18 @@ export function createMicroPanel({
     if (typeof lifecycle?.clearAllExtensionPrompts === 'function') return lifecycle.clearAllExtensionPrompts();
     return clearAllExtensionPrompts(host);
   };
+  // v1.4.0：日常题材池由运行时词库驱动，自定义大类与官方 24 模块并排展示、同样可调权重。
+  const dailyModuleCatalog = () => {
+    const runtimeModules = getRuntimeData()?.singleTurnPool?.modules;
+    if (!Array.isArray(runtimeModules) || runtimeModules.length === 0) return MODULE_ORDER;
+    return runtimeModules.map((m) => ({
+      ...m,
+      short: m.short || String(m.name || m.id || '').slice(0, 4),
+      icon: m.icon || '✨',
+      color: m.color || '#8f8fa8',
+      domain: m.domain || 'life',
+    }));
+  };
   let launcherPaceMode = null;
   let launcherRemindInterval = null;
   let launcherSandboxPhases = ['P1', 'P2', 'P3', 'P4'];
@@ -464,19 +476,20 @@ export function createMicroPanel({
   function applyPreset(preset) {
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
+    const modules = dailyModuleCatalog();
     // 题材安全锁：预设只改未上锁题材，锁单内的原始权重原样保留（无损）。
     const lockedSnapshot = {};
-    for (const m of MODULE_ORDER) {
+    for (const m of modules) {
       if (isModuleLocked(globalSettings, m.id)) lockedSnapshot[m.id] = chatState.blocks[m.id];
     }
 
-    for (const m of MODULE_ORDER) {
+    for (const m of modules) {
       chatState.blocks[m.id] = 'off';
     }
     if (preset.isFullRandom) {
       // 全随机 = 透明批量赋值：绝不忽略用户权重去走黑盒安全池。
-      // 题材锁开：锁单内题材保持原值；锁关：24 个全部 ×1。
-      for (const m of MODULE_ORDER) {
+      // 题材锁开：锁单内题材保持原值；锁关：全部官方+自定义题材 ×1。
+      for (const m of modules) {
         if (isModuleLocked(globalSettings, m.id)) continue;
         chatState.blocks[m.id] = 'x1';
       }
@@ -568,7 +581,7 @@ export function createMicroPanel({
         if (isOpen) render();
         return;
       }
-      const domainContext = resolveDomainContext(globalSettings, chatState);
+      const domainContext = resolveDomainContext(globalSettings, chatState, runtimeData);
       startArc({
         chatState,
         globalSettings,
@@ -1904,7 +1917,8 @@ export function createMicroPanel({
     // ---- 日常模块与占比 ----
     const blocks = chatState.blocks || {};
     const isLocked = (id) => isModuleLocked(globalSettings, id);
-    const storedEntries = MODULE_ORDER.map((m) => ({
+    const modules = dailyModuleCatalog();
+    const storedEntries = modules.map((m) => ({
       mod: m,
       weight: blocks[m.id] === 'x3' ? 3 : blocks[m.id] === 'x2' ? 2 : blocks[m.id] === 'x1' ? 1 : 0,
     })).filter((x) => x.weight > 0);
@@ -1929,13 +1943,21 @@ export function createMicroPanel({
       }).join('')
       : `<div class="fd-ratio-seg" style="width:100%;background:var(--fd-border);opacity:0.45;" title="尚无启用题材：点任一题材标签即刻开始"></div>`;
 
-    // 24 题材 = 4 大语义分组 × 6 格：桌面 3 列 × 2 行，手机 2 列 × 3 行。
+    // 官方 24 题材：4 大语义分组；启用中的自定义大类单独归入第 5 组「✨ 自定义扩展」。
+    const customModules = modules.filter((m) => m.category === 'custom');
     const themeGroups = MODULE_DOMAIN_GROUPS.map((group) => ({
       id: group.domain,
       title: group.title,
-      ids: MODULE_ORDER.filter((m) => m.domain === group.domain).map((m) => m.id),
+      ids: modules.filter((m) => m.category !== 'custom' && m.domain === group.domain).map((m) => m.id),
     }));
-    const modById = Object.fromEntries(MODULE_ORDER.map((m) => [m.id, m]));
+    if (customModules.length > 0) {
+      themeGroups.push({
+        id: 'custom',
+        title: '✨ 自定义扩展',
+        ids: customModules.map((m) => m.id),
+      });
+    }
+    const modById = Object.fromEntries(modules.map((m) => [m.id, m]));
     const chipFor = (id) => {
       const m = modById[id];
       if (!m) return '';
@@ -1957,16 +1979,16 @@ export function createMicroPanel({
         <div class="fd-theme-group-head">
           <span class="fd-theme-group-title">${group.title} · ${onCount}/${group.ids.length}${lockedCount ? ` · 🔒${lockedCount}` : ''}</span>
           <span class="fd-theme-group-actions">
-            <button type="button" class="fd-theme-mini" data-fd-group-fill="${group.id}" title="只把这一组 6 个模块设为 ×1（跳过题材锁锁住的）">全开</button>
-            <button type="button" class="fd-theme-mini" data-fd-group-clear="${group.id}" title="只把这一组 6 个模块清零">全关</button>
+            <button type="button" class="fd-theme-mini" data-fd-group-fill="${group.id}" title="只把这一组模块设为 ×1（跳过题材锁锁住的）">全开</button>
+            <button type="button" class="fd-theme-mini" data-fd-group-clear="${group.id}" title="只把这一组模块清零">全关</button>
           </span>
         </div>
         <div class="fd-theme-chips">${group.ids.map(chipFor).join('')}</div>
       </div>`;
     }).join('');
     const summaryText = activeEntries.length === 0
-      ? `生效 0/${MODULE_ORDER.length}${storedEntries.length ? ` · 已设 ${storedEntries.length}（被锁 ${storedEntries.length}）` : ' · 点题材标签开始'}`
-      : `生效 ${activeEntries.length}/${MODULE_ORDER.length}${storedEntries.length > activeEntries.length ? ` · 🔒${storedEntries.length - activeEntries.length}` : ''} · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
+      ? `生效 0/${modules.length}${storedEntries.length ? ` · 已设 ${storedEntries.length}（被锁 ${storedEntries.length}）` : ' · 点题材标签开始'}`
+      : `生效 ${activeEntries.length}/${modules.length}${storedEntries.length > activeEntries.length ? ` · 🔒${storedEntries.length - activeEntries.length}` : ''} · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
     // 默认常开：任何预设（含全随机）之后题材标签都必须保持可点，绝不因预设而折叠。
     const poolOpen = themePoolOpen !== false;
     const cellsHtml = `
@@ -2446,7 +2468,7 @@ export function createMicroPanel({
       e.stopPropagation();
       const cs = getChatState();
       const gs = getGlobalSettings();
-      for (const m of MODULE_ORDER) {
+      for (const m of dailyModuleCatalog()) {
         if (cs.blocks[m.id] === 'blocked') continue;
         if (isModuleLocked(gs, m.id)) continue;
         cs.blocks[m.id] = 'x1';
@@ -2461,7 +2483,7 @@ export function createMicroPanel({
       e.preventDefault();
       e.stopPropagation();
       const cs = getChatState();
-      for (const m of MODULE_ORDER) cs.blocks[m.id] = 'off';
+      for (const m of dailyModuleCatalog()) cs.blocks[m.id] = 'off';
       cs.activePresetId = '';
       clearPromptSlots();
       saveChatState(host);
@@ -2469,11 +2491,16 @@ export function createMicroPanel({
       render();
     });
 
-    // 分组一键微操：只动本组 6 个模块，其余 18 格纹丝不动。
-    const applyGroup = (domain, fill) => {
+    // 分组一键微操：只动本组模块，其余组纹丝不动。
+    const applyGroup = (groupId, fill) => {
       const cs = getChatState();
       const gs = getGlobalSettings();
-      for (const m of MODULE_ORDER.filter((mod) => mod.domain === domain)) {
+      const groupModules = dailyModuleCatalog().filter((mod) => (
+        groupId === 'custom'
+          ? mod.category === 'custom'
+          : mod.category !== 'custom' && mod.domain === groupId
+      ));
+      for (const m of groupModules) {
         if (cs.blocks[m.id] === 'blocked') continue;
         if (!fill) {
           cs.blocks[m.id] = 'off';
@@ -2627,7 +2654,7 @@ export function createMicroPanel({
     const arcPane = el.querySelector('[data-fd-pane="arc"]');
     const isPureSolo = () => {
       try {
-        return resolveDomainContext(getGlobalSettings(), getChatState())?.isPureSolo === true;
+        return resolveDomainContext(getGlobalSettings(), getChatState(), getRuntimeData?.())?.isPureSolo === true;
       } catch {
         return false;
       }

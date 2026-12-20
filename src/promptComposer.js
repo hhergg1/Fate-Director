@@ -182,7 +182,8 @@ export function isStandaloneSubtractionDecision(decision) {
 export function filterEffectiveDailyDecision(decision, gates, globalSettings = null) {
   const filtered = filterDailyDecisionTracks(decision, globalSettings);
   if (!filtered) return null;
-  if (gates && gates.arcEnabled === false && isStandaloneSubtractionDecision(filtered)) return null;
+  // 用户显式挂起的试演减法属于本轮强制禁令，不受 escort 遗留纯减法的那条清理规则影响。
+  if (gates && gates.arcEnabled === false && filtered.armedDaily !== true && isStandaloneSubtractionDecision(filtered)) return null;
   return filtered;
 }
 
@@ -546,6 +547,7 @@ export function composeDirectorPrompt({
   preview = false,
   globalSettings = null,
   chatState = null,
+  allowRulesOnly = false,
 } = {}) {
   const allow = allowPlayerImpersonation === true;
   const gates = resolvePromptGates({ globalSettings, chatState });
@@ -604,7 +606,7 @@ export function composeDirectorPrompt({
   }
 
   const anyContent = raw.length > 0;
-  if (anyContent) {
+  if (anyContent || (allowRulesOnly === true && dailyItems.length > 0)) {
     raw.push(buildRulesSegment({
       arcDecision: effectiveArc,
       eventPresent: hasEventDice,

@@ -26,6 +26,7 @@ import {
   STORY_VECTOR_CYCLE_MAX,
   SUB_STATE_LABELS,
 } from './arcWeave.js';
+import { isAnyToneId } from '../../constants.js';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const asText = (value, max = 220) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -369,7 +370,7 @@ export function buildConcludedSummary(activeArc, lexicon = null) {
   const twist = activeArc.twist
     ? (activeArc.twist.triggered ? '暗牌已翻' : '暗牌未翻')
     : '无暗牌';
-  const ending = ARC_ENDINGS.includes(activeArc.endingTone) ? activeArc.endingTone : 'return_normal';
+  const ending = isAnyToneId(activeArc.endingTone) ? activeArc.endingTone : 'return_normal';
   return [
     `第${Math.max(1, Number(activeArc.actNumber) || 1)}幕`,
     skeletonLabel(activeArc, lexicon),

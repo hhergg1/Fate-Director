@@ -38,7 +38,10 @@ function formatDailyBundleTitle(items, head = '') {
 
 function resolveDailyModeLabel(chatState, runtimeData) {
   const blocks = chatState?.blocks || {};
-  const activeEntries = MODULE_ORDER.filter((m) => ['x1', 'x2', 'x3'].includes(blocks[m.id]));
+  const modules = Array.isArray(runtimeData?.singleTurnPool?.modules) && runtimeData.singleTurnPool.modules.length > 0
+    ? runtimeData.singleTurnPool.modules
+    : MODULE_ORDER;
+  const activeEntries = modules.filter((m) => ['x1', 'x2', 'x3'].includes(blocks[m.id]));
   if (activeEntries.length === 0) return '全随机';
   const presetId = chatState?.activePresetId || '';
   const preset = (runtimeData?.diceAndPresets?.presets || []).find((p) => p.id === presetId || p.name === presetId);

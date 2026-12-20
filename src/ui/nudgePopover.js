@@ -27,9 +27,9 @@ function clampText(value, max) {
   return `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
 }
 
-function isPureSoloFor(globalSettings, chatState) {
+function isPureSoloFor(globalSettings, chatState, runtimeData = null) {
   try {
-    return resolveDomainContext(globalSettings || {}, chatState || {})?.isPureSolo === true;
+    return resolveDomainContext(globalSettings || {}, chatState || {}, runtimeData)?.isPureSolo === true;
   } catch {
     return false;
   }
@@ -293,7 +293,7 @@ export function createNudgePopover({
     }
     const gs = getGlobalSettings?.() || {};
     const lexicon = getRuntimeData?.()?.storyLexicon || null;
-    const dailyIsPureSolo = isPureSoloFor(gs, cs);
+    const dailyIsPureSolo = isPureSoloFor(gs, cs, getRuntimeData?.());
     const beats = Array.isArray(arc.beats) ? arc.beats : [];
     const lastStage = Math.max(0, beats.length - 1);
     const stage = Math.max(0, Math.min(Number(arc.stageIndex) || 0, lastStage));

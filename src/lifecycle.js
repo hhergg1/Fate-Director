@@ -12,10 +12,22 @@ import {
 } from './storyArcEngine.js';
 import { runDecisionPipeline } from './engines/pipeline/decisionPipeline.js';
 import { createTurnTransactionManager, clearAllExtensionPrompts } from './engines/pipeline/turnTransaction.js';
+import { getMergedDailyLexicon, getMergedStoryLexicon } from './core/lexiconRegistry.js';
+import {
+  buildDailyTrialCue,
+  buildStoryTrialHand,
+  runWorkshopTrial as runWorkshopTrialEngine,
+} from './core/trialEngine.js';
 
 const PENDING_CLEAR_REASONS = new Set(['stopped', 'chat_changed', 'blocked_type', 'message_deleted']);
 
-export function createLifecycleController({ host, getRuntimeData, onStateUpdated = null, onLivePulse = null }) {
+export function createLifecycleController({
+  host,
+  getRuntimeData,
+  getBaseData = null,
+  onStateUpdated = null,
+  onLivePulse = null,
+}) {
   let lastTurnReportMemory = null;
   let turnHistory = null;
   // 拦截器代次守卫：新请求 / 切聊天 / 停止生成都会让在途旧请求失效。
@@ -192,6 +204,123 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     const arc = getChatState(host).activeArc;
     if (!arc) return null;
     return setArcPaused(!arc.paused);
+  }
+
+  /** 创意工坊试演：只读当前作品与设置，合成一条真实提示词，不动任何持久状态。 */
+  async function runWorkshopTrial(payload = {}) {
+    const gs = getGlobalSettings(host);
+    const cs = getChatState(host);
+    const base = typeof getBaseData === 'function' ? getBaseData() : null;
+    const runtime = await getRuntimeData();
+    let mergedDaily = null;
+    let mergedStory = null;
+    try {
+      if (base) {
+        mergedDaily = getMergedDailyLexicon(base, gs);
+        mergedStory = getMergedStoryLexicon(base.storyLexicon || base, gs);
+      }
+    } catch (err) {
+      debugLog('workshop.trial.lexicon', err?.message || String(err));
+    }
+    return runWorkshopTrialEngine({
+      ...(payload && typeof payload === 'object' ? payload : {}),
+      globalSettings: gs,
+      chatState: cs,
+      runtimeData: {
+        ...(runtime || {}),
+        __workshopMergedDaily: mergedDaily,
+        __workshopMergedStory: mergedStory,
+      },
+    });
+  }
+
+  /**
+   * 创意工坊「挂起试演」：把选中的日常条目或故事链手牌挂到下一轮真实发送。
+   * 在途回合会立即失效（prepare 已定格），所以直接明确拒绝，等本轮完成后再挂。
+   */
+  async function armWorkshopTrial(payload = {}) {
+    const inFlight = () => {
+      const pending = turn.getPendingTurn();
+      return Boolean(pending && (pending.state === 'PREPARED' || pending.state === 'ATTACHED'));
+    };
+    if (inFlight()) {
+      return {
+        ok: false,
+        reason: 'in_flight',
+        message: '当前回合正在演算中，挂起试演会立即失效；请等本轮完成后再挂起。',
+      };
+    }
+    const gs = getGlobalSettings(host);
+    const cs = getChatState(host);
+    const base = typeof getBaseData === 'function' ? getBaseData() : null;
+    const runtime = await getRuntimeData();
+    if (inFlight()) {
+      return {
+        ok: false,
+        reason: 'in_flight',
+        message: '当前回合正在演算中，挂起试演会立即失效；请等本轮完成后再挂起。',
+      };
+    }
+    let mergedDaily = null;
+    let mergedStory = null;
+    try {
+      if (base) {
+        mergedDaily = getMergedDailyLexicon(base, gs);
+        mergedStory = getMergedStoryLexicon(base.storyLexicon || base, gs);
+      }
+    } catch (err) {
+      debugLog('workshop.arm.lexicon', err?.message || String(err));
+    }
+    const runtimePacket = {
+      ...(runtime || {}),
+      __workshopMergedDaily: mergedDaily,
+      __workshopMergedStory: mergedStory,
+    };
+    const scope = payload?.scope === 'storyArc' || payload?.scope === 'story' || payload?.area === 'story'
+      ? 'storyArc'
+      : 'daily';
+    if (scope === 'storyArc') {
+      const result = buildStoryTrialHand({
+        kind: payload.kind || payload.assetKind || payload.type,
+        item: payload.item,
+        globalSettings: gs,
+        chatState: cs,
+        runtimeData: runtimePacket,
+      });
+      if (!result.ok) return result;
+      if (!cs.activeArc) {
+        return { ok: false, message: '当前聊天还没有进行中的故事链，无法挂起手牌试演。', canEnable: { key: 'activeArc' } };
+      }
+      if (result.manualRestOverride) cs.activeArc.manualRestOverride = result.manualRestOverride;
+      cs.activeArc.pendingHand = result.hand;
+      saveChatState(host);
+      onStateUpdated?.();
+      return {
+        ok: true,
+        scope: 'storyArc',
+        kind: result.kind,
+        itemName: result.itemName,
+        message: result.message,
+      };
+    }
+    const result = buildDailyTrialCue({
+      track: payload.track || payload.kind,
+      item: payload.item,
+      foreshadowMode: payload.foreshadowMode || payload.trialMode,
+      globalSettings: gs,
+      chatState: cs,
+      runtimeData: runtimePacket,
+    });
+    if (!result.ok) return result;
+    turn.setArmedDailyCue(result.cue);
+    saveChatState(host);
+    return {
+      ok: true,
+      scope: 'daily',
+      track: result.track,
+      itemName: result.itemName,
+      message: result.message,
+    };
   }
 
   // ---------- 强制触发/报告 ----------
@@ -407,7 +536,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
     if (!chatState?.activeArc || !runtimeData?.storyLexicon) return false;
     const before = JSON.stringify(chatState.activeArc);
     hydrateArcState(chatState, runtimeData.storyLexicon, {
-      dailyIsPureSolo: resolveDomainContext(globalSettings, chatState).isPureSolo === true,
+      dailyIsPureSolo: resolveDomainContext(globalSettings, chatState, runtimeData).isPureSolo === true,
     });
     return JSON.stringify(chatState.activeArc) !== before;
   }
@@ -622,6 +751,7 @@ export function createLifecycleController({ host, getRuntimeData, onStateUpdated
   return {
     handleGenerateInterceptor, handleChatCompletionPromptReady, commitReceivedMessage,
     clearLiveCue, sweepPendingTurnAfterGenerationEnd, dryRunPreview,
+    runWorkshopTrial, armWorkshopTrial,
     getArmedRoll, setArmedRoll, toggleArmedRoll,
     getArmedEventRoll, clearArmedEventRoll, stageEventRoll, rerollTopbarEventDice, toggleArmedEventRoll,
     setPlayerDiceEnabled, togglePlayerDiceEnabled, setEventDiceEnabled, toggleEventDiceEnabled,

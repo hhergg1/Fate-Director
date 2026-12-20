@@ -513,3 +513,34 @@ node scripts/build-daily-readable.mjs --check
 - **无头 Chrome E2E**：1920×1080、1280×800（暗/浅双主题）、375×667 共 **88 / 88 条断言通过**，无浏览器异常；覆盖桌面面板宽度/字号、主题变量、below_text 去重、贴底翻转与无 bottom/inset、拖拽位置记忆与 docked_input、开关清零/预览禁用文案、3 条伏笔备忘新增/回收/预览同步等。E2E 发现并修复两个真实缺陷：预览复制按钮误禁用；375×667 微面板底部操作区被裁切。
 - **已知边界**：自由悬浮窗形态沿用既有入口（手牌小气泡与提醒仍挂楼层胶囊，悬浮条本身不新增微点/手牌气泡），本轮显示升级的楼层胶囊/提醒/手牌验证在楼层顶栏形态下完成；真实 SillyTavern 宿主的 DOM 差异与移动端软键盘仍需用户覆盖复制后实机确认。
 - **发布**：功能提交 `9d8ef69`（`fix(core,story-arc,ui): clear prompts when switches off, add anti-rush stage ceiling and foreshadow notes, and upgrade desktop/theme UI`）与版本升版提交一并推送 `origin/main`，并创建/推送附注标签 `v1.3.2`；版本四处（manifest / README / i18n 抽屉副标题 / 工作台 `EXTENSION_VERSION`）对齐 `1.3.2`，`v1.3.1` / `v1.3.0` 标签保持不动。临时 E2E 目录 `.tmp/e2e` 与测试日志已在提交前清理。
+
+## 10. 2026-12-20/21 v1.4.0 创意工坊全面重构：Overlay 词库注册表 + 全板块开放 + `FateWeavePack v1`
+
+> 版本说明：本节是 **v1.4.0** 功能内容。本轮提交为 `feat(workshop): ...`，**未修改 `manifest.json` 版本**（当前仍为 `1.3.2`，`README.md` 标题也仍指向当前发布版）；正式发布时再按惯例单独做版本升版提交。`homePage` / `auto_update` / 品牌与 storage keys 均未改。
+
+### 10.1 底层：Overlay 合并注册表与旧档无损迁移
+- **新增 `src/core/lexiconRegistry.js`**：官方词库只读、绝不复制进设置；合并所有 `enabled !== false` 的扩展包 + `officialOverrides` + `disabledIds`，条目附 `_source: 'official' | 'override' | 'custom'`、`_packId`、`_disabled`。导出 `getMergedDailyLexicon` / `getActiveDailyLexicon` / `getMergedStoryLexicon` / `getActiveStoryLexicon` / `invalidateLexiconCache` / `inspectItemTriggerStatus`；运行引擎消费 `activeOnly` 视图（自动过滤屏蔽项），任意增删改/开关包后清缓存即可 0 刷新热更新。
+- **新增 `src/core/workshopModel.js`**：`FateWeavePack v1`（`schema: 'fate_weave_pack_v1'`）全字段规范化（`normalizeDailyPackSection` / `normalizeStoryPackSection` / `normalizeFateWeavePack`）、内置不可卸载的 `local_user_pack`（我的本地创作）、`createDefaultWorkshop` / `normalizeWorkshop` / `migrateLegacyWorkshop`。旧版 `globalSettings` 里的自定义日常卡与屏蔽列表在首次加载时无损迁入本地包与 `disabledIds`，一条不丢；之后只存增量、改写与屏蔽 ID。
+- **`src/core/schema.js`**：新增 `workshop`（packs / officialOverrides / disabledIds）及包内条目归一化入口；官方 `data/*.json` 保持零突变。
+
+### 10.2 全引擎接入与自定义「一等公民」
+- `singleTurnEngine.js`、`decisionPipeline.js`、`engines/arc/arcPlanner.js`、`promptComposer.js`、`dailyDiversification.js`、`dataLoader.js` 全部改为从合并视图取数；自定义日常大类正确接入 `resolveActiveDomains` 域绑定与 60 题决策配额（单轮仍严格 1 次 HTTP、`noul.length <= 60`），自定义故事链题材 / 骨架 / 蓝图 / 暗牌 / 尾声 / 主轴参考完整进入织布引擎。
+- **失效 ID 优雅降级**：停用/卸载包或删除自定义大类后，进行中的 `activeArc`、挂起 `armedDailyCue` 或预设引用到失效 ID 时，各引擎跳过而不是报错。
+- **新增 `src/core/trialEngine.js`**：日常六板块与故事链 8 类资产的「🧪 试演」纯函数（`runDailyTrial` / `runStoryTrial` / `runWorkshopTrial`），生成挂起日常 cue 或故事链试演手牌；总开关关闭时即便有试演卡也严格 0 注入。
+
+### 10.3 共享校验器与 `FateWeavePack v1` AI 扩充流水线
+- **`src/core/workshopValidator.js`**：`validatePack(packJson, mergedLexicon)` 做结构与跨表静态质检（槽位 `{{slot:表名}}` 断链、熔炉左右/同栏撞词、故事链相位与强度、骨架节数与 `onionLockMode`、蓝图引用、双阶段暗牌 `seedCue`/`revealCue`），并统计包体体积、同 `packId` 升级与 ID 冲突；`lintCardDraft(kind, draft, mergedLexicon)` 做非阻断「温柔体检」（影评空话、>55 字、减法层字数限制/代写玩家、槽位断链、熔炉撞词）；`buildPackExport` 导出可回读的合法包。
+- **`src/ui/workshopPrompt.js`**：根据当前真实词库生成「🤖 一键复制给 AI 的制卡规格提示词」（自动注入真实 `domains`、全部槽位词表名、官方 ID 与规范）；`extractPackJson` 从 AI 回复里提取包 JSON。
+
+### 10.4 创意工坊 UI（`src/ui/workshopView.js` + `workshopEditorModal.js`）
+- 工作台「🎨 创意工坊」三大主轨：日常工坊（6 大板块 + 16 维向量）、故事链工坊（题材 / 镜头 / 骨架 / 蓝图 / 暗牌 / 尾声）、扩展包 & AI 制卡。双栏布局：左侧总览与分类，右侧按当前板块懒渲染；单类超过 `PAGE_SIZE = 24` 条分页/展开，绝不一次性渲染全库。
+- 全板块统一操作：查看、筛选（全部 / 只看自建 / 已改写 / 已屏蔽）、屏蔽/恢复、改写（`↩️ 恢复官方原版`）、新建、复制到自建、更多菜单。单卡触发状态灯（🟢 可触发 / ⚪ 未激活 + 原因）由 `inspectItemTriggerStatus` 计算。
+- 编辑器（`workshopEditorModal.js`）：一句话机制速览卡、左写右看真实总令实时模拟预览（`🎲 随机联调一次`）、温柔体检、槽位词表芯片在光标处插入 `{{slot:...}}`、熔炉 4×4 分组左右撞词标红、故事链 P1–P4 完备度与骨架积木、`🧪 一键挂起试演`。
+- 扩展包中心：AI 提示词复制、JSON 粘贴/`.json` 文件导入预检、单包总开关、同 `packId` 无损升级、导出分享、干净卸载；工坊改动即时保存并触发全局刷新。
+- 微面板日常 Tab 出现第 5 组「✨ 自定义扩展」（新建大类后关闭再打开微面板即出现，无需刷新页面），可与四个官方域分组一样切权重/全开全关；故事链开局多选题材弹层立刻出现自建题材。
+
+### 10.5 验证与已知边界
+- **单测**：`node --test scripts/test-*.mjs` → **307 / 307 全部通过（24 个测试文件）**；新增 `scripts/test-workshop-core.mjs`、`test-workshop-validator.mjs`、`test-workshop-ui.mjs`（UI 文件 24 条，含导入粘贴与题材预览两条 E2E 回归）。`node scripts/check-imports.mjs` → **57 个运行时模块 OK**；`node scripts/build-lexicons.mjs` 零漂移；`git diff --check` 干净。
+- **无头 Chrome E2E**（1280×800、1920×1080、375×667）：三大主轨切换、日常 7 个板块 + 故事链 6 类资产列表懒渲染；新建自定义日常大类并加卡后微面板出现「✨ 自定义扩展」第 5 组且可切权重；改写官方卡后 `↩️ 恢复官方原版` 清空 override；新建自定义故事链题材（P1/P2）后开局题材选择器立刻出现；故事链题材试演生成完整只读总令；槽位芯片插入 `{{slot:...}}`；熔炉左右撞词同时触发内联警告与体检提示；AI 制卡提示词一键复制（约 1.6 万字）；1920/1280/375 三视口零横向溢出、无 `bottom: 0` / `inset: 0` 固定元素，375 端二级钻取与整页滚动可到底；深/浅主题下文本与边框跟随 `--SmartTheme*` 变量。
+- **E2E 发现并修复的真实缺陷**：①「扩展包 & AI 制卡」的 JSON 粘贴框没有写回 `state.pack.import.raw`，导致「🔍 预检」永远提示「请先粘贴 JSON」、导入确认永远不可用；②故事链题材编辑器的实时总令预览不随输入刷新（日常卡编辑器正常）。
+- **已知边界**：E2E 用伪造 SillyTavern 上下文 + 无头 Chrome，真实宿主 DOM、移动端软键盘与不同用户主题仍需实机覆盖确认；题材试演是只读预览（不挂起手牌），可挂起的是日常六板块与故事链手牌类试演。

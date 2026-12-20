@@ -9,6 +9,11 @@ import {
   normalizeArcRemindInterval,
 } from '../../core/schema.js';
 import {
+  isAnyStoryThemeId,
+  isAnyStoryVectorId,
+  isAnyToneId,
+} from '../../constants.js';
+import {
   computeArcDomains,
   computeIntensityTier,
   getLexiconIndex,
@@ -65,7 +70,7 @@ function normalizeThemes(raw, lexicon) {
   for (let i = 0; i < list.length; i += 1) {
     const item = list[i];
     const id = typeof item === 'string' ? item : (item && typeof item === 'object' ? item.id : '');
-    if (typeof id !== 'string' || !/^M\d{2}$/.test(id) || !idx.moduleById.has(id)) {
+    if (typeof id !== 'string' || !isAnyStoryThemeId(id) || !idx.moduleById.has(id)) {
       throw new ArcSetupError('themes', '题材必须来自当前词库（1–5 个）。');
     }
     if (out.some((theme) => theme.id === id)) throw new ArcSetupError('themes', '同一题材不能重复选择。');
@@ -84,7 +89,7 @@ function fixedBeatsFromSkeleton(skeleton) {
     title: asText(beat.title, 40) || `第${index + 1}节`,
     phase: PHASES.includes(beat.phase) ? beat.phase : normalizePhase('', index, skeleton.beats.length),
     structuralTask: asText(beat.structuralTask, 160),
-    vectorAffinity: [...new Set(asArray(beat.vectorAffinity).filter((id) => /^V\d{2}$/.test(id)))],
+    vectorAffinity: [...new Set(asArray(beat.vectorAffinity).filter((id) => isAnyStoryVectorId(id)))],
     onionLockMode: ['full', 'half', 'off'].includes(beat.onionLockMode) ? beat.onionLockMode : 'full',
     isTwistAnchor: beat.isTwistAnchor === true,
     beatFocusNote: '',
@@ -123,7 +128,8 @@ function sandboxBeats(skeleton, setup) {
       title: asText(raw.title, 40) || template.title,
       phase,
       structuralTask: asText(raw.structuralTask, 160) || template.structuralTask,
-      vectorAffinity: [...new Set(asArray(raw.vectorAffinity).length > 0 ? raw.vectorAffinity : template.vectorAffinity)],
+      vectorAffinity: [...new Set((asArray(raw.vectorAffinity).length > 0 ? raw.vectorAffinity : template.vectorAffinity)
+        .filter((id) => isAnyStoryVectorId(id)))],
       onionLockMode: ['full', 'half', 'off'].includes(raw.onionLockMode)
         ? raw.onionLockMode
         : template.onionLockMode,
@@ -306,9 +312,11 @@ export function startArc({
   const endingToneRaw = setup.endingTone
     || skeleton.defaultEndingTone
     || 'return_normal';
-  const endingTone = ARC_ENDINGS.includes(endingToneRaw) && idx.endingById.has(endingToneRaw)
+  const endingTone = isAnyToneId(endingToneRaw) && idx.endingById.has(endingToneRaw)
     ? endingToneRaw
-    : (idx.endingById.has('return_normal') ? 'return_normal' : ARC_ENDINGS[0]);
+    : (idx.endingById.has('return_normal')
+      ? 'return_normal'
+      : (idx.endingTones[0]?.id || ARC_ENDINGS[0]));
   const paceMode = ARC_PACES.includes(setup.paceMode)
     ? setup.paceMode
     : (ARC_PACES.includes(globalSettings?.arcDefaultPace) ? globalSettings.arcDefaultPace : 'natural');

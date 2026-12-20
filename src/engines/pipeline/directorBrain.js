@@ -176,7 +176,7 @@ export function buildBrainPlan({
     negativeConstraints: baseSubs.negativeConstraints && isDailyTrackAllowed(effectiveValve, 'negativeConstraints'),
   };
   // 域绑定：本轮可用的语义域，槽位 / 熔炉 / 错频 / 减法全部按它过滤。
-  const baseDomainContext = resolveDomainContext(globalSettings, chatState);
+  const baseDomainContext = resolveDomainContext(globalSettings, chatState, runtimeData);
   const domainContext = effectiveValve === 'escort' && Array.isArray(escortDomains)
     ? { ...baseDomainContext, activeDomains: escortDomains }
     : baseDomainContext;

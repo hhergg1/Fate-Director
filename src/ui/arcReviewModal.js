@@ -111,7 +111,7 @@ export function createArcReviewModal({
 
   function isPureSoloFor(globalSettings, chatState) {
     try {
-      return resolveDomainContext(globalSettings || {}, chatState || {})?.isPureSolo === true;
+      return resolveDomainContext(globalSettings || {}, chatState || {}, runtimeData)?.isPureSolo === true;
     } catch {
       return false;
     }

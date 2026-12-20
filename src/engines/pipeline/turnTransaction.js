@@ -671,7 +671,7 @@ export function createTurnTransactionManager({
       if (targetMatches) {
         try {
           const runtimeData = await getRuntimeData();
-          const domainContext = resolveDomainContext(globalSettings, chatState);
+          const domainContext = resolveDomainContext(globalSettings, chatState, runtimeData);
           commitArcTurn(chatState.activeArc, {
             mesId: resolvedIndex,
             rolledHand: decision.arcRolledHand || null,

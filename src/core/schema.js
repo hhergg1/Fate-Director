@@ -13,9 +13,19 @@ import {
   MODULE_ORDER,
   THEMES,
   createDefaultBlocks,
+  isAnyStoryThemeId,
+  isAnyStoryVectorId,
+  isAnyToneId,
+  isAnyTwistId,
+  isCustomDailyModuleId,
 } from '../constants.js';
 import { MAX_PHASE_CURSOR, PHASE_CURSOR_IDS, normalizeMotifCooldowns } from '../scheduling.js';
 import { migrateLegacyArc } from './arcMigration.js';
+import {
+  createDefaultWorkshop,
+  migrateLegacyWorkshop,
+  normalizeWorkshop,
+} from './workshopModel.js';
 
 export const SCHEMA_VERSION = 3;
 
@@ -85,8 +95,13 @@ export function normalizeDailyModuleRates(value, fallback = DEFAULT_DAILY_MODULE
 /** 题材安全锁锁单：只保留合法模块 id，去重后按 MODULE_ORDER 顺序稳定排序。 */
 export function normalizeLockedModuleIds(value, fallback = DEFAULT_LOCKED_MODULE_IDS) {
   const src = Array.isArray(value) ? value : fallback;
-  const wanted = new Set(src.filter((id) => MODULE_IDS.includes(id)));
-  return MODULE_ORDER.filter((m) => wanted.has(m.id)).map((m) => m.id);
+  const wanted = new Set(src.filter((id) => MODULE_IDS.includes(id) || isCustomDailyModuleId(id)));
+  const out = MODULE_ORDER.filter((m) => wanted.has(m.id)).map((m) => m.id);
+  // 自定义大类锁单按原顺序附在官方之后，防止未来卸载后脏 ID 残留。
+  for (const id of src) {
+    if (isCustomDailyModuleId(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 function deepClone(value) {
@@ -161,6 +176,9 @@ function normalizeBlocks(value, fallback) {
   for (const id of MODULE_IDS) {
     if (['off', 'x1', 'x2', 'x3', 'blocked'].includes(value[id])) out[id] = value[id];
   }
+  for (const [id, state] of Object.entries(value)) {
+    if (isCustomDailyModuleId(id) && ['off', 'x1', 'x2', 'x3', 'blocked'].includes(state)) out[id] = state;
+  }
   return out;
 }
 
@@ -187,7 +205,7 @@ function normalizeShuffleBags(value, fallback) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
   const out = {};
   for (const [moduleId, bag] of Object.entries(value)) {
-    if (!MODULE_IDS.includes(moduleId) || !Array.isArray(bag)) continue;
+    if ((!MODULE_IDS.includes(moduleId) && !isCustomDailyModuleId(moduleId)) || !Array.isArray(bag)) continue;
     out[moduleId] = bag.filter((id) => typeof id === 'string');
   }
   return out;
@@ -407,6 +425,7 @@ export const ARC_ONION_MODES = Object.freeze(['full', 'half', 'off']);
 export const ARC_MANUAL_OVERRIDES = Object.freeze(['force_rest', 'force_weave']);
 export const STORY_DOMAIN_IDS = Object.freeze(['life', 'romance', 'social', 'world']);
 export const STORY_VECTOR_IDS = Object.freeze(Array.from({ length: 14 }, (_, i) => `V${String(i + 1).padStart(2, '0')}`));
+export const STORY_DOMAIN_TAG_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 
 const ARC_VECTOR_CYCLE_MAX = 14;
 const ARC_RECENT_VECTOR_MAX = 3;
@@ -416,7 +435,6 @@ const STORY_MODULE_ID_RE = /^M(0[1-9]|[12]\d|3[0-7])$/;
 const STORY_CARD_ID_RE = /^M(0[1-9]|[12]\d|3[0-7])_P[1-4]_\d{3}$/;
 const STORY_TWIST_ID_RE = /^tw_([0-9]|1[0-6])$/;
 const STORY_LIFECYCLES = ['mid_ambush', 'two_stage', 'finale_encore'];
-const STORY_TONES = ARC_ENDINGS;
 const STORY_INTENSITIES = ['light', 'tension', 'intense'];
 
 const normalizeString = (value, max = 120) => (typeof value === 'string' ? value.slice(0, max) : '');
@@ -436,8 +454,8 @@ function normalizeSelectedThemes(value) {
   if (!Array.isArray(value)) return out;
   for (const item of value) {
     const raw = item && typeof item === 'object' ? item : { id: item, primary: false };
-    const id = typeof raw.id === 'string' ? raw.id.slice(0, 4) : '';
-    if (!STORY_MODULE_ID_RE.test(id) || out.some((t) => t.id === id)) continue;
+    const id = typeof raw.id === 'string' ? raw.id.slice(0, 40) : '';
+    if (!isAnyStoryThemeId(id) || out.some((t) => t.id === id)) continue;
     out.push({ id, primary: raw.primary === true });
     if (out.length >= 5) break;
   }
@@ -457,7 +475,7 @@ function normalizeStoryVectorIds(value, max) {
   if (!Array.isArray(value)) return [];
   const out = [];
   for (const item of value) {
-    if (typeof item !== 'string' || !STORY_VECTOR_ID_RE.test(item) || out.includes(item)) continue;
+    if (typeof item !== 'string' || !isAnyStoryVectorId(item) || out.includes(item)) continue;
     out.push(item);
     if (out.length >= max) break;
   }
@@ -485,7 +503,7 @@ function normalizeBeats(value) {
     if (!raw) continue;
     const phase = ['P1', 'P2', 'P3', 'P4'].includes(raw.phase) ? raw.phase : 'P1';
     const affinity = Array.isArray(raw.vectorAffinity)
-      ? [...new Set(raw.vectorAffinity.filter((id) => STORY_VECTOR_ID_RE.test(String(id))))].slice(0, 6)
+      ? [...new Set(raw.vectorAffinity.filter((id) => isAnyStoryVectorId(String(id))))].slice(0, 6)
       : [];
     out.push({
       beatIndex: out.length,
@@ -534,7 +552,9 @@ function normalizeCard(value, kind = 'module') {
   const id = normalizeString(obj.id, 64);
   if (!id) return null;
   if (kind === 'module') {
-    const moduleId = normalizeString(obj.moduleId, 4) || (id.match(/^(M\d{2})/) || [])[1] || '';
+    const moduleId = normalizeString(obj.moduleId, 40)
+      || (id.match(/^(M\d{2}|XM_[A-Za-z0-9_]+?)_P[1-4]_\d{3}$/) || [])[1]
+      || '';
     return { id, moduleId, text: normalizeString(obj.text, 220) };
   }
   const dimId = normalizeString(obj.dimId, 4) || (id.match(/^(V\d{2})/) || [])[1] || '';
@@ -580,13 +600,14 @@ function normalizeCompactHand(value) {
   const primary = asObjectOrNull(obj.primaryCard) || asObjectOrNull(obj.primary);
   if (!primary) return null;
   const primaryId = normalizeString(primary.id, 64);
-  if (!STORY_CARD_ID_RE.test(primaryId)) return null;
+  const isStoryCardId = (id) => STORY_CARD_ID_RE.test(id) || /^XM_[A-Za-z0-9_]{1,29}_P[1-4]_\d{3}$/.test(id);
+  if (!isStoryCardId(primaryId)) return null;
   const compactCard = (card) => {
     const c = asObjectOrNull(card);
     if (!c) return null;
     const id = normalizeString(c.id, 64);
-    if (!STORY_CARD_ID_RE.test(id)) return null;
-    return { id, moduleId: normalizeString(c.moduleId, 4) || id.slice(0, 3) };
+    if (!isStoryCardId(id)) return null;
+    return { id, moduleId: normalizeString(c.moduleId, 40) || (id.match(/^(M\d{2}|XM_[A-Za-z0-9_]+?)_P[1-4]_\d{3}$/) || [])[1] || id.slice(0, 3) };
   };
   const secondary = compactCard(obj.secondaryCard || obj.secondary);
   const vectorRaw = asObjectOrNull(obj.vectorCard || obj.vector);
@@ -596,7 +617,7 @@ function normalizeCompactHand(value) {
     subState: obj.subState,
     primaryCard: compactCard(primary),
     secondaryCard: secondary,
-    vectorCard: STORY_VECTOR_ID_RE.test(vectorId.slice(0, 3)) && /^V\d{2}_\d{3}$/.test(vectorId)
+    vectorCard: isAnyStoryVectorId(vectorId.slice(0, 3)) && /^V\d{2}_\d{3}$/.test(vectorId)
       ? { id: vectorId }
       : null,
     twistAction: normalizeTwistAction(obj.twistAction),
@@ -612,7 +633,7 @@ function normalizeFloorSnapshot(value) {
   const starvation = {};
   const sourceStarvation = asObjectOrNull(obj.preStarvation) || {};
   for (const [id, count] of Object.entries(sourceStarvation)) {
-    if (STORY_MODULE_ID_RE.test(id)) starvation[id] = normalizeInt(count, 0, 999, 0);
+    if (isAnyStoryThemeId(id)) starvation[id] = normalizeInt(count, 0, 999, 0);
   }
   return {
     mesId: Math.max(0, Math.floor(mesId)),
@@ -639,7 +660,7 @@ function normalizeStarvation(value, themes) {
   const valid = new Set((themes || []).map((t) => t.id));
   const out = {};
   for (const [id, count] of Object.entries(obj)) {
-    if (!STORY_MODULE_ID_RE.test(id)) continue;
+    if (!isAnyStoryThemeId(id)) continue;
     if (valid.size > 0 && !valid.has(id)) continue;
     out[id] = normalizeInt(count, 0, 9999, 0);
   }
@@ -652,12 +673,12 @@ function normalizeLastArcSetup(value) {
   if (!obj) return null;
   const themes = normalizeSelectedThemes(obj.themes || obj.selectedThemes);
   const skeletonId = normalizeString(obj.skeletonId, 40);
-  if (themes.length === 0 || !/^sk_[a-z0-9_]+$/.test(skeletonId)) return null;
+  if (themes.length === 0 || !/^sk[_-][A-Za-z0-9_]+$/.test(skeletonId)) return null;
   return {
     themes,
     skeletonId,
     twistEnabled: obj.twistEnabled !== false,
-    endingTone: STORY_TONES.includes(obj.endingTone) ? obj.endingTone : 'return_normal',
+    endingTone: isAnyToneId(obj.endingTone) ? obj.endingTone : 'return_normal',
     paceMode: ARC_PACES.includes(obj.paceMode) ? obj.paceMode : 'natural',
     remindInterval: normalizeArcRemindInterval(obj.remindInterval, ARC_REMIND_INTERVAL_DEFAULT),
     undercurrentMode: obj.undercurrentMode === true,
@@ -697,7 +718,7 @@ export function normalizeActiveArc(raw) {
   }
 
   const arcDomains = Array.isArray(arc.arcDomains)
-    ? [...new Set(arc.arcDomains.filter((d) => STORY_DOMAIN_IDS.includes(d)))].slice(0, STORY_DOMAIN_IDS.length)
+    ? [...new Set(arc.arcDomains.filter((d) => typeof d === 'string' && STORY_DOMAIN_TAG_RE.test(d)))].slice(0, 16)
     : [];
   const intensityTier = STORY_INTENSITIES.includes(arc.intensityTier) ? arc.intensityTier : 'tension';
   const pendingHand = normalizePendingHand(arc.pendingHand);
@@ -713,7 +734,7 @@ export function normalizeActiveArc(raw) {
     paused: arc.paused === true,
     arcGravity: normalizeString(arc.arcGravity, 160),
     selectedThemes: themes,
-    skeletonId: /^sk_[a-z0-9_]+$/.test(String(arc.skeletonId || ''))
+    skeletonId: /^sk[_-][A-Za-z0-9_]+$/.test(String(arc.skeletonId || ''))
       ? String(arc.skeletonId).slice(0, 40)
       : 'sk_classic_4',
     beats,
@@ -727,7 +748,7 @@ export function normalizeActiveArc(raw) {
     undercurrentMode: arc.undercurrentMode === true,
     foreshadowNotes: normalizeForeshadowNotes(arc.foreshadowNotes),
     manualRestOverride: ARC_MANUAL_OVERRIDES.includes(arc.manualRestOverride) ? arc.manualRestOverride : null,
-    endingTone: STORY_TONES.includes(arc.endingTone) ? arc.endingTone : 'return_normal',
+    endingTone: isAnyToneId(arc.endingTone) ? arc.endingTone : 'return_normal',
     arcDomains,
     intensityTier,
     starvation: normalizeStarvation(arc.starvation, themes),
@@ -788,7 +809,7 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   safeRandomPool: {
     default: [...DEFAULT_SAFE_RANDOM_POOL],
     normalize: (value, fallback) => (Array.isArray(value)
-      ? [...new Set(value.filter((id) => MODULE_IDS.includes(id)))]
+      ? [...new Set(value.filter((id) => MODULE_IDS.includes(id) || isCustomDailyModuleId(id)))]
       : fallback),
   },
   arcEnabled: { default: true, normalize: asBool },
@@ -845,6 +866,11 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   blockedCardsGlobal: { default: [], normalize: (value, fallback) => asArray(value, fallback).filter((id) => typeof id === 'string') },
   customCards: { default: [], normalize: asArray },
   customDiceScales: { default: {}, normalize: asPlainObject },
+  // v1.4.0 创意工坊 Overlay：默认本地包 + 官方改写 + 屏蔽 ID，官方词库本身永远只读。
+  workshop: {
+    default: createDefaultWorkshop,
+    normalize: (value, fallback) => normalizeWorkshop(value, { fallbackWorkshop: fallback }),
+  },
   dice: {
     visibilityMode: { default: 'visible', normalize: asEnum(['visible', 'stealth']) },
     followFlavor: { default: true, normalize: asBool },
@@ -1081,6 +1107,12 @@ export function migrateGlobalSettings(raw) {
   pre.dice = legacyDice;
   delete pre.diceEnabled;
   delete pre.activeDialId;
+
+  // v1.4.0：旧 customCards / blockedCardsGlobal 无损迁入默认本地包与 disabledIds。
+  pre.workshop = migrateLegacyWorkshop(pre.workshop, {
+    customCards: pre.customCards,
+    blockedCardsGlobal: pre.blockedCardsGlobal,
+  });
 
   const result = normalizeNode(pre, GLOBAL_SETTINGS_SCHEMA);
   result.version = SCHEMA_VERSION;

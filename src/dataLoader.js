@@ -1,3 +1,5 @@
+import { getActiveDailyLexicon, getActiveStoryLexicon } from './core/lexiconRegistry.js';
+
 let cachedBaseData = null;
 
 async function defaultFetchJson(filename) {
@@ -39,21 +41,11 @@ export function clearDataCache() {
 }
 
 export function getMergedRuntimeData(baseData, globalSettings) {
-  const customCards = Array.isArray(globalSettings?.customCards) ? globalSettings.customCards : [];
   const customScales = globalSettings?.customDiceScales || {};
-
-  const modules = baseData.singleTurnPool.modules.map((mod) => {
-    const extras = customCards.filter((c) => c.moduleId === mod.id);
-    if (extras.length === 0) return mod;
-    const overrideMap = new Map(extras.map((e) => [e.id, e]));
-    const mergedCards = mod.cards.map((c) => (overrideMap.has(c.id) ? { ...c, ...overrideMap.get(c.id) } : c));
-    for (const extra of extras) {
-      if (!mod.cards.some((c) => c.id === extra.id)) {
-        mergedCards.push(extra);
-      }
-    }
-    return { ...mod, cards: mergedCards };
-  });
+  // 官方词库只读；运行视图统一走 Overlay 注册表（官方 → 改写 → 已启用扩展包 → 旧 customCards）。
+  // activeOnly 会把被屏蔽/停用的条目过滤掉，也不再直接修改 baseData。
+  const daily = getActiveDailyLexicon(baseData, globalSettings);
+  const storyLexicon = getActiveStoryLexicon(baseData, globalSettings);
 
   const dials = { ...baseData.diceAndPresets.dials };
   for (const [dialId, override] of Object.entries(customScales)) {
@@ -65,13 +57,22 @@ export function getMergedRuntimeData(baseData, globalSettings) {
   return {
     singleTurnPool: {
       ...baseData.singleTurnPool,
-      modules,
+      gravityDimensions: daily.gravityDimensions,
+      modules: daily.modules,
+      delayedSeeds: daily.delayedSeeds,
+      contrastFormulas: daily.contrastFormulas,
+      negativeConstraints: daily.negativeConstraints,
     },
-    furnaceAndSlots: baseData.furnaceAndSlots,
+    furnaceAndSlots: {
+      ...baseData.furnaceAndSlots,
+      slotTemplates: daily.slotTemplates,
+      slotBanks: daily.slotBanks,
+      furnace: daily.furnace,
+    },
     diceAndPresets: {
       ...baseData.diceAndPresets,
       dials,
     },
-    storyLexicon: baseData.storyLexicon,
+    storyLexicon,
   };
 }

@@ -1,6 +1,7 @@
 import { getChatState, getGlobalSettings, saveChatState, saveGlobalSettings } from './src/storage.js';
 import { resetEphemeralState, invalidateChatStateCache } from './src/core/store.js';
 import { getMergedRuntimeData, loadBaseData } from './src/dataLoader.js';
+import { getMergedDailyLexicon, getMergedStoryLexicon } from './src/core/lexiconRegistry.js';
 import { probeContext } from './src/contextProbe.js';
 import { detectInlineRoll, stripInlineRoll } from './src/inlineRollParser.js';
 import { createLifecycleController } from './src/lifecycle.js';
@@ -70,6 +71,16 @@ function rebuildRuntimeData() {
   runtimeData = getMergedRuntimeData(baseData, getGlobalSettings(host));
 }
 
+/** 工作台编辑视图：完整词库（含被屏蔽/停用条目及来源元数据），只读快照。 */
+function getWorkshopLexicon() {
+  if (!baseData) return { daily: null, story: null };
+  const gs = getGlobalSettings(host);
+  return {
+    daily: getMergedDailyLexicon(baseData, gs, { activeOnly: false }),
+    story: getMergedStoryLexicon(baseData.storyLexicon, gs, { activeOnly: false }),
+  };
+}
+
 let statusBadge = null;
 let floatingDock = null;
 let wandMenuEntry = null;
@@ -130,6 +141,8 @@ function isAnyOverlayOpen() {
 function refreshUI() {
   const gs = getGlobalSettings(host);
   const cs = getChatState(host);
+  // 工坊/扩展包/屏蔽项改动后，运行中的 runtimeData 必须立刻跟随（词库缓存在内部按设置签名失效）。
+  rebuildRuntimeData();
   applyTheme(gs.theme);
   const controlArgs = buildControlArgs();
   statusBadge?.update(controlArgs);
@@ -157,6 +170,7 @@ function refreshUI() {
 const lifecycle = createLifecycleController({
   host,
   getRuntimeData: ensureRuntimeData,
+  getBaseData: () => baseData,
   onStateUpdated: refreshUI,
   onLivePulse: () => statusBadge?.triggerPulse(),
 });
@@ -241,6 +255,9 @@ async function initFateDirector() {
     getGlobalSettings: () => getGlobalSettings(host),
     getChatState: () => getChatState(host),
     getRuntimeData: () => runtimeData,
+    getWorkshopLexicon,
+    onTrial: (payload) => lifecycle.runWorkshopTrial(payload),
+    onArmTrial: (payload) => lifecycle.armWorkshopTrial(payload),
     rebuildRuntimeData,
     onStateChanged: () => {
       refreshUI();

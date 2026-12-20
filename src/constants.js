@@ -221,3 +221,49 @@ export function createDefaultBlocks() {
   blocks.friction_repair = 'x1';
   return blocks;
 }
+
+// ---------- 创意工坊自定义 ID 与 FateWeavePack v1 约定 ----------
+// 官方 ID 保持原格式（M01..M37 / V01..V14），自定义资产使用不冲突的前缀，
+// 这样解析器/旧存档迁移都能一眼区分，同时官方词库本身继续保持只读。
+export const FATE_WEAVE_PACK_SCHEMA = 'fate_weave_pack_v1';
+export const LOCAL_USER_PACK_ID = 'local_user_pack';
+export const CUSTOM_DAILY_MODULE_PREFIX = 'cm_';
+export const CUSTOM_STORY_THEME_PREFIX = 'XM_';
+export const CUSTOM_STORY_VECTOR_MAX = 99;
+export const CUSTOM_STORY_THEME_ID_RE = /^XM_[A-Za-z0-9_]{1,37}$/;
+export const CUSTOM_STORY_CARD_ID_RE = /^XM_[A-Za-z0-9_]{1,29}_P[1-4]_\d{3}$/;
+export const CUSTOM_STORY_VECTOR_ID_RE = /^V(?:0[1-9]|[1-9]\d)$/;
+export const CUSTOM_DAILY_MODULE_ID_RE = /^cm_[A-Za-z0-9_]{1,37}$/;
+export const CUSTOM_TWIST_ID_RE = /^tw_[A-Za-z0-9_]{1,37}$/;
+export const CUSTOM_TONE_ID_RE = /^tone_[A-Za-z0-9_]{1,37}$/;
+export const CUSTOM_SKELETON_ID_RE = /^sk_[A-Za-z0-9_]{1,37}$/;
+export const OFFICIAL_TONE_IDS = Object.freeze(['return_normal', 'open_hook', 'with_cost', 'aftershock']);
+
+export function isCustomDailyModuleId(id) {
+  return typeof id === 'string' && CUSTOM_DAILY_MODULE_ID_RE.test(id);
+}
+export function isCustomStoryThemeId(id) {
+  return typeof id === 'string' && CUSTOM_STORY_THEME_ID_RE.test(id);
+}
+export function isCustomStoryCardId(id) {
+  return typeof id === 'string' && CUSTOM_STORY_CARD_ID_RE.test(id);
+}
+/** 官方或自定义故事链题材 ID（不检查是否存在于当前合并词库，存在性由 validateArcSetup 判断）。 */
+export function isAnyStoryThemeId(id) {
+  return typeof id === 'string' && (/^M\d{2}$/.test(id) || isCustomStoryThemeId(id));
+}
+export function isAnyStoryVectorId(id) {
+  return typeof id === 'string' && (/^V(?:0[1-9]|1[0-4])$/.test(id) || CUSTOM_STORY_VECTOR_ID_RE.test(id));
+}
+export function isAnyTwistId(id) {
+  return typeof id === 'string' && (/^tw_(?:[0-9]|1[0-6])$/.test(id) || CUSTOM_TWIST_ID_RE.test(id));
+}
+export function isAnyToneId(id) {
+  return typeof id === 'string' && (OFFICIAL_TONE_IDS.includes(id) || CUSTOM_TONE_ID_RE.test(id));
+}
+export function isCustomToneId(id) {
+  return typeof id === 'string' && CUSTOM_TONE_ID_RE.test(id);
+}
+export function isAnySkeletonId(id) {
+  return typeof id === 'string' && /^(?:sk_[A-Za-z0-9_]{1,37}|sk-[A-Za-z0-9_]{1,37})$/.test(id);
+}
