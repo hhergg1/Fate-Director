@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { getGlobalSettings, getChatState } from '../src/storage.js';
 import { loadBaseData, getMergedRuntimeData } from '../src/dataLoader.js';
 import { createDefaultGlobalSettings, createDefaultChatState } from '../src/core/schema.js';
-import { getMergedDailyLexicon, getMergedStoryLexicon, invalidateLexiconCache } from '../src/core/lexiconRegistry.js';
+import { getMergedDailyLexicon, getMergedStoryLexicon, invalidateLexiconCache, inspectItemTriggerStatus } from '../src/core/lexiconRegistry.js';
 import { validatePack } from '../src/core/workshopValidator.js';
 import { createWorkbenchModal, resolveWorkbenchTarget } from '../src/ui/workbenchModal.js';
 import {
   createWorkshopView, prepareData, shimFromRuntime, collectBoardEntries, filterBoardEntries,
   paginateEntries, countSection, applyWorkshopAction, mergeImportedPack, buildTrialPayload,
   isArmableTrial, normalizeForeshadowMode, mergeForeshadowTrialResults, PAGE_SIZE, TRACKS, SECTIONS,
-  SECTION_GUIDE, LOCAL_USER_PACK_ID,
+  SECTION_GUIDE, LOCAL_USER_PACK_ID, isTwoColumnSection,
 } from '../src/ui/workshopView.js';
 import {
   createEditorState, applyEditorInput, applyEditorAction, buildEditorPayload, renderWorkshopEditor,
@@ -678,6 +678,27 @@ test('复制到自建 / 删除自建：copy 保留 allowSolo，delete 只删自�
   assert.ok(fullLex(gs).daily.modules.some((m) => m.id === 'life_friction'));
 });
 
+test('自建大类导出 / 二次确认删除：级联清理该大类下的自建卡', () => {
+  const h = makeViewHarness();
+  applyWorkshopAction(h.gs, { type: 'create', kind: 'dailyModule', value: { id: 'cm_del_me', name: '待删大类', icon: '🗑️', domains: ['life'], description: '测试', safeRandom: true, allowSolo: false } });
+  applyWorkshopAction(h.gs, { type: 'create', kind: 'dailyCard', value: { id: 'uc_del_1', moduleId: 'cm_del_me', title: '待删卡', text: '这条会随大类一起删除。', level: 'L1', intensity: 1 } });
+  h.rebuild();
+  h.mount();
+  expandAllNavGroups(h);
+  // 行级动作是 div[role=button]，键盘 Enter 也必须能激活。
+  dispatchKeydown(q(h.hostEl, '.fd-ws-nav [data-fd-ws-act="nav-module"][data-fd-ws-fv="cm_del_me"]'), 'Enter');
+  assert.ok(q(h.hostEl, '.fd-ws-nav [data-fd-ws-act="nav-module"][data-fd-ws-fv="cm_del_me"]').className.includes('fd-on'), '键盘 Enter 应选中该行');
+  assert.ok(q(h.hostEl, '[data-fd-ws-act="module-export"]'), '自建大类应有导出按钮');
+  const first = q(h.hostEl, '[data-fd-ws-act="module-delete"]');
+  assert.ok(first.textContent.includes('删除大类'));
+  dispatchClick(first);
+  const second = q(h.hostEl, '[data-fd-ws-act="module-delete"]');
+  assert.ok(second.textContent.includes('确认删除'), '第二次应显示确认态');
+  dispatchClick(second);
+  assert.equal(partsOf(h.gs).local.daily.customModules.length, 0, '大类应被删除');
+  assert.equal(partsOf(h.gs).local.daily.cards.length, 0, '该大类下的卡片应级联删除');
+});
+
 test('故事链：新建自定义题材（P1-P4 phases + allowSolo）、题材卡内联改写、暗牌 two_stage、骨架/蓝图/尾声/主轴', () => {
   const gs = createDefaultGlobalSettings();
   const phases = { P1: [{ id: 'XM_ct_rain_P1_001', phase: 'P1', text: '门铃响了三次，她站在雨里。' }], P2: [], P3: [], P4: [] };
@@ -1129,29 +1150,173 @@ test('试演：可挂起项走 onArmTrial，不可挂起资产走 onTrial 预览
   assert.equal(t3.mode, 'preview', '回调缺失时伏笔只做只读预览');
 });
 
-test('移动端二级钻取：初始只显示大类列表，点板块进入画布并出现「← 返回大类列表」，返回后恢复', () => {
+test('移动端二级钻取：初始只显示目录，点板块进入画布并出现「← 返回目录」，返回后恢复', () => {
   const h = makeViewHarness();
   h.mount();
   let s = h.view.getState();
   assert.equal(s.mobileOpen, false, '初始 mobileOpen 应为 false');
   let nav = q(h.hostEl, 'nav.fd-ws-nav');
   let main = q(h.hostEl, 'main.fd-ws-main');
-  assert.ok(!nav.className.includes('fd-ws-mobile-hidden'), '初始导航应可见');
-  assert.ok(main.className.includes('fd-ws-mobile-hidden'), '初始画布应隐藏（手机端先显示大类列表）');
-  const secBtn = q(h.hostEl, 'nav.fd-ws-nav [data-fd-ws-act="section"][data-fd-ws-fv="slots"]');
+  assert.ok(!nav.className.includes('fd-ws-mobile-hidden'), '初始目录应可见');
+  assert.ok(main.className.includes('fd-ws-mobile-hidden'), '初始画布应隐藏（手机端先显示目录）');
+  const secBtn = q(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="slots"]');
   dispatchClick(secBtn);
   s = h.view.getState();
   assert.equal(s.mobileOpen, true, '点击板块应进入画布');
   nav = q(h.hostEl, 'nav.fd-ws-nav');
   main = q(h.hostEl, 'main.fd-ws-main');
-  assert.ok(nav.className.includes('fd-ws-mobile-hidden'), '进入画布后导航应隐藏');
+  assert.ok(nav.className.includes('fd-ws-mobile-hidden'), '进入画布后目录应隐藏');
   assert.ok(!main.className.includes('fd-ws-mobile-hidden'), '进入画布后画布应可见');
   const back = q(h.hostEl, '[data-fd-ws-act="mobile-back"]');
-  assert.ok(back.textContent.includes('← 返回大类列表'), '画布顶部应有返回按钮');
+  assert.ok(back.textContent.includes('← 返回目录'), '画布顶部应有返回按钮');
   dispatchClick(back);
   s = h.view.getState();
-  assert.equal(s.mobileOpen, false, '点返回应回到大类列表');
+  assert.equal(s.mobileOpen, false, '点返回应回到目录');
   assert.ok(q(h.hostEl, 'main.fd-ws-main').className.includes('fd-ws-mobile-hidden'), '返回后画布隐藏');
+});
+
+// ===== v1.5 创意工坊 IA 重构：双栏/全宽、目录完整、权重快调、新建预填、导航去重、按钮唯一、卡片降噪、机制速览折叠 =====
+
+function expandAllNavGroups(h) {
+  for (let i = 0; i < 32; i += 1) {
+    const btn = h.hostEl.querySelector('.fd-ws-nav-caret[aria-expanded="false"]');
+    if (!btn) return;
+    dispatchClick(btn);
+  }
+}
+
+test('isTwoColumnSection：仅 4 个板块双栏，其余板块全宽（pack 轨不走此函数）', () => {
+  const two = [['daily', 'modules'], ['daily', 'slots'], ['story', 'themes'], ['story', 'dimensions']];
+  for (const [t, s] of two) assert.equal(isTwoColumnSection(t, s), true, `${t}/${s} 应为双栏`);
+  const all = [...SECTIONS.daily.map((s) => ['daily', s.id]), ...SECTIONS.story.map((s) => ['story', s.id])];
+  assert.equal(all.length, 13);
+  for (const [t, s] of all) {
+    if (two.some(([a, b]) => a === t && b === s)) continue;
+    assert.equal(isTwoColumnSection(t, s), false, `${t}/${s} 应为全宽`);
+  }
+  assert.equal(isTwoColumnSection('pack', ''), false, '扩展包轨不适用双栏');
+});
+
+test('目录完整性：24 个官方日常大类 / 37 个故事题材 / V01–V14 全部可导航', () => {
+  const h = makeViewHarness();
+  h.mount();
+  expandAllNavGroups(h);
+  const moduleRows = qa(h.hostEl, '[data-fd-ws-act="nav-module"]');
+  assert.equal(moduleRows.length, 24, '左栏应列出全部 24 个官方日常大类');
+  const moduleIds = moduleRows.map((el) => el.getAttribute('data-fd-ws-fv'));
+  for (const id of ['life_friction', 'nsfw_play', 'crisis_eerie']) assert.ok(moduleIds.includes(id), `缺少大类 ${id}`);
+  const groups = qa(h.hostEl, '.fd-ws-nav-group .fd-ws-nav-group-label').map((el) => el.textContent);
+  for (const title of ['🌿 日常与共处', '💗 情感与亲密', '🎭 关系与博弈', '🧭 世界与危机']) assert.ok(groups.some((g) => g.includes(title)), `缺少域分组 ${title}`);
+  // 槽位词表
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="slots"]');
+  assert.equal(qa(h.hostEl, '[data-fd-ws-act="nav-table"]').length, 20, '左栏应列出 20 张官方词表');
+  // 故事链题材
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
+  expandAllNavGroups(h);
+  assert.equal(qa(h.hostEl, '[data-fd-ws-act="nav-theme"]').length, 37, '左栏应列出 37 个故事题材');
+  // 14 维镜头
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="dimensions"]');
+  const dimRows = qa(h.hostEl, '[data-fd-ws-act="nav-item"][data-fd-ws-fv="storyDimension"]');
+  assert.equal(dimRows.length, 14, '左栏应列出 V01–V14');
+  assert.deepEqual(dimRows.map((el) => el.getAttribute('data-fd-ws-arg')), Array.from({ length: 14 }, (_, i) => `V${String(i + 1).padStart(2, '0')}`));
+});
+
+test('左栏权重胶囊：点击写 chatState.blocks，状态灯与 inspectItemTriggerStatus 实时变化', () => {
+  const h = makeViewHarness();
+  h.mount();
+  const id = 'life_friction';
+  assert.equal(h.cs.blocks[id], 'x1', '默认预设里 life_friction 为低权');
+  const cap = () => q(h.hostEl, `[data-fd-ws-act="weight-cycle"][data-fd-ws-fv="${id}"]`);
+  assert.equal(cap().textContent, '低');
+  dispatchClick(cap());
+  assert.equal(h.cs.blocks[id], 'x2', '第一次点击应升到中权');
+  assert.equal(cap().textContent, '中');
+  assert.equal(h.calls.commit, 1, '权重变化应写回工作台');
+  assert.equal(h.calls.stateChanged, 1, '权重变化应触发 onStateChanged（刷新微面板与状态灯）');
+  dispatchClick(cap());
+  assert.equal(h.cs.blocks[id], 'x3');
+  dispatchClick(cap());
+  assert.equal(h.cs.blocks[id], 'off', '第 4 态回到关闭');
+  assert.equal(cap().textContent, '关');
+  const lex = fullLex(h.gs);
+  const card = lex.daily.modules.find((m) => m.id === id).cards[0];
+  assert.equal(inspectItemTriggerStatus('dailyCard', card, h.gs, h.cs).active, false, '权重归零后条目应变为未激活');
+  const lamp = qa(h.hostEl, '[data-fd-ws-card]').find((el) => el.innerHTML.includes('⚪ 未激活'));
+  assert.ok(lamp, '画布上的状态灯应同步显示未激活');
+});
+
+test('新建上下文预填：大类卡 / 题材招式卡 / 镜头词条', () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="nav-module"][data-fd-ws-fv="life_friction"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="new-dailyCard"]');
+  assert.equal(h.view.getState().editor.context.moduleId, 'life_friction', '大类卡编辑器应预填所属大类');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-cancel"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="nav-theme"][data-fd-ws-fv="M01"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="phase"][data-fd-ws-fv="P2"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="new-theme-card"]');
+  const ed = h.view.getState().editor;
+  assert.equal(ed.context.themeId, 'M01', '题材卡编辑器应预填题材');
+  assert.equal(ed.context.phase, 'P2', '题材卡编辑器应预填相位');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-cancel"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="dimensions"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="new-vector"]');
+  assert.equal(h.view.getState().editor.context.dimensionId, 'V01', '镜头词编辑器应预选当前维度');
+});
+
+test('导航去重：左栏不再列板块；全宽板块不渲染 nav 且画布不被 mobileOpen 隐藏', () => {
+  const h = makeViewHarness();
+  h.mount();
+  assert.ok(h.hostEl.querySelector('nav.fd-ws-nav'), '双栏板块应渲染左栏目录');
+  assert.equal(qa(h.hostEl, 'nav.fd-ws-nav [data-fd-ws-act="section"]').length, 0, '左栏不得再列板块入口');
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="furnace"]');
+  assert.equal(h.hostEl.querySelector('nav.fd-ws-nav'), null, '全宽板块不渲染左栏');
+  const main = q(h.hostEl, 'main.fd-ws-main');
+  assert.ok(!main.className.includes('fd-ws-mobile-hidden'), '全宽板块画布不得被 mobileOpen 隐藏');
+  assert.ok(q(h.hostEl, '.fd-ws-layout').className.includes('fd-ws-layout-full'), '全宽板块应有全宽布局类');
+});
+
+test('按钮唯一性：整页只有一个「新建主题大类」/「新建题材大类」入口', () => {
+  const h = makeViewHarness();
+  h.mount();
+  const count = (needle) => (h.hostEl.innerHTML.match(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
+  assert.equal(count('data-fd-ws-act="new-custom-module"'), 1, '日常主题板块整页只应有 1 个新建主题大类');
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
+  assert.equal(count('data-fd-ws-act="new-theme"'), 1, '故事链题材板块整页只应有 1 个新建题材大类');
+});
+
+test('卡片降噪：不显示内部英文 ID、官方徽章与尾声调 ID', () => {
+  const h = makeViewHarness();
+  h.mount();
+  const card = qa(h.hostEl, '[data-fd-ws-card]').find((el) => (el.getAttribute('data-fd-ws-card') || '').startsWith('dailyCard:'));
+  assert.ok(!/所属大类：/.test(card.innerHTML), '日常卡不应显示所属大类 ID 行');
+  assert.equal(qa(h.hostEl, '.fd-ws-badge-official').length, 0, '官方原生卡不显示「官方」徽章');
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="vector"]');
+  assert.ok(!/ID F\d{2}/.test(h.hostEl.innerHTML), '16 维卡不应显示内部 ID');
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="endings"]');
+  assert.ok(!/尾声调 ID/.test(h.hostEl.innerHTML), '尾声卡不应显示尾声调 ID');
+  assert.ok(!/\(sk_[a-z0-9_]+\)/.test(h.hostEl.innerHTML), '蓝图卡不应在括号里显示骨架 ID');
+});
+
+test('机制速览：默认折叠只显示白话提示条；点击展开 4 格，再点收起', () => {
+  const h = makeViewHarness();
+  h.mount();
+  assert.equal(h.view.getState().guideOpen, false, '默认应折叠');
+  assert.equal(h.hostEl.querySelector('.fd-ws-quick-body'), null, '折叠时不渲染详情');
+  const summary = q(h.hostEl, '.fd-ws-quick-summary');
+  assert.ok(summary.textContent.includes(SECTION_GUIDE.modules.timing), '折叠条应显示白话机制总结');
+  let toggle = q(h.hostEl, '[data-fd-ws-act="guide-toggle"]');
+  assert.ok(toggle.textContent.includes('展开详情与域命中'), '折叠时按钮文案应为「展开详情与域命中」');
+  dispatchClick(toggle);
+  assert.equal(h.view.getState().guideOpen, true, '点击后应展开');
+  assert.equal(qa(h.hostEl, '.fd-ws-quick-cell').length, 4, '展开后应有 4 格详情');
+  toggle = q(h.hostEl, '[data-fd-ws-act="guide-toggle"]');
+  assert.ok(toggle.textContent.includes('收起详情'), '展开后按钮文案应为「收起详情」');
+  dispatchClick(toggle);
+  assert.equal(h.view.getState().guideOpen, false, '再次点击应收起');
+  assert.equal(h.hostEl.querySelector('.fd-ws-quick-body'), null);
 });
 
 test('红线：新工坊源码无 AI 编剧/节点/重构本幕/强制推进/+1 轮等禁用文案；不拷贝官方词库', () => {
