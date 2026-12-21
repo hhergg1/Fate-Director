@@ -32,7 +32,8 @@ import { createDefaultLocalPack } from '../core/workshopModel.js';
 import { validatePack, buildPackExport } from '../core/workshopValidator.js';
 import { inspectItemTriggerStatus } from '../core/lexiconRegistry.js';
 import { runWorkshopTrial } from '../core/trialEngine.js';
-import { MODULE_ORDER, MODULE_DOMAIN_GROUPS } from '../constants.js';
+import { MODULE_ORDER, MODULE_DOMAIN_GROUPS, DAILY_SECTION_META, DAILY_SECTION_META_BY_TRACK, DEFAULT_DAILY_MODULE_RATES } from '../constants.js';
+import { computeAnchoredPopoverGeometry } from './popoverGeometry.js';
 
 export const LOCAL_USER_PACK_ID = 'local_user_pack';
 export const PAGE_SIZE = 24;
@@ -43,7 +44,7 @@ const OFFICIAL_FURNACE_IDS = ['general', 'intimate', 'dramatic', 'combat', 'jour
 // ---------- 三大主轨 & 板块元数据 ----------
 
 export const TRACKS = Object.freeze([
-  { id: 'daily', icon: '🧰', label: '日常工坊', sub: '日常总阀的 6 条轨道 + 16 维引力' },
+  { id: 'daily', icon: '🧰', label: '日常工坊', sub: '日常总阀的 7 个板块 + 叙事镜头' },
   { id: 'story', icon: '📖', label: '故事链工坊', sub: '题材 / 镜头 / 骨架 / 蓝图 / 暗牌 / 尾声' },
   { id: 'pack', icon: '📦', label: '扩展包 & AI 制卡', sub: 'AI 扩充提示词 · 导入预检 · 我的扩展包' },
 ]);
@@ -51,12 +52,12 @@ export const TRACKS = Object.freeze([
 export const SECTIONS = Object.freeze({
   daily: [
     { id: 'modules', icon: '🃏', label: '主题卡', sub: '24 官方大类 + 自建大类', kind: 'dailyCard' },
-    { id: 'slots', icon: '🧩', label: '方向槽位 & 词表', sub: '30 模板 + 20 词表', kind: 'slot' },
-    { id: 'furnace', icon: '🔥', label: '灵感熔炉', sub: '7 组 4×4 左右双栏', kind: 'furnace' },
-    { id: 'contrast', icon: '💥', label: '错频对撞', sub: '外壳 × 内核', kind: 'contrast' },
-    { id: 'foreshadowing', icon: '🧵', label: '分支伏笔', sub: '轻埋 → 三分支落地', kind: 'foreshadowing' },
-    { id: 'negative', icon: '✂️', label: '导演减法', sub: '防套路硬约束', kind: 'negative' },
-    { id: 'vector', icon: '🎚️', label: '16维向量', sub: '日常引力权重', kind: 'dailyVector' },
+    { id: 'slots', icon: '🧩', label: '填空造句', sub: '造句模板 / 填空词库', kind: 'slot' },
+    { id: 'furnace', icon: '🔥', label: '灵感碰撞', sub: '7 组 4×4 左右双栏', kind: 'furnace' },
+    { id: 'contrast', icon: '⚡', label: '错频反差', sub: '外壳 × 内核', kind: 'contrast' },
+    { id: 'foreshadowing', icon: '🔮', label: '分支伏笔', sub: '轻埋 → 三分支落地', kind: 'foreshadowing' },
+    { id: 'vector', icon: '🎚️', label: '叙事镜头', sub: '日常镜头维度与权重', kind: 'dailyVector' },
+    { id: 'negative', icon: '✂️', label: '导演减法', sub: '反套路硬约束', kind: 'negative' },
   ],
   story: [
     { id: 'themes', icon: '📖', label: '题材模块', sub: '37 官方题材 + 自建', kind: 'storyTheme' },
@@ -84,11 +85,12 @@ const SECTION_OF_KIND = {
 
 // ---------- 二级信息架构（v1.5）：4 个板块双栏「目录 + 画布」，其余 10 个板块全宽 ----------
 
-const TWO_COLUMN_SECTIONS = new Set(['daily/modules', 'daily/slots', 'story/themes', 'story/dimensions']);
+const TWO_COLUMN_SECTIONS = new Set(['daily/modules', 'story/themes', 'story/dimensions']);
 
 /**
  * 该板块是否使用「左目录 + 右画布」双栏布局。
- * 扩展包 & AI 制卡轨（pack）不走此函数；其余仅 4 个板块为双栏，剩下 10 个全宽。
+ * 扩展包 & AI 制卡轨（pack）不走此函数；其余仅 3 个板块为双栏，剩下 11 个全宽。
+ * 填空造句（daily/slots）内部自带「造句模板 / 填空词库」双页签，画布全宽。
  */
 export function isTwoColumnSection(track, section) {
   if (!track || !section) return false;
@@ -96,14 +98,20 @@ export function isTwoColumnSection(track, section) {
   return TWO_COLUMN_SECTIONS.has(`${track}/${section}`);
 }
 
+/** 取某个板块的统一元数据（日常 7 板块来自 DAILY_SECTION_META；故事链返回 null）。 */
+export function sectionMeta(track, sectionId) {
+  if (track !== 'daily') return null;
+  return DAILY_SECTION_META.find((m) => m.sectionId === sectionId) || null;
+}
+
 export const SECTION_GUIDE = Object.freeze({
-  modules: { timing: '日常总阀掷中「主题卡」轨道后，从当前启用大类池抽 1 张', pick: '按模块权重 / 域命中与安全随机池抽选；决策模式可择优', inject: '【本轮日常六轨交火】主事件' },
-  slots: { timing: '日常总阀掷中「节奏槽位」轨道后抽 1 条模板', pick: '按域与独处开关过滤模板，再把 {{slot:表名}} 逐表填词', inject: '【本轮日常六轨交火】节奏参考' },
-  furnace: { timing: '日常总阀掷中「灵感熔炉」轨道后抽 1 组', pick: '左栏行动词 × 右栏意象词跨组配对（G1–G4 不组内撞词）', inject: '【本轮日常六轨交火】灵感佐料（只借神态与措辞）' },
-  contrast: { timing: '日常总阀掷中「错频对撞」轨道后抽 1 条', pick: '按适用域与模块标签过滤，外壳 × 内核组合', inject: '【本轮日常六轨交火】气氛反差' },
-  foreshadowing: { timing: '日常总阀掷中「跨轮伏笔」轨道时埋种；到期后回收', pick: '按域抽种子，轻埋后经 minDelay–maxDelay 轮进入回收窗口，按当前氛围选分支', inject: '【本轮日常六轨交火】伏笔暗线（轻埋 / 分支落地）' },
-  negative: { timing: '日常总阀掷中「防套路禁令」轨道后抽 1 条', pick: '按适用域与排除模块过滤', inject: '【导演守则】写法硬约束（减法）' },
-  vector: { timing: '抽卡与决策评分时作为 16 维引力权重参与加权', pick: '按启用维度权重加权，决定主事件与槽位的倾向', inject: '不单独成段，影响抽选倾向与变数导向' },
+  modules: { timing: '日常总阀掷中「主题卡」板块后，从当前启用大类池抽 1 张', pick: '按模块权重 / 域命中与安全随机池抽选；决策模式可择优', inject: '【本轮日常火花】主事件' },
+  slots: { timing: '日常总阀掷中「填空造句」板块后抽 1 条模板', pick: '按域与独处开关过滤模板，再把 {{slot:表名}} 逐表填词', inject: '【本轮日常火花】节奏参考' },
+  furnace: { timing: '日常总阀掷中「灵感碰撞」板块后抽 1 组', pick: '左栏行动词 × 右栏意象词跨组配对（G1–G4 不组内撞词）', inject: '【本轮日常火花】灵感佐料（只借神态与措辞）' },
+  contrast: { timing: '日常总阀掷中「错频反差」板块后抽 1 条', pick: '按适用域与模块标签过滤，外壳 × 内核组合', inject: '【日常协同催化】气氛反差' },
+  foreshadowing: { timing: '日常总阀掷中「分支伏笔」板块时埋种；到期后回收', pick: '按域抽种子，轻埋后经 minDelay–maxDelay 轮进入回收窗口，按当前氛围选分支', inject: '【本轮日常火花】伏笔暗线（轻埋 / 分支落地）' },
+  negative: { timing: '日常总阀掷中「导演减法」板块后抽 1 条', pick: '按适用域与排除模块过滤', inject: '【导演守则】写法硬约束（减法）' },
+  vector: { timing: '抽卡与决策评分时作为叙事镜头权重参与加权', pick: '按启用维度权重加权，决定主事件与槽位的倾向', inject: '【本轮日常火花】叙事镜头（维度导向）' },
   themes: { timing: '故事链开局按蓝图装配或手动选材；每个节拍抽该相位题材卡', pick: '官方 37 + 自建题材；节拍按相位亲和从 P1–P4 取卡', inject: '【故事链】主轴题材卡与长线底色（arcGravity）' },
   dimensions: { timing: '每个节拍抽 1 个镜头维度，并按相位亲和抽 1 条词条', pick: '按 phaseAffinity 加权；冲突标签在多人/动作密集场景避让', inject: '【故事链】镜头词条（vectorCard）' },
   skeletons: { timing: '开局或蓝图装配后，按节拍推进结构任务', pick: '由蓝图 skeletonId 或手动选择；节拍数 = 固定拍数', inject: '【故事链】节拍标题 / 强结构任务 / onionLockMode / 暗牌锚点' },
@@ -111,6 +119,80 @@ export const SECTION_GUIDE = Object.freeze({
   twists: { timing: '按 lifecycle 在节拍中段伏击 / 双阶段埋线后翻牌 / 终章返场', pick: '按当前故事链暗牌与生命周期、烈度、单人开关过滤', inject: '【故事链】twistAction（埋线 seedCue / 揭示 revealCue）' },
   endings: { timing: '终章落定（P4 最后一拍）时生效', pick: '由骨架 / 蓝图 defaultEndingTone 决定，或手动切换尾声调', inject: '【故事链】尾声调 cue + 主轴参考（引力参照）' },
 });
+
+// ---------- 板块映射条：归属 / 状态 / 注入 ----------
+
+const STORY_SECTION_MAP_META = Object.freeze({
+  themes: { group: '主轴装配', injection: '【故事链】' },
+  dimensions: { group: '运镜与护栏', injection: '【故事链】' },
+  skeletons: { group: '结构与节拍', injection: '【故事链】' },
+  blueprints: { group: '结构与节拍', injection: '【故事链】' },
+  twists: { group: '加料催化', injection: '【故事链】' },
+  endings: { group: '收束与主轴', injection: '【故事链】' },
+});
+
+function clampPercent(value, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+/**
+ * 板块映射条的数据：日常 7 板块读 DAILY_SECTION_META + 真实开关/概率；故事链 6 板块用本地元数据。
+ * 纯函数，便于单测（不依赖 DOM / CSS）。
+ */
+export function sectionMappingInfo(track, sectionId, gs = {}) {
+  if (track === 'daily') {
+    const meta = sectionMeta(track, sectionId);
+    if (!meta) return null;
+    const isVector = meta.switchKey === 'dailyVectorEnabled';
+    const enabled = isVector
+      ? gs?.dailyVectorEnabled !== false
+      : gs?.dailySubModules?.[meta.switchKey] !== false;
+    const rate = isVector
+      ? clampPercent(gs?.dailyVectorChance, 50)
+      : clampPercent(
+        Number(gs?.dailyModuleRates?.[meta.switchKey] ?? DEFAULT_DAILY_MODULE_RATES[meta.switchKey] ?? 0.3) * 100,
+        30,
+      );
+    return { trackKey: meta.trackKey, switchKey: meta.switchKey, name: meta.name, group: meta.group, injection: meta.injection, enabled, rate, isVector };
+  }
+  const meta = STORY_SECTION_MAP_META[sectionId];
+  if (!meta) return null;
+  return { trackKey: '', switchKey: '', name: SECTION_MAP[sectionId]?.label || sectionId, group: meta.group, injection: meta.injection, enabled: true, rate: null, isVector: false };
+}
+
+/**
+ * 每个板块顶部的映射条：`归属：… ｜ 状态：… ｜ 注入：…`，
+ * 右侧是行内极轻开关（仅日常）与「展开机制详解」。纯函数。
+ */
+export function buildSectionMappingBar(track, sectionId, gs = {}, opts = {}) {
+  const info = sectionMappingInfo(track, sectionId, gs);
+  if (!info) return '';
+  const open = opts.open === true;
+  const guide = SECTION_GUIDE[sectionId] || {};
+  const status = info.enabled
+    ? `🟢 已启用（${info.rate == null ? '常驻' : `${info.rate}%`}）`
+    : '⚪ 已关闭';
+  const toggle = track === 'daily'
+    ? `<label class="fd-ws-map-switch" title="${info.enabled ? '点击关闭该板块' : '点击启用该板块'}"><input type="checkbox" class="fd-ws-map-check" data-fd-ws-act="board-track-toggle" data-fd-ws-track="${esc(info.trackKey)}"${info.enabled ? ' checked' : ''} aria-label="${info.enabled ? '关闭' : '启用'}${esc(info.name)}" /><span>${info.enabled ? '启用' : '关闭'}</span></label>`
+    : '';
+  return `<section class="fd-ws-mapbar${open ? ' fd-open' : ''}" data-fd-ws-mapbar="${esc(sectionId)}" aria-label="${esc(info.name)} 归属与机制">
+    <div class="fd-ws-mapbar-line">
+      <span class="fd-ws-map-item">归属：<b>${esc(info.group)}</b></span>
+      <span class="fd-ws-map-sep" aria-hidden="true">｜</span>
+      <span class="fd-ws-map-item fd-ws-map-status ${info.enabled ? 'fd-on' : 'fd-off'}">状态：${status}</span>
+      <span class="fd-ws-map-sep" aria-hidden="true">｜</span>
+      <span class="fd-ws-map-item">注入：<b>${esc(info.injection)}</b></span>
+      <span class="fd-ws-mapbar-right">${toggle}<button type="button" class="fd-ws-map-toggle" data-fd-ws-act="map-toggle" data-fd-ws-fv="${esc(sectionId)}" aria-expanded="${open ? 'true' : 'false'}">${open ? '收起机制详解 ▴' : '展开机制详解 ▾'}</button></span>
+    </div>
+    ${open ? `<div class="fd-ws-mapbar-body">
+      <p><b>⏱ 触发时机：</b>${esc(guide.timing || '—')}</p>
+      <p><b>🎲 抽选方式：</b>${esc(guide.pick || '—')}</p>
+      <p><b>📮 注入去向：</b>${esc(guide.inject || info.injection)}</p>
+    </div>` : ''}
+  </section>`;
+}
 
 const INSPECT_KIND = {
   dailyCard: 'dailyCard', slot: 'slot', slotTable: 'slotTable', furnace: 'furnace', contrast: 'contrast',
@@ -1637,6 +1719,89 @@ function renderVectorRows(entry, ctx, state) {
   return `<div class="fd-ws-vectors"><div class="fd-ws-vectors-head"><span>镜头词条 ${vectors.length} 条</span>${more}</div>${vectors.length ? `<ul class="fd-ws-vector-list">${rows}</ul>` : '<div class="fd-ws-hint">该维度暂无词条，点「＋ 词条」添加。</div>'}</div>`;
 }
 
+// ---------- 填空造句：模板渲染 / 试拼 / 批量词 ----------
+
+const SLOT_TOKEN_RE = /{{\s*slot:([^}]+?)\s*}}/g;
+
+/** 批量录入解析：一行一个词，自动 trim、去空行、去重（保持首次出现顺序）。 */
+export function parseBatchWords(text) {
+  const out = [];
+  const seen = new Set();
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const word = line.trim();
+    if (!word || seen.has(word)) continue;
+    seen.add(word);
+    out.push(word);
+  }
+  return out;
+}
+
+/** 词表数组 → Map<表名, 词[]>；幽灵（已屏蔽）表不参与填词。 */
+export function slotTableMap(slotTables) {
+  const map = new Map();
+  for (const t of arr(slotTables)) {
+    if (!t || t._ghost || !t.name) continue;
+    map.set(t.name, arr(t.words));
+  }
+  return map;
+}
+
+function wordsOfTable(tableMap, name) {
+  if (tableMap instanceof Map) return arr(tableMap.get(name));
+  return arr(tableMap?.[name]);
+}
+
+/** 把模板里的 {{slot:表名}} 渲染为可点击的 [表名] 词块（绝不显示原始 token）。 */
+export function renderSlotCardPreview(template, tableMap) {
+  const parts = String(template ?? '').split(SLOT_TOKEN_RE);
+  const tokens = [];
+  let html = '';
+  for (let i = 0; i < parts.length; i += 1) {
+    if (i % 2 === 0) { html += esc(parts[i]); continue; }
+    const table = parts[i].trim();
+    tokens.push(table);
+    html += `<button type="button" class="fd-ws-slot-chip" data-fd-ws-act="slot-preview" data-fd-ws-fv="${esc(table)}" title="预览词库「${esc(table)}」">[${esc(table)}]</button>`;
+  }
+  return { html, tokens };
+}
+
+/** 从词库随机取 n 个不重复词（不足时全取）。 */
+export function pickRandomWords(words, n = 6, rng = Math.random) {
+  const pool = arr(words).slice();
+  const out = [];
+  while (pool.length && out.length < n) {
+    const idx = Math.min(pool.length - 1, Math.floor(rng() * pool.length));
+    out.push(pool.splice(idx, 1)[0]);
+  }
+  return out;
+}
+
+/**
+ * 试拼：用真实词库随机词替换模板里的全部词块。
+ * 返回纯文本 text、高亮 HTML html、填充明细 fills；缺词表时用占位提示且 ok=false。
+ */
+export function buildSlotTrial(template, tableMap, rng = Math.random) {
+  const parts = String(template ?? '').split(SLOT_TOKEN_RE);
+  let text = '';
+  let html = '';
+  const fills = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    if (i % 2 === 0) {
+      text += parts[i];
+      html += esc(parts[i]);
+      continue;
+    }
+    const table = parts[i].trim();
+    const words = wordsOfTable(tableMap, table);
+    const ok = words.length > 0;
+    const word = ok ? words[Math.min(words.length - 1, Math.floor(rng() * words.length))] : `（缺词表：${table}）`;
+    fills.push({ table, word, ok });
+    text += word;
+    html += `<mark class="fd-ws-trial-word" title="来自词库「${esc(table)}」">${esc(word)}</mark>`;
+  }
+  return { text, html, fills, ok: fills.every((f) => f.ok), tokens: fills.length };
+}
+
 function renderCardBody(entry, ctx, state) {
   const { data } = ctx;
   const item = entry.item || {};
@@ -1653,11 +1818,11 @@ function renderCardBody(entry, ctx, state) {
         <div class="fd-ws-card-foot">${modChip}${metas.join('')}</div>`;
     }
     case 'slot': {
-      const metas = [];
-      if (item.sentence) metas.push(`<span class="fd-ws-chip">句式：${esc(item.sentence)}</span>`);
-      if (item.allowSolo === true) metas.push('<span class="fd-ws-chip">可独处</span>');
-      return `<div class="fd-ws-card-text fd-ws-slot-text">${highlightSlotTokens(item.template || item.text || '')}</div>
-        <div class="fd-ws-card-foot">${metas.join('')}</div>`;
+      const tableMap = slotTableMap(data.slotTables);
+      const preview = renderSlotCardPreview(item.template || item.text || '', tableMap);
+      const trial = state.slotTrial?.[entry.key];
+      return `<div class="fd-ws-card-text fd-ws-slot-text">${preview.html}</div>
+        ${trial ? `<div class="fd-ws-slot-trial" data-fd-ws-slot-trial="${esc(entry.key)}"><div class="fd-ws-slot-trial-head"><span class="fd-ws-hint">试拼结果 · 词来自真实词库</span><button type="button" class="fd-link-btn" data-fd-ws-act="slot-trial" data-fd-ws-fv="${esc(entry.key)}">换一组词</button></div><p class="fd-ws-slot-trial-text">${trial.html}</p></div>` : ''}`;
     }
     case 'slotTable': {
       return `<div class="fd-ws-card-text fd-ws-hint">该词表目前处于已屏蔽状态，词条内容未加载；点击「↩ 恢复」后会立即重新并入可用词表。</div>`;
@@ -1776,21 +1941,28 @@ function renderCard(entry, ctx, state) {
   const showReason = state.reasonKey === entry.key;
   const lamp = `<button type="button" class="fd-ws-lamp ${st.active ? 'fd-ws-lamp-on' : 'fd-ws-lamp-off'}" data-fd-ws-act="toggle-reason" data-fd-ws-fv="${esc(entry.key)}" aria-expanded="${showReason ? 'true' : 'false'}" title="${esc(st.active ? '可触发：点击查看说明' : '未激活：点击查看原因')}">${st.active ? '🟢 可触发' : '⚪ 未激活'}</button>`;
   const acts = [];
+  const secActs = [];
+  const secondary = entry.kind === 'slot';
+  const pushAct = (html, toSecondary = secondary) => { (toSecondary ? secActs : acts).push(html); };
   if (!isGhost) {
-    acts.push(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="trial" data-fd-ws-fv="${esc(entry.key)}" title="走真实总令合成试演${isArmableTrial(entry.kind) ? '，通过后挂起下一轮' : '（只读预览）'}">🧪 试演</button>`);
+    if (entry.kind === 'slot') pushAct(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="slot-trial" data-fd-ws-fv="${esc(entry.key)}" title="用真实词库随机词试拼该模板">🎲 试拼</button>`, false);
+    pushAct(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="trial" data-fd-ws-fv="${esc(entry.key)}" title="走真实总令合成试演${isArmableTrial(entry.kind) ? '，通过后挂起下一轮' : '（只读预览）'}">🧪 试演</button>`, false);
     const editLabel = entry.overridden ? '✏️ 改写' : custom ? '✏️ 编辑' : '✏️ 改写';
-    acts.push(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="edit" data-fd-ws-fv="${esc(entry.key)}">${editLabel}</button>`);
-    acts.push(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="copy" data-fd-ws-fv="${esc(entry.key)}">✨ 复制到自建</button>`);
+    pushAct(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="edit" data-fd-ws-fv="${esc(entry.key)}">${editLabel}</button>`, false);
+    pushAct(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="copy" data-fd-ws-fv="${esc(entry.key)}">✨ 复制到自建</button>`);
   }
-  if (disabled) acts.push(`<button type="button" class="fd-btn fd-ws-card-btn fd-ws-act-restore" data-fd-ws-act="enable" data-fd-ws-fv="${esc(entry.key)}">↩ 恢复</button>`);
-  else if (!isGhost) acts.push(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="disable" data-fd-ws-fv="${esc(entry.key)}">🚫 屏蔽</button>`);
-  if (entry.overridden && !isGhost) acts.push(`<button type="button" class="fd-btn fd-ws-card-btn fd-ws-act-restore" data-fd-ws-act="restore" data-fd-ws-fv="${esc(entry.key)}">↩️ 恢复官方原版</button>`);
+  if (disabled) pushAct(`<button type="button" class="fd-btn fd-ws-card-btn fd-ws-act-restore" data-fd-ws-act="enable" data-fd-ws-fv="${esc(entry.key)}">↩ 恢复</button>`);
+  else if (!isGhost) pushAct(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="disable" data-fd-ws-fv="${esc(entry.key)}">🚫 屏蔽</button>`);
+  if (entry.overridden && !isGhost) pushAct(`<button type="button" class="fd-btn fd-ws-card-btn fd-ws-act-restore" data-fd-ws-act="restore" data-fd-ws-fv="${esc(entry.key)}">↩️ 恢复官方原版</button>`);
   if (custom && !isGhost) {
     const pending = state.pendingDelete === entry.key;
-    acts.push(`<button type="button" class="fd-btn fd-ws-card-btn fd-ws-act-danger" data-fd-ws-act="delete" data-fd-ws-fv="${esc(entry.key)}">${pending ? '⚠️ 再次点击确认删除' : '🗑 删除'}</button>`);
+    pushAct(`<button type="button" class="fd-btn fd-ws-card-btn fd-ws-act-danger" data-fd-ws-act="delete" data-fd-ws-fv="${esc(entry.key)}">${pending ? '⚠️ 再次点击确认删除' : '🗑 删除'}</button>`);
   }
-  if (entry.kind === 'storyTheme') acts.push(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="new-theme-card" data-fd-ws-fv="${esc(item.id)}" data-fd-ws-arg="${esc(state.phaseFilter || 'P1')}">＋ 题材卡</button>`);
-  if (entry.kind === 'storyDimension') acts.push(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="new-vector" data-fd-ws-fv="${esc(item.id)}">＋ 词条</button>`);
+  if (entry.kind === 'storyTheme') pushAct(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="new-theme-card" data-fd-ws-fv="${esc(item.id)}" data-fd-ws-arg="${esc(state.phaseFilter || 'P1')}">＋ 题材卡</button>`, false);
+  if (entry.kind === 'storyDimension') pushAct(`<button type="button" class="fd-btn fd-ws-card-btn" data-fd-ws-act="new-vector" data-fd-ws-fv="${esc(item.id)}">＋ 词条</button>`, false);
+  // 每卡最多 3 枚主操作，其余收进次级行（功能不丢）。
+  const primaryActs = acts.slice(0, 3);
+  const overflowActs = acts.slice(3);
   const reasonPanel = showReason
     ? `<div class="fd-ws-reason ${st.active ? 'fd-ws-reason-on' : 'fd-ws-reason-off'}">${st.active ? '🟢 当前可触发：取决于本轮抽选结果与可用池；试演可查看真实合成效果。' : `⚪ 未激活原因：${esc(st.reason)}`}</div>`
     : '';
@@ -1807,7 +1979,8 @@ function renderCard(entry, ctx, state) {
     </div>
     ${reasonPanel}
     <div class="fd-ws-card-body">${renderCardBody(entry, ctx, state)}</div>
-    <div class="fd-ws-card-actions">${acts.join('')}</div>
+    <div class="fd-ws-card-actions">${primaryActs.join('')}</div>
+    ${(overflowActs.length || secActs.length) ? `<div class="fd-ws-card-actions fd-ws-card-actions-secondary">${overflowActs.join('')}${secActs.join('')}</div>` : ''}
   </article>`;
 }
 
@@ -1840,12 +2013,20 @@ function capsuleCount(data, sectionId) {
 function renderCapsules(state, data) {
   const sections = SECTIONS[state.track] || [];
   if (!sections.length) return '';
-  return `<div class="fd-ws-capsules" role="tablist" aria-label="二级板块">${sections.map((s) => {
+  const daily = state.track === 'daily';
+  let prevGroup = '';
+  const items = sections.map((s) => {
     const label = s.id === 'endings' ? '尾声与主轴' : s.label;
     const count = capsuleCount(data, s.id);
     const on = state.section === s.id;
-    return `<button type="button" role="tab" aria-selected="${on ? 'true' : 'false'}" class="fd-ws-capsule${on ? ' fd-on' : ''}" data-fd-ws-act="section" data-fd-ws-fv="${s.id}"><span class="fd-ws-capsule-label">${s.icon} ${esc(label)}</span>${count ? `<span class="fd-ws-capsule-count">${esc(count)}</span>` : ''}</button>`;
-  }).join('')}</div>`;
+    const meta = daily ? sectionMeta('daily', s.id) : null;
+    const sep = meta && prevGroup && meta.groupKey !== prevGroup
+      ? '<span class="fd-ws-capsule-sep" aria-hidden="true">·</span>'
+      : '';
+    if (meta) prevGroup = meta.groupKey;
+    return `${sep}<button type="button" role="tab" aria-selected="${on ? 'true' : 'false'}" class="fd-ws-capsule${on ? ' fd-on' : ''}" data-fd-ws-act="section" data-fd-ws-fv="${s.id}"><span class="fd-ws-capsule-label">${s.icon} ${esc(label)}</span>${count ? `<span class="fd-ws-capsule-count">${esc(count)}</span>` : ''}</button>`;
+  }).join('');
+  return `<div class="fd-ws-capsules${daily ? ' fd-ws-capsules-daily' : ''}" role="tablist" aria-label="二级板块">${items}</div>`;
 }
 
 // ---------- 权重胶囊（真源：chatState.blocks[moduleId]） ----------
@@ -2415,7 +2596,7 @@ function boardActions(state, data) {
     }
     acts.push(boardBtn('new-dailyCard', '', '＋ 新建卡片', true));
   } else if (state.track === 'daily' && sec === 'slots') {
-    acts.push(boardBtn('new-slot', '', '＋ 新建槽位模板', true));
+    acts.push(boardBtn('new-slot', '', '＋ 新建造句模板', true));
   } else if (state.track === 'daily' && sec === 'furnace') {
     acts.push(boardBtn('new-furnace', '', '＋ 新建熔炉轨', true));
   } else if (state.track === 'daily' && sec === 'contrast') {
@@ -2563,8 +2744,56 @@ function slotTableDetailHtml(state, ctx, table) {
       <button type="button" class="fd-btn fd-btn-primary" data-fd-ws-act="slot-word-save">${editing >= 0 ? '保存修改' : '保存'}</button>
       ${editing >= 0 ? '<button type="button" class="fd-btn" data-fd-ws-act="slot-word-cancel">取消</button>' : ''}
     </div>
+    <div class="fd-ws-batch">
+      <label class="fd-ws-label" for="fd_ws_slot_batch">批量录入：一行一个词，自动去空行 / 去重</label>
+      <textarea id="fd_ws_slot_batch" class="fd-ws-textarea" data-fd-ws-slot-batch rows="3" placeholder="可直接从别处粘贴多行词条…">${esc(state.slotBatchInput || '')}</textarea>
+      <div class="fd-ws-batch-foot"><span class="fd-ws-hint" data-fd-ws-batch-count>${parseBatchWords(state.slotBatchInput).length} 个有效词</span><button type="button" class="fd-btn fd-btn-primary" data-fd-ws-act="slot-batch-save">批量导入</button></div>
+    </div>
     <div class="fd-ws-word-list">${rows || '<div class="fd-ws-empty"><p>词表为空，先添加一个词条。</p></div>'}</div>
     ${more}`}
+  </div>`;
+}
+
+// ---------- 填空造句：双页签 / 词库页 / 词块微预览 ----------
+
+function renderSlotTabs(state, data) {
+  const tab = state.slotTab === 'tables' ? 'tables' : 'templates';
+  const btn = (id, label, n) => `<button type="button" role="tab" aria-selected="${tab === id ? 'true' : 'false'}" class="fd-ws-subtab${tab === id ? ' fd-on' : ''}" data-fd-ws-act="slot-tab" data-fd-ws-fv="${id}">${label} (${n})</button>`;
+  return `<div class="fd-ws-subtabs" role="tablist" aria-label="填空造句页签">${btn('templates', '造句模板', arr(data.slotTemplates).length)}<span class="fd-ws-subtab-sep" aria-hidden="true">|</span>${btn('tables', '填空词库', arr(data.slotTables).length)}</div>`;
+}
+
+function renderSlotLibrary(state, ctx) {
+  const tables = arr(ctx.data.slotTables);
+  if (state.slotTable && !tables.some((t) => t.name === state.slotTable)) state.slotTable = '';
+  const current = tables.find((t) => t.name === state.slotTable) || null;
+  const rows = tables.map((t) => navRow({
+    act: 'slot-lib-select',
+    fv: t.name,
+    ico: '🧩',
+    name: t.name,
+    count: `${arr(t.words).length} 词`,
+    on: !!current && t.name === current.name,
+    ghost: !!t._ghost,
+  })).join('');
+  const left = `<div class="fd-ws-slot-lib-nav" aria-label="词库列表">
+    <button type="button" class="fd-btn fd-btn-primary fd-ws-slot-lib-new" data-fd-ws-act="new-slot-table">＋ 新建词库</button>
+    <div class="fd-ws-nav-list">${rows || '<div class="fd-ws-nav-empty">暂无词库</div>'}</div>
+  </div>`;
+  const right = current
+    ? `<button type="button" class="fd-ws-slot-lib-back" data-fd-ws-act="slot-lib-back">← 返回目录</button>${slotTableDetailHtml(state, ctx, current)}`
+    : '<div class="fd-ws-empty"><div class="fd-ws-empty-ico">🧩</div><p>从左侧选择一个词库，或点「＋ 新建词库」创建第一张。</p></div>';
+  return `<div class="fd-ws-slot-lib${current ? ' fd-has-selection' : ''}"><div class="fd-ws-slot-lib-left">${left}</div><div class="fd-ws-slot-lib-right">${right}</div></div>`;
+}
+
+function renderSlotPopover(state, ctx) {
+  const p = state.slotPopover;
+  if (!p || !p.table) return '';
+  const table = arr(ctx.data.slotTables).find((t) => t.name === p.table);
+  const picked = pickRandomWords(arr(table?.words), 6);
+  return `<div class="fd-ws-slot-pop" role="dialog" aria-label="词库预览：${esc(p.table)}" data-fd-ws-slot-pop="${esc(p.table)}" style="position:fixed;top:${Math.round(p.top)}px;left:${Math.round(p.left)}px;width:${Math.round(p.width || 280)}px;max-height:${Math.round(p.maxHeight || 220)}px;overflow:auto;z-index:40;">
+    <div class="fd-ws-slot-pop-head"><b>🧩 ${esc(p.table)}</b><button type="button" class="fd-ws-mini-btn" data-fd-ws-act="slot-popover-close" aria-label="关闭预览">✕</button></div>
+    <div class="fd-ws-slot-pop-words">${picked.length ? picked.map((w) => `<span class="fd-ws-word-chip">${esc(w)}</span>`).join('') : '<span class="fd-ws-hint">该词库暂无词条。</span>'}</div>
+    <button type="button" class="fd-btn fd-btn-primary" data-fd-ws-act="slot-popover-edit" data-fd-ws-fv="${esc(p.table)}">编辑词库 ↗</button>
   </div>`;
 }
 
@@ -2576,6 +2805,7 @@ function renderBoard(ctx, state) {
   const mainCls = `fd-ws-main${twoCol && !state.mobileOpen ? ' fd-ws-mobile-hidden' : ''}`;
   const layoutCls = `fd-ws-layout${twoCol ? '' : ' fd-ws-layout-full'}`;
   const back = twoCol ? `<button type="button" class="fd-ws-back" data-fd-ws-act="mobile-back">← 返回目录</button>` : '';
+  const slotsTab = sectionId === 'slots' ? (state.slotTab === 'tables' ? 'tables' : 'templates') : '';
 
   if (sectionId === 'slots' && state.navFilter?.type === 'slotTable') {
     const table = (data.slotTables || []).find((t) => t.name === state.navFilter.value);
@@ -2584,12 +2814,28 @@ function renderBoard(ctx, state) {
     }
   }
 
+  if (slotsTab === 'tables') {
+    return `<div class="${layoutCls}"><main class="${mainCls}" aria-label="填空词库">
+      ${back}
+      <div class="fd-ws-board-head">
+        <div class="fd-ws-board-title-wrap">
+          <h2 class="fd-ws-board-title">🧩 填空造句</h2>
+          <span class="fd-ws-board-sub">管理隔离词库：左右双栏，批量粘贴自动去空行 / 去重。</span>
+        </div>
+      </div>
+      ${renderSlotTabs(state, data)}
+      ${buildSectionMappingBar(state.track, sectionId, gs, { open: state.mapOpen?.[sectionId] === true })}
+      ${renderSlotLibrary(state, ctx)}
+    </main></div>`;
+  }
+
   const sec = boardTitle(sectionId, state);
   const defaultDim = sectionId === 'dimensions' && (!state.navFilter || state.navFilter.type !== 'item')
     ? (data.dimensions[0]?.id || '')
     : '';
   const entryState = defaultDim ? { ...state, navFilter: { type: 'item', kind: 'storyDimension', value: defaultDim } } : state;
-  const baseEntries = collectBoardEntries(data, state.track, sectionId, entryState);
+  const baseEntries = collectBoardEntries(data, state.track, sectionId, entryState)
+    .filter((e) => !(sectionId === 'slots' && e.kind === 'slotTable'));
   const scoped = applyScopeFilter(baseEntries, sectionId, state.subFilter);
   const enabledCount = scoped.filter((e) => !e.item._disabled && !e.item._ghost).length;
   const filterCounts = {
@@ -2600,6 +2846,7 @@ function renderBoard(ctx, state) {
   };
   const filtered = filterBoardEntries(scoped, { filter: state.filter, search: state.search });
   const page = paginateEntries(filtered, state.visibleCount);
+  const crossSearch = !!state.search && !!state.navFilter && (state.navFilter.type === 'module' || state.navFilter.type === 'theme') && filtered.length === 0;
   const navChip = state.navFilter ? `<div class="fd-ws-board-filter"><span>筛选：${esc(navFilterLabel(state.navFilter))}</span><button type="button" class="fd-link-btn" data-fd-ws-act="nav-clear">清除</button></div>` : '';
   const phaseChip = sectionId === 'themes' && state.phaseFilter ? `<div class="fd-ws-board-filter"><span>相位：${esc(state.phaseFilter)}（只看该相位题材卡）</span><button type="button" class="fd-link-btn" data-fd-ws-act="phase" data-fd-ws-fv="${esc(state.phaseFilter)}">取消</button></div>` : '';
   const emptyText = state.search
@@ -2627,6 +2874,8 @@ function renderBoard(ctx, state) {
         </div>
         <div class="fd-ws-board-actions">${boardActions(state, data)}</div>
       </div>
+      ${sectionId === 'slots' ? renderSlotTabs(state, data) : ''}
+      ${buildSectionMappingBar(state.track, sectionId, gs, { open: state.mapOpen?.[sectionId] === true })}
       ${moduleDetailHtml(data, state.navFilter)}
       ${sectionId === 'themes' ? themeDetailHtml(data, state) : ''}
       ${sectionId === 'themes' ? renderPhaseBar(data, state) : ''}
@@ -2644,8 +2893,10 @@ function renderBoard(ctx, state) {
       ${scopeFilterBar(state, sectionId, baseEntries)}
       ${renderTrialPanel(state.trial)}
       <div class="fd-ws-result-line"><span>显示 ${page.visible.length} / ${page.total} 条${state.search ? `（搜索「${esc(state.search)}」）` : ''}</span>${state.search || state.filter !== 'all' || state.navFilter || state.phaseFilter || state.subFilter ? '<button type="button" class="fd-link-btn" data-fd-ws-act="reset-view">重置搜索与筛选</button>' : ''}</div>
+      ${crossSearch ? `<div class="fd-ws-cross-search"><button type="button" class="fd-link-btn" data-fd-ws-act="search-all-categories">当前大类无匹配 · 点此在全部大类中搜索「${esc(state.search)}」</button></div>` : ''}
       <div class="fd-ws-canvas" id="fd_ws_canvas" aria-live="polite">${cardsHtml}</div>
       ${moreHtml}
+      ${slotsTab === 'templates' ? renderSlotPopover(state, ctx) : ''}
     </main>
   </div>`;
 }
@@ -2668,6 +2919,12 @@ export function createWorkshopView(options = {}) {
     wordVisible: 0,
     slotWordInput: '',
     slotWordEdit: -1,
+    slotTab: 'templates',
+    slotTable: '',
+    slotBatchInput: '',
+    slotPopover: null,
+    slotTrial: {},
+    mapOpen: {},
     visibleCount: PAGE_SIZE,
     reasonKey: '',
     mobileOpen: false,
@@ -2794,8 +3051,24 @@ export function createWorkshopView(options = {}) {
     const ctx = resolveCtx();
     const ed = createEditorState(request, { lex: ctx.lex, gs: ctx.gs, chatState: ctx.cs });
     ed.open = true;
+    ed.baseline = JSON.stringify(ed.draft);
     state.editor = ed;
     state.reasonKey = '';
+    rerender();
+    scrollTop(0);
+  }
+
+  function editorDirty(editor) {
+    if (!editor) return false;
+    try { return JSON.stringify(editor.draft) !== editor.baseline; } catch { return false; }
+  }
+
+  /** 关闭编辑器：有未保存修改时先就地轻确认（不弹系统对话框）。 */
+  function requestEditorClose(force = false) {
+    const ed = state.editor;
+    if (!ed) return;
+    if (!force && editorDirty(ed)) { ed.pendingClose = true; rerender(); return; }
+    state.editor = null;
     rerender();
     scrollTop(0);
   }
@@ -2991,6 +3264,13 @@ export function createWorkshopView(options = {}) {
     if (table.source === 'official') return 'official';
     if (table.packId) return table.packId;
     return 'custom';
+  }
+
+  /** 当前正在编辑的词库：词库页签优先 state.slotTable，兼容旧的 navFilter 钻取。 */
+  function selectedSlotTable(ctx) {
+    if (state.slotTab === 'tables' && state.slotTable) return slotTableByName(ctx, state.slotTable);
+    if (state.navFilter?.type === 'slotTable') return slotTableByName(ctx, state.navFilter.value);
+    return null;
   }
 
   // ---------- 卡片动作 ----------
@@ -3220,7 +3500,7 @@ export function createWorkshopView(options = {}) {
     scrollTop(0);
   }
 
-  function openSlotTableManager(tableName) {
+  function openSlotTableManager(tableName, opts = {}) {
     const ctx = resolveCtx();
     const req = { kind: 'slotTable', mode: 'create', draft: { tableName: '', tableWords: '', tableSource: 'new' } };
     const ed = createEditorState(req, { lex: ctx.lex, gs: ctx.gs, chatState: ctx.cs });
@@ -3231,7 +3511,7 @@ export function createWorkshopView(options = {}) {
         ed.draft.tableWords = hit.words.join('\n');
         ed.draft.tableSource = hit.source === 'official' ? 'official' : (hit.packId || 'custom');
       }
-    } else {
+    } else if (!opts.fresh) {
       // 默认载入第一个自建表，便于直接编辑
       const local = collectAllSlotTables(ctx.lex, ctx.gs).find((t) => t.source !== 'official' && !t._ghost);
       if (local) {
@@ -3241,6 +3521,7 @@ export function createWorkshopView(options = {}) {
       }
     }
     ed.open = true;
+    ed.baseline = JSON.stringify(ed.draft);
     state.editor = ed;
     state.reasonKey = '';
     rerender();
@@ -3398,6 +3679,11 @@ export function createWorkshopView(options = {}) {
         state.subFilter = '';
         state.slotWordInput = '';
         state.slotWordEdit = -1;
+        state.slotTab = 'templates';
+        state.slotTable = '';
+        state.slotBatchInput = '';
+        state.slotPopover = null;
+        state.slotTrial = {};
         state.wordVisible = 0;
         state.search = '';
         state.filter = 'all';
@@ -3418,6 +3704,11 @@ export function createWorkshopView(options = {}) {
         state.subFilter = '';
         state.slotWordInput = '';
         state.slotWordEdit = -1;
+        state.slotTab = 'templates';
+        state.slotTable = '';
+        state.slotBatchInput = '';
+        state.slotPopover = null;
+        state.slotTrial = {};
         state.wordVisible = 0;
         state.search = '';
         state.filter = 'all';
@@ -3440,6 +3731,107 @@ export function createWorkshopView(options = {}) {
       }
       case 'guide-toggle':
       case 'quick-toggle': state.guideOpen = !state.guideOpen; rerender(); return;
+      case 'map-toggle': {
+        const id = String(fv || '');
+        if (!id) return;
+        state.mapOpen = state.mapOpen || {};
+        state.mapOpen[id] = !state.mapOpen[id];
+        rerender();
+        return;
+      }
+      case 'board-track-toggle': {
+        const trackKey = getAttr(el, 'data-fd-ws-track') || fv;
+        const meta = DAILY_SECTION_META_BY_TRACK[String(trackKey || '')];
+        if (!meta) return;
+        const ctx = resolveCtx();
+        const gs = ctx.gs;
+        if (meta.switchKey === 'dailyVectorEnabled') {
+          gs.dailyVectorEnabled = gs.dailyVectorEnabled === false;
+        } else {
+          if (!gs.dailySubModules || typeof gs.dailySubModules !== 'object') gs.dailySubModules = {};
+          gs.dailySubModules[meta.switchKey] = gs.dailySubModules[meta.switchKey] === false;
+        }
+        if (typeof options.clearPromptSlots === 'function') { try { options.clearPromptSlots(); } catch { /* 忽略 */ } }
+        if (typeof options.saveGlobalSettings === 'function') { try { options.saveGlobalSettings(); } catch { /* 忽略 */ } }
+        else commit({ render: false });
+        if (typeof options.onStateChanged === 'function') { try { options.onStateChanged(); } catch { /* 忽略 */ } }
+        rerender();
+        return;
+      }
+      case 'slot-tab': {
+        state.slotTab = fv === 'tables' ? 'tables' : 'templates';
+        state.slotPopover = null;
+        state.mobileOpen = true;
+        rerender();
+        return;
+      }
+      case 'slot-lib-select': {
+        state.slotTable = String(fv || '');
+        state.slotWordInput = '';
+        state.slotWordEdit = -1;
+        state.wordVisible = 0;
+        state.slotBatchInput = '';
+        rerender();
+        return;
+      }
+      case 'slot-lib-back': {
+        state.slotTable = '';
+        state.slotWordInput = '';
+        state.slotWordEdit = -1;
+        state.slotBatchInput = '';
+        rerender();
+        return;
+      }
+      case 'new-slot-table': openSlotTableManager('', { fresh: true }); return;
+      case 'slot-preview': {
+        const rect = el && typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        const vw = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+        const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+        const geo = computeAnchoredPopoverGeometry({ anchorRect: rect, vw, vh, width: 280, popoverHeight: 220, align: 'start' });
+        state.slotPopover = { table: String(fv || ''), top: geo.top, left: geo.left, width: geo.width, maxHeight: geo.maxHeight };
+        rerender();
+        return;
+      }
+      case 'slot-popover-close': state.slotPopover = null; rerender(); return;
+      case 'slot-popover-edit': {
+        const name = String(fv || '');
+        state.slotPopover = null;
+        state.slotTab = 'tables';
+        state.slotTable = name;
+        state.slotWordInput = '';
+        state.slotWordEdit = -1;
+        state.wordVisible = 0;
+        state.mobileOpen = true;
+        rerender();
+        return;
+      }
+      case 'slot-trial': {
+        const ctx = resolveCtx();
+        const entry = findEntry(ctx, String(fv || ''));
+        if (!entry) return;
+        state.slotTrial = state.slotTrial || {};
+        state.slotTrial[entry.key] = buildSlotTrial(entry.item?.template || entry.item?.text || '', slotTableMap(ctx.data.slotTables));
+        rerender();
+        return;
+      }
+      case 'slot-batch-save': {
+        const ctx = resolveCtx();
+        const table = selectedSlotTable(ctx);
+        const words = parseBatchWords(state.slotBatchInput);
+        if (!table) { toast('未找到该词表'); return; }
+        if (!words.length) { toast('请先粘贴词条（一行一个词）'); return; }
+        const merged = arr(table.words).slice();
+        for (const w of words) if (!merged.includes(w)) merged.push(w);
+        state.slotBatchInput = '';
+        runWrite({ type: 'saveSlotTable', name: table.name, words: merged, source: slotTableWriteSource(table) }, `已批量导入 ${merged.length - arr(table.words).length} 个新词`);
+        return;
+      }
+      case 'search-all-categories':
+        state.navFilter = null;
+        state.phaseFilter = '';
+        state.visibleCount = PAGE_SIZE;
+        rerender();
+        return;
       case 'nav-group-toggle': {
         const key = String(el.getAttribute('data-fd-ws-fv') || '');
         // 以按钮当前的 aria-expanded 为准：各分组默认展开状态不同（首个/含选中项默认展开）。
@@ -3495,7 +3887,7 @@ export function createWorkshopView(options = {}) {
       case 'slot-word-more': state.wordVisible = (Number(state.wordVisible) || 0) + SLOT_WORD_PAGE; rerender(); return;
       case 'slot-word-edit': {
         const ctx = resolveCtx();
-        const table = state.navFilter?.type === 'slotTable' ? slotTableByName(ctx, state.navFilter.value) : null;
+        const table = selectedSlotTable(ctx);
         const idx = Number(arg);
         const words = arr(table?.words);
         if (!(idx >= 0 && idx < words.length)) return;
@@ -3506,7 +3898,7 @@ export function createWorkshopView(options = {}) {
       }
       case 'slot-word-delete': {
         const ctx = resolveCtx();
-        const table = state.navFilter?.type === 'slotTable' ? slotTableByName(ctx, state.navFilter.value) : null;
+        const table = selectedSlotTable(ctx);
         const idx = Number(arg);
         const words = arr(table?.words).slice();
         if (!(idx >= 0 && idx < words.length)) return;
@@ -3518,7 +3910,7 @@ export function createWorkshopView(options = {}) {
       }
       case 'slot-word-save': {
         const ctx = resolveCtx();
-        const table = state.navFilter?.type === 'slotTable' ? slotTableByName(ctx, state.navFilter.value) : null;
+        const table = selectedSlotTable(ctx);
         if (!table) { toast('未找到该词表'); return; }
         const text = String(state.slotWordInput || '').trim();
         if (!text) { toast('请先输入词条'); return; }
@@ -3541,6 +3933,7 @@ export function createWorkshopView(options = {}) {
         const table = slotTableByName(ctx, name);
         state.pendingDelete = null;
         state.navFilter = null;
+        state.slotTable = '';
         runWrite({ type: 'deleteSlotTable', name, packId: table?.packId || '' }, '词表已删除');
         return;
       }
@@ -3624,7 +4017,9 @@ export function createWorkshopView(options = {}) {
         return;
       }
       case 'editor-save': handleEditorSave(); return;
-      case 'editor-cancel': case 'editor-close': state.editor = null; rerender(); scrollTop(0); return;
+      case 'editor-cancel': case 'editor-close': requestEditorClose(); return;
+      case 'editor-discard': requestEditorClose(true); return;
+      case 'editor-keep': if (state.editor) { state.editor.pendingClose = false; rerender(); } return;
       case 'trial-close': state.trial = null; rerender(); return;
       case 'foreshadow-mode': {
         const mode = normalizeForeshadowMode(fv);
@@ -3686,6 +4081,13 @@ export function createWorkshopView(options = {}) {
     // 词表详情内联输入框：只写状态、不重绘（保持焦点与光标）；保存/回车时再读 state。
     if (target.getAttribute && target.getAttribute('data-fd-ws-slot-word') !== null) {
       state.slotWordInput = String(target.value ?? '');
+      return;
+    }
+    // 词库页批量录入：只写状态 + 就地更新计数，不重绘（保持焦点）。
+    if (target.getAttribute && target.getAttribute('data-fd-ws-slot-batch') !== null) {
+      state.slotBatchInput = String(target.value ?? '');
+      const countEl = boundRoot && boundRoot.querySelector ? boundRoot.querySelector('[data-fd-ws-batch-count]') : null;
+      if (countEl) countEl.textContent = `${parseBatchWords(state.slotBatchInput).length} 个有效词`;
       return;
     }
     // 扩展包粘贴框：只写状态，不重绘（避免输入时丢焦点/丢光标）；预检时读 state。
@@ -3792,6 +4194,12 @@ export function createWorkshopView(options = {}) {
 
   function onKeydown(e) {
     const target = e?.target || null;
+    // Ctrl/Cmd+Enter：在任何编辑弹窗内直接保存。
+    if (state.editor?.open && e?.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault?.();
+      handleEditorSave();
+      return;
+    }
     if (e?.key === 'Enter' && target && target.getAttribute && target.getAttribute('data-fd-ws-slot-word') !== null) {
       e.preventDefault?.();
       handleClick('slot-word-save', '', '', target);
@@ -3807,9 +4215,7 @@ export function createWorkshopView(options = {}) {
     if (e?.key === 'Escape' && state.editor) {
       e.preventDefault?.();
       e.stopPropagation?.();
-      state.editor = null;
-      rerender();
-      scrollTop(0);
+      requestEditorClose();
     }
   }
 

@@ -122,6 +122,20 @@ export function splitWords(text) {
     .filter(Boolean);
 }
 
+/** 多行批量词：逐行 trim、去空行、去重（保留首次出现顺序与末尾换行）。 */
+export function normalizeBatchText(text) {
+  const raw = String(text ?? '');
+  const seen = new Set();
+  const kept = [];
+  for (const line of raw.split(/[\r\n]+/)) {
+    const w = line.trim();
+    if (!w || seen.has(w)) continue;
+    seen.add(w);
+    kept.push(w);
+  }
+  return kept.join('\n') + (kept.length && /[\r\n]\s*$/.test(raw) ? '\n' : '');
+}
+
 function splitInlineWords(text) {
   return String(text ?? '')
     .split(/[\n\r、,，;；]+/)
@@ -545,7 +559,7 @@ export function createEditorState(request, ctx) {
     default:
       draft = { ...base };
   }
-  return { kind, mode, item, source, packId, context, draft, errors: [], notice: '', random: null, pendingFocus: null };
+  return { kind, mode, item, source, packId, context, draft, errors: [], notice: '', random: null, pendingFocus: null, slotSeed: Math.floor(Math.random() * 0x7fffffff) };
 }
 
 // ---------- 草稿读取 / 写入（路径） ----------
@@ -627,6 +641,7 @@ export function applyEditorInput(editor, el, ctx) {
   } else {
     value = String(el.value ?? '');
   }
+  if (/^groups\.\d+\.(action|image)$/.test(f)) value = normalizeBatchText(value);
   setPath(editor.draft, f, value);
   return { handled: true, changed: true, field: f };
 }
@@ -768,6 +783,11 @@ export function applyEditorAction(editor, action, fv, ctx, root, el) {
       d.foreshadowMode = fv === 'recover' ? 'recover' : 'plant';
       return { handled: true, changed: true, rerender: true };
     }
+    case 'reroll-slot': {
+      // 「换一组词」：只换预览随机种子，不动草稿正文。
+      editor.slotSeed = Math.floor(Math.random() * 0x7fffffff);
+      return { handled: true, changed: true, rerender: true };
+    }
     default:
       return { handled: false, changed: false };
   }
@@ -813,6 +833,17 @@ export function randomizePreview(editor, ctx, rng = Math.random) {
   };
   editor.random = { vector, slot, event };
   return editor.random;
+}
+
+/** 由种子生成稳定随机序列（mulberry32），让「换一组词」可复现。 */
+export function seededRng(seed) {
+  let a = (Number(seed) >>> 0) || 0x9e3779b9;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 // ---------- 预览：真实总令合成 ----------
@@ -883,7 +914,7 @@ export function buildDraftPreview(editor, ctx) {
         hasContent = true;
         const map = {};
         for (const t of collectAllSlotTables(ctx?.lex, ctx?.gs)) if (!t._disabled && !t._ghost && t.words.length) map[t.name] = t.words;
-        const text = renderSlotTemplate(template, map, { rng: () => 0.42 });
+        const text = renderSlotTemplate(template, map, { rng: seededRng(editor?.slotSeed) });
         single = { triggered: true, items: [{ track: 'slots', title: str(d.name, 60), text }] };
       }
       break;
@@ -1160,6 +1191,28 @@ export function buildDraftPreview(editor, ctx) {
   };
 }
 
+/** 去掉段落正文开头与段头重复的【标题】。 */
+function stripSegTitle(text) {
+  return String(text ?? '').replace(/^【[^】]*】\s*/, '');
+}
+
+/** 预览正文排版：叙事镜头独占一行时加 · 前缀（纯函数，便于测试）。 */
+export function formatPreviewText(text) {
+  return String(text ?? '')
+    .split('\n')
+    .map((line) => (/^\s*叙事镜头（/.test(line) ? `· ${line.trim()}` : line))
+    .join('\n');
+}
+
+/** 镜头徽章：日常 16 维与故事链 14 维用不同徽章（纯函数，便于测试）。 */
+export function previewBadges(text) {
+  const raw = String(text ?? '');
+  const out = [];
+  if (/叙事镜头（/.test(raw)) out.push('<span class="fd-ws-pv-badge fd-ws-pv-badge-daily">叙事镜头（日常）</span>');
+  if (/镜头切口：/.test(raw)) out.push('<span class="fd-ws-pv-badge fd-ws-pv-badge-story">14维镜头（故事链）</span>');
+  return out.join('');
+}
+
 /** 预览 HTML（含段落高亮；纯函数，便于测试）。 */
 export function renderPreviewHtml(preview) {
   const segs = Array.isArray(preview?.segments) ? preview.segments : [];
@@ -1169,7 +1222,8 @@ export function renderPreviewHtml(preview) {
   const body = segs.map((seg) => {
     const key = escapeHtml(seg.key || 'seg');
     const label = escapeHtml(seg.label || seg.key || '片段');
-    return `<section class="fd-ws-pv-seg fd-ws-pv-seg-${key}"><div class="fd-ws-pv-seg-head">【${label}】${seg.placeholder ? '<span class="fd-ws-pv-ph">占位</span>' : ''}</div><pre class="fd-ws-pv-text">${escapeHtml(seg.text || '')}</pre></section>`;
+    const raw = String(seg.text || '');
+    return `<section class="fd-ws-pv-seg fd-ws-pv-seg-${key}"><div class="fd-ws-pv-seg-head">【${label}】${previewBadges(raw)}${seg.placeholder ? '<span class="fd-ws-pv-ph">占位</span>' : ''}</div><pre class="fd-ws-pv-text">${escapeHtml(formatPreviewText(stripSegTitle(raw)))}</pre></section>`;
   }).join('');
   return `<div class="fd-ws-pv-banner"><span class="fd-ws-pv-title">[Fate &amp; Weave 导演总令]</span><span class="fd-ws-pv-meta">实时模拟预览 · ${Number(preview?.length) || 0} 字</span></div>${body}`;
 }
@@ -1212,7 +1266,7 @@ export function buildDraftLint(editor, ctx) {
 
 export function buildLintHtml(lint) {
   const list = Array.isArray(lint) ? lint : [];
-  if (!list.length) return '<div class="fd-ws-lint-ok">✨ 体检通过：未发现明显问题。</div>';
+  if (!list.length) return '<div class="fd-ws-lint-ok fd-ws-lint-ok-line">✅ 体检通过</div>';
   return `<ul class="fd-ws-lint-list">${list.map((x) => `<li class="fd-ws-lint-item fd-ws-lint-${x.level === 'warn' ? 'warn' : 'info'}"><span class="fd-ws-lint-ico">${x.level === 'warn' ? '⚠️' : '💡'}</span><span>${escapeHtml(x.message)}</span></li>`).join('')}</ul>`;
 }
 
@@ -1628,7 +1682,7 @@ function multiChips(label, f, selected, options, opts = {}) {
 }
 
 function domainChips(selected) {
-  return multiChips('适用域（多选真实合法域）', 'domains', selected, DOMAIN_OPTIONS.map((d) => ({ value: d.id, label: d.label })), { hint: '至少选择 1 个域；域命中统计与故事链题材锁会据此过滤。' });
+  return multiChips('适用画风', 'domains', selected, DOMAIN_OPTIONS.map((d) => ({ value: d.id, label: d.label })), { hint: '至少选择 1 个画风；域命中统计与故事链题材锁会据此过滤。' });
 }
 
 function moduleCheckOptions(ctx) {
@@ -1700,8 +1754,8 @@ function renderKindForm(editor, ctx) {
         `<div class="fd-ws-row fd-ws-row-2">${textField('大类名称', 'name', d.name, { required: true, maxlength: 40, placeholder: '如：深夜茶室' })}${textField('Emoji 图标', 'icon', d.icon, { maxlength: 8, placeholder: '🧰' })}</div>`,
         domainChips(d.domains),
         areaField('说明（可选）', 'description', d.description, { rows: 3, maxlength: 200, placeholder: '这个大类的底色、常驻场景或使用边界' }),
-        checkField('允许进入安全随机池（safeRandom）', 'safeRandom', d.safeRandom, { hint: '关闭后安全模式下不会随机抽到该大类的卡。' }),
-        checkField('纯单人独处时也可抽取该大类（allowSolo）', 'allowSolo', d.allowSolo, { hint: '开启后，即使当前是纯单人独处场景，该大类也会参与抽取；默认关闭。' }),
+        checkField('允许进入安全随机池', 'safeRandom', d.safeRandom, { hint: '关闭后安全模式下不会随机抽到该大类的卡。' }),
+        checkField('单人独处也可用', 'allowSolo', d.allowSolo, { hint: '开启后，即使当前是纯单人独处场景，该大类也会参与抽取；默认关闭。' }),
         editor.source === 'official' && editor.mode === 'edit' ? '<div class="fd-ws-note">正在改写官方大类：仅保存覆盖字段到 officialOverrides.daily（键 module:ID），不改动官方词库文件；可用「↩️ 恢复官方原版」清除覆盖。</div>' : '',
       ].join('');
     case 'dailyCard': {
@@ -1721,12 +1775,11 @@ function renderKindForm(editor, ctx) {
       const tables = collectAllSlotTables(ctx?.lex, ctx?.gs).filter((t) => !t._ghost && t.words.length);
       const chips = tables.map((t) => `<button type="button" class="fd-ws-chip-btn${t.source === 'official' ? '' : ' fd-ws-chip-custom'}${t._disabled ? ' fd-ws-chip-off' : ''}" data-fd-ws-act="ed:insert-slot" data-fd-ws-fv="${escapeHtml(t.name)}" title="${escapeHtml(t.source === 'official' ? '官方词表' : '自建/扩展包词表')} · ${t.words.length} 词">${escapeHtml(t.name)}<span class="fd-ws-chip-count">${t.words.length}</span></button>`).join('');
       return [
-        `<div class="fd-ws-row fd-ws-row-2">${textField('模板名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：三段式茶室暗涌' })}${textField('句式/标签（可选）', 'sentence', d.sentence, { maxlength: 40, placeholder: '如：因果式 / 递进式' })}</div>`,
+        `<div class="fd-ws-row fd-ws-row-2">${textField('模板名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：三段式茶室暗涌' })}<div>${checkField('单人独处也可用', 'allowSolo', d.allowSolo, { hint: '单人场景下只抽允许独处的模板。' })}</div></div>`,
         domainChips(d.domains),
-        checkField('允许单人独处时抽中（allowSolo）', 'allowSolo', d.allowSolo, { hint: '单人场景下只抽允许独处的模板。' }),
         areaField('槽位正文（必填）', 'template', d.template, { rows: 4, required: true, maxlength: 500, placeholder: '例如：{{slot:动作}}，随后{{slot:反转}}，最后{{slot:余韵}}。' }),
-        `<div class="fd-ws-field"><span class="fd-ws-label">全部可用词表芯片（官方 20 + 自建 + 扩展包）· 点击在光标处插入</span><div class="fd-ws-chips fd-ws-slot-chips" id="fd_ws_slot_chips">${chips || '<span class="fd-ws-hint">暂无可用词表，请在下方新建。</span>'}</div></div>`,
-        slotTableManagerHtml(editor, ctx),
+        `<div class="fd-ws-field"><span class="fd-ws-label">全部可用词表芯片（官方 20 + 自建 + 扩展包）· 点击在光标处插入</span><div class="fd-ws-chips fd-ws-slot-chips" id="fd_ws_slot_chips">${chips || '<span class="fd-ws-hint">暂无可用词表，请在「填空词库」页签新建。</span>'}</div></div>`,
+        `<details class="fd-ws-advanced"><summary>高级选项</summary>${textField('句式风格（可选）', 'sentence', d.sentence, { maxlength: 40, placeholder: '如：因果式 / 递进式' })}</details>`,
       ].join('');
     }
     case 'slotTable': {
@@ -1743,8 +1796,8 @@ function renderKindForm(editor, ctx) {
         const gDup = splitInlineWords(g.action).some((w) => dups.includes(w)) || splitInlineWords(g.image).some((w) => dups.includes(w));
         return `<div class="fd-ws-furnace-row${gDup ? ' fd-ws-dup-field' : ''}" data-fd-furnace-row="${gi}">
           <div class="fd-ws-furnace-tag">G${gi + 1}</div>
-          <label class="fd-ws-field"><span class="fd-ws-label">左栏 · 行动词（每行一个）</span><textarea class="fd-ws-textarea" id="${idOf(`groups.${gi}.action`)}" data-fd-f="groups.${gi}.action" rows="3" maxlength="600" placeholder="轻轻敲了敲桌面">${escapeHtml(g.action || '')}</textarea></label>
-          <label class="fd-ws-field"><span class="fd-ws-label">右栏 · 意象词（每行一个）</span><textarea class="fd-ws-textarea" id="${idOf(`groups.${gi}.image`)}" data-fd-f="groups.${gi}.image" rows="3" maxlength="600" placeholder="像一句没说出口的话">${escapeHtml(g.image || '')}</textarea></label>
+          <label class="fd-ws-field"><span class="fd-ws-label">左栏 · 行动词（每行一个）<span class="fd-ws-hint" data-fd-furnace-count="${gi}.action">${splitInlineWords(g.action).length} 词</span></span><textarea class="fd-ws-textarea" id="${idOf(`groups.${gi}.action`)}" data-fd-f="groups.${gi}.action" rows="3" maxlength="600" placeholder="轻轻敲了敲桌面">${escapeHtml(g.action || '')}</textarea></label>
+          <label class="fd-ws-field"><span class="fd-ws-label">右栏 · 意象词（每行一个）<span class="fd-ws-hint" data-fd-furnace-count="${gi}.image">${splitInlineWords(g.image).length} 词</span></span><textarea class="fd-ws-textarea" id="${idOf(`groups.${gi}.image`)}" data-fd-f="groups.${gi}.image" rows="3" maxlength="600" placeholder="像一句没说出口的话">${escapeHtml(g.image || '')}</textarea></label>
         </div>`;
       }).join('');
       const all = furnaceWords(d);
@@ -1770,8 +1823,8 @@ function renderKindForm(editor, ctx) {
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('伏笔名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：那封没寄出的信' })}<div></div></div>`,
         `<div class="fd-ws-row fd-ws-row-2">${textField('最短延迟（轮）', 'minDelay', d.minDelay, { type: 'number', num: true, min: 0, max: 99, step: 1, hint: '轻埋后至少隔几轮再回收。' })}${textField('最长延迟（轮）', 'maxDelay', d.maxDelay, { type: 'number', num: true, min: 0, max: 99, step: 1, hint: '超过此轮数自动进入回收窗口。' })}</div>`,
-        areaField('轻埋前兆（stage1，必填）', 'stage1', d.stage1, { rows: 3, required: true, maxlength: 180, placeholder: '埋下时只露出一角的细节或异样。' }),
-        areaField('正式落地（stage2，必填）', 'stage2', d.stage2, { rows: 3, required: true, maxlength: 180, placeholder: '到期回收时正面兑现的走向。' }),
+        areaField('轻埋前兆（必填）', 'stage1', d.stage1, { rows: 3, required: true, maxlength: 180, placeholder: '埋下时只露出一角的细节或异样。' }),
+        areaField('正式落地（必填）', 'stage2', d.stage2, { rows: 3, required: true, maxlength: 180, placeholder: '到期回收时正面兑现的走向。' }),
         `<div class="fd-ws-row fd-ws-row-2">${areaField('温暖分支 warm', 'warm', d.warm, { rows: 2, maxlength: 160, placeholder: '关系升温时如何回收。' })}${areaField('喜剧分支 comedic', 'comedic', d.comedic, { rows: 2, maxlength: 160, placeholder: '轻松氛围下如何歪打正着。' })}</div>`,
         areaField('悬疑分支 suspense', 'suspense', d.suspense, { rows: 2, maxlength: 160, placeholder: '紧张氛围下如何把疑点放大。' }),
         domainChips(d.domains),
@@ -1779,16 +1832,16 @@ function renderKindForm(editor, ctx) {
     case 'negative':
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('减法条目标签', 'label', d.label, { required: true, maxlength: 60, placeholder: '如：禁止配角集体降智' })}<div></div></div>`,
-        areaField('要避免的套路症状（symptomPrompt）', 'symptomPrompt', d.symptomPrompt, { rows: 3, maxlength: 200, placeholder: '描述模型容易犯的偷懒写法。' }),
-        areaField('硬约束正文（constraintText，必填）', 'constraintText', d.constraintText, { rows: 3, required: true, maxlength: 220, placeholder: '写具体、可判定的剧情或行为限制；不要写「不超过 N 字」「禁止玩家…」这类会与抢话开关冲突的措辞。' }),
+        areaField('要避免的套路症状（可选）', 'symptomPrompt', d.symptomPrompt, { rows: 3, maxlength: 200, placeholder: '描述模型容易犯的偷懒写法。' }),
+        areaField('硬约束正文（必填）', 'constraintText', d.constraintText, { rows: 3, required: true, maxlength: 220, placeholder: '写具体、可判定的剧情或行为限制；不要写「不超过 N 字」「禁止玩家…」这类会与抢话开关冲突的措辞。' }),
         multiChips('排除模块（这些模块下不应用该减法）', 'excludeModules', d.excludeModules, moduleCheckOptions(ctx)),
         domainChips(d.domains),
       ].join('');
     case 'dailyVector':
       return [
         editor.mode === 'edit' && editor.source === 'official'
-          ? `<div class="fd-ws-field"><span class="fd-ws-label">向量 ID</span><div class="fd-ws-readonly">${escapeHtml(d.id)} <span class="fd-ws-hint">（官方 16 维；ID 不可改）</span></div></div>`
-          : editor.mode === 'edit' ? `<div class="fd-ws-field"><span class="fd-ws-label">向量 ID</span><div class="fd-ws-readonly">${escapeHtml(d.id)}</div></div>` : '<div class="fd-ws-note">新建自建维度会自动分配 F17 起的 ID（官方 16 维为 F01–F16）。</div>',
+          ? `<div class="fd-ws-field"><span class="fd-ws-label">镜头维度 ID</span><div class="fd-ws-readonly">${escapeHtml(d.id)} <span class="fd-ws-hint">（官方 16 维镜头；ID 不可改）</span></div></div>`
+          : editor.mode === 'edit' ? `<div class="fd-ws-field"><span class="fd-ws-label">镜头维度 ID</span><div class="fd-ws-readonly">${escapeHtml(d.id)}</div></div>` : '<div class="fd-ws-note">新建自建维度会自动分配 F17 起的 ID（官方 16 维为 F01–F16）。</div>',
         textField('维度名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：突如其来的旧物' }),
         textField('权重 0–10', 'weight', d.weight, { type: 'number', num: true, min: 0, max: 10, step: 0.5, hint: '权重越高，抽卡与决策评分时越偏向该维度。' }),
         areaField('导向说明 guide', 'guide', d.guide, { rows: 3, maxlength: 200, placeholder: '这个维度希望把剧情往哪个方向带。' }),
@@ -1805,8 +1858,8 @@ function renderKindForm(editor, ctx) {
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('题材名称', 'name', d.name, { required: true, maxlength: 40, placeholder: '如：雨夜旧书店' })}${textField('Emoji 图标', 'icon', d.icon, { maxlength: 8, placeholder: '📖' })}</div>`,
         domainChips(d.domains),
-        `<div class="fd-ws-row fd-ws-row-2">${selectField('故事链烈度', 'intensity', d.intensity, INTENSITY_OPTIONS, { hint: '决定故事链抽中该题材时的整体强度。' })}<div>${checkField('允许单人独处（allowSolo）', 'allowSolo', d.allowSolo, { hint: '单人视角下也可进入该题材。' })}</div></div>`,
-        areaField('题材说明（description）', 'description', d.description, { rows: 3, maxlength: 160, placeholder: '一句话说清这个题材的底色、冲突来源与情绪落点。' }),
+        `<div class="fd-ws-row fd-ws-row-2">${selectField('故事链烈度', 'intensity', d.intensity, INTENSITY_OPTIONS, { hint: '决定故事链抽中该题材时的整体强度。' })}<div>${checkField('单人独处也可用', 'allowSolo', d.allowSolo, { hint: '单人视角下也可进入该题材。' })}</div></div>`,
+        areaField('题材说明', 'description', d.description, { rows: 3, maxlength: 160, placeholder: '一句话说清这个题材的底色、冲突来源与情绪落点。' }),
         `<div class="fd-ws-section-title">P1–P4 相位结构（默认 4 相位：25% / 30% / 25% / 20%）</div>`,
         `<div class="fd-ws-phase-blocks">${phaseBlocks}</div>`,
         isCustom && editor.mode === 'create' ? '<div class="fd-ws-note">新建题材默认带 P1–P4 四个空相位；可先保存，再在「题材卡」板块逐张补充正文。也可直接在相位框里每行写一张卡。</div>' : '',
@@ -1867,18 +1920,18 @@ function renderKindForm(editor, ctx) {
           <div class="fd-ws-row fd-ws-row-3">
             ${textField('节拍标题', `beats.${i}.title`, b.title, { maxlength: 40, required: true, placeholder: '如：起势入局' })}
             ${selectField('相位', `beats.${i}.phase`, b.phase, PHASE_META.map((m) => ({ value: m.id, label: `${m.id} ${m.short} · ${m.usage}` })))}
-            ${selectField('洋葱锁 onionLockMode', `beats.${i}.onionLockMode`, b.onionLockMode, ONION_OPTIONS)}
+            ${selectField('洋葱锁', `beats.${i}.onionLockMode`, b.onionLockMode, ONION_OPTIONS)}
           </div>
-          ${areaField('强结构任务（structuralTask）', `beats.${i}.structuralTask`, b.structuralTask, { rows: 2, required: true, maxlength: 160, placeholder: '这一拍必须完成的剧情任务；写具体、可判定。' })}
+          ${areaField('强结构任务', `beats.${i}.structuralTask`, b.structuralTask, { rows: 2, required: true, maxlength: 160, placeholder: '这一拍必须完成的剧情任务；写具体、可判定。' })}
           <div class="fd-ws-row fd-ws-row-2">
-            <div>${checkField('🎴 暗牌锚点（isTwistAnchor）', `beats.${i}.isTwistAnchor`, b.isTwistAnchor === true, { hint: '勾选后，暗牌优先在此拍埋线或翻牌。' })}</div>
+            <div>${checkField('🎴 暗牌锚点', `beats.${i}.isTwistAnchor`, b.isTwistAnchor === true, { hint: '勾选后，暗牌优先在此拍埋线或翻牌。' })}</div>
             <div class="fd-ws-field"><span class="fd-ws-label">镜头亲和（可选，最多 6 个）</span><div class="fd-ws-chips">${dims.map((dm) => `<label class="fd-ws-check-chip fd-ws-chip-sm${(b.vectorAffinity || []).includes(dm.id) ? ' fd-on' : ''}"><input id="${idOf(`beat${i}_va_${dm.id}`)}" type="checkbox" data-fd-multi="beats.${i}.vectorAffinity" value="${dm.id}"${(b.vectorAffinity || []).includes(dm.id) ? ' checked' : ''} /><span>${dm.id}</span></label>`).join('')}</div></div>
           </div>
         </div>`;
       }).join('');
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('骨架名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：慢热试探四拍' })}${textField('展示标题（可选）', 'title', d.title, { maxlength: 60, placeholder: '默认同骨架名称' })}</div>`,
-        `<div class="fd-ws-row fd-ws-row-2">${textField('节奏概述 rhythm', 'rhythm', d.rhythm, { maxlength: 160, placeholder: '起势 → 展开 → 拐点 → 余韵' })}${selectField('默认尾声风味', 'defaultEndingTone', d.defaultEndingTone, toneOptions(ctx))}</div>`,
+        `<div class="fd-ws-row fd-ws-row-2">${textField('节奏概述', 'rhythm', d.rhythm, { maxlength: 160, placeholder: '起势 → 展开 → 拐点 → 余韵' })}${selectField('默认尾声风味', 'defaultEndingTone', d.defaultEndingTone, toneOptions(ctx))}</div>`,
         `<div class="fd-ws-section-title">节拍积木（1–8 拍；支持加拍 / 删除 / 上下移动）</div>`,
         `<div class="fd-ws-beats">${beatBlocks}</div>`,
         `<div class="fd-ws-btn-row"><button type="button" class="fd-btn" data-fd-ws-act="ed:add-beat"${beats.length >= 8 ? ' disabled' : ''}>＋ 加一节</button><span class="fd-ws-hint">共 ${beats.length} 拍（固定拍数 = 节拍数）</span></div>`,
@@ -1900,19 +1953,19 @@ function renderKindForm(editor, ctx) {
       const twoStage = d.lifecycle === 'two_stage';
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('暗牌名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：旧照片背后的字' })}<div></div></div>`,
-        `<div class="fd-ws-row fd-ws-row-3">${selectField('触发时机 lifecycle', 'lifecycle', d.lifecycle, LIFECYCLE_OPTIONS)}${selectField('烈度 intensity', 'intensity', d.intensity, INTENSITY_OPTIONS)}<div>${checkField('允许单人独处（allowSolo）', 'allowSolo', d.allowSolo)}</div></div>`,
-        twoStage ? `<div class="fd-ws-note fd-ws-note-strong">双阶段埋线（two_stage）：必须同时填写「埋线文案 seedCue」与「揭示文案 revealCue」；引擎会先埋后翻。</div>` : `<div class="fd-ws-note">当前为单次触发（${escapeHtml(LIFECYCLE_OPTIONS.find((x) => x.value === d.lifecycle)?.label || d.lifecycle)}）：只填「揭示文案 revealCue」即可；埋线文案可留空。</div>`,
+        `<div class="fd-ws-row fd-ws-row-3">${selectField('触发时机', 'lifecycle', d.lifecycle, LIFECYCLE_OPTIONS)}${selectField('烈度', 'intensity', d.intensity, INTENSITY_OPTIONS)}<div>${checkField('单人独处也可用', 'allowSolo', d.allowSolo)}</div></div>`,
+        twoStage ? '<div class="fd-ws-note fd-ws-note-strong">双阶段埋线：必须同时填写「埋线文案」与「揭示文案」；引擎会先埋后翻。</div>' : `<div class="fd-ws-note">当前为单次触发（${escapeHtml(LIFECYCLE_OPTIONS.find((x) => x.value === d.lifecycle)?.label || d.lifecycle)}）：只填「揭示文案」即可；埋线文案可留空。</div>`,
         `<div class="fd-ws-row fd-ws-row-2">
-          <div class="${twoStage ? '' : 'fd-ws-dim'}">${areaField(`🪡 埋线文案 seedCue${twoStage ? '（必填）' : '（可选）'}`, 'seedCue', d.seedCue, { rows: 3, required: twoStage, maxlength: 220, placeholder: '提前埋下、但不点破的异样细节或伏笔。' })}</div>
-          <div>${areaField('🃏 揭示文案 revealCue（必填）', 'revealCue', d.revealCue, { rows: 3, required: true, maxlength: 220, placeholder: '翻牌时正面揭晓的走向或反转。' })}</div>
+          <div class="${twoStage ? '' : 'fd-ws-dim'}">${areaField(`🪡 埋线文案${twoStage ? '（必填）' : '（可选）'}`, 'seedCue', d.seedCue, { rows: 3, required: twoStage, maxlength: 220, placeholder: '提前埋下、但不点破的异样细节或伏笔。' })}</div>
+          <div>${areaField('🃏 揭示文案（必填）', 'revealCue', d.revealCue, { rows: 3, required: true, maxlength: 220, placeholder: '翻牌时正面揭晓的走向或反转。' })}</div>
         </div>`,
-        twoStage ? '' : '<div class="fd-ws-hint">切换 lifecycle 为「双阶段埋线」会自动强调 seedCue + revealCue 双框必填。</div>',
+        twoStage ? '' : '<div class="fd-ws-hint">把「触发时机」切到「双阶段埋线」会自动强调埋线 + 揭示双框必填。</div>',
       ].join('');
     }
     case 'endingTone':
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('尾声风味名称', 'name', d.name, { required: true, maxlength: 40, placeholder: '如：雨过天晴' })}${textField('Emoji 图标', 'icon', d.icon, { maxlength: 8, placeholder: '🌿' })}</div>`,
-        areaField('尾声调提示 cue（必填）', 'cue', d.cue, { rows: 4, required: true, maxlength: 240, placeholder: '终章最后落定时，给导演总令的收束指引。' }),
+        areaField('尾声调提示（必填）', 'cue', d.cue, { rows: 4, required: true, maxlength: 240, placeholder: '终章最后落定时，给导演总令的收束指引。' }),
         editor.mode === 'edit' && editor.source === 'official' ? '<div class="fd-ws-note">正在改写官方尾声风味：仅保存 name/icon/cue 覆盖到 officialOverrides.storyArc（键 endingTone:ID）。</div>' : '',
       ].join('');
     case 'gravityRef':
@@ -1952,6 +2005,15 @@ export function renderWorkshopEditor(editor, ctx) {
   const notice = editor.notice
     ? `<div class="fd-ws-notice">${escapeHtml(editor.notice)}</div>`
     : '';
+  const confirmBar = editor.pendingClose
+    ? `<div class="fd-ws-confirm" role="alertdialog" aria-label="未保存修改确认">
+        <span>有未保存的修改，关闭后会丢失。</span>
+        <div class="fd-ws-confirm-actions">
+          <button type="button" class="fd-btn fd-btn-ghost" data-fd-ws-act="editor-keep">继续编辑</button>
+          <button type="button" class="fd-btn fd-btn-danger" data-fd-ws-act="editor-discard">放弃修改并关闭</button>
+        </div>
+      </div>`
+    : '';
   const randomNotes = preview.randomNotes?.length
     ? `<div class="fd-ws-random-notes">🎲 ${preview.randomNotes.map((n) => escapeHtml(n)).join(' · ')}</div>`
     : '';
@@ -1970,12 +2032,13 @@ export function renderWorkshopEditor(editor, ctx) {
     </div>
     <div class="fd-ws-editor-body">
       <div class="fd-ws-editor-form" id="fd_ws_editor_form">
-        ${errors}${notice}
+        ${confirmBar}${errors}${notice}
         ${renderKindForm(editor, ctx)}
       </div>
       <aside class="fd-ws-editor-preview" aria-label="实时总令预览">
         <div class="fd-ws-pv-head">
           <strong>👁 实时模拟总令</strong>
+          ${editor.kind === 'slot' ? '<button type="button" class="fd-btn fd-btn-ghost" data-fd-ws-act="ed:reroll-slot">🎲 换一组词</button>' : ''}
           <button type="button" class="fd-btn fd-btn-primary fd-ws-random-btn" data-fd-ws-act="ed:randomize">🎲 随机联调一次</button>
         </div>
         ${editor.kind === 'foreshadowing' ? `<div class="fd-ws-trial-modes" role="group" aria-label="伏笔模拟模式">
@@ -2014,6 +2077,12 @@ export function syncEditorLive(root, editor, ctx) {
       const hasDup = splitInlineWords(g.action).some((w) => dups.includes(w)) || splitInlineWords(g.image).some((w) => dups.includes(w));
       if (row.classList) row.classList.toggle('fd-ws-dup-field', hasDup);
       else row.setAttribute?.('class', `fd-ws-furnace-row${hasDup ? ' fd-ws-dup-field' : ''}`);
+    }
+    const counters = root.querySelectorAll?.('[data-fd-furnace-count]') || [];
+    for (const el of counters) {
+      const [gi, side] = String(el.getAttribute?.('data-fd-furnace-count') || '').split('.');
+      const g = editor.draft.groups?.[Number(gi)] || {};
+      el.textContent = `${splitInlineWords(g[side]).length} 词`;
     }
   }
 }

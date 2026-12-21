@@ -93,17 +93,18 @@ function unresolvedForeshadowTexts(arcDecision) {
 const ONION_EVENT_ARBITRATION = '⚖️ 层级裁决：事件骰与暗牌只决定阶段盈亏与烈度，不得提前清零尚未到尾声的主线悬念；高潮可亮出局部筹码或揭开更深一层。';
 
 const TRACK_LABELS = Object.freeze({
-  cards: '主事件',
-  slots: '节奏槽',
-  furnace: '灵感佐料',
+  cards: '主题卡',
+  slots: '填空造句',
+  furnace: '灵感碰撞',
   contrast: '错频反差',
-  foreshadowing: '跨轮伏笔',
-  negativeConstraints: '写法硬约束',
+  foreshadowing: '分支伏笔',
+  vectors: '叙事镜头',
+  negativeConstraints: '导演减法',
 });
 
 const DAILY_HEADINGS = Object.freeze({
   openSingle: '【本轮日常火花】',
-  openMulti: '【本轮日常六轨交火】',
+  openMulti: '【本轮日常七轨交火】',
   blend: '【日常协同催化（节流混音）】',
 });
 
@@ -120,14 +121,18 @@ function dailySubModulesOf(globalSettings) {
 
 /** 某一日常轨是否开启；缺失设置时按兼容默认全开处理。 */
 export function isDailyTrackEnabled(globalSettings, trackKey) {
+  if (trackKey === 'vectors') return globalSettings?.dailyVectorEnabled !== false;
   const subs = dailySubModulesOf(globalSettings);
   return !subs || subs[trackKey] !== false;
 }
 
-/** 六轨中是否至少还有一轨开启；缺失设置时按兼容默认全开处理。 */
+/** 七轨中是否至少还有一轨开启；缺失设置时按兼容默认全开处理。 */
 export function anyDailyTrackEnabled(globalSettings) {
   const subs = dailySubModulesOf(globalSettings);
-  return !subs || DAILY_TRACK_KEYS.some((key) => subs[key] !== false);
+  if (!subs) return true;
+  return DAILY_TRACK_KEYS.some((key) => (key === 'vectors'
+    ? globalSettings?.dailyVectorEnabled !== false && Number(globalSettings?.dailyVectorChance ?? 50) > 0
+    : subs[key] !== false));
 }
 
 function dailyItemTrack(item) {
@@ -157,6 +162,8 @@ export function filterDailyDecisionTracks(decision, globalSettings) {
   let track = 'cards';
   if (decision.kind === 'subtraction' || decision.moduleId === 'negativeConstraints' || decision.subtraction) {
     track = 'negativeConstraints';
+  } else if (decision.kind === 'vector') {
+    track = 'vectors';
   } else if (decision.foreshadow) {
     track = 'foreshadowing';
   } else if (decision.contrast) {
@@ -248,6 +255,14 @@ function collectDailyItems(singleDecision, globalSettings = null) {
       if (singleDecision.foreshadow) {
         return [{ track: 'foreshadowing', text: singleDecision.cueText || '', foreshadow: singleDecision.foreshadow }];
       }
+      if (singleDecision.kind === 'vector') {
+        return [{
+          track: 'vectors',
+          text: singleDecision.cueText || '',
+          title: singleDecision.title || '',
+          lens: singleDecision.lens || null,
+        }];
+      }
       if (singleDecision.contrast) {
         return [{ track: 'contrast', text: singleDecision.cueText || '', contrast: singleDecision.contrast }];
       }
@@ -264,21 +279,22 @@ function collectDailyItems(singleDecision, globalSettings = null) {
     .sort((a, b) => DAILY_RENDER_ORDER.indexOf(a.track) - DAILY_RENDER_ORDER.indexOf(b.track));
 }
 
-/** 日常段固定阅读顺序（沿用 v6.0 通告单：事件→节奏→反差→佐料→伏笔；禁令进导演守则）。 */
-const DAILY_RENDER_ORDER = Object.freeze(['cards', 'slots', 'contrast', 'furnace', 'foreshadowing', 'negativeConstraints']);
+/** 日常段固定阅读顺序（七板块：主题卡→填空→反差→碰撞→伏笔→镜头；减法进导演守则）。 */
+const DAILY_RENDER_ORDER = Object.freeze(['cards', 'slots', 'contrast', 'furnace', 'foreshadowing', 'vectors', 'negativeConstraints']);
 
 function dailyItemLine(item) {
   const text = item.text || '';
   if (!text) return '';
+  if (item.track === 'vectors') return `- ${text}`;
   if (item.track === 'contrast') {
     const shell = item.contrast?.container ? `外壳「${oneLine(item.contrast.container, 40)}」× 内核「${oneLine(item.contrast.payload, 40)}」；` : '';
     return `- 错频反差：${shell}${text}`;
   }
-  if (item.track === 'furnace') return `- 灵感佐料（仅神态/措辞）：${text}`;
-  if (item.track === 'slots') return `- 节奏槽：${text}`;
-  if (item.track === 'foreshadowing') return `- 伏笔暗线：${text}`;
+  if (item.track === 'furnace') return `- 灵感碰撞（仅神态/措辞）：${text}`;
+  if (item.track === 'slots') return `- 填空造句：${text}`;
+  if (item.track === 'foreshadowing') return `- 分支伏笔：${text}`;
   const title = item.title ? `${oneLine(item.title, 24)}：` : '';
-  return `- 主事件：${title}${text}`;
+  return `- 主题卡：${title}${text}`;
 }
 
 function collectGentleModuleId(singleDecision, dailyItems) {
@@ -298,7 +314,7 @@ function summarizeDaily(singleDecision, dailyItems, valveMode) {
   const seen = new Set();
   const push = (text) => {
     const t = oneLine(text, 18);
-    if (!t || parts.length >= 6) return;
+    if (!t || parts.length >= 7) return;
     parts.push(t);
     seen.add(t);
   };
@@ -416,7 +432,7 @@ function buildDailySegment({ singleDecision, dailyItems, valveMode, placeholders
     return {
       key: 'daily',
       label,
-      source: '日常 v6.0',
+      source: '日常 · 七板块',
       text: `${heading}[发送时动态抽选]`,
       placeholder: true,
     };
@@ -427,12 +443,12 @@ function buildDailySegment({ singleDecision, dailyItems, valveMode, placeholders
     : (positive.length >= 2 ? DAILY_HEADINGS.openMulti : DAILY_HEADINGS.openSingle);
   const label = valveMode === 'blend'
     ? '日常协同催化（节流混音）'
-    : (positive.length >= 2 ? '本轮日常六轨交火' : '本轮日常火花');
+    : (positive.length >= 2 ? '本轮日常七轨交火' : '本轮日常火花');
   const lines = [heading, ...positive.map(dailyItemLine).filter(Boolean)];
   return {
     key: 'daily',
     label,
-    source: '日常 v6.0',
+    source: '日常 · 七板块',
     text: lines.join('\n'),
   };
 }

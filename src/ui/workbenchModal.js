@@ -2,6 +2,7 @@ import {
   APP_DISPLAY_NAME,
   ARC_PACE_COPY,
   DAILY_TRACKS,
+  DAILY_SECTION_META_BY_TRACK,
   DEFAULT_LOCKED_MODULE_IDS,
   EXT_KEY,
   L2_POSITIONS,
@@ -562,8 +563,11 @@ const CARD_RENDER_ALL_LIMIT = 600;
    * 6 项全部是独立概率，互不共享配比。
    */
   function renderFunnelCard(gs, track, rates) {
-    const on = gs.dailySubModules?.[track.key] !== false;
-    const value = Math.round((Number(rates[track.key]) || 0) * 100);
+    const isVector = track.key === 'vectors';
+    const on = isVector ? gs.dailyVectorEnabled !== false : gs.dailySubModules?.[track.key] !== false;
+    const value = isVector
+      ? Math.max(0, Math.min(100, Math.round(Number(gs.dailyVectorChance ?? 50))))
+      : Math.round((Number(rates[track.key]) || 0) * 100);
     return `
       <div class="fd-funnel-card${on ? '' : ' fd-off'}" data-fd-funnel="${track.key}">
         <div class="fd-funnel-head">
@@ -573,7 +577,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
             <span class="fd-switch-track" aria-hidden="true"></span>
           </label>
         </div>
-        <div class="fd-funnel-card-desc">${escapeHtml(track.funnelSub || track.sub)}</div>
+        <div class="fd-funnel-card-desc">${escapeHtml(track.funnelSub || track.sub)} <button type="button" class="fd-link-btn fd-funnel-jump" data-fd-ws-jump="${track.key}" title="打开创意工坊对应板块">词库</button></div>
         <div class="fd-funnel-slider-row">
           <span class="fd-funnel-slider-label">${escapeHtml(track.rateLabel)}</span>
           <input type="range" class="fd-slider" min="0" max="100" step="1" value="${value}" data-fd-funnel-range="${track.key}" style="--fd-fill:${value}%" ${on ? '' : 'disabled'} aria-label="${escapeHtml(track.name)} ${escapeHtml(track.rateLabel)}">
@@ -583,14 +587,16 @@ const CARD_RENDER_ALL_LIMIT = 600;
       </div>`;
   }
 
-  /** 日常玩法 6 项：全部独立概率；总阀滑块只在微面板顶部，保持单一入口。 */
+  /** 日常玩法 7 项：全部独立概率；总阀滑块只在微面板顶部，保持单一入口。 */
   function renderDailyModules(gs) {
     const rates = resolveDailyModuleRates(gs);
-    const allOff = DAILY_TRACKS.every((track) => gs.dailySubModules?.[track.key] === false);
+    const allOff = DAILY_TRACKS.every((track) => (track.key === 'vectors'
+      ? gs.dailyVectorEnabled === false
+      : gs.dailySubModules?.[track.key] === false));
     return `
       <section class="fd-section-card" id="fd_daily_funnel_section">
         <div class="fd-section-title">🧩 日常玩法模块</div>
-        <div class="fd-muted-note">6 项各自独立开关、独立概率，同一轮可多轨叠加；总触发概率请在微面板「日常微导演」顶部调节（单一入口）。与命运骰、故事链完全解耦。</div>
+        <div class="fd-muted-note">7 项各自独立开关、独立概率，同一轮可多轨叠加；总触发概率请在微面板「日常微导演」顶部调节（单一入口）。与命运骰、故事链完全解耦。</div>
         <div class="fd-funnel-grid">${DAILY_TRACKS.map((track) => renderFunnelCard(gs, track, rates)).join('')}</div>
         ${allOff ? '<div class="fd-muted-note" id="fd_daily_all_off_hint">⚠️ 至少开启一项日常产出模块，否则日常会安全空跑（不注入、不报错）。</div>' : ''}
       </section>`;
@@ -782,7 +788,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
         <div class="fd-muted-note">故事链 v2.0 为纯机械织布引擎，以下只控制节奏、翻滚与防剧透，不涉及任何模型通道。</div>
         ${settingRow({
           title: '日常六板块三档分流阀',
-          desc: '智能三档：切入 / 落子 / 尾声放行 1/6（减法护航），织招放行 3/6（错频 + 伏笔 + 减法），呼吸放行 6/6；无限制全叠：永远六轨全开。',
+          desc: '智能三档：切入 / 落子 / 尾声放行 1/7（减法护航），织招放行 3/7（错频 + 伏笔 + 减法），呼吸放行 7/7；无限制全叠：永远七轨全开。',
           controlHtml: arcValveSeg,
         })}
         ${settingRow({
@@ -3005,10 +3011,11 @@ const CARD_RENDER_ALL_LIMIT = 600;
       saveGlobalSettings(host);
       onStateChanged?.();
     });
-    // ---------- 日常 6 项独立概率：拖动零重绘 / 零落盘，只有 change / blur / Enter 提交 ----------
+    // ---------- 日常 7 项独立概率：拖动零重绘 / 零落盘，只有 change / blur / Enter 提交 ----------
     {
       const commit = (key, value) => {
-        gs.dailyModuleRates = { ...resolveDailyModuleRates(gs), [key]: value / 100 };
+        if (key === 'vectors') gs.dailyVectorChance = value;
+        else gs.dailyModuleRates = { ...resolveDailyModuleRates(gs), [key]: value / 100 };
         saveGlobalSettings(host);
       };
       for (const range of backdrop.querySelectorAll('[data-fd-funnel-range]')) {
@@ -3042,7 +3049,8 @@ const CARD_RENDER_ALL_LIMIT = 600;
       for (const box of backdrop.querySelectorAll('[data-fd-funnel-toggle]')) {
         const key = box.getAttribute('data-fd-funnel-toggle');
         box.addEventListener('change', () => {
-          gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: box.checked };
+          if (key === 'vectors') gs.dailyVectorEnabled = box.checked;
+          else gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: box.checked };
           box.closest('[data-fd-funnel]')?.classList.toggle('fd-off', !box.checked);
           const range = backdrop.querySelector(`[data-fd-funnel-range="${key}"]`);
           const num = backdrop.querySelector(`[data-fd-funnel-num="${key}"]`);
@@ -3050,6 +3058,33 @@ const CARD_RENDER_ALL_LIMIT = 600;
           if (num) num.disabled = !box.checked;
           clearPromptSlots();
           saveGlobalSettings(host);
+        });
+      }
+      // 词库快捷跳转：切到工坊对应板块（view 状态由工作台直接驱动，不再另设入口）。
+      for (const btn of backdrop.querySelectorAll('[data-fd-ws-jump]')) {
+        btn.addEventListener('click', () => {
+          const meta = DAILY_SECTION_META_BY_TRACK[btn.getAttribute('data-fd-ws-jump')];
+          const view = ensureWorkshopView();
+          const st = view.getState();
+          if (!meta || !st) return;
+          st.track = 'daily';
+          st.section = meta.sectionId;
+          st.navFilter = null;
+          st.phaseFilter = '';
+          st.subFilter = '';
+          st.slotWordInput = '';
+          st.slotWordEdit = -1;
+          st.wordVisible = 0;
+          st.search = '';
+          st.filter = 'all';
+          st.visibleCount = 24;
+          st.mobileOpen = true;
+          st.editor = null;
+          st.trial = null;
+          activeHub = 'studio';
+          activeSubTab = 'studio';
+          focusCard = null;
+          render();
         });
       }
     }

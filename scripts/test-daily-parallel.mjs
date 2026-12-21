@@ -68,10 +68,11 @@ async function runtimeFor(gs) {
   return getMergedRuntimeData(await loadBaseData(), gs);
 }
 
-test('D1-1 6 轨独立齐交火：概率全 1 时单轮同时产出 6 项', async () => {
+test('D1-1 7 轨独立齐交火：概率全 1 时单轮同时产出 7 项', async () => {
   const base = await loadBaseData();
   const gs = settings();
   gs.triggerRate = 100;
+  gs.dailyVectorChance = 100;
   gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
   gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
   const runtime = getMergedRuntimeData(base, gs);
@@ -81,7 +82,7 @@ test('D1-1 6 轨独立齐交火：概率全 1 时单轮同时产出 6 项', asyn
   for (let i = 0; i < 20; i += 1) {
     const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 1) });
     assert.equal(res.triggered, true);
-    assert.equal(res.items.length, 6, `第 ${i} 轮应 6 轨齐发：${(res.items || []).map((x) => x.track).join(',')}`);
+    assert.equal(res.items.length, ALL_KEYS.length, `第 ${i} 轮应 7 轨齐发：${(res.items || []).map((x) => x.track).join(',')}`);
     assert.deepEqual(new Set(res.items.map((x) => x.track)), new Set(ALL_KEYS));
     // 领衔项永远是最靠前的那条，兼容字段与 items[0] 严格一致。
     assert.equal(res.title, res.items[0].title);
@@ -93,6 +94,7 @@ test('D1-2 概率全 0：自动轮静默；手抽仍按加权保底给出可见�
   const base = await loadBaseData();
   const gs = settings();
   gs.triggerRate = 100;
+  gs.dailyVectorChance = 0;
   gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 0]));
   gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
   const runtime = getMergedRuntimeData(base, gs);
@@ -159,8 +161,8 @@ test('D1-4 五段总令中的日常段：单层用日常火花，多层齐发按
     item('slots', '节奏内容'),
   ]);
   const cue = composeCuePrompt({ singleDecision: bundle, directiveStrength: 'standard' });
-  assert.ok(cue.includes('【本轮日常六轨交火】'), '多层必须走六轨齐发段');
-  const labels = ['- 主事件：', '- 节奏槽：', '- 错频反差：', '- 灵感佐料（仅神态/措辞）：', '- 伏笔暗线：'];
+  assert.ok(cue.includes('【本轮日常七轨交火】'), '多层必须走七轨齐发段');
+  const labels = ['- 主题卡：', '- 填空造句：', '- 错频反差：', '- 灵感碰撞（仅神态/措辞）：', '- 分支伏笔：'];
   const positions = labels.map((label) => cue.indexOf(label));
   assert.ok(positions.every((pos) => pos >= 0), `日常多轨必须全部渲染：${cue}`);
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b), `层序错乱：${cue}`);
@@ -258,18 +260,19 @@ const arcDecisionFixture = {
   isPureSolo: false,
 };
 
-test('D2-1 兼容抢话：6 模块齐交火 + 双骰（全难度/全风味）+ 故事链，零防抢话残留', async () => {
+test('D2-1 兼容抢话：7 模块齐交火 + 双骰（全难度/全风味）+ 故事链，零防抢话残留', async () => {
   const base = await loadBaseData();
   const gs = createDefaultGlobalSettings();
   const runtimeData = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
   cs.activeForeshadowing = null;
   gs.triggerRate = 100;
+  gs.dailyVectorChance = 100;
   gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
   gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
 
   const bundle = planSingleTurn(cs, gs, runtimeData, flatProbe, { forceTrigger: true, rng: mulberry32(11) });
-  assert.equal(bundle.items.length, 6, '极限组合必须是 6 轨齐发');
+  assert.equal(bundle.items.length, ALL_KEYS.length, '极限组合必须是 7 轨齐发');
 
   let checked = 0;
   for (const difficulty of DICE_DIFFICULTIES) {
@@ -287,7 +290,7 @@ test('D2-1 兼容抢话：6 模块齐交火 + 双骰（全难度/全风味）+ �
         directiveStrength: 'standard',
         allowPlayerImpersonation: true,
       });
-      assert.ok(allowed.includes('【本轮日常六轨交火】'), '六轨日常段必须存在');
+      assert.ok(allowed.includes('【本轮日常七轨交火】'), '七轨日常段必须存在');
       assert.ok(allowed.includes('【玩家行动裁决】'), '玩家骰必须存在');
       assert.ok(allowed.includes('【事件走势判定】'), '事件骰必须存在');
       assert.ok(allowed.includes('【宏观主线节奏'), '故事链必须存在');
@@ -327,6 +330,7 @@ test('D2-2 兼容抢话：6 条词库轨单发逐条零残留', async () => {
   // 禁令是「附带」层：单独开启时不产出（见 D3-2 的叠加断言），其余 5 轨必须能单独产出。
   for (const key of ALL_KEYS.filter((k) => k !== 'negativeConstraints')) {
     gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((k) => [k, k === key ? 1 : 0]));
+    gs.dailyVectorChance = key === 'vectors' ? 100 : 0;
     gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((k) => [k, true]));
     let hit = 0;
     for (let i = 0; i < 12 && hit === 0; i += 1) {
@@ -371,6 +375,7 @@ test('D3-2 防串味：只开日常轻喜剧模块时 200 连抽零战斗/惊悚
   gs.triggerRate = 100;
   gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 0, negativeConstraints: 1 };
   gs.dailySubModules = { cards: true, slots: true, furnace: true, contrast: true, foreshadowing: false, negativeConstraints: true };
+  gs.dailyVectorEnabled = false;
   allBlocksOff(cs);
   for (const id of ['life_friction', 'human_quirk', 'slice_vibe', 'comedy_chaos', 'banter_turn', 'coop_craft']) cs.blocks[id] = 'x1';
   const ctx = domainCtx(['life']);

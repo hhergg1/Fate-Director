@@ -427,7 +427,7 @@ test('P0-3 四轨任一关闭即不泄露对应段；全关时 compose 空串且
   for (const marker of [
     '【玩家行动裁决】点数 77/100', '玩家专属裁决文案',
     '【宏观主线节奏】', '【长线远景（非本轮任务）】', arc.arcGravity,
-    '【本轮日常六轨交火】', '日常专属标记甲', '日常专属标记乙',
+    '【本轮日常七轨交火】', '日常专属标记甲', '日常专属标记乙',
     '【事件走势判定】点数 88/100', '事件专属走势文案', '同步联动',
     '【导演守则】',
   ]) {
@@ -460,7 +460,7 @@ test('P0-3 四轨任一关闭即不泄露对应段；全关时 compose 空串且
   // 日常关闭（聊天级）：日常段整体消失，事件锚定降级到故事链。
   const noDaily = composeAll({ gs: allGs, cs: { activeArc: arc, dailyEnabled: false }, arcDecision });
   assert.deepEqual(noDaily.segments.map((s) => s.key), ['playerDice', 'arc', 'eventDice', 'rules']);
-  for (const leaked of ['【本轮日常六轨交火】', '日常专属标记甲', '日常专属标记乙']) {
+  for (const leaked of ['【本轮日常七轨交火】', '日常专属标记甲', '日常专属标记乙']) {
     assert.ok(!noDaily.fullText.includes(leaked), `日常关闭仍泄露：${leaked}`);
   }
   assert.equal(noDaily.meta.valveMode, 'open');
@@ -471,12 +471,15 @@ test('P0-3 四轨任一关闭即不泄露对应段；全关时 compose 空串且
   // 日常开关是聊天级字段；全局设置完整时，聊天级关闭仍必须整段消失。
   const noDailyGlobal = composeAll({ gs: makeSettings({ dailyEnabled: true }), cs: { activeArc: arc, dailyEnabled: false }, arcDecision });
   assert.deepEqual(noDailyGlobal.segments.map((s) => s.key), ['playerDice', 'arc', 'eventDice', 'rules']);
-  assert.ok(!noDailyGlobal.fullText.includes('【本轮日常六轨交火】'));
+  assert.ok(!noDailyGlobal.fullText.includes('【本轮日常七轨交火】'));
   assert.equal(noDailyGlobal.meta.gates.dailyEnabled, false);
 
-  // 日常六轨全关：整段消失（即使 dailyEnabled 为 true）。
+  // 日常七板块全关：整段消失（即使 dailyEnabled 为 true）。
   const noDailyTracks = composeAll({
-    gs: makeSettings({ dailySubModules: { cards: false, slots: false, furnace: false, contrast: false, foreshadowing: false, negativeConstraints: false } }),
+    gs: makeSettings({
+      dailySubModules: { cards: false, slots: false, furnace: false, contrast: false, foreshadowing: false, negativeConstraints: false },
+      dailyVectorEnabled: false,
+    }),
     cs,
     arcDecision,
   });
@@ -1203,7 +1206,7 @@ test('P3-3 推进提醒/手牌浮层浏览器尺寸：桌面与窄屏宽度、�
   }
 });
 
-test('P3-4 lastTurnReport 满载四轨 + 3 条伏笔备忘时仍 < 4096B', async () => {
+test('P3-4 lastTurnReport 满载七轨 + 故事链 + 双轨骰 + 3 条伏笔备忘时仍 < 4096B', async () => {
   const host = makeHost([
     { is_user: true, mes: '门没锁，我进来了。' },
     { is_user: false, mes: '我把伞放在门口了。' },
@@ -1217,6 +1220,8 @@ test('P3-4 lastTurnReport 满载四轨 + 3 条伏笔备忘时仍 < 4096B', async
   gs.dailySelectorMode = 'random';
   gs.dailySubModules = { ...ALL_SUBS };
   gs.dailyModuleRates = { ...ALL_RATES };
+  // 七轨满载（含第 7 板块叙事镜头）+ 故事链织布 + 双轨骰 + 3 条伏笔备忘的预算。
+  gs.dailyVectorChance = 100;
   gs.arcDailyValveMode = 'unrestricted';
   gs.arcRerollOnSwipe = true;
   gs.swipePolicy = 'lock';
@@ -1295,6 +1300,7 @@ test('P3-4 lastTurnReport 满载四轨 + 3 条伏笔备忘时仍 < 4096B', async
     }
     assert.ok(fullPrompt.includes('【长线远景（非本轮任务）】'));
     assert.ok(fullPrompt.includes('【暗线潜行】'));
+    assert.ok(fullPrompt.includes('叙事镜头（'), '第 7 板块必须进入满载总令');
 
     const pendingBytes = Buffer.byteLength(JSON.stringify(report), 'utf8');
     assert.ok(pendingBytes < 4096, `准备期报告超 4096B：${pendingBytes}`);

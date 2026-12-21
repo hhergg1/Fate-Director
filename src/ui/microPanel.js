@@ -92,7 +92,7 @@ function normalizeTab(tab) {
 }
 
 const EVENT_TARGET_SHORT = { both: '联动', arc: '主线', daily: '日常', ambient: '外部' };
-const ARC_VALVE_SHORT = { escort: '护航1/6', blend: '混音3/6', open: '全开6/6' };
+const ARC_VALVE_SHORT = { escort: '护航1/7', blend: '混音3/7', open: '全开7/7' };
 const ARC_ENDING_FALLBACK = [
   { id: 'return_normal', icon: '🌿', name: '落定归常' },
   { id: 'open_hook', icon: '🪝', name: '留白暗钩' },
@@ -899,11 +899,17 @@ export function createMicroPanel({
 
     const rates = resolveDailyModuleRates(globalSettings);
     const triggerRate = Math.max(0, Math.min(100, Math.round(Number(globalSettings.triggerRate ?? 70))));
-    const allTracksOff = DAILY_TRACKS.every((track) => subs[track.key] === false);
+    const trackIsOn = (trackKey) => (trackKey === 'vectors'
+      ? globalSettings.dailyVectorEnabled !== false
+      : subs[trackKey] !== false);
+    const allTracksOff = DAILY_TRACKS.every((track) => !trackIsOn(track.key));
     // 每张卡完全自包含：独立 Toggle + 内嵌 step=1 滑块 + 可编辑数字框（无共享底部调参栏）。
     const trackCardsHtml = DAILY_TRACKS.map((track) => {
-      const on = subs[track.key] !== false;
-      const value = Math.round((Number(rates[track.key]) || 0) * 100);
+      const isVector = track.key === 'vectors';
+      const on = trackIsOn(track.key);
+      const value = isVector
+        ? Math.max(0, Math.min(100, Math.round(Number(globalSettings.dailyVectorChance ?? 50))))
+        : Math.round((Number(rates[track.key]) || 0) * 100);
       return `<div class="fd-engine-card${on ? ' fd-on' : ''}${on ? '' : ' fd-off'}" data-fd-subengine="${track.key}">
         <div class="fd-engine-card-head">
           <span class="fd-engine-card-name">${track.icon} ${track.name}</span>
@@ -1535,7 +1541,7 @@ export function createMicroPanel({
         </button>`
       : `<div class="fd-hand-strip fd-hand-strip-rest">
           <span class="fd-hand-strip-state">${subState === 'finale_afterglow' ? '🌙 无限余韵（日常6轨全开）' : '🫧 本轮呼吸（日常6轨全开）'}</span>
-          <span class="fd-hand-strip-text">${escapeHtml(beat.beatFocusNote || '把整轮让给日常六轨，由主线压舱石轻轻牵引。')}</span>
+          <span class="fd-hand-strip-text">${escapeHtml(beat.beatFocusNote || '把整轮让给日常七轨，由主线压舱石轻轻牵引。')}</span>
           <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_draw_one" ${disabledAttr} title="立即为这一节摸一张牌">＋ 摸一招</button>
         </div>`;
     const beatSegments = beats.map((item, index) => {
@@ -2351,13 +2357,16 @@ export function createMicroPanel({
     // 6 卡完全自包含：只有独立 Toggle 启停；滑块 / 数字框拖动期间零重绘、零落盘。
     const syncAllOffRow = () => {
       const gs = getGlobalSettings();
-      const allOff = DAILY_TRACKS.every((track) => gs.dailySubModules?.[track.key] === false);
+      const allOff = DAILY_TRACKS.every((track) => (track.key === 'vectors'
+        ? gs.dailyVectorEnabled === false
+        : gs.dailySubModules?.[track.key] === false));
       const emptyRow = el.querySelector('#fd_daily_all_off');
       if (emptyRow) emptyRow.hidden = !allOff;
     };
     const commitTrackValue = (key, value) => {
       const gs = getGlobalSettings();
-      gs.dailyModuleRates = { ...resolveDailyModuleRates(gs), [key]: value / 100 };
+      if (key === 'vectors') gs.dailyVectorChance = value;
+      else gs.dailyModuleRates = { ...resolveDailyModuleRates(gs), [key]: value / 100 };
       saveGlobalSettings(host);
     };
     for (const range of el.querySelectorAll('[data-fd-engine-range]')) {
@@ -2394,7 +2403,8 @@ export function createMicroPanel({
       const key = box.getAttribute('data-fd-engine-toggle');
       box.addEventListener('change', () => {
         const gs = getGlobalSettings();
-        gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: box.checked };
+        if (key === 'vectors') gs.dailyVectorEnabled = box.checked;
+        else gs.dailySubModules = { ...(gs.dailySubModules || {}), [key]: box.checked };
         const card = box.closest('[data-fd-subengine]');
         card?.classList.toggle('fd-on', box.checked);
         card?.classList.toggle('fd-off', !box.checked);
@@ -2449,6 +2459,8 @@ export function createMicroPanel({
         cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true,
       };
       gs.dailyModuleRates = { ...DEFAULT_DAILY_MODULE_RATES };
+      gs.dailyVectorEnabled = true;
+      gs.dailyVectorChance = 50;
       clearPromptSlots();
       saveGlobalSettings(host);
       onStateChanged?.();

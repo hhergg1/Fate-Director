@@ -83,11 +83,26 @@ export function normalizeDailyModuleRates(value, fallback = DEFAULT_DAILY_MODULE
   const src = asObjectOrNull(value) || {};
   const out = {};
   for (const track of DAILY_TRACKS) {
+    // 叙事镜头的概率来自独立字段 dailyVectorChance，绝不重复存进 dailyModuleRates。
+    if (track.key === 'vectors') continue;
     const raw = Number(src[track.key]);
     const base = Number(fallback?.[track.key]);
     out[track.key] = Number.isFinite(raw)
       ? Math.max(0, Math.min(1, raw))
       : (Number.isFinite(base) ? Math.max(0, Math.min(1, base)) : track.rate);
+  }
+  return out;
+}
+
+/** 第 7 板块「叙事镜头」最近 4 轮去重记录（只存维度 id，不存正文）。 */
+function normalizeRecentDailyVectorIds(value, max = 4) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    const id = typeof item === 'string' ? item.trim().slice(0, 16) : '';
+    if (!id || out.includes(id)) continue;
+    out.push(id);
+    if (out.length >= max) break;
   }
   return out;
 }
@@ -913,6 +928,9 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     },
     normalize: normalizeDailySubModules,
   },
+  // v1.5：第 7 板块「叙事镜头（16 维向量）」独立开关与概率；词库与冷却与故事链 14 维完全隔离。
+  dailyVectorEnabled: { default: true, normalize: asBool },
+  dailyVectorChance: { default: 50, normalize: asInt(0, 100) },
   // v1.1.0：6 轨独立概率（并行齐交火的唯一概率源）。
   dailyModuleRates: {
     default: { ...DEFAULT_DAILY_MODULE_RATES },
@@ -976,6 +994,8 @@ export const CHAT_STATE_SCHEMA = {
   stagedRoll: { default: null, normalize: asObjectOrNull },
   diceAutoEveryTurn: { default: false, normalize: asBool },
   dailyEnabled: { default: true, normalize: asBool },
+  // 第 7 板块「叙事镜头」最近 4 轮维度 id（Swipe 不推进，commit 后截断）。
+  recentDailyVectorIds: { default: [], normalize: (value) => normalizeRecentDailyVectorIds(value) },
   arcDailyMode: { default: 'coexist_full', normalize: asEnum(['coexist_full', 'coexist_l1', 'arc_only']) },
   // ---- v5.1 调度状态（全部有界、可序列化，旧档缺字段即取默认值） ----
   phaseCursors: { default: createDefaultPhaseCursors, normalize: normalizePhaseCursors },

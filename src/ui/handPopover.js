@@ -327,7 +327,7 @@ export function createHandPopover({
       : '';
 
     const restBtn = state === 'play_weave'
-      ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="rest" ${disabledAttr} title="${escapeHtml(actionTitle || '把本轮让给日常 6 轨全开')}">🃏 收起本轮</button>`
+      ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="rest" ${disabledAttr} title="${escapeHtml(actionTitle || '把本轮让给日常 7 轨全开')}">🃏 收起本轮</button>`
       : '';
 
     rootEl.innerHTML = `

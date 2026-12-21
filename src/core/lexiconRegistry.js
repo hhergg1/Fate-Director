@@ -656,6 +656,7 @@ function domainMatches(domains, ctx, strict = false) {
 }
 
 function dailyTrackOn(gs, trackKey) {
+  if (trackKey === 'vectors') return gs?.dailyVectorEnabled !== false;
   const sub = asObj(gs?.dailySubModules);
   return sub[trackKey] !== false;
 }
@@ -694,7 +695,7 @@ export function inspectItemTriggerStatus(kind, item, gs = {}, chatState = {}) {
     const ctx = activeDomainSet(gs, chatState);
     const trackKeyByKind = {
       dailyCard: 'cards', dailyModule: 'cards', slot: 'slots', furnace: 'furnace', contrast: 'contrast',
-      foreshadowing: 'foreshadowing', negative: 'negativeConstraints', dailyVector: 'cards',
+      foreshadowing: 'foreshadowing', negative: 'negativeConstraints', dailyVector: 'vectors',
     };
     const trackKey = trackKeyByKind[normalizedKind];
     if (trackKey && !dailyTrackOn(gs, trackKey)) return right('对应日常分轨已关闭');
@@ -725,7 +726,9 @@ export function inspectItemTriggerStatus(kind, item, gs = {}, chatState = {}) {
       return yes();
     }
     if (normalizedKind === 'dailyVector') {
-      if (ctx.activeModules.length === 0) return right('没有开启中的日常大类');
+      const chance = Number(gs?.dailyVectorChance);
+      if (!Number.isFinite(chance) || chance <= 0) return right('叙事镜头概率为 0');
+      if (ctx.isPureSolo && item.allowSolo === false) return right('当前为纯单人独处态，该镜头未开放独处');
       return yes();
     }
     if (normalizedKind === 'slotTable') {

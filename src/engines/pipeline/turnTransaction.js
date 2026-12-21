@@ -644,6 +644,15 @@ export function createTurnTransactionManager({
         // 兼容旧单轨对象：顶层字段也结算一次（幂等）。
         applyShuffleUpdate(chatState, st.shuffleUpdate);
         applyForeshadowEffects(chatState, st);
+        // 第 7 板块「叙事镜头」：只记真正落地的维度，最近 4 轮去重，Swipe 不推进。
+        const vectorIds = items
+          .filter((item) => item?.track === 'vectors' && item.id)
+          .map((item) => item.id);
+        if (st.kind === 'vector' && st.cardId) vectorIds.push(st.cardId);
+        if (vectorIds.length > 0) {
+          const merged = [...vectorIds, ...(Array.isArray(chatState.recentDailyVectorIds) ? chatState.recentDailyVectorIds : [])];
+          chatState.recentDailyVectorIds = [...new Set(merged)].slice(0, 4);
+        }
         if (globalSettings.cooldownOnHighLevel && (st.level === 'L2' || st.level === 'L3')) chatState.cooldownTurns = 1;
       } else {
         if (chatState.cooldownTurns > 0) chatState.cooldownTurns = Math.max(0, chatState.cooldownTurns - 1);

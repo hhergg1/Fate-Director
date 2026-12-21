@@ -12,7 +12,7 @@ import { EVENT_TARGET_SHORT } from '../promptComposer.js';
 const TRACK_META = Object.freeze([
   { key: 'playerDice', icon: '🎲', label: '玩家行动骰' },
   { key: 'arc', icon: '📖', label: '故事链' },
-  { key: 'daily', icon: '🃏', label: '日常 v6.0' },
+  { key: 'daily', icon: '🃏', label: '日常 · 七板块' },
   { key: 'eventDice', icon: '🌍', label: '事件骰' },
 ]);
 
@@ -104,10 +104,18 @@ function segmentsHtml(view) {
   if (segments.length === 0) {
     return '<div class="fd-inspector-empty">当前没有可展示的总令。发送一轮或开启故事链 / 日常 / 骰子后，这里会出现真实内容。</div>';
   }
+  const lensBadges = (text) => {
+    const raw = String(text || '');
+    const badges = [];
+    if (/叙事镜头（/.test(raw)) badges.push('<span class="fd-inspector-lens-badge fd-lens-daily">叙事镜头（日常）</span>');
+    if (/镜头切口：/.test(raw)) badges.push('<span class="fd-inspector-lens-badge fd-lens-story">14维镜头（故事链）</span>');
+    return badges.join('');
+  };
   return `<div class="fd-inspector-segments">${segments.map((segment) => `
     <section class="fd-inspector-seg" data-seg-key="${escapeHtml(segment.key || 'segment')}" style="--fd-seg-color:${escapeHtml(segment.color || '#9aa3b5')};">
       <header class="fd-inspector-seg-head">
         <span class="fd-inspector-seg-title">${escapeHtml(segment.label || segment.key || '片段')}</span>
+        ${lensBadges(segment.text)}
         ${segment.source ? `<span class="fd-inspector-seg-source">${escapeHtml(segment.source)}</span>` : ''}
         ${segment.placeholder ? '<span class="fd-inspector-placeholder-tag">发送时动态抽选</span>' : ''}
       </header>

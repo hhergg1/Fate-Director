@@ -176,9 +176,10 @@ test('F1-4 题材锁：锁单内题材在权重池抽选中绝不出现（含预
 
 // ---------------------------------------------------------------- 6 项独立概率
 
-test('F2-1 6 项全开全 100%：总阀命中后同轮多轨叠加（绝非 4 选 1）', async () => {
+test('F2-1 7 项全开全 100%：总阀命中后同轮多轨叠加（绝非 4 选 1）', async () => {
   const gs = createDefaultGlobalSettings();
   gs.triggerRate = 100;
+  gs.dailyVectorChance = 100;
   gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
   gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
   const runtime = await runtimeFor(gs);
@@ -189,7 +190,7 @@ test('F2-1 6 项全开全 100%：总阀命中后同轮多轨叠加（绝非 4 �
     const res = runOnce({ gs, runtime, cs, seed: i + 1 });
     assert.equal(res.triggered, true);
     const tracks = res.items.map((item) => item.track);
-    assert.equal(tracks.length, 6, `第 ${i} 轮应 6 轨齐发：${tracks.join(',')}`);
+    assert.equal(tracks.length, ALL_KEYS.length, `第 ${i} 轮应 7 轨齐发：${tracks.join(',')}`);
     assert.deepEqual(new Set(tracks), new Set(ALL_KEYS));
   }
 });
@@ -253,6 +254,7 @@ test('F2-5 6 项全关：安全空跑，不抛错', async () => {
   const gs = createDefaultGlobalSettings();
   gs.triggerRate = 100;
   gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, false]));
+  gs.dailyVectorEnabled = false;
   const runtime = await runtimeFor(gs);
   const cs = createDefaultChatState();
   const res = runOnce({ gs, runtime, cs });
@@ -262,6 +264,7 @@ test('F2-5 6 项全关：安全空跑，不抛错', async () => {
 
 test('F2-6 手抽预览：复用同一套独立判定，多轨结果一并预览', async () => {
   const gs = createDefaultGlobalSettings();
+  gs.dailyVectorChance = 100;
   gs.dailyModuleRates = Object.fromEntries(ALL_KEYS.map((key) => [key, 1]));
   gs.dailySubModules = Object.fromEntries(ALL_KEYS.map((key) => [key, true]));
   const runtime = await runtimeFor(gs);
@@ -284,6 +287,7 @@ test('F2-7 禁令只在确实有产出时附带：无主事件时绝不单独成
   gs.dailyModuleRates.foreshadowing = 0;
   // 错频不依赖题材模块，必须一并关掉才能构造「零产出」。
   gs.dailySubModules = { cards: true, slots: true, furnace: true, contrast: false, foreshadowing: true, negativeConstraints: true };
+  gs.dailyVectorEnabled = false;
   const runtime = await runtimeFor(gs);
   const cs = createDefaultChatState();
   cs.blocks = allBlocksOff();

@@ -1,10 +1,10 @@
 /**
- * 四轨总控编排纯函数层：故事链 × 日常 v6.0 六轨 × 双轨骰子。
+ * 四轨总控编排纯函数层：故事链 × 日常七板块 × 双轨骰子。
  *
  * 三档分流阀：
- *   escort（🛡️ 护航 1/6） 仅 negativeConstraints
- *   blend （🎛️ 混音 3/6）  contrast + foreshadowing + negativeConstraints
- *   open  （⚡ 全开 6/6）  六轨全部放行
+ *   escort（🛡️ 护航 1/7） 仅 negativeConstraints
+ *   blend （🎛️ 混音 3/7）  contrast + foreshadowing + negativeConstraints
+ *   open  （⚡ 全开 7/7）  七板块全部放行
  *
  * 所有函数零 IO、零副作用，且不改变骰子算法 / 概率配置。
  */
@@ -13,9 +13,9 @@ import { resolveArcSubState } from './arcWeave.js';
 export const DAILY_VALVE_MODES = Object.freeze(['escort', 'blend', 'open']);
 
 export const VALVE_LABELS = Object.freeze({
-  escort: '🛡️ 护航 1/6',
-  blend: '🎛️ 混音 3/6',
-  open: '⚡ 全开 6/6',
+  escort: '🛡️ 护航 1/7',
+  blend: '🎛️ 混音 3/7',
+  open: '⚡ 全开 7/7',
 });
 
 export const VALVE_ALLOWED_TRACKS = Object.freeze({
@@ -24,9 +24,9 @@ export const VALVE_ALLOWED_TRACKS = Object.freeze({
   open: null,
 });
 
-/** 整套 v6.0 的 6 个玩法键（顺序与 DAILY_TRACKS 保持一致）。 */
+/** 整套日常七板块的玩法键（顺序与 DAILY_TRACKS 保持一致）。 */
 export const ALL_DAILY_TRACKS = Object.freeze([
-  'cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints',
+  'cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'vectors', 'negativeConstraints',
 ]);
 
 /**

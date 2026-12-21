@@ -186,9 +186,9 @@ test('O1 三档分流阀：七子态映射、暂停/关闭/不护航/手挂豁�
   assert.deepEqual(resolveEscortNegativeDomains({ arcDomains: ['romance', 'world'] }, ['life']), ['*', 'romance', 'world', 'life']);
   const plantArc = { ...arc, stageIndex: 0, turnsInBeat: 0, pivotArmed: false, manualRestOverride: null };
   assert.equal(shouldYieldDailyToArc({ activeArc: plantArc, globalSettings: {} }).valveMode, 'escort');
-  assert.equal(VALVE_LABELS.escort.includes('1/6'), true);
-  assert.equal(VALVE_LABELS.blend.includes('3/6'), true);
-  assert.equal(VALVE_LABELS.open.includes('6/6'), true);
+  assert.equal(VALVE_LABELS.escort.includes('1/7'), true);
+  assert.equal(VALVE_LABELS.blend.includes('3/7'), true);
+  assert.equal(VALVE_LABELS.open.includes('7/7'), true);
 });
 
 test('O2 事件骰四态锚定真值表：ambient / arc / daily / both 与余韵让位', () => {
@@ -207,14 +207,14 @@ test('O2 事件骰四态锚定真值表：ambient / arc / daily / both 与余韵
   assert.equal(EVENT_TARGET_LABELS.both, '同步联动：故事链 + 日常火花');
 });
 
-test('O3 本地日常按阀位放行：escort 仅减法、blend 仅三轨、open 六轨；保底不泄漏禁用轨', () => {
+test('O3 本地日常按阀位放行：escort 仅减法、blend 仅三轨、open 七轨；保底不泄漏禁用轨', () => {
   const gs = makeSettings({ dailySelectorMode: 'random' });
   const runtimeData = makeRuntime(gs);
   const probe = makeProbe();
   const attempts = {
     escort: { allowed: ['negativeConstraints'], must: [] },
     blend: { allowed: ['contrast', 'foreshadowing', 'negativeConstraints'], must: ['contrast', 'negativeConstraints'] },
-    open: { allowed: ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints'], must: ['cards', 'contrast'] },
+    open: { allowed: ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'vectors', 'negativeConstraints'], must: ['cards', 'contrast'] },
   };
   for (const valveMode of ['escort', 'blend', 'open']) {
     let sawAny = false;
@@ -349,7 +349,7 @@ test('P1 决策管线严格 1 次 HTTP：1 HTTP / ≤60 题 / 五段总令 / 报
   const meta = new Map(report.segmentsMeta.map((m) => [m.key, m]));
   assert.deepEqual([...meta.keys()].sort(), ['arc', 'daily', 'rules'].sort());
   assert.equal(meta.get('arc').source, '故事链 · 织布引擎');
-  assert.equal(meta.get('daily').source, '日常 v6.0');
+  assert.equal(meta.get('daily').source, '日常 · 七板块');
   assert.equal(meta.get('rules').label, '导演守则');
   assert.equal(report.valveMode, 'blend');
   assert.equal(report.eventDieTarget, 'both');

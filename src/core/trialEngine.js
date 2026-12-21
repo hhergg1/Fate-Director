@@ -10,6 +10,7 @@ import {
   buildCardDecision,
   buildContrastDecision,
   buildDailyBundle,
+  buildDailyVectorDecision,
   buildFurnaceDecision,
   buildSlotDecision,
   buildSubtractionDecision,
@@ -146,7 +147,7 @@ function dailyItemForTrack(track, item, runtimeData, chatState, foreshadowMode =
         triggered: true,
         kind: 'seed_branch',
         moduleId: 'world_alive',
-        moduleName: '跨轮伏笔',
+        moduleName: '分支伏笔',
         moduleIcon: '🌱',
         cardId: seed.id || 'trial_seed',
         title: `伏笔回收·${seed.name || seed.id || '试演'}`,
@@ -163,7 +164,7 @@ function dailyItemForTrack(track, item, runtimeData, chatState, foreshadowMode =
       triggered: true,
       kind: 'seed_stage1',
       moduleId: 'world_alive',
-      moduleName: '跨轮伏笔',
+        moduleName: '分支伏笔',
       moduleIcon: '🌱',
       cardId: seed.id || 'trial_seed',
       title: `轻埋伏笔·${seed.name || seed.id || '试演'}`,
@@ -183,6 +184,9 @@ function dailyItemForTrack(track, item, runtimeData, chatState, foreshadowMode =
     });
     return toDailyBundleItem('negativeConstraints', decision);
   }
+  if (track === 'vectors') {
+    return toDailyBundleItem('vectors', buildDailyVectorDecision(item));
+  }
   return null;
 }
 
@@ -193,7 +197,7 @@ export function normalizeForeshadowMode(mode) {
 }
 
 /**
- * 日常六轨试演。返回 { ok, prompt, summary, meta } 或 { ok:false, message }。
+ * 日常七轨试演。返回 { ok, prompt, summary, meta } 或 { ok:false, message }。
  */
 export function runDailyTrial({
   track,

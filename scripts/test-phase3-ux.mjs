@@ -857,7 +857,7 @@ test('UI-V2-5 运行态与手牌浮层：顶栏小气泡、锁牌、换一招、
     const panel = await openArcTab(ui);
     assert.equal(panel.querySelectorAll('.fd-arc-beat-seg').length, 4);
     assert.match(panel.querySelector('.fd-arc-headline-title').textContent, /第1幕/);
-    assert.match(panel.querySelector('.fd-arc-valve').textContent, /护航 1\/6/);
+    assert.match(panel.querySelector('.fd-arc-valve').textContent, /护航 1\/7/);
     assert.ok(panel.querySelector('.fd-hand-strip'), '有牌时应显示手牌条');
     assert.ok(panel.querySelector('#fd_arc_pivot_toggle'), '非末节显示下轮收口');
     assert.ok(panel.querySelector('#fd_arc_skip_next'), '非末节显示直接进下节');
@@ -968,7 +968,7 @@ test('UI-V2-6 迷雾与暗牌：默认毛玻璃遮罩、偷看、暗牌遮罩与
     assert.equal(arc.pendingHand.twistAction?.mode, 'reveal');
     ui.refresh();
     await openArcTab(ui);
-    assert.match(panelRoot(ui).querySelector('.fd-arc-valve').textContent, /混音 3\/6/);
+    assert.match(panelRoot(ui).querySelector('.fd-arc-valve').textContent, /混音 3\/7/);
     click(ui.dom.body.querySelector('.fd-hand-bubble'), ui.dom.body.querySelector('.fd-hand-bubble'));
     let popover = ui.dom.body.querySelector('.fd-hand-popover');
     assert.ok(popover.querySelector('.fd-hand-fog'), '迷雾开启时必须整体遮罩');

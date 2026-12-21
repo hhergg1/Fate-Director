@@ -157,6 +157,7 @@ test('V52-5 8 套快捷预设：权重键全部合法且 banter_turn 分布合�
 test('V52-6 6 个子模块逐项开关：关闭即该轨 0 产出', async () => {
   const base = await loadBaseData();
   const gs = settings({ ammoWeights: { card: 100, slot: 0, furnace: 0 } });
+  gs.dailyVectorEnabled = false;
   const runtime = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
 
@@ -194,6 +195,7 @@ test('V52-7 6 轨全关：日常安全空跑、不抛错', async () => {
   gs.dailySubModules = {
     cards: false, slots: false, furnace: false, contrast: false, foreshadowing: false, negativeConstraints: false,
   };
+  gs.dailyVectorEnabled = false;
   for (let i = 0; i < 20; i += 1) {
     const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 1) });
     assert.equal(res.triggered, false);
@@ -208,13 +210,14 @@ test('V52-7 6 轨全关：日常安全空跑、不抛错', async () => {
   assert.equal(lone.reason, 'empty_pool');
 });
 
-test('V52-8 五段总令日常段：单层日常火花，多层六轨交火并按固定轨序渲染', async () => {
+test('V52-8 五段总令日常段：单层日常火花，多层七轨交火并按固定轨序渲染', async () => {
   const base = await loadBaseData();
   const gs = settings();
+  gs.dailyVectorChance = 100;
   gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 1, negativeConstraints: 1 };
   const runtime = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
-  const LAYER_ORDER = ['- 主事件：', '- 节奏槽：', '- 错频反差：', '- 灵感佐料（仅神态/措辞）：', '- 伏笔暗线：'];
+  const LAYER_ORDER = ['- 主题卡：', '- 填空造句：', '- 错频反差：', '- 灵感碰撞（仅神态/措辞）：', '- 分支伏笔：', '- 叙事镜头（'];
   let singles = 0;
   let multis = 0;
   for (let i = 0; i < 120; i += 1) {
@@ -224,7 +227,7 @@ test('V52-8 五段总令日常段：单层日常火花，多层六轨交火并�
     assert.ok(!cue.includes('【玩家行动裁决】'), '日常块绝不可混入命运骰');
     assert.ok((res.items || []).length >= 2, '全开时必须多轨齐交火');
     multis += 1;
-    assert.ok(cue.includes('【本轮日常六轨交火】'), `多层必须走六轨交火段：${cue}`);
+    assert.ok(cue.includes('【本轮日常七轨交火】'), `多层必须走七轨交火段：${cue}`);
     const positions = LAYER_ORDER.map((label) => cue.indexOf(label)).filter((idx) => idx >= 0);
     assert.deepEqual(positions, [...positions].sort((a, b) => a - b), `日常轨序错乱：${cue}`);
     if ((res.items || []).some((item) => item.track === 'negativeConstraints')) {
@@ -235,6 +238,7 @@ test('V52-8 五段总令日常段：单层日常火花，多层六轨交火并�
   assert.ok(multis > 0, '必须覆盖多层齐交火路径');
 
   // 单层路径：只留事件卡，绝不出现融合头。
+  gs.dailyVectorEnabled = false;
   gs.dailyModuleRates = { cards: 1, slots: 0, furnace: 0, contrast: 0, foreshadowing: 0, negativeConstraints: 0 };
   for (let i = 0; i < 60; i += 1) {
     const res = planSingleTurn(cs, gs, runtime, flatProbe, { forceTrigger: true, rng: mulberry32(i + 500) });
@@ -242,7 +246,7 @@ test('V52-8 五段总令日常段：单层日常火花，多层六轨交火并�
     const cue = composeCuePrompt({ singleDecision: res, directiveStrength: 'standard' });
     assert.equal((res.items || []).length, 1, '只开一轨时只能单层');
     assert.ok(cue.includes('【本轮日常火花】'), `单层必须渲染日常火花：${cue}`);
-    assert.ok(!cue.includes('【本轮日常六轨交火】') && !cue.includes('【日常协同催化（节流混音）】'), `单层不得冒充多层/混音头：${cue}`);
+    assert.ok(!cue.includes('【本轮日常七轨交火】') && !cue.includes('【日常协同催化（节流混音）】'), `单层不得冒充多层/混音头：${cue}`);
     singles += 1;
   }
   assert.ok(singles > 0, '必须覆盖单层路径');
@@ -296,6 +300,7 @@ test('V52-11 伏笔：并发上限 1、关开关冻结、重开续跑', async ()
   const gs = settings();
   const runtime = getMergedRuntimeData(base, gs);
   const cs = getChatState(createMockHost());
+  gs.dailyVectorEnabled = false;
   gs.dailySubModules = onlySub('foreshadowing');
 
   cs.activeForeshadowing = { id: 'seed_01', turnsLeft: 3, plantedTurn: 1 };

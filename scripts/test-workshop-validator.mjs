@@ -1543,21 +1543,22 @@ function buildTrialRuntime(pack, merged) {
   };
 }
 
-test('试演联动：日常六轨自定义条目可试演；负向仅守则；禁注入状态拒绝合成', () => {
+test('试演联动：日常七轨自定义条目可试演；负向仅守则；禁注入状态拒绝合成', () => {
   const pack = makeCanonicalPack();
   const res = validatePack(pack, mergedBase);
   validResult(res);
   const out = res.pack;
   const runtimeData = buildTrialRuntime(out, mergedBase);
 
-  // 六轨 key 与规范包条目一一对应
-  assert.deepEqual([...DAILY_TRACK_KEYS], ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints']);
+  // 七轨 key 与规范包条目一一对应
+  assert.deepEqual([...DAILY_TRACK_KEYS], ['cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'vectors', 'negativeConstraints']);
   const items = {
     cards: out.daily.cards[0],
     slots: out.daily.slots[0],
     furnace: out.daily.furnaces[0],
     contrast: out.daily.contrasts[0],
     foreshadowing: out.daily.foreshadowings[0],
+    vectors: mergedBase.daily.gravityDimensions[0],
     negativeConstraints: out.daily.negatives[0],
   };
   const expectPattern = {
@@ -1566,6 +1567,7 @@ test('试演联动：日常六轨自定义条目可试演；负向仅守则；�
     furnace: /喘息|递茶|续水|落座|抬眼|收声|转身|轻咳|茶烟|茶沫|雨声|竹帘|灯影|旧账|杯沿|檐角/,
     contrast: /茶桌下的暗流|茶肆闲聊|彼此试探/,
     foreshadowing: /斗笠|茶票|桂花糕|茶博士/,
+    vectors: /叙事镜头（/,
     negativeConstraints: /禁止在茶馆里直接掀桌/,
   };
   for (const track of DAILY_TRACK_KEYS) {

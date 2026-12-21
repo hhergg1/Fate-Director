@@ -2,7 +2,7 @@
  * 日常多元化纯函数库（v1.1.0 / 词库 v5.2）。
  *
  * 单一职责：把「日常这一轮到底产出什么」拆成 6 条可独立开关、独立概率、并行齐交火的轨道——
- *   现成事件卡 / 三段拼剧情 / 双词给灵感 / 气氛反差 / 跨轮伏笔 / 防套路禁令
+ *   主题卡 / 填空造句 / 灵感碰撞 / 错频反差 / 分支伏笔 / 叙事镜头 / 导演减法
  * 每轮每条轨各自掷点，命中即叠加，产出统一收进组合包（items[]）。
  *
  * 全部函数不读写外部状态、不访问 DOM、不依赖 SillyTavern，且一律支持注入 rng，
@@ -25,7 +25,7 @@ import {
 } from './scheduling.js';
 
 export const DAILY_SUBMODULE_KEYS = Object.freeze([
-  'cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negativeConstraints',
+  'cards', 'slots', 'furnace', 'contrast', 'foreshadowing', 'vectors', 'negativeConstraints',
 ]);
 
 /** 伏笔埋设概率（dailyModuleRates 缺省时的兜底；沿用 v5.1 的 12%）。 */
@@ -67,12 +67,14 @@ export function resolveDailySubModules(globalSettings, runtimeData = null) {
   const src = globalSettings?.dailySubModules || {};
   const hasContrast = (runtimeData?.singleTurnPool?.contrastFormulas || []).length > 0;
   const hasConstraints = (runtimeData?.singleTurnPool?.negativeConstraints || []).length > 0;
+  const hasVectors = (runtimeData?.singleTurnPool?.gravityDimensions || []).length > 0;
   return {
     cards: src.cards !== false,
     slots: src.slots !== false,
     furnace: src.furnace !== false,
     contrast: src.contrast !== false && (runtimeData ? hasContrast : true),
     foreshadowing: src.foreshadowing !== false,
+    vectors: globalSettings?.dailyVectorEnabled !== false && (runtimeData ? hasVectors : true),
     negativeConstraints: src.negativeConstraints !== false && (runtimeData ? hasConstraints : true),
   };
 }
@@ -422,7 +424,7 @@ export function maturedForeshadow({ chatState, runtimeData }) {
     triggered: true,
     kind: 'seed_branch',
     moduleId: 'world_alive',
-    moduleName: '跨轮伏笔',
+    moduleName: '分支伏笔',
     moduleIcon: '🌱',
     cardId: seed.id,
     title: `伏笔回收·${seed.name}`,
@@ -451,7 +453,7 @@ export function plantForeshadow({ chatState, runtimeData, probe, rng = Math.rand
     triggered: true,
     kind: 'seed_stage1',
     moduleId: 'world_alive',
-    moduleName: '跨轮伏笔',
+    moduleName: '分支伏笔',
     moduleIcon: '🌱',
     cardId: seed.id,
     title: `轻埋伏笔·${seed.name}`,
@@ -476,14 +478,20 @@ const TRACK_SHORT_LABELS = Object.freeze({
   furnace: '双词',
   contrast: '反差',
   foreshadowing: '伏笔',
+  vectors: '镜头',
   negativeConstraints: '禁令',
 });
 
-/** 读出 6 轨独立概率：缺键回落默认，永远钳位 0..1。 */
+/** 读出 7 轨独立概率：缺键回落默认，永远钳位 0..1；叙事镜头读 dailyVectorChance（0..100）。 */
 export function resolveDailyModuleRates(globalSettings) {
   const src = globalSettings?.dailyModuleRates || {};
   const out = {};
   for (const track of DAILY_TRACKS) {
+    if (track.key === 'vectors') {
+      const chance = Number(globalSettings?.dailyVectorChance);
+      out.vectors = Number.isFinite(chance) ? Math.max(0, Math.min(1, chance / 100)) : 0.5;
+      continue;
+    }
     const n = Number(src[track.key]);
     out[track.key] = Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : track.rate;
   }
@@ -625,6 +633,15 @@ const TRACK_ATTEMPTS = {
     });
     return planted ? toItem('foreshadowing', planted) : null;
   },
+  vectors(ctx) {
+    const dim = drawDailyVectorDimension({
+      runtimeData: ctx.runtimeData,
+      chatState: ctx.chatState,
+      domainContext: ctx.domainContext,
+      rng: ctx.rng,
+    });
+    return dim ? toItem('vectors', buildDailyVectorDecision(dim)) : null;
+  },
   negativeConstraints(ctx) {
     const constraints = (ctx.runtimeData?.singleTurnPool?.negativeConstraints || [])
       .filter((c) => domainAllowed(c.domains, ctx.domainContext));
@@ -638,6 +655,107 @@ const TRACK_ATTEMPTS = {
     return toItem('negativeConstraints', buildSubtractionDecision(picked));
   },
 };
+
+/** 16 维叙事镜头的可执行运镜引导（约 20–40 字，超长安全截断）。 */
+function vectorGuideText(dim) {
+  const guide = String(dim?.guide || '').replace(/\s+/g, ' ').trim();
+  if (!guide) return '';
+  const chars = Array.from(guide);
+  return chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : guide;
+}
+
+/**
+ * 抽一条叙事镜头：跳过屏蔽维度，4 轮内不重复（池耗尽才回退），
+ * 纯单人独处时优先 allowSolo !== false 且措辞中性的维度。
+ */
+export function drawDailyVectorDimension({ runtimeData, chatState, domainContext, rng = Math.random } = {}) {
+  const all = (runtimeData?.singleTurnPool?.gravityDimensions || [])
+    .filter((d) => d && d.id && d._disabled !== true && vectorGuideText(d));
+  if (all.length === 0) return null;
+  const recent = new Set(Array.isArray(chatState?.recentDailyVectorIds) ? chatState.recentDailyVectorIds : []);
+  let pool = all.filter((d) => !recent.has(d.id));
+  if (pool.length === 0) pool = all;
+  if (domainContext?.isPureSolo) {
+    const solo = pool.filter((d) => d.allowSolo !== false);
+    if (solo.length > 0) pool = solo;
+  }
+  return pickWeighted(pool, (d) => d.weight, rng);
+}
+
+/** 把抽中的维度包装成与其余 6 轨完全同构的日常决策。 */
+export function buildDailyVectorDecision(dim) {
+  if (!dim) return null;
+  const guide = vectorGuideText(dim);
+  return {
+    triggered: true,
+    kind: 'vector',
+    cardId: dim.id,
+    title: dim.name || dim.id,
+    moduleId: 'narrative_lens',
+    moduleName: '叙事镜头',
+    moduleIcon: '🎚️',
+    level: 'L1',
+    focus: dim.id,
+    cueText: `叙事镜头（${dim.name || dim.id}）：${guide}`,
+    lens: { id: dim.id, name: dim.name || dim.id, guide },
+  };
+}
+
+/** 兼容旧单轨对象的条目映射（与 promptComposer 的兜底口径一致，避免补镜头时丢主线）。 */
+function baseItemOfSingleDecision(decision) {
+  if (!decision) return null;
+  if (decision.kind === 'subtraction' || decision.moduleId === 'negativeConstraints' || decision.subtraction) {
+    return {
+      track: 'negativeConstraints',
+      text: decision.cueText || '',
+      title: decision.subtraction?.label || decision.title || '',
+      subtraction: decision.subtraction || null,
+    };
+  }
+  if (decision.foreshadow) return { track: 'foreshadowing', text: decision.cueText || '', foreshadow: decision.foreshadow };
+  if (decision.contrast) return { track: 'contrast', text: decision.cueText || '', contrast: decision.contrast };
+  return {
+    track: 'cards',
+    text: decision.cueText || '',
+    title: decision.title || '',
+    moduleId: decision.moduleId || '',
+  };
+}
+
+/**
+ * 决策模型胜出后补齐第 7 板块（零决策配额）：只在不走本地日常流程的路径调用。
+ * 返回新对象；不满足闸门 / 未掷中 / 已有镜头时原样返回。
+ */
+export function attachDailyVector(decision, {
+  chatState = {},
+  globalSettings = {},
+  runtimeData = null,
+  domainContext = null,
+  valveMode = 'open',
+  rng = Math.random,
+} = {}) {
+  if (!decision || decision.triggered !== true) return decision;
+  if (valveMode !== 'open') return decision;
+  if (globalSettings?.enabled === false || chatState?.dailyEnabled === false) return decision;
+  if (globalSettings?.dailyVectorEnabled === false) return decision;
+  const chance = Math.max(0, Math.min(100, Number(globalSettings?.dailyVectorChance ?? 50)));
+  if (chance <= 0 || !(rng() * 100 < chance)) return decision;
+  const existing = Array.isArray(decision.items) ? decision.items : [];
+  if (existing.some((item) => item?.track === 'vectors')) return decision;
+  const baseItems = existing.length > 0
+    ? existing
+    : [baseItemOfSingleDecision(decision)].filter(Boolean);
+  if (baseItems.length === 0) return decision;
+  const dim = drawDailyVectorDimension({ runtimeData, chatState, domainContext, rng });
+  const vectorItem = dim ? toDailyBundleItem('vectors', buildDailyVectorDecision(dim)) : null;
+  if (!vectorItem) return decision;
+  const originalCue = decision.cueText || '';
+  return {
+    ...decision,
+    items: [...baseItems, vectorItem],
+    cueText: [originalCue, vectorItem.text].filter(Boolean).join('；'),
+  };
+}
 
 function pickModuleForTrack(ctx) {
   const eligibleMods = getEffectiveModuleWeights(ctx.chatState, ctx.globalSettings, ctx.runtimeData, ctx.probe);
@@ -655,6 +773,10 @@ function isTrackAvailable(key, ctx) {
   if (key === 'negativeConstraints') return (ctx.runtimeData?.singleTurnPool?.negativeConstraints || []).length > 0;
   if (key === 'slots') return (ctx.runtimeData?.furnaceAndSlots?.slotTemplates || []).length > 0;
   if (key === 'furnace') return Boolean(ctx.runtimeData?.furnaceAndSlots?.furnace);
+  if (key === 'vectors') {
+    return Number(ctx.rates?.vectors) > 0
+      && (ctx.runtimeData?.singleTurnPool?.gravityDimensions || []).length > 0;
+  }
   return true;
 }
 

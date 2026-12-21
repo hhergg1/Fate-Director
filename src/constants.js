@@ -10,7 +10,7 @@ export const APP_DISPLAY_NAME = 'Fate & Weave';
 export const ARC_PACE_COPY = Object.freeze({
   natural: Object.freeze({
     label: '隔轮出牌（日常更活跃）',
-    desc: '切入与收口必出牌；中间隔 1 轮出一次故事牌，空轮让日常六轨全开',
+    desc: '切入与收口必出牌；中间隔 1 轮出一次故事牌，空轮让日常七轨全开',
   }),
   compact: Object.freeze({
     label: '⚡ 每轮出牌（剧情更紧凑）',
@@ -102,15 +102,15 @@ export function modulesOfDomain(domain) {
 export const DEFAULT_SAFE_RANDOM_POOL = MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id);
 
 /**
- * 日常玩法 6 轨元数据（唯一真源）：面板、工作台、顶栏、悬浮条、X-Ray 全部读它。
+ * 日常玩法 7 轨元数据（唯一真源）：面板、工作台、顶栏、悬浮条、X-Ray 全部读它。
  * rate 为默认独立概率（0..1）：总阀命中后每轨各自独立掷点，同轮可多轨叠加。
- * 顺序即「导演通告单」的渲染优先级：主事件 → 节奏参考 → 气氛反差 → 灵感佐料 → 伏笔暗线 → 写法硬约束。
+ * 顺序即「导演通告单」的渲染优先级：主题卡 → 填空造句 → 错频反差 → 灵感碰撞 → 分支伏笔 → 叙事镜头 → 导演减法。
  */
 export const DAILY_TRACKS = Object.freeze([
   {
     key: 'cards',
     icon: '🃏',
-    name: '现成事件卡',
+    name: '主题卡',
     sub: '按题材抽一条写好的小事',
     rate: 1,
     rateLabel: '独立概率',
@@ -119,7 +119,7 @@ export const DAILY_TRACKS = Object.freeze([
   {
     key: 'slots',
     icon: '🧩',
-    name: '三段拼剧情',
+    name: '填空造句',
     sub: '现拼「起因→转折→余韵」骨架',
     rate: 0.30,
     rateLabel: '独立概率',
@@ -128,7 +128,7 @@ export const DAILY_TRACKS = Object.freeze([
   {
     key: 'furnace',
     icon: '🔥',
-    name: '双词给灵感',
+    name: '灵感碰撞',
     sub: '丢两个反差词让 AI 自由发挥',
     rate: 0.30,
     rateLabel: '独立概率',
@@ -137,7 +137,7 @@ export const DAILY_TRACKS = Object.freeze([
   {
     key: 'contrast',
     icon: '⚡',
-    name: '气氛反差',
+    name: '错频反差',
     sub: '突然制造画风反差打破平淡',
     rate: 0.15,
     rateLabel: '独立概率',
@@ -146,7 +146,7 @@ export const DAILY_TRACKS = Object.freeze([
   {
     key: 'foreshadowing',
     icon: '🔮',
-    name: '跨轮伏笔',
+    name: '分支伏笔',
     sub: '埋个细节，隔 3~6 轮再接回',
     funnelSub: '无在途伏笔时，顺手埋下跨轮细节的独立概率',
     rate: 0.30,
@@ -154,9 +154,18 @@ export const DAILY_TRACKS = Object.freeze([
     sample: '示例：轻埋「视线多停半秒」→ 4轮后揭晓早注意到了',
   },
   {
+    key: 'vectors',
+    icon: '🎚️',
+    name: '叙事镜头',
+    sub: '从 16 维视角里抽一条运镜',
+    rate: 0.50,
+    rateLabel: '触发概率',
+    sample: '示例：叙事镜头（角色内在起意）：先拍对方的手，再拍表情',
+  },
+  {
     key: 'negativeConstraints',
     icon: '✂️',
-    name: '防套路禁令',
+    name: '导演减法',
     sub: '给 AI 立规矩，治说教与圆场',
     funnelSub: '日常出手时，额外附带 1 条反套路禁令的独立概率',
     rate: 0.30,
@@ -171,9 +180,28 @@ export const DAILY_TRACK_BY_KEY = Object.freeze(
   Object.fromEntries(DAILY_TRACKS.map((t) => [t.key, t])),
 );
 
-/** 6 轨默认独立概率表（总阀命中后各自掷点）。 */
+/**
+ * 7 板块统一命名与归属（唯一真源）：工坊 L2、映射条、微面板、工作台、检视器全部引用。
+ * group 为职能组；injection 为本板块提示词落点；switchKey 为控制开关：
+ * 六个日常子模块用自己的 key，叙事镜头用独立开关 dailyVectorEnabled。
+ */
+export const DAILY_SECTION_META = Object.freeze([
+  { trackKey: 'cards', sectionId: 'modules', icon: '🃏', name: '主题卡', group: '主火花', groupKey: 'spark', injection: '【本轮日常火花】', switchKey: 'cards' },
+  { trackKey: 'slots', sectionId: 'slots', icon: '🧩', name: '填空造句', group: '主火花', groupKey: 'spark', injection: '【本轮日常火花】', switchKey: 'slots' },
+  { trackKey: 'furnace', sectionId: 'furnace', icon: '🔥', name: '灵感碰撞', group: '主火花', groupKey: 'spark', injection: '【本轮日常火花】', switchKey: 'furnace' },
+  { trackKey: 'contrast', sectionId: 'contrast', icon: '⚡', name: '错频反差', group: '加料催化', groupKey: 'catalyst', injection: '【日常协同催化】', switchKey: 'contrast' },
+  { trackKey: 'foreshadowing', sectionId: 'foreshadowing', icon: '🔮', name: '分支伏笔', group: '加料催化', groupKey: 'catalyst', injection: '【本轮日常火花】', switchKey: 'foreshadowing' },
+  { trackKey: 'vectors', sectionId: 'vector', icon: '🎚️', name: '叙事镜头', group: '运镜与护栏', groupKey: 'guardrail', injection: '【本轮日常火花】', switchKey: 'dailyVectorEnabled' },
+  { trackKey: 'negativeConstraints', sectionId: 'negative', icon: '✂️', name: '导演减法', group: '运镜与护栏', groupKey: 'guardrail', injection: '【导演守则】', switchKey: 'negativeConstraints' },
+]);
+
+export const DAILY_SECTION_META_BY_TRACK = Object.freeze(
+  Object.fromEntries(DAILY_SECTION_META.map((m) => [m.trackKey, m])),
+);
+
+/** 7 轨默认独立概率表（总阀命中后各自掷点；叙事镜头的概率来自 dailyVectorChance）。 */
 export const DEFAULT_DAILY_MODULE_RATES = Object.freeze(
-  Object.fromEntries(DAILY_TRACKS.map((t) => [t.key, t.rate])),
+  Object.fromEntries(DAILY_TRACKS.filter((t) => t.key !== 'vectors').map((t) => [t.key, t.rate])),
 );
 
 /** 题材安全锁的默认锁单：等价于旧版 R18 硬锁（擦边 + 色色）。 */

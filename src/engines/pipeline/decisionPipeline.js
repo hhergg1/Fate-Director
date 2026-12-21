@@ -3,6 +3,7 @@
  * 不修改 chatState、不落盘、不改写 host.chat；所有“预订 / 核销”动作由提交阶段执行。
  */
 import { ALLOWED_GENERATION_TYPES } from '../../constants.js';
+import { attachDailyVector } from '../../dailyDiversification.js';
 import {
   planSingleTurn,
   resolveDomainContext,
@@ -83,6 +84,8 @@ export function isArmedTrialCueStillAvailable(cue, runtimeData) {
       return hasId(pool.contrastFormulas);
     case 'foreshadowing':
       return hasId(pool.delayedSeeds);
+    case 'vectors':
+      return hasId(pool.gravityDimensions);
     case 'negativeConstraints':
       return hasId(pool.negativeConstraints);
     default:
@@ -650,6 +653,17 @@ export async function runDecisionPipeline({
         domainContext,
       });
     }
+  }
+  // 第 7 板块「叙事镜头」零决策配额：仅在决策模型胜出、本地日常流程不参与时补齐。
+  if (brainMeta && dailyActive && !armedDailyForTurn) {
+    singleDecision = attachDailyVector(singleDecision, {
+      chatState,
+      globalSettings,
+      runtimeData,
+      domainContext,
+      valveMode,
+      rng,
+    });
   }
   singleDecision = filterDailyDecisionTracks(singleDecision, globalSettings);
 

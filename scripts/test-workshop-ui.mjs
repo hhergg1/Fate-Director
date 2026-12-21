@@ -15,14 +15,18 @@ import {
   paginateEntries, countSection, applyWorkshopAction, mergeImportedPack, buildTrialPayload,
   isArmableTrial, normalizeForeshadowMode, mergeForeshadowTrialResults, PAGE_SIZE, TRACKS, SECTIONS,
   SECTION_GUIDE, LOCAL_USER_PACK_ID, isTwoColumnSection,
+  sectionMeta, parseBatchWords, renderSlotCardPreview, pickRandomWords, buildSlotTrial,
+  sectionMappingInfo,
 } from '../src/ui/workshopView.js';
 import {
   createEditorState, applyEditorInput, applyEditorAction, buildEditorPayload, renderWorkshopEditor,
   syncEditorLive, randomizePreview, buildDraftPreview, buildDraftLint, splitWords, collectAllSlotTables,
   renderSlotTemplate, highlightSlotTokens, parseGroupsToText, furnaceWords, furnaceDuplicateInfo,
   DOMAIN_OPTIONS, PHASE_META, domainLabel, editorTitle,
+  normalizeBatchText, seededRng,
 } from '../src/ui/workshopEditorModal.js';
 import { buildAiExpansionPrompt, extractPackJson, collectPromptReference } from '../src/ui/workshopPrompt.js';
+import { DAILY_SECTION_META } from '../src/constants.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -523,7 +527,7 @@ test('轨道与板块结构：3 主轨、日常 7 板块、故事链 6 板块', 
   assert.equal(TRACKS[2].icon, '📦');
   assert.equal(SECTIONS.daily.length, 7);
   assert.equal(SECTIONS.story.length, 6);
-  assert.deepEqual(SECTIONS.daily.map((s) => s.id), ['modules', 'slots', 'furnace', 'contrast', 'foreshadowing', 'negative', 'vector']);
+  assert.deepEqual(SECTIONS.daily.map((s) => s.id), ['modules', 'slots', 'furnace', 'contrast', 'foreshadowing', 'vector', 'negative']);
   assert.deepEqual(SECTIONS.story.map((s) => s.id), ['themes', 'dimensions', 'skeletons', 'blueprints', 'twists', 'endings']);
   for (const sec of [...SECTIONS.daily, ...SECTIONS.story]) {
     assert.ok(SECTION_GUIDE[sec.id] && SECTION_GUIDE[sec.id].timing, `缺少机制速览：${sec.id}`);
@@ -1159,7 +1163,7 @@ test('移动端二级钻取：初始只显示目录，点板块进入画布并�
   let main = q(h.hostEl, 'main.fd-ws-main');
   assert.ok(!nav.className.includes('fd-ws-mobile-hidden'), '初始目录应可见');
   assert.ok(main.className.includes('fd-ws-mobile-hidden'), '初始画布应隐藏（手机端先显示目录）');
-  const secBtn = q(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="slots"]');
+  const secBtn = q(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="modules"]');
   dispatchClick(secBtn);
   s = h.view.getState();
   assert.equal(s.mobileOpen, true, '点击板块应进入画布');
@@ -1185,8 +1189,8 @@ function expandAllNavGroups(h) {
   }
 }
 
-test('isTwoColumnSection：仅 4 个板块双栏，其余板块全宽（pack 轨不走此函数）', () => {
-  const two = [['daily', 'modules'], ['daily', 'slots'], ['story', 'themes'], ['story', 'dimensions']];
+test('isTwoColumnSection：仅 3 个板块双栏（填空造句改为全宽），其余板块全宽（pack 轨不走此函数）', () => {
+  const two = [['daily', 'modules'], ['story', 'themes'], ['story', 'dimensions']];
   for (const [t, s] of two) assert.equal(isTwoColumnSection(t, s), true, `${t}/${s} 应为双栏`);
   const all = [...SECTIONS.daily.map((s) => ['daily', s.id]), ...SECTIONS.story.map((s) => ['story', s.id])];
   assert.equal(all.length, 13);
@@ -1209,7 +1213,8 @@ test('目录完整性：24 个官方日常大类 / 37 个故事题材 / V01–V1
   for (const title of ['🌿 日常与共处', '💗 情感与亲密', '🎭 关系与博弈', '🧭 世界与危机']) assert.ok(groups.some((g) => g.includes(title)), `缺少域分组 ${title}`);
   // 槽位词表
   clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="slots"]');
-  assert.equal(qa(h.hostEl, '[data-fd-ws-act="nav-table"]').length, 20, '左栏应列出 20 张官方词表');
+  clickEl(h.hostEl, '[data-fd-ws-act="slot-tab"][data-fd-ws-fv="tables"]');
+  assert.equal(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]').length, 20, '词库页左栏应列出 20 张官方词表');
   // 故事链题材
   clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
   expandAllNavGroups(h);
@@ -1340,4 +1345,143 @@ test('红线：新工坊源码无 AI 编剧/节点/重构本幕/强制推进/+1 
   assert.ok(/clamp\(/.test(wsCss), '桌面宽度应使用 clamp');
   assert.ok(/touch-action:\s*pan-y/.test(css), '保持 touch-action: pan-y');
   assert.ok(/prefers-reduced-motion/.test(css), '保持 prefers-reduced-motion');
+});
+
+// ===== v1.5 交付 A–D：7 板块统一 / 映射条 / 填空造句 / 跨大类搜索 =====
+
+test('DAILY_SECTION_META：7 条覆盖、名称唯一、与 SECTIONS 一一对应', () => {
+  assert.equal(DAILY_SECTION_META.length, 7, '日常应有 7 个板块元数据');
+  const names = DAILY_SECTION_META.map((m) => m.name);
+  assert.deepEqual(names, ['主题卡', '填空造句', '灵感碰撞', '错频反差', '分支伏笔', '叙事镜头', '导演减法']);
+  assert.equal(new Set(names).size, 7, '板块名称必须唯一');
+  assert.equal(new Set(DAILY_SECTION_META.map((m) => m.trackKey)).size, 7);
+  assert.equal(new Set(DAILY_SECTION_META.map((m) => m.switchKey)).size, 7);
+  assert.deepEqual(DAILY_SECTION_META.map((m) => m.group), ['主火花', '主火花', '主火花', '加料催化', '加料催化', '运镜与护栏', '运镜与护栏']);
+  for (const meta of DAILY_SECTION_META) {
+    assert.ok(meta.injection.startsWith('【') && meta.injection.endsWith('】'), `${meta.name} 的注入段应带【】`);
+    const hit = SECTIONS.daily.find((s) => sectionMeta('daily', s.id) === meta);
+    assert.ok(hit, `DAILY_SECTION_META 的 ${meta.sectionId} 应在 SECTIONS.daily 有对应板块`);
+    assert.equal(sectionMeta('daily', hit.id).name, meta.name);
+  }
+  assert.equal(sectionMeta('story', 'themes'), null, '故事链不套用日常元数据');
+});
+
+test('日常 7 板块统一命名：L2 与映射条不再出现旧名', () => {
+  const h = makeViewHarness();
+  h.mount();
+  const oldNames = ['16维向量', '方向槽位', '节奏槽位', '跨轮伏笔', '防套路禁令'];
+  for (const sec of SECTIONS.daily) {
+    clickEl(h.hostEl, `[data-fd-ws-act="section"][data-fd-ws-fv="${sec.id}"]`);
+    const l2 = q(h.hostEl, '.fd-ws-capsules-daily').innerHTML;
+    const bar = q(h.hostEl, '.fd-ws-mapbar').innerHTML;
+    for (const old of oldNames) {
+      assert.ok(!l2.includes(old), `L2 不应再出现旧名「${old}」`);
+      assert.ok(!bar.includes(old), `映射条不应再出现旧名「${old}」`);
+    }
+    assert.ok(l2.includes(sec.label), `L2 应显示统一名称「${sec.label}」`);
+  }
+});
+
+test('板块映射条：归属 / 状态灯 / 注入段齐全，叙事镜头读独立开关与概率', () => {
+  const h = makeViewHarness();
+  h.mount();
+  for (const sec of SECTIONS.daily) {
+    clickEl(h.hostEl, `[data-fd-ws-act="section"][data-fd-ws-fv="${sec.id}"]`);
+    const bar = q(h.hostEl, `.fd-ws-mapbar[data-fd-ws-mapbar="${sec.id}"]`);
+    const text = bar.textContent;
+    assert.ok(text.includes('归属：'), `${sec.id} 映射条应有归属`);
+    assert.ok(text.includes('注入：'), `${sec.id} 映射条应有注入段`);
+    assert.ok(/🟢 已启用（\d+%）|⚪ 已关闭/.test(text), `${sec.id} 映射条应有状态灯与占比`);
+    assert.equal(qa(bar, 'input[data-fd-ws-act="board-track-toggle"]').length, 1, `${sec.id} 应有行内开关`);
+    assert.ok(q(h.hostEl, `[data-fd-ws-act="map-toggle"][data-fd-ws-fv="${sec.id}"]`).textContent.includes('展开机制详解'));
+  }
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="vector"]');
+  const bar = q(h.hostEl, '.fd-ws-mapbar');
+  assert.ok(q(h.hostEl, '.fd-ws-capsules-daily').textContent.includes('叙事镜头'), '第 7 板块应叫叙事镜头');
+  assert.ok(String(bar.getAttribute('aria-label') || '').includes('叙事镜头'), '映射条应标识叙事镜头');
+  const info = sectionMappingInfo('daily', 'vector', h.gs);
+  assert.equal(info.isVector, true);
+  assert.equal(info.enabled, h.gs.dailyVectorEnabled !== false, '叙事镜头开关应读 dailyVectorEnabled');
+  const expectedRate = Number.isFinite(Number(h.gs.dailyVectorChance)) ? Math.max(0, Math.min(100, Number(h.gs.dailyVectorChance))) : 50;
+  assert.equal(info.rate, expectedRate, '叙事镜头概率应读 dailyVectorChance');
+  if (info.enabled) assert.ok(bar.textContent.includes(`（${info.rate}%）`), '映射条应显示叙事镜头概率');
+  dispatchClick(q(h.hostEl, '[data-fd-ws-act="map-toggle"][data-fd-ws-fv="vector"]'));
+  assert.ok(h.hostEl.querySelector('.fd-ws-mapbar-body').textContent.includes(SECTION_GUIDE.vector.timing), '展开后应显示机制详解');
+});
+
+test('映射条行内开关：写回 gs 并重绘，不触发行导航', () => {
+  const h = makeViewHarness();
+  h.mount();
+  const sectionBefore = h.view.getState().section;
+  const box = () => q(h.hostEl, '[data-fd-ws-act="board-track-toggle"][data-fd-ws-track="cards"]');
+  const wasEnabled = h.gs.dailySubModules?.cards !== false;
+  dispatchClick(box());
+  assert.equal(h.gs.dailySubModules.cards, !wasEnabled, '开关应写回 dailySubModules');
+  assert.equal(h.calls.commit, 1, '开关应提交一次');
+  assert.equal(h.view.getState().section, sectionBefore, '开关不得触发板块导航');
+  assert.ok(q(h.hostEl, '.fd-ws-mapbar').textContent.includes(wasEnabled ? '⚪ 已关闭' : '🟢 已启用'), '重绘后状态灯应同步');
+  dispatchClick(box());
+  assert.equal(h.gs.dailySubModules.cards, wasEnabled);
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="vector"]');
+  const vBefore = h.gs.dailyVectorEnabled !== false;
+  dispatchClick(q(h.hostEl, '[data-fd-ws-act="board-track-toggle"][data-fd-ws-track="vectors"]'));
+  assert.equal(h.gs.dailyVectorEnabled, !vBefore, '叙事镜头开关应写 dailyVectorEnabled');
+});
+
+test('填空造句双页签：模板页无常驻词表栏，词库页承载词表管理', () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="slots"]');
+  const tabs = qa(h.hostEl, '[data-fd-ws-act="slot-tab"]');
+  assert.equal(tabs.length, 2, '应有造句模板 / 填空词库两个页签');
+  assert.ok(tabs[0].textContent.includes('造句模板'));
+  assert.ok(tabs[1].textContent.includes('填空词库'));
+  assert.equal(h.hostEl.querySelector('#fd_ws_slot_word_input'), null, '模板页不应常驻词表管理');
+  assert.equal(h.hostEl.querySelector('.fd-ws-table-mgr'), null, '模板页不应出现隔离词表管理块');
+  const card = qa(h.hostEl, '[data-fd-ws-card]').find((el) => (el.getAttribute('data-fd-ws-card') || '').startsWith('slot:'));
+  assert.ok(card, '模板页应有造句模板卡');
+  assert.ok(!card.innerHTML.includes('{{slot:'), '模板卡不应显示原始 {{slot:}} token');
+  assert.ok(qa(card, '[data-fd-ws-act="slot-preview"]').length >= 1, '模板卡应把词块渲染为可点击芯片');
+  dispatchClick(tabs[1]);
+  assert.equal(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]').length, 20, '词库页左栏应列出 20 张官方词表');
+  dispatchClick(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]')[0]);
+  assert.ok(h.hostEl.querySelector('[data-fd-ws-slot-batch]'), '词库详情应有多行批量录入框');
+});
+
+test('填空造句纯函数：批量词解析 / 模板预览 / 试拼 / 随机取样', () => {
+  assert.deepEqual(parseBatchWords(' 走 \n\n停\n走\n'), ['走', '停']);
+  assert.deepEqual(parseBatchWords(''), []);
+  assert.equal(normalizeBatchText(' a \n\nb\na\n'), 'a\nb\n');
+  const map = new Map([['动作', ['走', '停']]]);
+  const pv = renderSlotCardPreview('先{{slot:动作}}，再{{slot:缺表}}', map);
+  assert.ok(!pv.html.includes('{{slot:'), '预览不应含原始 token');
+  assert.deepEqual(pv.tokens, ['动作', '缺表']);
+  assert.ok(pv.html.includes('[动作]'));
+  const trial = buildSlotTrial('先{{slot:动作}}', map, () => 0);
+  assert.equal(trial.text, '先走');
+  assert.ok(!trial.text.includes('{{slot:'));
+  assert.equal(trial.ok, true);
+  assert.deepEqual(trial.fills, [{ table: '动作', word: '走', ok: true }]);
+  const missing = buildSlotTrial('{{slot:缺表}}', map, () => 0);
+  assert.equal(missing.ok, false);
+  assert.ok(missing.text.includes('缺词表'));
+  assert.deepEqual(pickRandomWords(['a', 'b', 'c'], 2, () => 0), ['a', 'b']);
+  assert.equal(seededRng(7)(), seededRng(7)(), '同一随机种子应得到同一序列');
+  assert.notEqual(seededRng(7)(), seededRng(8)());
+});
+
+test('跨大类搜索：大类内 0 结果时可一键跳转全部大类', () => {
+  const h = makeViewHarness();
+  h.mount();
+  expandAllNavGroups(h);
+  clickEl(h.hostEl, '[data-fd-ws-act="nav-module"][data-fd-ws-fv="life_friction"]');
+  assert.equal(h.view.getState().navFilter?.type, 'module');
+  const kw = 'zq-no-such-card-zz';
+  setInput(h.hostEl, '#fd_ws_search', kw);
+  const btn = q(h.hostEl, '[data-fd-ws-act="search-all-categories"]');
+  assert.ok(btn.textContent.includes('当前大类无匹配'), '应提示当前大类无匹配');
+  assert.ok(btn.textContent.includes(`全部大类中搜索「${kw}」`), '应带关键词提示');
+  dispatchClick(btn);
+  assert.equal(h.view.getState().navFilter, null, '点击后应清除大类过滤');
+  assert.equal(h.view.getState().search, kw, '点击后应保留关键词');
 });

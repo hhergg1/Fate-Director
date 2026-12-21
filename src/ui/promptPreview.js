@@ -27,7 +27,7 @@ const VALVE_SHORT = Object.freeze({ escort: '护航1/6', blend: '混音3/6', ope
 const HEADING_RULES = Object.freeze([
   { key: 'playerDice', label: '玩家行动裁决', source: '玩家行动骰', re: /^【玩家行动裁决】/ },
   { key: 'arc', label: '宏观主线节奏', source: '故事链 · 织布引擎', re: /^【宏观主线(?:节奏|底色)】/ },
-  { key: 'daily', label: '本轮日常火花', source: '日常 v6.0', re: /^【(?:本轮日常(?:火花|六轨交火)|日常协同催化（节流混音）)】/ },
+  { key: 'daily', label: '本轮日常火花', source: '日常 · 七板块', re: /^【(?:本轮日常(?:火花|七轨交火|六轨交火)|日常协同催化（节流混音）)】/ },
   { key: 'eventDice', label: '事件走势判定', source: '客观事件骰', re: /^【事件走势判定】/ },
   { key: 'rules', label: '导演守则', source: '四轨合流 · 写法约束', re: /^【导演守则】/ },
 ]);
