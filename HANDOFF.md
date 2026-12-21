@@ -1,8 +1,8 @@
 # Fate & Weave 项目交接文档
 
 > 最后更新：2026-12-21
-> 公开发布版本：**v1.3.2**（`manifest.json` `version: 1.3.2`；上一发布 `v1.3.1` 与 `v1.3.0` 标签保留）
-> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0 / 命运骰 2.0**（对应发布版本 1.3.2）
+> 公开发布版本：**v1.4.0**（`manifest.json` `version: 1.4.0`；此前 `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
+> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0（七板块）/ 命运骰 2.0**（对应发布版本 1.4.0）
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -10,17 +10,17 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.3.2`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.4.0`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
 - `node --test scripts/test-*.mjs` → **331 / 331 全部通过（25 个测试文件）**
   - 动态导入检查 `node scripts/check-imports.mjs` → **57 个运行时模块全部通过**
-- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 v1.3.2 E2E 最终通过，零浏览器异常；本轮新增开关清零、防急推/暗线潜行/伏笔备忘与桌面 5 项显示验证（详见第 9 节）。
+- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；本轮新增七板块接线、工坊 IA/UX 与第 7 板块验证（详见第 9、10、11、12 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
-  - **发布版本为 1.3.2**；`manifest.json` 仅从 `1.3.1` 升级 `version` 到 `1.3.2`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布（Clear-First 开关清零、防急推/暗线潜行/伏笔备忘、桌面显示与主题适配，详见第 9 节）已提交并推送至 `origin/main`，同时创建附注标签 `v1.3.2`；上一发布标签 `v1.3.1` 与 `v1.3.0` 保持不动。
+  - **发布版本为 1.4.0**；`manifest.json` 从 `1.3.2` 升级 `version` 到 `1.4.0`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布打包第 10–12 节的功能（创意工坊 Overlay 重构、工坊 IA 重整、日常第 7 板块「叙事镜头」与七板块统一命名/工坊 UX 精修），已推送至 `origin/main` 并创建附注标签 `v1.4.0`；`v1.3.2` / `v1.3.1` / `v1.3.0` 标签保持不动。
   - **上一发布 v1.3.1（2026-12-16）**：`manifest.json` 从 `1.3.0` 升级到 `1.3.1`，发布内容为出牌节奏修复 + 每 X 轮推进提醒 + 手牌快捷换节；`v1.3.1` 标签指向 `8dd1e1b`，`v1.3.0` 标签指向 `57b6c13`。
   - **2026-12-16 发布修正记录**：此前曾误将 1.3.0 状态下的修复提交 `83638e1` 推送到 `origin/main`；现按用户要求回滚并从远程 main 历史移除，功能改动与 `1.3.1` 版本更新合并重做为发布提交后租约强推。`v1.3.0` 标签仍指向 `57b6c13`。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
@@ -31,7 +31,7 @@
 
 ```text
 Fate & Weave/
-├── manifest.json                 # ST 扩展清单（version 1.3.2，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.4.0，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
