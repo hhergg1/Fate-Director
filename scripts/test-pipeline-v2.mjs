@@ -18,6 +18,7 @@ import { getChatState, getGlobalSettings } from '../src/storage.js';
 import { createLifecycleController } from '../src/lifecycle.js';
 import { startArc } from '../src/storyArcEngine.js';
 import { hydrateArcState, resolveArcSubState } from '../src/engines/arc/arcWeave.js';
+import { compactLockDecision } from '../src/engines/pipeline/turnTransaction.js';
 
 clearDataCache();
 const base = await loadBaseData();
@@ -385,4 +386,73 @@ test('T4 swipePolicy=lock 与故事链联动：日常锁定复用原卡、故事
   assert.equal(cs.activeArc.lastFloorSnapshot.mesId, 1);
   assert.equal(JSON.stringify(cs.phaseCursors), cursorsAfterFirst, 'Swipe 重录绝不二次推进调度游标');
   assert.equal(JSON.stringify(cs.motifCooldowns), motifsAfterFirst, 'Swipe 重录绝不二次扣母题冷却');
+});
+
+test('T5 超长日常组合包落锁前自动去重，仍保留 Swipe 复投字段且不超 4KB', () => {
+  const longText = '把情绪压进一句轻描淡写的反问里，别急着解释动机。'.repeat(12);
+  const baseItem = {
+    triggered: true,
+    kind: 'card',
+    moduleId: 'life_friction',
+    moduleName: '生活摩擦',
+    moduleIcon: '🔥',
+    moduleShort: '生活摩擦',
+    cardId: 'card-1',
+    title: '试探',
+    level: 'L1',
+    mood: '克制',
+    focus: '眼神',
+    motifs: ['试探'],
+    phase: 'P1',
+    cueText: longText,
+    text: longText,
+    lens: { id: 'lens-1', name: '副透镜', guide: longText },
+    shuffleUpdate: { moduleId: 'life_friction', cardId: 'card-1', reset: false },
+    track: 'cards',
+    id: 'card-1',
+    trackName: '主题卡',
+    trackIcon: '🃏',
+    shortLabel: '生活摩擦',
+  };
+  const decision = {
+    cueText: `【总令】${longText}${longText}${longText}${longText}${longText}`,
+    arcDecision: null,
+    diceDecision: null,
+    eventDiceDecision: null,
+    eventDieTarget: null,
+    valveMode: 'open',
+    singleDecision: {
+      triggered: true,
+      items: [
+        baseItem,
+        { ...baseItem, track: 'vectors', kind: 'vector', cardId: 'vec-1', id: 'vec-1', title: '镜头' },
+      ],
+      kind: 'card',
+      moduleId: 'life_friction',
+      moduleName: '生活摩擦',
+      moduleIcon: '🔥',
+      cardId: 'card-1',
+      title: '试探',
+      level: 'L1',
+      mood: '克制',
+      focus: '眼神',
+      motifs: ['试探'],
+      phase: 'P1',
+      lens: { id: 'lens-1', name: '副透镜', guide: longText },
+      shuffleUpdate: { moduleId: 'life_friction', cardId: 'card-1', reset: false },
+      cueText: longText,
+    },
+  };
+  assert.ok(Buffer.byteLength(JSON.stringify(decision), 'utf8') > 8192, '构造的原始决策必须明显超出预算');
+  const lock = compactLockDecision(decision);
+  const bytes = Buffer.byteLength(JSON.stringify({ userHash: 'h', decision: lock }), 'utf8');
+  assert.ok(bytes < 4096, `压缩后的 lock 必须低于 4KB（实际 ${bytes}B）`);
+  assert.equal(lock.singleDecision.cardId, 'card-1');
+  assert.equal(lock.singleDecision.cueText.slice(0, 6), longText.slice(0, 6), '顶层日常摘要保留');
+  assert.equal(lock.singleDecision.items.length, 2);
+  assert.equal(lock.singleDecision.items[0].text, longText, '条目正文供提示词复投，必须完整保留');
+  assert.equal(lock.singleDecision.items[1].track, 'vectors');
+  assert.equal(lock.singleDecision.items[0].cueText, undefined, '条目副本字段应剥离');
+  assert.equal(lock.singleDecision.items[0].lens, undefined, '条目副本 lens 应剥离');
+  assert.equal(lock.singleDecision.shuffleUpdate, undefined, '落锁不保留 shuffleUpdate');
 });

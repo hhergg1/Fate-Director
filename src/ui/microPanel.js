@@ -243,6 +243,150 @@ export function createMicroPanel({
       domain: m.domain || 'life',
     }));
   };
+
+  // ---------- v1.6 题材权重锁：本地防误触，不改变任何抽选/注入语义 ----------
+  const weightsLockedNow = () => getGlobalSettings()?.dailyWeightsLocked === true;
+
+  function warnWeightsLocked() {
+    showToastMessage('权重已锁定，点上方解锁后修改', { duration: 1500 });
+    const btn = panelEl?.querySelector?.('#fd_daily_weights_lock');
+    if (!btn) return;
+    btn.classList.remove('fd-lock-flash');
+    // 强制重排以重启动画（不依赖 getComputedStyle，fake DOM 也安全）。
+    void btn.offsetWidth;
+    btn.classList.add('fd-lock-flash');
+    setTimeout(() => btn.classList.remove('fd-lock-flash'), 650);
+  }
+
+  function ensureWeightsEditable() {
+    if (!weightsLockedNow()) return true;
+    warnWeightsLocked();
+    return false;
+  }
+
+  function syncWeightsLockDom() {
+    const locked = weightsLockedNow();
+    const btn = panelEl?.querySelector?.('#fd_daily_weights_lock');
+    if (btn) {
+      btn.classList.toggle('fd-locked', locked);
+      btn.textContent = locked ? '🔒 权重已锁' : '🔓 可调权';
+      btn.setAttribute('aria-pressed', locked ? 'true' : 'false');
+      btn.setAttribute('title', locked
+        ? '权重已锁定，点击解锁后修改'
+        : '锁定后拦截单格、长按、分组与题材池的误触');
+    }
+    const pane = panelEl?.querySelector?.('[data-fd-pane="vibe"]');
+    if (pane) pane.classList.toggle('fd-weights-locked', locked);
+    const note = panelEl?.querySelector?.('#fd_weight_lock_note');
+    if (note) note.hidden = !locked;
+  }
+
+  /**
+   * 权重变化后的局部同步：只更新 chip 状态/徽标、分组计数、权重池汇总、占比条与预设高亮。
+   * 绝不重建整棵 DOM，因此滚动位置、折叠状态、展开分组与焦点全部原地保留。
+   */
+  function patchWeightDom() {
+    const el = panelEl;
+    if (!el) return;
+    const gs = getGlobalSettings();
+    const cs = getChatState();
+    const blocks = cs.blocks || {};
+    const modules = dailyModuleCatalog();
+    const isLocked = (id) => isModuleLocked(gs, id);
+    const storedEntries = modules.map((mod) => ({
+      mod,
+      weight: blocks[mod.id] === 'x3' ? 3 : blocks[mod.id] === 'x2' ? 2 : blocks[mod.id] === 'x1' ? 1 : 0,
+    })).filter((x) => x.weight > 0);
+    const activeEntries = storedEntries.filter((x) => !isLocked(x.mod.id));
+    const totalWeight = activeEntries.reduce((sum, x) => sum + x.weight, 0);
+    const isRandomMode = storedEntries.length === 0;
+    const doc = el.ownerDocument || document;
+
+    for (const chip of el.querySelectorAll('[data-fd-mod]')) {
+      const id = chip.getAttribute('data-fd-mod');
+      const mod = modules.find((m) => m.id === id);
+      if (!mod) continue;
+      const state = blocks[id] || 'off';
+      const weight = state === 'x3' ? 3 : state === 'x2' ? 2 : state === 'x1' ? 1 : 0;
+      const locked = isLocked(id);
+      chip.setAttribute('data-fd-state', state);
+      chip.classList.toggle('fd-theme-locked', locked);
+      chip.setAttribute('title', `${mod.name}（左键 关→×1→×2→×3 · 右键/长按屏蔽）${locked ? ' · 题材锁锁定中' : ''}`);
+
+      let badge = chip.querySelector('[data-fd-x2]');
+      if (weight >= 2) {
+        if (!badge) {
+          badge = doc.createElement('span');
+          badge.className = 'fd-theme-badge';
+          badge.setAttribute('data-fd-x2', id);
+          badge.setAttribute('title', '点击降权');
+          badge.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleBlock(id, true);
+          });
+          const lockEl = chip.querySelector('.fd-theme-lock');
+          if (lockEl) chip.insertBefore(badge, lockEl); else chip.appendChild(badge);
+        }
+        badge.textContent = `×${weight}`;
+      } else if (badge) {
+        badge.remove();
+      }
+
+      let lockEl = chip.querySelector('.fd-theme-lock');
+      if (locked && !lockEl) {
+        lockEl = doc.createElement('span');
+        lockEl.className = 'fd-theme-lock';
+        lockEl.textContent = '🔒';
+        chip.appendChild(lockEl);
+      } else if (!locked && lockEl) {
+        lockEl.remove();
+      }
+    }
+
+    const titleByGroup = new Map(MODULE_DOMAIN_GROUPS.map((group) => [group.domain, group.title]));
+    titleByGroup.set('custom', '✨ 自定义扩展');
+    for (const groupEl of el.querySelectorAll('.fd-theme-group[data-fd-group]')) {
+      const groupId = groupEl.getAttribute('data-fd-group');
+      const groupModules = modules.filter((mod) => (groupId === 'custom'
+        ? mod.category === 'custom'
+        : mod.category !== 'custom' && mod.domain === groupId));
+      const onCount = groupModules.filter((mod) => ['x1', 'x2', 'x3'].includes(blocks[mod.id]) && !isLocked(mod.id)).length;
+      const lockedCount = groupModules.filter((mod) => isLocked(mod.id)).length;
+      const titleEl = groupEl.querySelector('.fd-theme-group-title');
+      if (titleEl) titleEl.textContent = `${titleByGroup.get(groupId) || groupId} · ${onCount}/${groupModules.length}${lockedCount ? ` · 🔒${lockedCount}` : ''}`;
+    }
+
+    const summaryText = activeEntries.length === 0
+      ? `生效 0/${modules.length}${storedEntries.length ? ` · 已设 ${storedEntries.length}（被锁 ${storedEntries.length}）` : ' · 点题材标签开始'}`
+      : `生效 ${activeEntries.length}/${modules.length}${storedEntries.length > activeEntries.length ? ` · 🔒${storedEntries.length - activeEntries.length}` : ''} · ${activeEntries.slice(0, 2).map((x) => `${x.mod.short}×${x.weight}`).join(' · ')}${activeEntries.length > 2 ? ' …' : ''}`;
+    const poolTitle = el.querySelector('.fd-theme-pool-title');
+    if (poolTitle) poolTitle.textContent = `题材权重池 · ${summaryText}`;
+    const ratio = el.querySelector('.fd-ratio-bar');
+    if (ratio) {
+      ratio.innerHTML = activeEntries.length > 0
+        ? activeEntries.map(({ mod, weight }) => {
+          const pct = Math.round((weight / totalWeight) * 100);
+          return `<div class="fd-ratio-seg" style="width:${(weight / totalWeight) * 100}%;background:${mod.color};" title="${escapeHtml(mod.name)} ${pct}%"></div>`;
+        }).join('')
+        : '<div class="fd-ratio-seg" style="width:100%;background:var(--fd-border);opacity:0.45;" title="尚无启用题材：点任一题材标签即刻开始"></div>';
+    }
+
+    const presets = [...(getRuntimeData()?.diceAndPresets?.presets || [])];
+    for (const chip of el.querySelectorAll('[data-fd-preset]')) {
+      const key = chip.getAttribute('data-fd-preset');
+      const preset = presets.find((p) => p.id === key || p.name === key);
+      const active = Boolean(preset && ((preset.id && cs.activePresetId === preset.id) || (preset.isFullRandom && isRandomMode)));
+      chip.classList.toggle('fd-active', active);
+    }
+  }
+
+  function afterWeightMutation() {
+    // 其它 UI（顶栏胶囊等）需要同步，但微面板自身用局部更新，绝不整页重绘。
+    onStateChanged?.({ skipMicroPanel: true });
+    patchWeightDom();
+  }
+
   let launcherPaceMode = null;
   let launcherRemindInterval = null;
   let launcherSandboxPhases = ['P1', 'P2', 'P3', 'P4'];
@@ -268,6 +412,9 @@ export function createMicroPanel({
   let swipeTipText = '';
   let lastAnchorEl = null;
   let documentListenersBound = false;
+  // v1.4.2：日常预览取消后的 6 秒撤回提示（纯 UI 状态，不落盘）。
+  let dailyUndoPromptUntil = 0;
+  let dailyUndoPromptTimer = null;
   // 长按屏蔽的时间兜底：长按会触发重渲染，旧按钮节点已脱链，
   // 光靠闭包里的 longPressed 拦不住落在新节点上的那次 click。
   let suppressClickUntil = 0;
@@ -303,6 +450,46 @@ export function createMicroPanel({
     detachPositionObservers();
     if (panelEl) panelEl.style.display = 'none';
     onOverlayVisibilityChanged?.();
+  }
+
+  function clearDailyUndoPrompt() {
+    dailyUndoPromptUntil = 0;
+    if (dailyUndoPromptTimer) {
+      clearTimeout(dailyUndoPromptTimer);
+      dailyUndoPromptTimer = null;
+    }
+  }
+
+  function armDailyUndoPrompt() {
+    const history = typeof lifecycle.getDailyPreviewHistory === 'function'
+      ? lifecycle.getDailyPreviewHistory()
+      : [];
+    if (!history.length) return;
+    dailyUndoPromptUntil = Date.now() + 6000;
+    if (dailyUndoPromptTimer) clearTimeout(dailyUndoPromptTimer);
+    dailyUndoPromptTimer = setTimeout(() => {
+      dailyUndoPromptUntil = 0;
+      dailyUndoPromptTimer = null;
+      if (isOpen && panelEl && panelEl.style.display !== 'none') render();
+    }, 6000);
+    // Node 测试环境不因这个提示定时器而挂住进程。
+    dailyUndoPromptTimer?.unref?.();
+  }
+
+  function cancelDailyPreviewFromUi() {
+    const cancelled = lifecycle.cancelArmedDaily();
+    if (cancelled) armDailyUndoPrompt();
+    onStateChanged?.();
+    render();
+  }
+
+  function undoDailyPreviewFromUi() {
+    if (typeof lifecycle.undoDailyPreview !== 'function') return;
+    const restored = lifecycle.undoDailyPreview();
+    if (!restored) return;
+    clearDailyUndoPrompt();
+    onStateChanged?.();
+    render();
   }
 
   function requestReposition() {
@@ -474,6 +661,7 @@ export function createMicroPanel({
   }
 
   function applyPreset(preset) {
+    if (!ensureWeightsEditable()) return;
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
     const modules = dailyModuleCatalog();
@@ -510,11 +698,11 @@ export function createMicroPanel({
       saveGlobalSettings(host);
     }
     saveChatState(host);
-    onStateChanged?.();
-    render();
+    afterWeightMutation();
   }
 
   function toggleBlock(modId, makeX2 = false) {
+    if (!ensureWeightsEditable()) return;
     const globalSettings = getGlobalSettings();
     const chatState = getChatState();
     if (isModuleLocked(globalSettings, modId)) {
@@ -531,11 +719,11 @@ export function createMicroPanel({
     }
     chatState.activePresetId = '';
     saveChatState(host);
-    onStateChanged?.();
-    render();
+    afterWeightMutation();
   }
 
   function toggleBlockBlacklist(modId) {
+    if (!ensureWeightsEditable()) return;
     const globalSettings = getGlobalSettings();
     if (isModuleLocked(globalSettings, modId)) {
       showToastMessage('该题材已被题材锁锁定，解锁或移出锁单后可调');
@@ -546,8 +734,7 @@ export function createMicroPanel({
     chatState.blocks[modId] = cur === 'blocked' ? 'off' : 'blocked';
     chatState.activePresetId = '';
     saveChatState(host);
-    onStateChanged?.();
-    render();
+    afterWeightMutation();
   }
 
   function buildLauncherSetup(globalSettings) {
@@ -762,26 +949,37 @@ export function createMicroPanel({
   }
 
   function buildArmedPreviewHtml({ armedDaily, armedInfo, armedEventInfo, inFlight }) {
-    if (!armedDaily && !armedInfo && !armedEventInfo) return '';
+    const historyCount = typeof lifecycle.getDailyPreviewHistory === 'function'
+      ? lifecycle.getDailyPreviewHistory().length
+      : 0;
+    const showUndoPrompt = !armedDaily && Date.now() < dailyUndoPromptUntil && historyCount > 0;
+    if (!armedDaily && !armedInfo && !armedEventInfo && !showUndoPrompt) return '';
     const busyNote = inFlight
       ? '<div class="fd-armed-preview-busy">⏳ 本轮演算中 · 已使用挂起；此处改动只影响下一轮</div>'
+      : '';
+    const undoPrompt = showUndoPrompt
+      ? `<div class="fd-daily-undo-prompt" id="fd_daily_undo_prompt" role="status">已取消预览 · <button type="button" class="fd-daily-undo-inline" id="fd_preview_daily_undo_inline">↩️ 撤回</button></div>`
       : '';
 
     const dailyCard = armedDaily
       ? `
-        <div class="fd-armed-preview" data-fd-armed-kind="daily">
-          <div class="fd-armed-preview-head">
-            <span class="fd-armed-preview-title">🎴 下轮日常 · <strong>${escapeHtml(armedDaily.title || '已挂起')}${Array.isArray(armedDaily.items) && armedDaily.items.length > 1 ? ` +${armedDaily.items.length - 1}` : ''}</strong></span>
-            <span class="fd-armed-preview-tag">${escapeHtml(armedDaily.moduleIcon || '🃏')} ${escapeHtml(armedDaily.moduleName || '')}${armedDaily.intensity ? ` · ${escapeHtml(armedDaily.intensity)}` : ''}</span>
-            <span class="fd-armed-preview-actions">
-              <button type="button" class="fd-btn fd-mini-chip" id="fd_preview_daily_reroll">🔄 重抽</button>
-              <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" id="fd_preview_daily_cancel">✕ 取消</button>
-            </span>
+        <div class="fd-armed-preview fd-armed-preview-daily" data-fd-armed-kind="daily">
+          <div class="fd-armed-preview-controls">
+            <button type="button" class="fd-btn fd-mini-chip" id="fd_preview_daily_reroll">🔄 重抽</button>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost fd-preview-undo" id="fd_preview_daily_undo" ${historyCount > 0 ? '' : 'disabled'} title="${historyCount > 0 ? '恢复上一条挂起预览' : '暂无上一条'}">↩️ 上一条</button>
+            <span class="fd-armed-preview-spacer" aria-hidden="true"></span>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost fd-preview-close" id="fd_preview_daily_cancel" title="取消当前挂起" aria-label="取消当前挂起">✕</button>
           </div>
-          <div class="fd-armed-preview-cue">${escapeHtml(armedDaily.cue || '')}</div>
-          ${dailyItemsListHtml(armedDaily.items)}
-          ${armedDailyExtraHtml(armedDaily)}
-          ${armedDaily.lens?.name ? `<div class="fd-armed-preview-lens">🎯 副透镜 · ${escapeHtml(armedDaily.lens.name)}${armedDaily.lens.guide ? `：${escapeHtml(armedDaily.lens.guide)}` : ''}</div>` : ''}
+          <div class="fd-armed-preview-body">
+            <div class="fd-armed-preview-head">
+              <span class="fd-armed-preview-title">🎴 下轮日常 · <strong>${escapeHtml(armedDaily.title || '已挂起')}${Array.isArray(armedDaily.items) && armedDaily.items.length > 1 ? ` +${armedDaily.items.length - 1}` : ''}</strong></span>
+              <span class="fd-armed-preview-tag">${escapeHtml(armedDaily.moduleIcon || '🃏')} ${escapeHtml(armedDaily.moduleName || '')}${armedDaily.intensity ? ` · ${escapeHtml(armedDaily.intensity)}` : ''}</span>
+            </div>
+            <div class="fd-armed-preview-cue">${escapeHtml(armedDaily.cue || '')}</div>
+            ${dailyItemsListHtml(armedDaily.items)}
+            ${armedDailyExtraHtml(armedDaily)}
+            ${armedDaily.lens?.name ? `<div class="fd-armed-preview-lens">🎯 副透镜 · ${escapeHtml(armedDaily.lens.name)}${armedDaily.lens.guide ? `：${escapeHtml(armedDaily.lens.guide)}` : ''}</div>` : ''}
+          </div>
         </div>`
       : '';
 
@@ -820,7 +1018,7 @@ export function createMicroPanel({
         </div>`
       : '';
 
-    return `<div class="fd-armed-zone" id="fd_armed_zone">${busyNote}${dailyCard}${diceCard}${eventCard}</div>`;
+    return `<div class="fd-armed-zone" id="fd_armed_zone">${busyNote}${undoPrompt}${dailyCard}${diceCard}${eventCard}</div>`;
   }
 
   function buildNoticesHtml({ globalSettings }) {
@@ -867,6 +1065,7 @@ export function createMicroPanel({
     const subs = globalSettings.dailySubModules || {};
     const lockOn = globalSettings.moduleLockEnabled !== false;
     const lockedCount = Array.isArray(globalSettings.lockedModuleIds) ? globalSettings.lockedModuleIds.length : 0;
+    const weightsLocked = globalSettings.dailyWeightsLocked === true;
     const strengthSeg = renderSegmented({
       name: 'strength',
       value: globalSettings.directiveStrength || 'standard',
@@ -928,10 +1127,11 @@ export function createMicroPanel({
     }).join('');
 
     return `
-      <div class="fd-tab-pane" data-fd-pane="vibe">
+      <div class="fd-tab-pane${weightsLocked ? ' fd-weights-locked' : ''}" data-fd-pane="vibe">
         <div class="fd-tab-title-row fd-daily-title-row">
           <span class="fd-tab-title">🎭 日常微导演</span>
           <div class="fd-daily-head-actions">
+            <button type="button" class="fd-weight-lock-pill${weightsLocked ? ' fd-locked' : ''}" id="fd_daily_weights_lock" aria-pressed="${weightsLocked ? 'true' : 'false'}" title="${weightsLocked ? '权重已锁定，点击解锁后修改' : '锁定后拦截单格、长按、分组与题材池的误触'}">${weightsLocked ? '🔒 权重已锁' : '🔓 可调权'}</button>
             <button type="button" class="fd-lock-pill${lockOn ? ' fd-on' : ''}" data-fd-lock-toggle="1" title="题材安全锁：锁住的题材在运行时权重视为 0，但绝不改动你设的 ×1/×2/×3">${lockOn ? `🔒 题材锁 (${lockedCount})` : '🔓 题材锁'}</button>
             <button type="button" class="fd-lock-gear" data-fd-lock-config="1" title="自定义锁单" aria-label="自定义锁单">⚙</button>
             <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" id="fd_btn_skip_next">⏭️ ${chatState.skipNextTurn ? '已跳过' : '跳过下轮'}</button>
@@ -939,6 +1139,7 @@ export function createMicroPanel({
           </div>
         </div>
         ${lockOn && lockedCount ? `<div class="fd-muted-note" id="fd_lock_note">🔒 题材锁已开启（${lockedCount} 个题材）：被锁题材灰显，运行时权重视为 0，原权重保留。</div>` : ''}
+        <div class="fd-muted-note fd-weight-lock-note" id="fd_weight_lock_note" ${weightsLocked ? '' : 'hidden'}>🔒 权重已锁定：解锁后可调整题材权重（当前显示保持不变）</div>
 
         ${presetsHtml ? `<div class="fd-presets-row" id="fd_presets_row">${presetsHtml}</div>` : ''}
 
@@ -2209,7 +2410,10 @@ export function createMicroPanel({
         else if (kind === 'dice') lifecycle.cancelArmedRoll();
         else if (kind === 'event') lifecycle.clearArmedEventRoll();
         else if (kind === 'cue') lifecycle.discardStagedCue();
-        else if (kind === 'daily-armed') lifecycle.cancelArmedDaily();
+        else if (kind === 'daily-armed') {
+          const cancelled = lifecycle.cancelArmedDaily();
+          if (cancelled) armDailyUndoPrompt();
+        }
         else if (kind === 'skip' && getChatState().skipNextTurn) lifecycle.toggleSkipNextTurn();
         onStateChanged?.();
         render();
@@ -2474,10 +2678,20 @@ export function createMicroPanel({
       if (hint) hint.textContent = themePoolOpen ? '收起 ▴' : '展开微调 ▾';
     });
 
+    el.querySelector('#fd_daily_weights_lock')?.addEventListener('click', (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      const gs = getGlobalSettings();
+      gs.dailyWeightsLocked = gs.dailyWeightsLocked !== true;
+      saveGlobalSettings(host);
+      syncWeightsLockDom();
+    });
+
     // 题材池快捷钮：全开×1 跳过题材锁锁住的（保留其原权重）；全清一律清零；都必须阻止冒泡。
     el.querySelector('[data-fd-pool-fill]')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (!ensureWeightsEditable()) return;
       const cs = getChatState();
       const gs = getGlobalSettings();
       for (const m of dailyModuleCatalog()) {
@@ -2488,23 +2702,23 @@ export function createMicroPanel({
       cs.activePresetId = '';
       clearPromptSlots();
       saveChatState(host);
-      onStateChanged?.();
-      render();
+      afterWeightMutation();
     });
     el.querySelector('[data-fd-pool-clear]')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (!ensureWeightsEditable()) return;
       const cs = getChatState();
       for (const m of dailyModuleCatalog()) cs.blocks[m.id] = 'off';
       cs.activePresetId = '';
       clearPromptSlots();
       saveChatState(host);
-      onStateChanged?.();
-      render();
+      afterWeightMutation();
     });
 
     // 分组一键微操：只动本组模块，其余组纹丝不动。
     const applyGroup = (groupId, fill) => {
+      if (!ensureWeightsEditable()) return;
       const cs = getChatState();
       const gs = getGlobalSettings();
       const groupModules = dailyModuleCatalog().filter((mod) => (
@@ -2524,8 +2738,7 @@ export function createMicroPanel({
       cs.activePresetId = '';
       clearPromptSlots();
       saveChatState(host);
-      onStateChanged?.();
-      render();
+      afterWeightMutation();
     };
     for (const btn of el.querySelectorAll('[data-fd-group-fill]')) {
       btn.addEventListener('click', (e) => {
@@ -2576,30 +2789,35 @@ export function createMicroPanel({
     // 已挂起的下轮日常卡：手抽 / 原地重抽 / 取消。全部走零副作用预览。
     el.querySelector('#fd_btn_arm_daily')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.armNextDailyCue({ excludeCardId: lifecycle.getArmedDailyCue()?.cardId || null });
+      clearDailyUndoPrompt();
       onStateChanged?.();
       render();
     }));
     el.querySelector('#fd_armed_daily_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.rerollArmedDailyCue();
+      clearDailyUndoPrompt();
       onStateChanged?.();
       render();
     }));
     el.querySelector('#fd_armed_daily_cancel')?.addEventListener('click', () => {
-      lifecycle.cancelArmedDaily();
-      onStateChanged?.();
-      render();
+      cancelDailyPreviewFromUi();
     });
 
     // 跨 Tab 置顶挂起卡：重抽 / 重掷 / 取消三处入口共用同一条统一清理路径。
     el.querySelector('#fd_preview_daily_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.rerollArmedDailyCue();
+      clearDailyUndoPrompt();
       onStateChanged?.();
       render();
     }));
+    el.querySelector('#fd_preview_daily_undo')?.addEventListener('click', () => {
+      undoDailyPreviewFromUi();
+    });
+    el.querySelector('#fd_preview_daily_undo_inline')?.addEventListener('click', () => {
+      undoDailyPreviewFromUi();
+    });
     el.querySelector('#fd_preview_daily_cancel')?.addEventListener('click', () => {
-      lifecycle.cancelArmedDaily();
-      onStateChanged?.();
-      render();
+      cancelDailyPreviewFromUi();
     });
     el.querySelector('#fd_preview_dice_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await applyDiceSpec({}, 'player');
@@ -3153,9 +3371,7 @@ export function createMicroPanel({
       render();
     });
     el.querySelector('#fd_btn_cancel_armed_daily')?.addEventListener('click', () => {
-      lifecycle.cancelArmedDaily();
-      onStateChanged?.();
-      render();
+      cancelDailyPreviewFromUi();
     });
 
     el.querySelector('#fd_dice_reroll')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
@@ -3374,5 +3590,7 @@ export function createMicroPanel({
     render: () => { if (isOpen) render(); },
     isOpen: () => isOpen,
     getActiveTab: () => activeTab,
+    notifyDailyPreviewCancelled: () => armDailyUndoPrompt(),
+    clearDailyUndoPrompt,
   };
 }

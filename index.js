@@ -138,7 +138,7 @@ function isAnyOverlayOpen() {
   return false;
 }
 
-function refreshUI() {
+function refreshUI(options = {}) {
   const gs = getGlobalSettings(host);
   const cs = getChatState(host);
   // 工坊/扩展包/屏蔽项改动后，运行中的 runtimeData 必须立刻跟随（词库缓存在内部按设置签名失效）。
@@ -148,7 +148,7 @@ function refreshUI() {
   statusBadge?.update(controlArgs);
   floatingDock?.update(controlArgs);
   wandMenuEntry?.update();
-  microPanel?.render();
+  if (!options?.skipMicroPanel) microPanel?.render();
   arcReviewModal?.render();
   // 手牌浮层与总体注入检视器都在微面板 / 顶栏重绘之后同步，确保锚点与新状态一致。
   handPopover?.refresh();
@@ -362,6 +362,7 @@ async function initFateDirector() {
     },
     onCancelArmedDaily: () => {
       lifecycle.cancelArmedDaily();
+      microPanel?.notifyDailyPreviewCancelled?.();
       refreshUI();
     },
     onToggleDaily: async () => {
@@ -573,7 +574,9 @@ async function initFateDirector() {
         clearAllUndoTimers({ commitPending: true });
         closeMessageBadgePopover();
         microPanel?.close();
+        microPanel?.clearDailyUndoPrompt?.();
         handPopover?.close();
+        handPopover?.clearHistory?.();
         nudgePopover?.close();
         promptInspector?.close();
         floatingDock?.syncDisplayMode({ closeMicroPanel: false });

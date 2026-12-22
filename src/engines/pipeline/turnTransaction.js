@@ -146,13 +146,101 @@ function diceSnapshotDetail(dice) {
   };
 }
 
+const LOCK_DECISION_MAX_BYTES = 3900;
+const LOCK_TEXT_ENCODER = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+const LOCK_ITEM_DROP_KEYS = new Set(['cueText', 'id', 'lens', 'shuffleUpdate', 'moduleShort', 'trackIcon']);
+
+function lockJsonBytes(value) {
+  try {
+    const json = JSON.stringify(value);
+    if (!json) return 0;
+    return LOCK_TEXT_ENCODER ? LOCK_TEXT_ENCODER.encode(json).length : json.length * 3;
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
+}
+
+function clipLockText(value, maxChars) {
+  const text = typeof value === 'string' ? value : '';
+  if (text.length <= maxChars) return text;
+  return [...text].slice(0, maxChars).join('');
+}
+
+/**
+ * 日常组合包每个条目都带一份 item.cueText / item.text / item.lens 副本；
+ * swipe 复投只要 items[].text 和 prompt 用到的迷你字段，
+ * 超长 lock 时去掉副本，避免 lastTurnLock 突破扩展元数据 4KB 上限。
+ */
+function compactSingleDecisionForLock(singleDecision) {
+  if (!singleDecision || typeof singleDecision !== 'object') return singleDecision;
+  const out = {};
+  for (const [key, value] of Object.entries(singleDecision)) {
+    if (key === 'items' || key === 'shuffleUpdate') continue;
+    out[key] = value;
+  }
+  if (Array.isArray(singleDecision.items)) {
+    out.items = singleDecision.items.map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const compact = {};
+      for (const [key, value] of Object.entries(item)) {
+        if (LOCK_ITEM_DROP_KEYS.has(key)) continue;
+        compact[key] = value;
+      }
+      if (compact.text === undefined && item.cueText !== undefined) compact.text = item.cueText;
+      return compact;
+    });
+  }
+  return out;
+}
+
+function fitLockDecisionToBudget(lock) {
+  if (!lock || lockJsonBytes(lock) <= LOCK_DECISION_MAX_BYTES) return lock;
+  let next = { ...lock, singleDecision: compactSingleDecisionForLock(lock.singleDecision) };
+  if (lockJsonBytes(next) <= LOCK_DECISION_MAX_BYTES) return next;
+  // 外层 cueText 只用于标记“有锁定注入原文”；极端组合包下先截短它，优先保住日常条目语义。
+  next = { ...next, cueText: clipLockText(next.cueText, 600) };
+  if (lockJsonBytes(next) <= LOCK_DECISION_MAX_BYTES) return next;
+  if (next.singleDecision && Array.isArray(next.singleDecision.items)) {
+    next = {
+      ...next,
+      singleDecision: { ...next.singleDecision, cueText: clipLockText(next.singleDecision.cueText, 300) },
+    };
+    if (lockJsonBytes(next) <= LOCK_DECISION_MAX_BYTES) return next;
+  }
+  // 极端体量时先继续压缩两份重复总令（外层只做标记，single 顶层仅作历史回退），
+  // 仍放不下才逐级缩短条目的提示词正文，保证 4KB 元数据上限。
+  next = { ...next, cueText: clipLockText(next.cueText, 30) };
+  if (next.singleDecision && Array.isArray(next.singleDecision.items)) {
+    next = {
+      ...next,
+      singleDecision: { ...next.singleDecision, cueText: clipLockText(next.singleDecision.cueText, 30) },
+    };
+    if (lockJsonBytes(next) <= LOCK_DECISION_MAX_BYTES) return next;
+    for (const limit of [220, 140, 80, 40]) {
+      next = {
+        ...next,
+        singleDecision: {
+          ...next.singleDecision,
+          items: next.singleDecision.items.map((item) => (
+            item && typeof item === 'object' && typeof item.text === 'string'
+              ? { ...item, text: clipLockText(item.text, limit) }
+              : item
+          )),
+        },
+      };
+      if (lockJsonBytes(next) <= LOCK_DECISION_MAX_BYTES) return next;
+    }
+  }
+  return next;
+}
+
 /**
  * 写入 lastTurnLock 的紧凑决策：只保留 swipe 复投需要的日常/骰子结果。
  * 绝不携带 story arc 的 swipe 回滚计划或整手牌（那是运行时瞬态）。
  */
-function compactLockDecision(decision) {
+export function compactLockDecision(decision) {
   if (!decision || typeof decision !== 'object') return null;
-  return {
+  const lock = {
     cueText: decision.cueText || '',
     arcDecision: decision.arcDecision
       ? {
@@ -169,6 +257,7 @@ function compactLockDecision(decision) {
     eventDieTarget: decision.eventDieTarget || null,
     valveMode: decision.valveMode || 'open',
   };
+  return fitLockDecisionToBudget(lock);
 }
 
 export function createTurnTransactionManager({

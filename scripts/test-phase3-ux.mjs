@@ -446,7 +446,7 @@ async function bootUiHarness({ withArc = false, setup = null, extraThemes = fals
   let microPanel = null;
   let workbench = null;
 
-  const refresh = () => {
+  const refresh = (options = {}) => {
     const args = {
       globalSettings: getGlobalSettings(host),
       chatState: getChatState(host),
@@ -459,7 +459,7 @@ async function bootUiHarness({ withArc = false, setup = null, extraThemes = fals
       inFlight: lifecycle.getInFlightTurn(),
     };
     statusBadge?.update(args);
-    microPanel?.render();
+    if (!options?.skipMicroPanel) microPanel?.render();
     arcReview?.render();
     handPopover?.refresh();
     nudgePopover?.refresh();
@@ -1636,6 +1636,432 @@ test('UI-V2-16 推进提醒浮层的三种明确动作：下轮收口、直接�
     ui.refresh();
     const dotAfterConclude = ui.dom.body.querySelector('.fd-nudge-dot');
     assert.ok(dotAfterConclude === null || dotAfterConclude.style.display === 'none', '落幕后提醒微点必须隐藏');
+  } finally {
+    ui.cleanup();
+  }
+});
+
+test('UI-V2-17 日常权重锁：局部更新不重建列表且保持滚动，锁定拦截全部入口并持久化', async () => {
+  const ui = await bootUiHarness();
+  try {
+    assert.equal(ui.gs.dailyWeightsLocked, false, '权重锁默认关闭');
+    ui.microPanel.open(null, 'vibe');
+    await tick(0);
+    let panel = panelRoot(ui);
+    let body = panel.querySelector('.fd-l1-body');
+    const chip = panel.querySelector('[data-fd-mod="life_friction"]');
+    const otherChip = panel.querySelector('[data-fd-mod="human_quirk"]');
+    const listEl = chip.parentNode;
+    const pane = panel.querySelector('[data-fd-pane="vibe"]');
+    assert.ok(body && chip && otherChip && pane, '日常 Tab 必须存在题材权重池');
+    body.scrollTop = 180;
+
+    const beforeState = chip.getAttribute('data-fd-state');
+    const expectedNext = { off: 'x1', x1: 'x2', x2: 'x3', x3: 'off' }[beforeState];
+    const beforeBlocks = JSON.stringify(ui.cs.blocks);
+    click(chip);
+    assert.equal(panelRoot(ui), panel, '权重变化不得重建微面板');
+    assert.equal(panelRoot(ui).querySelector('.fd-l1-body'), body, '滚动容器节点必须保持原对象');
+    assert.equal(chip.parentNode, listEl, '题材标签列表不得被清空重绘');
+    assert.equal(panel.querySelector('[data-fd-mod="human_quirk"]'), otherChip, '同列表其它节点必须保持原对象');
+    assert.equal(body.scrollTop, 180, '局部更新后滚动位置必须保留');
+    assert.equal(chip.getAttribute('data-fd-state'), expectedNext, '点击权重格仍须循环 关→x1→x2→x3');
+    assert.notEqual(JSON.stringify(ui.cs.blocks), beforeBlocks);
+
+    // 锁定：状态持久化、按钮双态、说明显示，且任何入口都不再改权重。
+    const lockBtn = panel.querySelector('#fd_daily_weights_lock');
+    click(lockBtn);
+    assert.equal(ui.gs.dailyWeightsLocked, true);
+    assert.equal(ui.host.extensionSettings.fate_director.dailyWeightsLocked, true, '权重锁必须持久化到扩展设置');
+    assert.equal(lockBtn.textContent, '🔒 权重已锁');
+    assert.equal(lockBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(lockBtn.classList.contains('fd-locked'), true);
+    assert.equal(pane.classList.contains('fd-weights-locked'), true);
+    assert.equal(panel.querySelector('#fd_weight_lock_note').hidden, false);
+    assert.equal(panelRoot(ui).querySelector('.fd-l1-body'), body, '锁定按钮只切状态不重建列表');
+
+    const frozen = JSON.stringify(ui.cs.blocks);
+    body.scrollTop = 240;
+    click(otherChip);
+    assert.equal(JSON.stringify(ui.cs.blocks), frozen, '锁定时单格点击不得改权重');
+    assert.match(ui.dom.body.querySelector('.fd-toast').textContent, /权重已锁定/);
+    assert.equal(lockBtn.classList.contains('fd-lock-flash'), true, '拦截时锁按钮必须闪烁');
+    assert.equal(panelRoot(ui).querySelector('.fd-l1-body'), body);
+    assert.equal(body.scrollTop, 240, '被拦截时也不得重建列表或跳滚动');
+
+    for (const selector of ['[data-fd-group-fill]', '[data-fd-group-clear]', '[data-fd-pool-fill]', '[data-fd-pool-clear]']) {
+      const btn = panel.querySelector(selector);
+      assert.ok(btn, `缺少权重快捷入口：${selector}`);
+      click(btn);
+      assert.equal(JSON.stringify(ui.cs.blocks), frozen, `锁定时 ${selector} 不得改权重`);
+      assert.equal(panelRoot(ui).querySelector('.fd-l1-body'), body);
+    }
+    for (const preset of panel.querySelectorAll('[data-fd-preset]')) {
+      click(preset);
+      assert.equal(JSON.stringify(ui.cs.blocks), frozen, '锁定时预设不得改权重');
+    }
+
+    // 锁态跨重渲染保持：关闭再打开微面板，按钮/说明仍为锁定态。
+    ui.microPanel.close();
+    ui.microPanel.open(null, 'vibe');
+    await tick(0);
+    panel = panelRoot(ui);
+    body = panel.querySelector('.fd-l1-body');
+    const reopenedLock = panel.querySelector('#fd_daily_weights_lock');
+    assert.equal(reopenedLock.textContent, '🔒 权重已锁');
+    assert.equal(reopenedLock.getAttribute('aria-pressed'), 'true');
+    assert.equal(panel.querySelector('#fd_weight_lock_note').getAttribute('hidden'), null);
+
+    // 长按屏蔽同样被拦截（触屏指针类型才启动 400ms 长按）。
+    const pressChip = panel.querySelector('[data-fd-mod="romance_sweet"]');
+    dispatchEvent(pressChip, 'pointerdown', { pointerType: 'touch', clientX: 10, clientY: 10 });
+    await tick(430);
+    assert.equal(JSON.stringify(ui.cs.blocks), frozen, '锁定时长按不得屏蔽题材');
+    dispatchEvent(pressChip, 'pointerup', { pointerType: 'touch', clientX: 10, clientY: 10 });
+    assert.match(ui.dom.body.querySelector('.fd-toast').textContent, /权重已锁定/);
+    await tick(620); // 等过长按后的 click 抑制窗口
+
+    click(reopenedLock);
+    assert.equal(ui.gs.dailyWeightsLocked, false);
+    assert.equal(ui.host.extensionSettings.fate_director.dailyWeightsLocked, false, '解锁必须写回持久化');
+    assert.equal(reopenedLock.textContent, '🔓 可调权');
+    assert.equal(reopenedLock.getAttribute('aria-pressed'), 'false');
+    assert.equal(panel.querySelector('#fd_weight_lock_note').hidden, true);
+    const unlockedChip = panel.querySelector('[data-fd-mod="ensemble_banter"]');
+    const unlockedBefore = unlockedChip.getAttribute('data-fd-state');
+    click(unlockedChip);
+    assert.notEqual(unlockedChip.getAttribute('data-fd-state'), unlockedBefore, '解锁后点击权重格应立即生效');
+    assert.equal(panelRoot(ui).querySelector('.fd-l1-body'), body, '解锁后的改动仍走局部更新');
+  } finally {
+    ui.cleanup();
+  }
+});
+
+test('UI-V2-18 日常预览控制行：重抽/上一条/取消撤回与 10 步历史封顶', async () => {
+  const ui = await bootUiHarness();
+  try {
+    const first = await ui.lifecycle.armNextDailyCue({});
+    assert.ok(first?.cardId, '应能挂起一张日常预览');
+    ui.refresh();
+    ui.microPanel.open(null, 'vibe');
+    await tick(0);
+    let panel = panelRoot(ui);
+    let card = panel.querySelector('.fd-armed-preview-daily');
+    assert.ok(card, '挂起预览应显示置顶预览卡');
+    const controls = card.querySelector('.fd-armed-preview-controls');
+    const kids = [...controls.children];
+    assert.equal(kids.length, 4, '控制行固定为四件：重抽/上一条/弹性留白/取消');
+    assert.equal(kids[0].id, 'fd_preview_daily_reroll');
+    assert.equal(kids[0].textContent, '🔄 重抽');
+    assert.equal(kids[1].id, 'fd_preview_daily_undo');
+    assert.equal(kids[1].textContent, '↩️ 上一条');
+    assert.notEqual(kids[1].getAttribute('disabled'), null, '无历史时上一条禁用');
+    assert.equal(kids[2].className, 'fd-armed-preview-spacer', '中间留白弹性撑开，取消固定最右');
+    assert.equal(kids[3].id, 'fd_preview_daily_cancel');
+    assert.equal(kids[3].textContent, '✕');
+    assert.ok(card.querySelector('.fd-armed-preview-body'), '正文位于独立 .fd-armed-preview-body 中');
+    const cssText = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+    assert.match(cssText, /\.fd-armed-preview-body\s*\{[^}]*max-height\s*:\s*156px[^}]*overflow-y\s*:\s*auto/s, '预览正文可独立滚动，不撑开固定控制行');
+    assert.match(cssText, /\.fd-armed-preview-spacer\s*\{[^}]*flex\s*:\s*1/s, '控制行中间必须有弹性留白');
+
+    const ids = [first.cardId];
+    const history = [];
+    // 连续 11 次重抽：历史应封顶 10 步，最旧一条（first）被挤出。
+    for (let i = 0; i < 11; i += 1) {
+      panel = panelRoot(ui);
+      click(panel, '#fd_preview_daily_reroll');
+      await tick(1);
+      const cue = ui.lifecycle.getArmedDailyCue();
+      assert.ok(cue?.cardId, `第 ${i + 1} 次重抽后应有新预览`);
+      assert.notEqual(cue.cardId, ids[ids.length - 1], '重抽不能原地返回同一张');
+      ids.push(cue.cardId);
+      history.push(ui.lifecycle.getDailyPreviewHistory().length);
+      if (i === 0) {
+        panel = panelRoot(ui);
+        card = panel.querySelector('.fd-armed-preview-daily');
+        assert.ok(card.querySelector('.fd-armed-preview-body'), '重抽后仍保留独立正文区');
+        assert.equal(panel.querySelector('#fd_preview_daily_undo').getAttribute('disabled'), null, '有历史后上一条启用');
+      }
+    }
+    assert.equal(Math.max(...history), 10, '历史栈最多保留 10 步');
+    assert.equal(ui.lifecycle.getDailyPreviewHistory().length, 10);
+    assert.equal(ui.lifecycle.getDailyPreviewHistory()[0].cardId, ids[1], '第 11 次重抽应挤出最旧的初始预览');
+
+    // 连续撤销 10 次：回到第 1 次重抽后的状态，而不是初始状态（封顶语义）。
+    for (let i = 0; i < 10; i += 1) {
+      panel = panelRoot(ui);
+      const undoBtn = panel.querySelector('#fd_preview_daily_undo');
+      assert.ok(undoBtn && undoBtn.getAttribute('disabled') === null, `第 ${i + 1} 次撤回前上一条应可点`);
+      click(undoBtn);
+      await tick(1);
+    }
+    assert.equal(ui.lifecycle.getArmedDailyCue().cardId, ids[1], '10 步撤销后应停在第 1 次重抽结果');
+    assert.equal(ui.lifecycle.getDailyPreviewHistory().length, 0);
+    assert.notEqual(panelRoot(ui).querySelector('#fd_preview_daily_undo').getAttribute('disabled'), null, '历史清空后上一条再次禁用');
+
+    // 取消 → 6 秒撤回提示；点撤回可恢复刚才取消的预览。
+    const cancelledId = ui.lifecycle.getArmedDailyCue().cardId;
+    click(panelRoot(ui), '#fd_preview_daily_cancel');
+    await tick(0);
+    assert.equal(ui.lifecycle.getArmedDailyCue(), null, '取消应清空挂起预览');
+    panel = panelRoot(ui);
+    assert.equal(panel.querySelector('.fd-armed-preview-daily'), null);
+    const prompt = panel.querySelector('#fd_daily_undo_prompt');
+    assert.ok(prompt, '取消后应显示撤回提示');
+    assert.match(prompt.textContent, /已取消预览/);
+    assert.equal(prompt.querySelector('#fd_preview_daily_undo_inline').textContent, '↩️ 撤回');
+    assert.equal(ui.lifecycle.getDailyPreviewHistory()[0].cardId, cancelledId);
+    click(prompt, '#fd_preview_daily_undo_inline');
+    await tick(0);
+    assert.equal(ui.lifecycle.getArmedDailyCue().cardId, cancelledId, '撤回必须恢复刚取消的挂起预览');
+    panel = panelRoot(ui);
+    assert.equal(panel.querySelector('#fd_daily_undo_prompt'), null, '撤回后提示必须消失');
+    assert.ok(panel.querySelector('.fd-armed-preview-daily'));
+    assert.equal(ui.lifecycle.getDailyPreviewHistory().length, 0, '撤回会弹出对应历史');
+  } finally {
+    ui.cleanup();
+  }
+});
+
+test('UI-V2-19 手牌拆招换镜、10 步历史、焦点摘要与隐藏撤回', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  const originalRandom = Math.random;
+  try {
+    ui.gs.arcFogOfWar = false;
+    ui.refresh();
+    click(ui.dom.body.querySelector('.fd-hand-bubble'));
+    let hand = ui.dom.body.querySelector('.fd-hand-popover');
+    assert.ok(hand && hand.style.display !== 'none', '手牌浮层必须可打开');
+
+    // 顶部固定动作行：换招 / 换镜 / 全换 / 上一条。
+    const toolButtons = [...hand.querySelector('.fd-hand-tools').children];
+    assert.deepEqual(
+      toolButtons.map((b) => b.getAttribute('data-fd-hand-action')),
+      ['reroll-move', 'reroll-lens', 'reroll', 'hand-undo'],
+      '顶部动作行顺序应为 换招/换镜/全换/上一条',
+    );
+    assert.equal(toolButtons[0].textContent, '🔄 换招');
+    assert.equal(toolButtons[1].textContent, '🎯 换镜');
+    assert.equal(toolButtons[2].textContent, '🎲 全换');
+    assert.equal(toolButtons[3].textContent, '↩️ 上一条');
+    assert.notEqual(toolButtons[3].getAttribute('disabled'), null, '无历史时上一条禁用');
+
+    const arc = ui.cs.activeArc;
+    const initial = JSON.parse(JSON.stringify(arc.pendingHand));
+    assert.ok(initial.vectorCard, '初始手牌应带 14 维镜头');
+    click(hand, '[data-fd-hand-action="lock"]');
+    assert.equal(arc.pendingHand.locked, true, '锁牌必须落盘');
+
+    Math.random = () => 0.37; // 固定随机源，保证多次重抽结果可复现。
+    // 只换招：主卡必换，镜头/暗牌/锁牌态分别保留。
+    click(hand, '[data-fd-hand-action="reroll-move"]');
+    let afterMove = JSON.parse(JSON.stringify(arc.pendingHand));
+    assert.notEqual(afterMove.primaryCard.id, initial.primaryCard.id, '换招必须换掉当前主卡');
+    assert.deepEqual(afterMove.vectorCard, initial.vectorCard, '换招必须保留镜头');
+    assert.equal(afterMove.locked, true, '换招必须保留锁牌态');
+
+    // 只换镜：招式（主/副卡）原样保留，镜头必换，锁牌态保留。
+    click(hand, '[data-fd-hand-action="reroll-lens"]');
+    const afterLens = JSON.parse(JSON.stringify(arc.pendingHand));
+    assert.equal(afterLens.primaryCard.id, afterMove.primaryCard.id, '换镜必须保留主卡');
+    assert.deepEqual(afterLens.secondaryCard, afterMove.secondaryCard, '换镜必须保留副卡');
+    assert.notEqual(afterLens.vectorCard?.id, initial.vectorCard.id, '换镜必须换掉当前镜头');
+    assert.equal(afterLens.locked, true, '换镜必须保留锁牌态');
+
+    // 两次撤回先回到换镜前，再回到换招前（初始主卡+镜头）。
+    click(hand, '[data-fd-hand-action="hand-undo"]');
+    assert.deepEqual(arc.pendingHand, afterMove, '第一次上一条应回到换招后的手牌');
+    click(hand, '[data-fd-hand-action="hand-undo"]');
+    assert.equal(arc.pendingHand.primaryCard.id, initial.primaryCard.id, '第二次上一条应恢复初始主卡');
+    assert.equal(arc.pendingHand.vectorCard.id, initial.vectorCard.id, '第二次上一条应恢复初始镜头');
+    assert.equal(arc.pendingHand.locked, true, '撤回也必须恢复锁牌态');
+    assert.notEqual(hand.querySelector('[data-fd-hand-action="hand-undo"]').getAttribute('disabled'), null, '撤销到底后上一条禁用');
+
+    // 连续 11 次换招：历史只保留最近 10 步（最初状态被挤出）。
+    ui.handPopover.clearHistory();
+    const states = [JSON.parse(JSON.stringify(arc.pendingHand))];
+    for (let i = 0; i < 11; i += 1) {
+      click(hand, '[data-fd-hand-action="reroll-move"]');
+      states.push(JSON.parse(JSON.stringify(arc.pendingHand)));
+      assert.notEqual(states[states.length - 1].primaryCard.id, states[states.length - 2].primaryCard.id, `第 ${i + 1} 次换招必须换主卡`);
+    }
+    for (let i = 0; i < 10; i += 1) {
+      const undo = hand.querySelector('[data-fd-hand-action="hand-undo"]');
+      assert.equal(undo.getAttribute('disabled'), null, `第 ${i + 1} 次撤回前上一条应可点`);
+      click(hand, undo);
+    }
+    assert.deepEqual(arc.pendingHand, states[1], '10 步撤回后应停在第 1 次换招之后的状态（最旧一步被挤出）');
+    assert.notEqual(hand.querySelector('[data-fd-hand-action="hand-undo"]').getAttribute('disabled'), null, '10 步用尽后上一条禁用');
+
+    // 加戏编辑区：招式+镜头摘要置顶、textarea 输入、保存加戏、可撤回。
+    click(hand, '[data-fd-hand-action="focus"]');
+    hand = ui.dom.body.querySelector('.fd-hand-popover');
+    const editor = hand.querySelector('.fd-hand-focus-editor');
+    assert.ok(editor, '加戏应展开编辑区');
+    assert.equal(hand.querySelector('.fd-hand-body').children[0], editor, '加戏编辑区应位于手牌正文最上方');
+    const summary = editor.querySelector('.fd-hand-focus-summary');
+    assert.ok(summary, '编辑区顶部应有当前手牌摘要');
+    const summaryLines = [...summary.querySelectorAll('.fd-hand-focus-summary-line')];
+    assert.equal(summaryLines.length, 2, '摘要应包含招式与镜头两行');
+    assert.match(summaryLines[0].textContent, /🎴 招式/);
+    assert.ok(summaryLines[0].textContent.includes(arc.pendingHand.primaryCard.text), '摘要应显示当前主卡文案');
+    assert.ok(summaryLines[1].textContent.includes(arc.pendingHand.vectorCard.text), '摘要应显示当前镜头文案');
+    const focusInput = hand.querySelector('#fd_hand_focus_input');
+    assert.equal(focusInput.tagName, 'TEXTAREA', '加戏输入应为多行 textarea');
+    assert.equal((focusInput.getAttribute('placeholder') || '').includes('≤120 字'), true);
+    assert.equal(hand.querySelector('[data-fd-hand-action="focus-save"]').textContent, '保存加戏');
+    assert.equal(globalThis.document.activeElement, focusInput, '展开加戏后应聚焦输入框');
+    setValue(hand, '#fd_hand_focus_input', '让旧信在灯下摊开');
+    click(hand, '[data-fd-hand-action="focus-save"]');
+    assert.equal(arc.beats[arc.stageIndex].beatFocusNote, '让旧信在灯下摊开', '保存加戏必须写入当前节焦点');
+    assert.equal(hand.querySelector('.fd-hand-focus-editor'), null, '保存后编辑区应收起');
+    click(hand, '[data-fd-hand-action="hand-undo"]');
+    assert.equal(arc.beats[arc.stageIndex].beatFocusNote, '', '撤回必须恢复改加戏前的节焦点');
+
+    // 织招轮「隐藏本轮」：浮层保留撤回入口，可撤回恢复与隐藏前相同的完整手牌。
+    arc.turnsInBeat = 2;
+    arc.manualRestOverride = null;
+    ui.refresh();
+    hand = ui.dom.body.querySelector('.fd-hand-popover');
+    assert.ok(hand.querySelector('[data-fd-hand-action="rest"]'), '织招轮应显示隐藏本轮');
+    const beforeRest = JSON.parse(JSON.stringify(arc.pendingHand));
+    click(hand, '[data-fd-hand-action="rest"]');
+    assert.equal(arc.pendingHand, null, '隐藏本轮必须清空挂起手牌');
+    assert.equal(arc.manualRestOverride, 'force_rest');
+    assert.equal(ui.handPopover.isOpen(), true, '隐藏后浮层仍保留，提供一键撤回');
+    hand = ui.dom.body.querySelector('.fd-hand-popover');
+    assert.ok(hand.querySelector('.fd-hand-hidden-body'));
+    const hiddenUndo = hand.querySelector('.fd-hand-hidden-body [data-fd-hand-action="hand-undo"]');
+    assert.equal(hiddenUndo.textContent, '↩️ 撤回隐藏');
+    assert.equal(hiddenUndo.getAttribute('disabled'), null);
+    click(hand, hiddenUndo);
+    assert.ok(arc.pendingHand, '撤回隐藏必须恢复手牌');
+    assert.deepEqual(arc.pendingHand, beforeRest, '撤回隐藏应恢复隐藏前的完整手牌');
+    assert.equal(arc.manualRestOverride, null);
+    assert.equal(ui.handPopover.isOpen(), true);
+    assert.ok(hand.querySelector('.fd-hand-tools'));
+  } finally {
+    Math.random = originalRandom;
+    ui.cleanup();
+  }
+});
+
+test('UI-V2-20 移动端键盘视口、触控尺寸与主题按钮对比度样式', async () => {
+  const ui = await bootUiHarness({ withArc: true });
+  try {
+    ui.gs.arcFogOfWar = false;
+    const win = globalThis.window;
+    const vvListeners = { resize: [], scroll: [] };
+    const vv = {
+      width: 375,
+      height: 667,
+      offsetTop: 0,
+      addEventListener(type, fn) { (vvListeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) {
+        const list = vvListeners[type] || [];
+        const index = list.indexOf(fn);
+        if (index >= 0) list.splice(index, 1);
+      },
+    };
+    win.visualViewport = vv;
+    win.innerWidth = 375;
+    win.innerHeight = 667;
+    ui.refresh();
+    click(ui.dom.body.querySelector('.fd-hand-bubble'));
+    let hand = ui.dom.body.querySelector('.fd-hand-popover');
+    assert.equal(hand.style.getPropertyValue('--fw-vv-height'), '667px', '浮层应暴露当前可见视口高度');
+    assert.equal(hand.style.getPropertyValue('--fw-vv-top'), '0px', '浮层应暴露当前可见视口顶部');
+    assert.equal(hand.classList.contains('fd-hand-keyboard-open'), false, '未编辑加戏时不进入键盘贴顶态');
+    assert.equal(vvListeners.resize.length, 1, '打开浮层应绑定 visualViewport resize');
+    assert.equal(vvListeners.scroll.length, 1, '打开浮层应绑定 visualViewport scroll');
+
+    // 聚焦加戏输入：移动端加键盘贴顶态，编辑区与保存键进入可见视口。
+    click(hand, '[data-fd-hand-action="focus"]');
+    hand = ui.dom.body.querySelector('.fd-hand-popover');
+    assert.equal(hand.classList.contains('fd-hand-keyboard-open'), true, '移动端聚焦加戏应进入键盘贴顶态');
+    assert.equal(hand.querySelector('.fd-hand-body').children[0].classList.contains('fd-hand-focus-editor'), true);
+    assert.ok(hand.querySelector('[data-fd-hand-action="focus-save"]'), '保存加戏按钮必须留在可见编辑区内');
+    assert.equal(hand.style.bottom, undefined, '浮层严禁使用 bottom 定位');
+    assert.equal(hand.style.inset, undefined, '浮层严禁使用 inset 定位');
+    assert.equal(hand.style.right, undefined, '浮层严禁右贴定位');
+
+    // 模拟软键盘把可视高度压到 330px、offsetTop=40px。
+    vv.height = 330;
+    vv.offsetTop = 40;
+    for (const fn of [...vvListeners.resize]) fn({ type: 'resize' });
+    assert.equal(hand.style.getPropertyValue('--fw-vv-height'), '330px', '键盘弹出后应实时更新可见高度变量');
+    assert.equal(hand.style.getPropertyValue('--fw-vv-top'), '40px', '键盘弹出后应实时更新偏移变量');
+    assert.equal(hand.classList.contains('fd-hand-keyboard-open'), true);
+    assert.ok(Number.isFinite(Number.parseFloat(hand.style.top)) && Number.parseFloat(hand.style.top) >= 8, '应始终给出动态 top');
+    assert.ok(Number.isFinite(Number.parseFloat(hand.style.maxHeight)) && Number.parseFloat(hand.style.maxHeight) <= 330, 'max-height 必须约束在可见视口内');
+    for (const fn of [...vvListeners.scroll]) fn({ type: 'scroll' });
+    assert.equal(hand.querySelector('#fd_hand_focus_input') !== null, true, '视口变化后仍保留加戏输入');
+
+    // 关闭浮层必须解绑 visualViewport 监听（避免会话结束/切聊后残留）。
+    ui.handPopover.close();
+    assert.equal(vvListeners.resize.length, 0, '关闭浮层应解绑 visualViewport resize');
+    assert.equal(vvListeners.scroll.length, 0, '关闭浮层应解绑 visualViewport scroll');
+
+    const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+    const baseBlock = css.match(/\.fd-hand-popover\s*\{([^}]*)\}/s);
+    assert.ok(baseBlock, '缺少 .fd-hand-popover 基础样式');
+    assert.match(baseBlock[1], /position:\s*fixed/);
+    assert.match(baseBlock[1], /touch-action:\s*pan-y/);
+    assert.doesNotMatch(baseBlock[1], /(^|[;{\s])(bottom|inset)\s*:/, '手牌浮层基础样式不得出现 bottom/inset');
+    const keyboardBlock = css.match(/\.fd-hand-popover\.fd-hand-keyboard-open\s*\{([^}]*)\}/s);
+    assert.ok(keyboardBlock, '缺少键盘贴顶态样式');
+    assert.match(keyboardBlock[1], /top:\s*calc\(var\(--fw-vv-top,\s*0px\)\s*\+\s*8px\)\s*!important/, '键盘态 top 必须绑定 --fw-vv-top');
+    assert.match(keyboardBlock[1], /max-height:\s*calc\(var\(--fw-vv-height,\s*100dvh\)\s*-\s*16px\)\s*!important/, '键盘态 max-height 必须绑定 --fw-vv-height');
+    assert.doesNotMatch(keyboardBlock[1], /(^|[;{\s])(bottom|inset)\s*:/, '键盘态不得使用 bottom/inset');
+
+    // 移动端触控与圆形主题按钮样式。
+    const lastMobile = css.lastIndexOf('@media (max-width: 768px)');
+    assert.ok(lastMobile >= 0);
+    const mobileBlock = css.slice(lastMobile, css.indexOf('\n}', lastMobile) + 2);
+    assert.match(mobileBlock, /\.fd-hand-tools \.fd-btn[\s\S]*?min-height:\s*30px/, '移动端手牌工具按钮至少 30px');
+    assert.match(mobileBlock, /\.fd-hand-quick \.fd-btn[\s\S]*?min-height:\s*30px/, '移动端快捷换节按钮至少 30px');
+    assert.match(mobileBlock, /\.fd-review-star[\s\S]*?width:\s*30px;\s*height:\s*30px/, '移动端主题星标至少 30px');
+    const chipBlock = css.match(/\.fd-review-theme-chip\s*\{([^}]*)\}/s);
+    assert.ok(chipBlock, '缺少故事链主题胶囊样式');
+    assert.match(chipBlock[1], /background-color:\s*var\(--fd-bg-base,\s*#181a20\)/);
+    assert.match(chipBlock[1], /color:\s*var\(--fd-text\)/);
+    const circleBlock = css.match(/\.fd-review-star,\s*\.fd-review-theme-remove,\s*\.fd-arc-theme-star,\s*\.fd-arc-theme-remove\s*\{([^}]*)\}/s);
+    assert.ok(circleBlock, '缺少主题 ★/✦/× 圆钮样式');
+    assert.match(circleBlock[1], /background-color:\s*var\(--fd-bg-base,\s*#181a20\)/);
+    assert.match(circleBlock[1], /color:\s*var\(--fd-text\)/);
+    assert.match(circleBlock[1], /border-radius:\s*50%/);
+    assert.match(circleBlock[1], /width:\s*28px;\s*height:\s*28px/);
+    assert.match(css, /\.fd-review-star\.fd-on,\s*\.fd-arc-theme-chip\.fd-primary \.fd-arc-theme-star\s*\{[^}]*color:\s*var\(--fd-text\)/s);
+    const checkedBlock = css.match(/\.fd-review-check input\[type="checkbox"\]:checked,\s*\.fd-review-memo-check input\[type="checkbox"\]:checked\s*\{([^}]*)\}/s);
+    assert.ok(checkedBlock, '缺少复选框选中态样式');
+    assert.match(checkedBlock[1], /background-color:\s*var\(--fd-text\)/);
+    assert.match(checkedBlock[1], /border-color:\s*var\(--fd-text\)/);
+    assert.match(css, /\.fd-review-check input\[type="checkbox"\]::after,[\s\S]*?color:\s*var\(--fd-bg-base,\s*#181a20\)/);
+
+    // 主题回退与显式主题前景/背景组合的对比度必须 ≥ 4.5:1。
+    const luminance = (hex) => {
+      const channels = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+    };
+    const contrast = (fg, bg) => {
+      const a = luminance(fg);
+      const b = luminance(bg);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    };
+    const themePairs = [
+      ['#e5e7eb', '#181a20', 'native 回退'],
+      ['#f3f4f6', '#14161b', 'modern'],
+      ['#eceff4', '#22242c', 'j-modern'],
+      ['#f2ece0', '#1a1d24', 'washi'],
+      ['#fecaca', '#3c2426', 'native 删除悬停'],
+      ['#fecaca', '#392126', 'modern 删除悬停'],
+      ['#fecaca', '#553234', 'j-modern 删除悬停'],
+      ['#fecaca', '#3d1b1a', 'washi 删除悬停'],
+    ];
+    for (const [fg, bg, name] of themePairs) {
+      assert.ok(contrast(fg, bg) >= 4.5, `${name} 对比度不足 4.5:1（${fg} on ${bg} = ${contrast(fg, bg).toFixed(2)}）`);
+    }
   } finally {
     ui.cleanup();
   }

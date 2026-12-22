@@ -1,7 +1,8 @@
 # Fate & Weave 项目交接文档
 
-> 最后更新：2026-12-21
+> 最后更新：2026-12-23
 > 公开发布版本：**v1.4.0**（`manifest.json` `version: 1.4.0`；此前 `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
+> 工作区待发布：**v1.4.2 移动端手感与控牌精修**（本轮只 commit、不 push、不改 `manifest.json` 版本，详见第 13 节）
 > 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0（七板块）/ 命运骰 2.0**（对应发布版本 1.4.0）
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
@@ -15,9 +16,9 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
-- `node --test scripts/test-*.mjs` → **331 / 331 全部通过（25 个测试文件）**
+- `node --test scripts/test-*.mjs` → **340 / 340 全部通过（26 个测试文件）**
   - 动态导入检查 `node scripts/check-imports.mjs` → **57 个运行时模块全部通过**
-- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；本轮新增七板块接线、工坊 IA/UX 与第 7 板块验证（详见第 9、10、11、12 节）。
+- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言，详见第 13 节（历史验证见第 9、10、11、12 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
   - **发布版本为 1.4.0**；`manifest.json` 从 `1.3.2` 升级 `version` 到 `1.4.0`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布打包第 10–12 节的功能（创意工坊 Overlay 重构、工坊 IA 重整、日常第 7 板块「叙事镜头」与七板块统一命名/工坊 UX 精修），已推送至 `origin/main` 并创建附注标签 `v1.4.0`；`v1.3.2` / `v1.3.1` / `v1.3.0` 标签保持不动。
@@ -39,14 +40,15 @@ Fate & Weave/
 ├── scripts/
 │   ├── build-lexicons.mjs        # 只读 lexicon_daily_pure.md（日常 v6.0）+ lexicon_story_arc_pure.md（故事链 v2.0）→ data/*.json
 │   ├── build-daily-readable.mjs  # 从 data/*.json 回写可读镜像；--check 校验零漂移
-│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，50 模块）
+│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，57 模块）
 │   ├── test-v132-regression.mjs  # v1.3.2 回归：开关清零/双闸门/纯减法屏蔽、防急推/潜行/伏笔、显示位置与几何（19）
 │   ├── test-story-lexicon-v2.mjs # 故事链 v2 词库：37 模块 / 14 维 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 约束（13）
 │   ├── test-weave-engine.mjs     # 织布引擎：手牌 / 七子态 / 相位 / 反饥饿 / V10/V12 / 暗牌 / Swipe / 结案 / 迁移（14）
 │   ├── test-weave-orchestration.mjs # 三档阀 / 事件骰四态 / 3 区 1 HTTP 大脑 / 五段总令 / 占位 / 预算（9）
-│   ├── test-pipeline-v2.mjs      # 生命周期与事务：只读 prepare / 原子 commit / Swipe 目标校验 / 护航顺延 / 锁（4）
-│   ├── test-phase3-ux.mjs        # UI v2：起幕闸门 / 节奏与提醒浮层 / 手牌快捷换节 / 沙盒蓝图 / 手牌浮层 / 迷雾暗牌 / 大纲 / 检视器 / 工作台 / 375 几何（16）
+│   ├── test-pipeline-v2.mjs      # 生命周期与事务：只读 prepare / 原子 commit / Swipe 目标校验 / 护航顺延 / 锁 / 超长锁 4KB 压缩（5）
+│   ├── test-phase3-ux.mjs        # UI v2：起幕闸门 / 节奏与提醒浮层 / 手牌快捷换节 / 沙盒蓝图 / 手牌浮层 / 迷雾暗牌 / 大纲 / 检视器 / 工作台 / 375 几何（20）
 │   ├── test-advance-reminder.mjs # 推进提醒：X 轮精确到点 / 无视再弹 / snooze / 改 X / Swipe / 挂起 / 跳节 / 末节补演（9）
+│   ├── test-mobile-ux-v142.mjs   # v1.4.2 纯函数：换招/换镜 10 次不变量、单双人边界、权重锁开关默认与迁移（4）
 │   ├── test-director-brain.mjs   # 3-in-1 单次 HTTP / ≤60 题 / A/B/C / 6 轨独立过线 / 动态门槛 / 降级（13）
 │   ├── test-engines.mjs          # 引擎基线、白名单、行内骰与两阶段事务（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0：迁移 / 缓存 / transport / 诊断 / 新 promptComposer（14）
@@ -608,3 +610,57 @@ node scripts/build-daily-readable.mjs --check
 - 单测：`node --test scripts/test-*.mjs` → **331 / 331 全部通过（25 个测试文件）**；新增 `scripts/test-daily-vector.mjs`（8 条）。
 - `node scripts/check-imports.mjs` → **57 个运行时模块 OK**；`git diff --check` 干净。
 - 无头 Chrome E2E（1920×1080、1280×800 深浅主题、375×667）：基础链路与工坊 UX 两批断言在修复后复验通过；E2E 使用伪造 SillyTavern 上下文，真实宿主、用户主题与移动端软键盘仍需实机确认。
+
+---
+
+## 13. 2026-12-23 v1.4.2 移动端高频手感与控牌精修（待发布）
+
+> 版本说明：本轮提交为 `fix(mobile-ux): ...`，**只 commit、不 push、不改 `manifest.json` 版本**（仍为 1.4.0）；发布时再单独做升版提交。`homePage` / `auto_update` / 品牌 / storage keys 与模型通道配置均未动。
+
+### 13.1 日常权重：局部更新 + 权重锁
+- 全局设置新增 `dailyWeightsLocked`（默认 false，仅接受布尔值，旧配置迁移不误开）。
+- 日常 Tab 顶部新增双态按钮 `#fd_daily_weights_lock`：`🔓 可调权` ↔ `🔒 权重已锁`（`aria-pressed` 同步）。锁定后单格点击、长按/右键、分组全开全关、题材池调整等入口统一被拦截：弹出 1.5 秒提示「权重已锁定，点上方解锁后修改」，按钮闪动 600ms，`vibe` 面板挂 `.fd-weights-locked` 并显示 `#fd_weight_lock_note`；数据不变。
+- 权重点击改为局部 DOM 更新（`patchWeightDom` + `afterWeightMutation`），不再重建整个权重点列表；局部更新前后记录并恢复列表 `scrollTop`。持久化落盘触发 `onStateChanged({ skipMicroPanel: true })`，`index.js` 的 `refreshUI` 据此跳过微面板重绘，避免整页刷新把滚动位置打回顶部。
+
+### 13.2 挂起预览：固定控制行 + 历史撤回
+- `src/lifecycle.js` 新增 10 步 `dailyPreviewHistory`（`pushDailyPreviewHistory` / `undoDailyPreview` / `getDailyPreviewHistory` / `clearDailyPreviewHistory`）。首次挂起、重抽、取消都会压栈；`↩️ 上一条` 弹栈并同步恢复 `armedDailyCue` 与预览；切聊/重置清空。
+- 挂起预览卡拆成 `.fd-armed-preview-controls`（固定控制行：`🔄 重抽`、`↩️ 上一条`、中间留白、最右 `✕`）与独立可滚的 `.fd-armed-preview-body`（`.fd-armed-preview-body` 最大高度独立滚动，不推动控制行）。
+- 取消预览后显示 6 秒提示条与 `↩️ 撤回`（`#fd_preview_daily_undo_inline`）；重抽后可立即用上一条回退，另有 6 秒提示中的内联撤回按钮。无历史时 `#fd_preview_daily_undo` 禁用，切聊清理计时器。
+
+### 13.3 手牌：换招/换镜/回溯与加戏编辑
+- `src/engines/arc/arcWeave.js` 新增 `rerollHandMoveOnly(activeArc, lexicon, options)` 与 `rerollHandLensOnly(activeArc, lexicon, options)`，由 `src/storyArcEngine.js` 重导出：
+  - 换招：保留 `vectorCard`、`twistAction` 与 `locked`；按当前相位重新抽主/副招式，优先排除旧招式 ID，保留原 `handId` 语义并写回 `pendingHand`。
+  - 换镜：保留主/副招式、暗牌与 `locked`；按当前相位合法镜头、正交避撞（避开当前招式模块）、最近镜头冷却重抽，优先排除旧镜头 ID；纯单人模式仍排除 V10 等内容型镜头。
+  - 两者都不会动 `pivotArmed` / 节拍，无手牌时回退到 `rerollPendingHand`，找不到牌返回 null。
+- `src/ui/handPopover.js`：
+  - 顶部动作行 `.fd-hand-tools`：`🔄 换招`、`🎯 换镜`、`🎲 全换`、`↩️ 上一条`；中部将招式、镜头、暗牌与 `✏️ 加戏` 拆层展示；底部保留 `✏️ 加戏`、`🔒 锁牌`、`🃏 收起本轮改走呼吸` 与远端 `✕`，并保留既有极轻快捷换节条 `.fd-hand-quick`。
+  - 10 步完整手牌快照 `handHistory`（`captureSnapshot` / `restoreSnapshot`）：换招、换镜、全换、改加戏、隐藏本轮前压栈；`hand-undo` 恢复上一份 `pendingHand`、`manualRestOverride`、`pivotArmed` 与当前节焦点（仅同 `stageIndex` 可恢复）；操作失败自动回滚压栈；`pendingHand.handId` 变化、隐藏后重现或切聊时清空历史。
+  - 隐藏本轮（`rest`）不再直接关闭：设置 `manualRestOverride='force_rest'`、清 `pendingHand`、置 `handHidden`，渲染「🙈 本轮已隐藏」与一键「↩️ 撤回隐藏」；可在隐藏态回退到上一份手牌。关闭浮层、暂停或切聊会复位隐藏态。
+  - 加戏编辑区移入浮层主体：顶部显示当前手牌摘要（招式 + 镜头），中间是 `rows="2"` 的 `textarea#fd_hand_focus_input`（≤120 字），底部是 `保存加戏` 按钮；聚焦与输入期间原有快捷键保留（Enter 保存、Esc 取消）。
+  - 生成期 `getInFlight()` 仍只放行查看/关闭类动作，换招、换镜、全换、加戏、锁牌、换节与隐藏等会改牌的动作全部禁用。
+
+### 13.4 移动端键盘避让与主题对比度精修
+- `handPopover` 用命名监听器绑定 `window.visualViewport` 的 `resize`/`scroll`，关闭时 `removeEventListener` 解绑；定位时把可视视口高度与偏移写入 `--fw-vv-height` / `--fw-vv-top`，移动端编辑加戏时给根节点加 `.fd-hand-keyboard-open`，CSS 用 `top: calc(var(--fw-vv-top, 0px) + 8px); max-height: calc(var(--fw-vv-height, 100dvh) - 16px)` 让弹窗留在键盘上方（不写 `bottom` / `inset`）。聚焦后 `revealFocusInput` 将编辑区滚到顶部，保证输入框和保存按钮都在可见区域。
+- `style.css` 末尾新增 v1.4.2 覆盖块：
+  - 权重锁按钮/提示/锁定态光标、挂起预览控制行与独立滚动正文、手牌顶部工具、加戏编辑区/摘要、隐藏态撤回、快捷换节条；
+  - 故事大纲与起幕/微面板题材的 ★/✦/×/✓ 圆钮（`.fd-review-star`、`.fd-review-theme-remove`、`.fd-arc-theme-star`、`.fd-arc-theme-remove`、`.fd-arc-theme-card-mark`）统一主题变量底/字/边，不再回退到浏览器默认灰白按钮；移动端最小 30px、桌面 28px；手牌关闭圆钮 `.fd-hand-head-actions .fd-icon-btn` 同为 28×28（移动端 30×30）。
+  - 故事大纲复选框 `.fd-review-check input`、`.fd-review-memo-check input` 使用 `accent-color` 与主题一致；微面板/预览/手牌操作按钮在移动端保持 ≥30px 触控高度。
+
+### 13.5 附带修复：`lastTurnLock` 4KB 预算
+- 全量回归在随机日常组合包（cards + 叙事镜头 vector）下发现 `lastTurnLock` 偶发超过 4096B（实测 4178B，原先只有 `lastTurnReport` 走预算，锁对象里的 `singleDecision.items` 同时保留 `text/cueText/lens/id/shuffleUpdate/moduleShort/trackIcon` 多份副本）。`src/engines/pipeline/turnTransaction.js` 的 `compactLockDecision` 现导出并在写入前执行 `fitLockDecisionToBudget`：
+  - 锁 ≤3900B 时原样保留；超出时剥掉每个 item 的重复副本（`cueText/id/lens/shuffleUpdate/moduleShort/trackIcon`，保留 `text` 与提示词复投所需字段）并去掉顶层 `shuffleUpdate`；极端体量再逐级缩短两份仅作标记/回退的 `cueText`，最后才缩短条目正文；锁对象本身仍不携带手牌或回滚计划。
+  - 新增 `scripts/test-pipeline-v2.mjs` T5 固定构造超长双条组合包，断言压缩后（含 `userHash` 包装）< 4096B 且条目正文、`cardId`、复投字段完整；`test-pipeline-v2.mjs` 连跑 20 次全绿。
+- 同期修复 `scripts/test-phase3-ux.mjs`：新增 UI-V2-17..20、`test-mobile-ux-v142.mjs` 4 条、以及新增 `compactLockDecision` 回归后，测试总数由 331 增加到 **340**。
+
+### 13.6 验证
+- 单测：`node --test scripts/test-*.mjs` → **340 / 340 全部通过（26 个测试文件）**。新增：
+  - `scripts/test-mobile-ux-v142.mjs`（4 条）：`V142-1` 换招 10 次保镜头/暗牌/锁牌且不立刻重复；`V142-2` 换镜 10 次保招式/暗牌/锁牌且相位合法不重复；`V142-3` 纯单人模式换镜排除 V10 且不丢节拍挂起；`V142-4` `dailyWeightsLocked` 默认 false、仅布尔值、旧配置迁移不误开。
+  - `scripts/test-phase3-ux.mjs` 新增 `UI-V2-17`（权重锁：局部更新不重建列表、滚动保持、全部入口拦截与落盘）、`UI-V2-18`（预览控制行：重抽/上一条/取消撤回与 10 步封顶）、`UI-V2-19`（手牌拆抽换镜、10 步历史、焦点摘要与隐藏撤回）、`UI-V2-20`（移动端键盘视口、关闭解绑、触控尺寸与主题按钮对比度 CSS 契约）。
+  - `scripts/test-pipeline-v2.mjs` 新增 `T5`（超长日常组合包落锁前自动去重，保留 Swipe 复投字段且 4KB 内）。
+- `node scripts/check-imports.mjs` → **57 个运行时模块 OK**；`git diff --check` 干净。
+- 真实无头 Chrome（CDP，伪造 SillyTavern 上下文）全量 E2E：**1068 passed / 0 failed**：
+  - 权重场景 56 项（滚动零跳顶、局部 DOM、锁定拦截、刷新/持久化）；
+  - 日常预览 76 项（控制行 0px 漂移、10 步历史、取消撤回、6 秒提示）；
+  - 手牌与软键盘 288 项（4 组视口 375×667 / 375×812 / 1280×800 / 1920×1080；换招/换镜/全换/上一条、隐藏撤回、摘要 + textarea + 保存加戏、聚焦 330px 键盘视口全部可见、≤768px 与触摸触控尺寸）；
+  - 主题对比度 648 项（8 组主题/布局配置：375×667 下 modern / j-modern / washi / native 浅 / native 深，1280×800 modern / native 浅，1920×1080 native 浅；故事大纲、起幕题材、日常预览、手牌四区所有目标元素 ≥4.5:1，圆钮为正圆且移动端 ≥30px、桌面 ≥28px；实测最低为 native 深色下 `★` 5.59:1）。
+- **已知边界**：E2E 使用伪造 SillyTavern 上下文与无头 Chrome；真实宿主的用户自定义主题、真实 iOS/Android 软键盘与触屏手势仍需实机确认。`handHidden` 隐藏态只在浮层打开期间保留，关闭浮层/暂停/切聊即复位。

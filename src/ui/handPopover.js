@@ -18,6 +18,8 @@ import {
   concludeArc,
   ensurePendingHand,
   rerollPendingHand,
+  rerollHandLensOnly,
+  rerollHandMoveOnly,
   resolveArcSubState,
   setCurrentBeatFocus,
   skipToNextBeat,
@@ -32,6 +34,8 @@ import { VALVE_LABELS, resolveDailyValveMode } from '../engines/arc/arcOrchestra
 import { resolveDomainContext } from '../singleTurnEngine.js';
 
 export { computeHandPopoverGeometry };
+
+const HAND_HISTORY_LIMIT = 10;
 
 function viewportSize() {
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
@@ -61,6 +65,10 @@ export function createHandPopover({
   let anchorEl = null;
   let isOpen = false;
   let docListenersBound = false;
+  let docClickHandler = null;
+  let docKeyHandler = null;
+  let docScrollHandler = null;
+  let geoChangeHandler = null;
   let handKey = '';
   let fogPeeked = false;
   let twistRevealed = false;
@@ -68,9 +76,54 @@ export function createHandPopover({
   let focusDraft = '';
   let memoExpanded = false;
   let memoDraft = '';
+  let handHistory = [];
+  let handHidden = false;
+  let lastKnownHandId = '';
 
   function currentArc() {
     return getChatState?.()?.activeArc || null;
+  }
+
+  function cloneJson(value) {
+    if (value == null) return value;
+    try {
+      return JSON.parse(JSON.stringify(value));
+    } catch {
+      return null;
+    }
+  }
+
+  function currentBeatOf(arc) {
+    if (!arc || !Array.isArray(arc.beats) || arc.beats.length === 0) return null;
+    const stage = Math.max(0, Math.min(Number(arc.stageIndex) || 0, arc.beats.length - 1));
+    return arc.beats[stage] || null;
+  }
+
+  function captureSnapshot(arc) {
+    return {
+      pendingHand: cloneJson(arc.pendingHand),
+      focus: currentBeatOf(arc)?.beatFocusNote || '',
+      manualRestOverride: arc.manualRestOverride ?? null,
+      pivotArmed: arc.pivotArmed === true,
+      stageIndex: Number(arc.stageIndex) || 0,
+    };
+  }
+
+  function pushHistory(arc) {
+    if (!arc) return;
+    if (handHistory.length >= HAND_HISTORY_LIMIT) handHistory.shift();
+    handHistory.push(captureSnapshot(arc));
+  }
+
+  function restoreSnapshot(arc, snapshot) {
+    if (!arc || !snapshot) return false;
+    if ((Number(arc.stageIndex) || 0) !== (Number(snapshot.stageIndex) || 0)) return false;
+    arc.pendingHand = cloneJson(snapshot.pendingHand);
+    arc.manualRestOverride = snapshot.manualRestOverride ?? null;
+    arc.pivotArmed = snapshot.pivotArmed === true;
+    const beat = currentBeatOf(arc);
+    if (beat) beat.beatFocusNote = String(snapshot.focus || '');
+    return true;
   }
 
   function isVisibleAnchor(el) {
@@ -99,6 +152,7 @@ export function createHandPopover({
 
   function close() {
     isOpen = false;
+    handHidden = false;
     editingFocus = false;
     focusDraft = '';
     memoExpanded = false;
@@ -108,12 +162,19 @@ export function createHandPopover({
       rootEl.innerHTML = '';
     }
     anchorEl = null;
+    unbindDocumentListeners();
     onOverlayVisibilityChanged?.();
   }
 
   function position() {
     if (!rootEl || !isOpen) return;
     const { vw, vh } = viewportSize();
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const vvTop = Math.max(0, Number(vv?.offsetTop) || 0);
+    rootEl.style.setProperty('--fw-vv-height', `${Math.round(vh)}px`);
+    rootEl.style.setProperty('--fw-vv-top', `${Math.round(vvTop)}px`);
+    const mobile = vw <= 768 || (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches === true);
+    rootEl.classList.toggle('fd-hand-keyboard-open', mobile && editingFocus);
     const anchor = resolveAnchor();
     const width = computeHandPopoverGeometry({ vw, vh }).width;
     rootEl.style.visibility = 'hidden';
@@ -160,30 +221,67 @@ export function createHandPopover({
   function bindDocumentListeners() {
     if (docListenersBound || typeof document === 'undefined') return;
     docListenersBound = true;
-    document.addEventListener('click', (e) => {
+    docClickHandler = (e) => {
       if (!isOpen || !rootEl) return;
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
       if (path.includes(rootEl)) return;
       if (anchorEl && path.includes(anchorEl)) return;
       if (e.target?.closest?.('.fd-hand-bubble') || e.target?.closest?.('.fd-hand-strip')) return;
       close();
-    });
-    document.addEventListener('keydown', (e) => {
+    };
+    docKeyHandler = (e) => {
       if (!isOpen) return;
       if (e.key !== 'Escape') return;
       // 输入框内 Esc 仅退出加戏编辑，避免直接丢掉浮层。
       if (editingFocus && e.target?.id === 'fd_hand_focus_input') return;
       close();
-    });
-    const onGeometryChange = () => { if (isOpen) position(); };
-    window.addEventListener('resize', onGeometryChange);
-    window.visualViewport?.addEventListener?.('resize', onGeometryChange);
-    window.visualViewport?.addEventListener?.('scroll', onGeometryChange);
-    document.addEventListener('scroll', (e) => {
+    };
+    geoChangeHandler = () => {
+      if (!isOpen) return;
+      position();
+      if (editingFocus) revealFocusInput();
+    };
+    docScrollHandler = (e) => {
       if (!isOpen) return;
       if (rootEl && e.target && rootEl.contains(e.target)) return;
       position();
-    }, true);
+    };
+    document.addEventListener('click', docClickHandler);
+    document.addEventListener('keydown', docKeyHandler);
+    window.addEventListener('resize', geoChangeHandler);
+    window.visualViewport?.addEventListener?.('resize', geoChangeHandler);
+    window.visualViewport?.addEventListener?.('scroll', geoChangeHandler);
+    document.addEventListener('scroll', docScrollHandler, true);
+  }
+
+  function unbindDocumentListeners() {
+    if (!docListenersBound || typeof document === 'undefined') return;
+    docListenersBound = false;
+    if (docClickHandler) document.removeEventListener('click', docClickHandler);
+    if (docKeyHandler) document.removeEventListener('keydown', docKeyHandler);
+    if (docScrollHandler) document.removeEventListener('scroll', docScrollHandler, true);
+    if (geoChangeHandler) {
+      window.removeEventListener?.('resize', geoChangeHandler);
+      window.visualViewport?.removeEventListener?.('resize', geoChangeHandler);
+      window.visualViewport?.removeEventListener?.('scroll', geoChangeHandler);
+    }
+    docClickHandler = null;
+    docKeyHandler = null;
+    docScrollHandler = null;
+    geoChangeHandler = null;
+  }
+
+  /** 软键盘弹出 / 视口收缩后把加戏输入区滚进浮层内可视范围（不改动页面滚动）。 */
+  function revealFocusInput() {
+    if (!rootEl || !isOpen || !editingFocus) return;
+    const body = rootEl.querySelector?.('.fd-hand-body');
+    const input = rootEl.querySelector?.('#fd_hand_focus_input');
+    if (body && typeof body.scrollTop === 'number') body.scrollTop = 0;
+    try {
+      input?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    } catch {
+      // 旧 WebView 不支持 scrollIntoView options 时忽略。
+    }
   }
 
   function asArray(value) {
@@ -201,12 +299,41 @@ export function createHandPopover({
     return dim ? `${dim.id} · ${dim.name || dim.id}` : dimId;
   }
 
-  function cardHtml({ label, text, meta }) {
+  function cardHtml({ label, text, meta, kind = '' }) {
     return `
-      <div class="fd-hand-card">
+      <div class="fd-hand-card${kind ? ` fd-hand-${kind}-card` : ''}">
         <div class="fd-hand-card-label"><span>${escapeHtml(label)}</span><span class="fd-hand-card-meta">${escapeHtml(meta || '')}</span></div>
         <div class="fd-hand-card-text">${escapeHtml(text || '')}</div>
       </div>`;
+  }
+
+  function renderHidden() {
+    if (!rootEl || !isOpen) return;
+    const inFlight = Boolean(getInFlight?.());
+    const disabledAttr = inFlight ? ' disabled aria-disabled="true"' : '';
+    const canUndo = handHistory.length > 0;
+    const undoDisabled = (!canUndo || inFlight) ? ' disabled aria-disabled="true"' : '';
+    rootEl.innerHTML = `
+      <div class="fd-hand-head">
+        <div class="fd-hand-head-main">
+          <span class="fd-hand-state">🙈 本轮已隐藏</span>
+        </div>
+        <div class="fd-hand-head-actions">
+          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-hand-action="close" aria-label="收起手牌浮层">✕</button>
+        </div>
+      </div>
+      <div class="fd-hand-tools" role="group" aria-label="手牌调整">
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-move" disabled aria-disabled="true">🔄 换招</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-lens" disabled aria-disabled="true">🎯 换镜</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll" disabled aria-disabled="true">🎲 全换</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="hand-undo"${undoDisabled} title="${canUndo ? '撤回隐藏，恢复上一份手牌' : '没有可撤回的手牌记录'}">↩️ 上一条</button>
+      </div>
+      <div class="fd-hand-body fd-hand-hidden-body">
+        <div class="fd-hand-hidden-note">已隐藏本轮，把这一轮让给日常。</div>
+        <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-hand-action="hand-undo"${undoDisabled}>↩️ 撤回隐藏</button>
+      </div>
+    `;
+    position();
   }
 
   function render() {
@@ -218,10 +345,27 @@ export function createHandPopover({
     const arc = cs.activeArc;
     const state = arc ? resolveArcSubState(arc) : null;
     const hand = arc?.pendingHand;
-    if (!arc || arc.paused === true || !hand) {
+    if (!arc || arc.paused === true) {
       close();
       return;
     }
+    if (!hand) {
+      if (handHidden) {
+        renderHidden();
+        return;
+      }
+      close();
+      return;
+    }
+    if (handHidden) {
+      handHidden = false;
+      handHistory = [];
+    }
+    const currentHandId = hand.handId || '';
+    if (lastKnownHandId && lastKnownHandId !== currentHandId) {
+      handHistory = [];
+    }
+    lastKnownHandId = currentHandId;
     const key = `${hand.handId || ''}|${hand.primaryCard?.id || ''}|${hand.vectorCard?.id || ''}`;
     if (key !== handKey) {
       handKey = key;
@@ -253,6 +397,8 @@ export function createHandPopover({
     const beats = Array.isArray(arc.beats) ? arc.beats : [];
     const currentStage = Math.max(0, Math.min(Number(arc.stageIndex) || 0, Math.max(0, beats.length - 1)));
     const finalStage = currentStage >= Math.max(0, beats.length - 1);
+    const canUndo = handHistory.length > 0 && !inFlight;
+    const undoAttr = canUndo ? '' : ' disabled aria-disabled="true"';
     const quickHtml = finalStage
       ? `<div class="fd-hand-quick">
           <span class="fd-hand-quick-label">尾声控制：</span>
@@ -278,10 +424,10 @@ export function createHandPopover({
 
     const cardsHtml = `
       <div class="fd-hand-cards${fogHidden ? ' fd-hand-blurred' : ''}" aria-hidden="${fogHidden ? 'true' : 'false'}">
-        ${cardHtml({ label: '★ 题材招式', text: primary?.text || '', meta: lookupMeta(runtimeData, primary, 'module') })}
-        ${secondary ? cardHtml({ label: '✦ 质感副卡', text: secondary.text || '', meta: lookupMeta(runtimeData, secondary, 'module') }) : ''}
-        ${vector ? cardHtml({ label: '🎯 镜头切口', text: vector.text || '', meta: lookupMeta(runtimeData, vector, 'vector') }) : ''}
-        ${focusNote ? `<div class="fd-hand-focus"><span class="fd-hand-focus-label">✏️ 本节加戏</span><span>${escapeHtml(focusNote)}</span></div>` : ''}
+        ${cardHtml({ label: '🎴 招式：题材招式（主卡）', text: primary?.text || '', meta: lookupMeta(runtimeData, primary, 'module'), kind: 'move' })}
+        ${secondary ? cardHtml({ label: '🎴 招式：质感副卡', text: secondary.text || '', meta: lookupMeta(runtimeData, secondary, 'module'), kind: 'move' }) : ''}
+        ${vector ? cardHtml({ label: '🎯 镜头：14维镜头', text: vector.text || '', meta: lookupMeta(runtimeData, vector, 'vector'), kind: 'lens' }) : ''}
+        ${focusNote ? `<div class="fd-hand-focus"><span class="fd-hand-focus-label">✏️ 加戏：</span><span>${escapeHtml(focusNote)}</span></div>` : ''}
         ${twistBlock}
       </div>`;
 
@@ -318,16 +464,20 @@ export function createHandPopover({
 
     const focusEditor = editingFocus
       ? `<div class="fd-hand-focus-editor">
-          <input type="text" class="fd-input" id="fd_hand_focus_input" maxlength="120" value="${escapeHtml(focusDraft)}" placeholder="本轮想加的一点戏 / 临时焦点（≤120 字）" ${disabledAttr}>
+          <div class="fd-hand-focus-summary" aria-label="当前手牌摘要">
+            <div class="fd-hand-focus-summary-line"><span class="fd-hand-focus-summary-label">🎴 招式</span><span class="fd-hand-focus-summary-text">${escapeHtml(fogHidden ? '迷雾遮罩中' : [primary?.text || '', secondary?.text || ''].filter(Boolean).join(' / ') || '本状态无招式牌')}</span></div>
+            <div class="fd-hand-focus-summary-line"><span class="fd-hand-focus-summary-label">🎯 镜头</span><span class="fd-hand-focus-summary-text">${escapeHtml(fogHidden ? '迷雾遮罩中' : (vector?.text || '本轮无镜头'))}</span></div>
+          </div>
+          <textarea class="fd-input fd-hand-focus-input" id="fd_hand_focus_input" rows="2" maxlength="120" placeholder="本轮想加的一点戏 / 临时焦点（≤120 字）" ${disabledAttr}>${escapeHtml(focusDraft)}</textarea>
           <div class="fd-hand-focus-actions">
-            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-hand-action="focus-save" ${disabledAttr}>保存</button>
             <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-hand-action="focus-cancel">取消</button>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary fd-hand-focus-save" data-fd-hand-action="focus-save" ${disabledAttr}>保存加戏</button>
           </div>
         </div>`
       : '';
 
     const restBtn = state === 'play_weave'
-      ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="rest" ${disabledAttr} title="${escapeHtml(actionTitle || '把本轮让给日常 7 轨全开')}">🃏 收起本轮</button>`
+      ? `<button type="button" class="fd-btn fd-mini-chip fd-hand-rest" data-fd-hand-action="rest" ${disabledAttr} title="${escapeHtml(actionTitle || '隐藏本轮手牌，把本轮让给日常 7 轨全开')}">🙈 隐藏本轮</button>`
       : '';
 
     rootEl.innerHTML = `
@@ -337,19 +487,25 @@ export function createHandPopover({
           <span class="fd-hand-valve">${escapeHtml(VALVE_LABELS[valve] || '')}</span>
         </div>
         <div class="fd-hand-head-actions">
-          <button type="button" class="fd-btn fd-mini-chip fd-hand-lock${locked ? ' fd-btn-primary fd-on' : ''}" data-fd-hand-action="lock" aria-pressed="${locked ? 'true' : 'false'}" ${disabledAttr} title="${locked ? '本层 Swipe 会原样复投这张牌；点此解锁' : '锁定手牌：本层 Swipe 重roll 不换牌'}">${locked ? '🔒' : '🔓'} 锁牌</button>
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-hand-action="close" aria-label="收起手牌浮层">✕</button>
         </div>
       </div>
-      ${focusEditor}
+      <div class="fd-hand-tools" role="group" aria-label="手牌调整">
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-move" ${disabledAttr} title="${escapeHtml(actionTitle || '只换主干招式，保留镜头、暗牌与锁牌态')}">🔄 换招</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-lens" ${disabledAttr} title="${escapeHtml(actionTitle || '只换 14 维镜头，保留招式、暗牌与锁牌态')}">🎯 换镜</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll" ${disabledAttr} title="${escapeHtml(actionTitle || '整套重抽：招式与镜头一起换，解开锁牌')}">🎲 全换</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="hand-undo"${undoAttr} title="${canUndo ? '回退到上一份手牌' : '没有可撤回的手牌记录'}">↩️ 上一条</button>
+      </div>
       <div class="fd-hand-body">
+        ${focusEditor}
         ${cardsHtml}
         ${fogOverlay}
         ${memoHtml}
       </div>
       <div class="fd-hand-actions">
-        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll" ${disabledAttr} title="${escapeHtml(actionTitle || '同相位换一张新牌（保留加戏与已激活暗牌）')}">🔄 换一招</button>
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="focus" ${disabledAttr} title="${escapeHtml(actionTitle || '给本节加一句临时焦点')}">✏️ 加戏</button>
+        <button type="button" class="fd-btn fd-mini-chip fd-hand-lock${locked ? ' fd-btn-primary fd-on' : ''}" data-fd-hand-action="lock" aria-pressed="${locked ? 'true' : 'false'}" ${disabledAttr} title="${locked ? '本层 Swipe 会原样复投这张牌；点此解锁' : '锁定手牌：本层 Swipe 重roll 不换牌'}">${locked ? '🔒' : '🔓'} 锁牌</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="skip-next" ${disabledAttr} title="${escapeHtml(actionTitle || '跳过余下节拍，立即进入下一节')}">⏭️ 换节</button>
         ${restBtn}
       </div>
       ${quickHtml}
@@ -420,16 +576,62 @@ export function createHandPopover({
         return;
       case 'lock':
         togglePendingHandLock(arc);
+        lastKnownHandId = arc.pendingHand?.handId || '';
         commit();
         return;
       case 'reroll': {
+        pushHistory(arc);
         const next = rerollPendingHand(arc, lexicon, { dailyIsPureSolo });
         if (!next) {
+          handHistory.pop();
           render();
           return;
         }
         // 盲换（迷雾未揭开）后仍保持遮罩；若已窥视则按新牌重新遮罩暗牌。
         twistRevealed = false;
+        lastKnownHandId = next.handId || '';
+        commit();
+        return;
+      }
+      case 'reroll-move': {
+        pushHistory(arc);
+        const next = rerollHandMoveOnly(arc, lexicon, { dailyIsPureSolo });
+        if (!next) {
+          handHistory.pop();
+          render();
+          return;
+        }
+        lastKnownHandId = next.handId || '';
+        commit();
+        return;
+      }
+      case 'reroll-lens': {
+        pushHistory(arc);
+        const next = rerollHandLensOnly(arc, lexicon, { dailyIsPureSolo });
+        if (!next) {
+          handHistory.pop();
+          render();
+          return;
+        }
+        lastKnownHandId = next.handId || '';
+        commit();
+        return;
+      }
+      case 'hand-undo': {
+        if (handHistory.length === 0) {
+          render();
+          return;
+        }
+        const snapshot = handHistory[handHistory.length - 1];
+        if (!restoreSnapshot(arc, snapshot)) {
+          handHistory = [];
+          render();
+          return;
+        }
+        handHistory.pop();
+        handHidden = false;
+        twistRevealed = false;
+        lastKnownHandId = arc.pendingHand?.handId || '';
         commit();
         return;
       }
@@ -437,10 +639,12 @@ export function createHandPopover({
         editingFocus = true;
         focusDraft = arc.beats?.[Math.min(arc.stageIndex || 0, Math.max(0, (arc.beats?.length || 1) - 1))]?.beatFocusNote || '';
         render();
+        position();
         if (typeof document !== 'undefined') {
           const input = rootEl?.querySelector('#fd_hand_focus_input');
           input?.focus?.();
           input?.select?.();
+          revealFocusInput();
         }
         return;
       case 'focus-cancel':
@@ -451,9 +655,13 @@ export function createHandPopover({
       case 'focus-save': {
         const input = typeof document !== 'undefined' ? rootEl?.querySelector('#fd_hand_focus_input') : null;
         const value = input ? input.value : focusDraft;
+        const previousFocus = currentBeatOf(arc)?.beatFocusNote || '';
+        const nextFocus = String(value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (nextFocus !== previousFocus) pushHistory(arc);
         setCurrentBeatFocus(arc, value);
         editingFocus = false;
         focusDraft = '';
+        lastKnownHandId = arc.pendingHand?.handId || '';
         commit();
         return;
       }
@@ -489,13 +697,14 @@ export function createHandPopover({
         return;
       }
       case 'rest': {
+        pushHistory(arc);
         arc.manualRestOverride = 'force_rest';
         arc.pivotArmed = false;
         arc.pendingHand = null;
-        ensurePendingHand(arc, lexicon, { dailyIsPureSolo });
+        handHidden = true;
         saveChatState(host);
         onStateChanged?.();
-        close();
+        refresh();
         return;
       }
       default:
@@ -546,7 +755,11 @@ export function createHandPopover({
   function refresh() {
     if (!isOpen) return;
     const arc = currentArc();
-    if (!arc || arc.paused === true || !arc.pendingHand) {
+    if (!arc || arc.paused === true) {
+      close();
+      return;
+    }
+    if (!arc.pendingHand && !handHidden) {
       close();
       return;
     }
@@ -554,7 +767,8 @@ export function createHandPopover({
       ensureEl();
       bindRootEvents();
     }
-    if (!resolveAnchor()) {
+    bindDocumentListeners();
+    if (!handHidden && !resolveAnchor()) {
       close();
       return;
     }
@@ -571,6 +785,7 @@ export function createHandPopover({
     memoExpanded = false;
     memoDraft = '';
     ensureEl();
+    bindDocumentListeners();
     bindRootEvents();
     render();
     onOverlayVisibilityChanged?.();
@@ -587,8 +802,16 @@ export function createHandPopover({
 
   function destroy() {
     close();
+    handHistory = [];
+    unbindDocumentListeners();
     rootEl?.remove?.();
     rootEl = null;
+  }
+
+  function clearHistory() {
+    handHistory = [];
+    handHidden = false;
+    lastKnownHandId = '';
   }
 
   return {
@@ -596,6 +819,7 @@ export function createHandPopover({
     toggle,
     close,
     refresh,
+    clearHistory,
     isOpen: () => isOpen,
     destroy,
   };

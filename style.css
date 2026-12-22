@@ -2156,6 +2156,7 @@
   border-top: var(--fd-divider);
   flex: 0 0 auto;
 }
+.fd-hand-actions .fd-hand-rest { margin-left: auto; }
 .fd-hand-quick {
   display: flex;
   flex-wrap: wrap;
@@ -2488,7 +2489,7 @@
 .fd-arc-theme-card-id { font-size: 9px; color: var(--fd-text-muted); }
 .fd-arc-theme-card-name { font-size: 11px; font-weight: 600; word-break: break-word; }
 .fd-arc-theme-card-meta { font-size: 9px; color: var(--fd-text-muted); }
-.fd-arc-theme-card-mark { font-size: 9px; color: var(--fd-accent); }
+.fd-arc-theme-card-mark { font-size: 9px; color: var(--fd-text); }
 .fd-skeleton-name,
 .fd-blueprint-name { font-size: 11px; font-weight: 600; word-break: break-word; }
 .fd-skeleton-rhythm { font-size: 9.5px; color: var(--fd-text-muted); line-height: 1.4; word-break: break-word; }
@@ -2503,7 +2504,7 @@
 .fd-blueprint-meta { font-size: 9px; color: var(--fd-text-muted); line-height: 1.4; word-break: break-word; }
 .fd-blueprint-themes { display: flex; flex-wrap: wrap; gap: 2px; }
 .fd-blueprint-themes i { font-style: normal; font-size: 9px; padding: 0 3px; border-radius: 3px; border: 1px solid var(--fd-border); }
-.fd-blueprint-themes i.fd-primary { color: var(--fd-accent); border-color: var(--fd-accent); }
+.fd-blueprint-themes i.fd-primary { color: var(--fd-text); border-color: var(--fd-accent); }
 .fd-arc-picker-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 
 @media (max-width: 680px) {
@@ -3636,4 +3637,215 @@ mark.fd-ws-trial-word { background: rgba(250, 204, 21, .3); color: inherit; bord
 }
 @media (max-width: 768px) {
   .fd-ws-capsules-daily { overflow-x: auto; touch-action: pan-x pan-y; }
+}
+
+/* ===================== v1.4.2：移动端顺手修（权重锁 / 预览控制条 / 手牌工具栏 / 主题圆钮） ===================== */
+/* 权重锁：保持原有配色，仅新增显式按钮与状态反馈，不改动原权重池视觉。 */
+.fd-weight-lock-pill {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  min-height: 28px; padding: 2px 8px; margin: 0;
+  border: 1px solid var(--fd-border); border-radius: 999px;
+  background: var(--fd-surface); color: var(--fd-text);
+  font-family: inherit; font-size: 10.5px; line-height: 1.3; white-space: nowrap;
+  cursor: pointer; touch-action: manipulation;
+}
+.fd-weight-lock-pill:hover { border-color: var(--fd-accent); background: var(--fd-surface-hover); }
+.fd-weight-lock-pill:focus-visible { outline: 2px solid var(--fd-accent); outline-offset: 1px; }
+.fd-weight-lock-pill.fd-locked {
+  color: var(--fd-text);
+  border-color: var(--fd-accent);
+  background: var(--fd-accent-soft);
+  font-weight: 600;
+}
+.fd-weight-lock-pill.fd-lock-flash { animation: fd-lock-flash 600ms ease; }
+@keyframes fd-lock-flash {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  30%, 70% { box-shadow: 0 0 0 2px var(--fd-accent); }
+}
+.fd-weight-lock-note { margin: 0 0 2px; padding: 4px 7px; border: 1px dashed var(--fd-border); border-radius: 6px; background: var(--fd-surface); color: var(--fd-text); font-size: 10.5px; line-height: 1.4; }
+.fd-weight-lock-note[hidden] { display: none; }
+.fd-weights-locked .fd-theme-chip { cursor: not-allowed; }
+.fd-weights-locked .fd-preset-chip { cursor: not-allowed; }
+
+/* 挂起预览控制条：重抽 / 上一条 / 取消，取消按钮独立钉在右侧。 */
+.fd-armed-preview-controls {
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 3px;
+  min-width: 0; margin-bottom: 2px;
+}
+.fd-armed-preview-controls .fd-btn { flex: 0 0 auto; }
+.fd-armed-preview-spacer { flex: 1 1 auto; min-width: 0; }
+.fd-armed-preview-controls .fd-preview-close {
+  width: 28px; height: 28px; min-height: 28px; padding: 0; margin-left: auto;
+  border: 1px solid var(--fd-border); border-radius: 7px;
+  color: var(--fd-text); background-color: var(--fd-bg-base, #181a20);
+  line-height: 1; font-size: 12px;
+}
+.fd-armed-preview-controls .fd-preview-close:hover { border-color: var(--fd-accent); background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-surface-hover), var(--fd-surface-hover)); }
+.fd-armed-preview-body {
+  min-height: 0; max-height: 156px; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.fd-daily-undo-prompt {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+  padding: 4px 7px; border: 1px dashed var(--fd-border); border-radius: 7px;
+  background: var(--fd-surface); color: var(--fd-text-muted);
+  font-size: 10.5px; line-height: 1.4;
+}
+.fd-daily-undo-inline {
+  appearance: none; -webkit-appearance: none; border: 0; padding: 2px 0; margin: 0;
+  background: transparent; color: var(--fd-accent); font-family: inherit; font-size: 10.5px; font-weight: 600;
+  line-height: 1.3; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.fd-daily-undo-inline:focus-visible { outline: 2px solid var(--fd-accent); outline-offset: 2px; border-radius: 3px; }
+
+/* 手牌工具栏与隐藏态；按钮显式继承主题变量，移动端触控目标不小于 30px。 */
+.fd-hand-tools {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  padding: 6px 10px; border-bottom: 1px dashed var(--fd-border);
+  background: var(--fd-surface); color: var(--fd-text);
+  flex: 0 0 auto; min-width: 0;
+}
+.fd-hand-tools .fd-btn {
+  flex: 1 1 auto; min-height: 30px; height: auto; padding: 3px 7px;
+  color: var(--fd-text); border-color: var(--fd-border); background-color: var(--fd-bg-base, #181a20);
+  font-size: 10.5px; line-height: 1.25; white-space: nowrap;
+}
+.fd-hand-tools .fd-btn:hover { background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-surface-hover), var(--fd-surface-hover)); border-color: var(--fd-accent); }
+.fd-hand-tools .fd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.fd-hand-body > .fd-hand-focus-editor {
+  padding: 6px 7px 7px; margin: 0 0 2px;
+  border: 1px solid var(--fd-border); border-radius: 7px;
+  background-color: var(--fd-bg-base, #181a20);
+  border-bottom: 1px dashed var(--fd-border);
+  flex: 0 0 auto;
+  touch-action: pan-y;
+}
+.fd-hand-focus-editor .fd-input { width: 100%; min-width: 0; }
+.fd-hand-focus-summary {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 4px 6px; border: 1px dashed var(--fd-border); border-radius: 6px;
+  background-color: var(--fd-bg-base, #181a20); color: var(--fd-text);
+}
+.fd-hand-focus-summary-line { display: flex; align-items: baseline; gap: 4px; min-width: 0; font-size: 10px; line-height: 1.45; }
+.fd-hand-focus-summary-label { flex: 0 0 auto; color: var(--fd-text-muted); white-space: nowrap; }
+.fd-hand-focus-summary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fd-text); }
+.fd-hand-focus-input {
+  width: 100%; min-height: 52px; max-height: 120px; box-sizing: border-box;
+  resize: vertical; line-height: 1.45; font: inherit; touch-action: pan-y;
+}
+.fd-hand-focus-actions { display: flex; justify-content: flex-end; gap: 4px; }
+.fd-hand-focus-actions .fd-btn { min-height: 30px; padding: 3px 9px; }
+.fd-hand-focus-actions .fd-hand-focus-save { flex: 1 1 auto; min-height: 34px; font-weight: 700; }
+.fd-hand-popover.fd-hand-keyboard-open {
+  top: calc(var(--fw-vv-top, 0px) + 8px) !important;
+  max-height: calc(var(--fw-vv-height, 100dvh) - 16px) !important;
+}
+.fd-hand-hidden-body { align-items: center; justify-content: center; gap: 8px; text-align: center; }
+.fd-hand-hidden-note { color: var(--fd-text-muted); font-size: 11px; line-height: 1.5; }
+.fd-hand-hidden-body .fd-btn { min-height: 30px; padding: 3px 9px; }
+.fd-hand-quick .fd-btn,
+.fd-hand-actions .fd-btn { min-height: 30px; }
+
+/* 手牌关闭叉号：主题变量圆形按钮，桌面 28px / 手机 30px，避免 24px 小靶点。 */
+.fd-hand-head-actions .fd-icon-btn {
+  width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0;
+  border: 1px solid var(--fd-border); border-radius: 50%;
+  background-color: var(--fd-bg-base, #181a20); color: var(--fd-text);
+}
+.fd-hand-head-actions .fd-icon-btn:hover {
+  border-color: var(--fd-accent); color: var(--fd-text);
+  background-color: var(--fd-bg-base, #181a20);
+  background-image: linear-gradient(var(--fd-surface-hover), var(--fd-surface-hover));
+}
+
+/* 故事链主题圆钮：显式主题色 + 圆形底，深/浅主题下符号都清晰。 */
+.fd-review-theme-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.fd-review-theme-chip {
+  display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0;
+  padding: 2px; border: 1px solid var(--fd-border); border-radius: 999px;
+  background-color: var(--fd-bg-base, #181a20); color: var(--fd-text); font-size: 10.5px; line-height: 1.4;
+}
+.fd-review-theme-chip.fd-primary { border-color: var(--fd-accent); background-image: linear-gradient(var(--fd-accent-soft), var(--fd-accent-soft)); }
+.fd-review-theme-name { min-width: 0; overflow-wrap: anywhere; padding: 0 2px; }
+.fd-review-star,
+.fd-review-theme-remove,
+.fd-arc-theme-star,
+.fd-arc-theme-remove {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; min-width: 28px; padding: 0; margin: 0;
+  border: 1px solid var(--fd-border); border-radius: 50%;
+  background-color: var(--fd-bg-base, #181a20); color: var(--fd-text);
+  font-family: inherit; font-size: 12px; line-height: 1; cursor: pointer;
+  flex: 0 0 auto; touch-action: manipulation;
+}
+.fd-review-star:hover,
+.fd-review-theme-remove:hover,
+.fd-arc-theme-star:hover,
+.fd-arc-theme-remove:hover { border-color: var(--fd-accent); background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-surface-hover), var(--fd-surface-hover)); color: var(--fd-text); }
+.fd-review-star.fd-on,
+.fd-arc-theme-chip.fd-primary .fd-arc-theme-star {
+  color: var(--fd-text); border-color: var(--fd-accent);
+  background-color: var(--fd-bg-base, #181a20);
+  background-image: linear-gradient(var(--fd-accent-soft), var(--fd-accent-soft)); font-weight: 700;
+}
+.fd-review-theme-remove:hover,
+.fd-arc-theme-remove:hover { color: #fecaca; border-color: rgba(239, 68, 68, 0.65); background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(rgba(239, 68, 68, 0.22), rgba(239, 68, 68, 0.22)); }
+.fd-review-star:disabled,
+.fd-review-theme-remove:disabled,
+.fd-arc-theme-star:disabled,
+.fd-arc-theme-remove:disabled { opacity: 0.45; cursor: not-allowed; }
+.fd-review-star:focus-visible,
+.fd-review-theme-remove:focus-visible,
+.fd-arc-theme-star:focus-visible,
+.fd-arc-theme-remove:focus-visible { outline: 2px solid var(--fd-accent); outline-offset: 1px; }
+/* 移动端 .fd-modal button 的 40px 最小触控高度会覆盖圆钮高度；用更高优先级保持正圆。 */
+.fd-review-theme-chip .fd-review-star,
+.fd-review-theme-chip .fd-review-theme-remove,
+.fd-arc-theme-chip .fd-arc-theme-star,
+.fd-arc-theme-chip .fd-arc-theme-remove { height: 28px; min-height: 28px; }
+.fd-review-check input[type="checkbox"],
+.fd-review-memo-check input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none;
+  position: relative; width: 16px; height: 16px; min-width: 16px; padding: 0; margin: 0;
+  border: 1px solid var(--fd-border); border-radius: 4px;
+  background-color: var(--fd-bg-base, #181a20); color: var(--fd-bg-base, #181a20);
+  cursor: pointer; touch-action: manipulation; flex: 0 0 auto;
+}
+.fd-review-check input[type="checkbox"]::after,
+.fd-review-memo-check input[type="checkbox"]::after {
+  content: '✓'; position: absolute; top: 0; left: 1px; width: 14px; height: 14px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 800; line-height: 1; color: var(--fd-bg-base, #181a20);
+  opacity: 0; pointer-events: none;
+}
+.fd-review-check input[type="checkbox"]:checked,
+.fd-review-memo-check input[type="checkbox"]:checked {
+  background-color: var(--fd-text); border-color: var(--fd-text);
+}
+.fd-review-check input[type="checkbox"]:checked::after,
+.fd-review-memo-check input[type="checkbox"]:checked::after { opacity: 1; }
+.fd-review-check input[type="checkbox"]:disabled,
+.fd-review-memo-check input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
+.fd-review-check input[type="checkbox"]:focus-visible,
+.fd-review-memo-check input[type="checkbox"]:focus-visible { outline: 2px solid var(--fd-accent); outline-offset: 1px; }
+
+@media (max-width: 768px) {
+  .fd-weight-lock-pill,
+  .fd-preview-close,
+  .fd-hand-tools .fd-btn,
+  .fd-hand-quick .fd-btn,
+  .fd-hand-actions .fd-btn { min-height: 30px; }
+  .fd-hand-head-actions .fd-icon-btn { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }
+  .fd-review-star,
+  .fd-review-theme-remove,
+  .fd-arc-theme-star,
+  .fd-arc-theme-remove { width: 30px; height: 30px; min-width: 30px; }
+  .fd-review-theme-chip .fd-review-star,
+  .fd-review-theme-chip .fd-review-theme-remove,
+  .fd-arc-theme-chip .fd-arc-theme-star,
+  .fd-arc-theme-chip .fd-arc-theme-remove { width: 30px; height: 30px; min-height: 30px; }
 }

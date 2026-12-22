@@ -30,6 +30,36 @@ export function createLifecycleController({
 }) {
   let lastTurnReportMemory = null;
   let turnHistory = null;
+  // 日常快捷预览/重抽的 10 步内存回溯栈（不落盘；切聊/重置瞬时态时清空）。
+  const DAILY_PREVIEW_HISTORY_LIMIT = 10;
+  let dailyPreviewHistory = [];
+  function snapshotCueForHistory(cue) {
+    if (!cue || typeof cue !== 'object') return null;
+    try {
+      return JSON.parse(JSON.stringify(cue));
+    } catch {
+      return { ...cue };
+    }
+  }
+  function pushDailyPreviewHistory(cue) {
+    const snapshot = snapshotCueForHistory(cue);
+    if (!snapshot) return;
+    dailyPreviewHistory.push(snapshot);
+    if (dailyPreviewHistory.length > DAILY_PREVIEW_HISTORY_LIMIT) {
+      dailyPreviewHistory.splice(0, dailyPreviewHistory.length - DAILY_PREVIEW_HISTORY_LIMIT);
+    }
+  }
+  function getDailyPreviewHistory() {
+    return dailyPreviewHistory.map((item) => snapshotCueForHistory(item)).filter(Boolean);
+  }
+  function clearDailyPreviewHistory() {
+    dailyPreviewHistory = [];
+  }
+  function undoDailyPreview() {
+    const previous = dailyPreviewHistory.pop();
+    if (!previous) return null;
+    return turn.setArmedDailyCue(previous);
+  }
   // 拦截器代次守卫：新请求 / 切聊天 / 停止生成都会让在途旧请求失效。
   let interceptSeq = 0;
   let activeInterceptController = null;
@@ -58,7 +88,12 @@ export function createLifecycleController({
   const toggleArmedRoll = () => turn.toggleArmedRoll();
   const getArmedDailyCue = () => turn.getArmedDailyCue();
   const clearArmedDailyCue = () => turn.clearArmedDailyCue();
-  const cancelArmedDaily = () => turn.cancelArmedDaily();
+  const cancelArmedDaily = () => {
+    const current = turn.getArmedDailyCue();
+    if (current) pushDailyPreviewHistory(current);
+    turn.cancelArmedDaily();
+    return current || null;
+  };
   const cancelArmedRoll = () => turn.cancelArmedRoll();
   const getArmedEventRoll = () => turn.getArmedEventRoll();
   const clearArmedEventRoll = () => turn.clearArmedEventRoll();
@@ -105,6 +140,7 @@ export function createLifecycleController({
     const runtimeData = await getRuntimeData();
     const chatState = getChatState(host);
     const globalSettings = getGlobalSettings(host);
+    const previousCue = turn.getArmedDailyCue();
     // 单一事实来源：手抽一旦成功，旧的持久化待命卡立即让位，避免两颗「下轮卡」胶囊并存。
     const hadStagedCue = Boolean(chatState.stagedCue);
     if (hadStagedCue) chatState.stagedCue = null;
@@ -118,6 +154,7 @@ export function createLifecycleController({
       if (hadStagedCue) saveChatState(host);
       return null;
     }
+    if (previousCue) pushDailyPreviewHistory(previousCue);
     if (hadStagedCue) saveChatState(host);
     return turn.setArmedDailyCue(cue);
   }
@@ -366,7 +403,7 @@ export function createLifecycleController({
     }
     if (reason === 'chat_changed') {
       resetTurnMemory();
-      turn.resetTransient();
+      resetTransient();
     }
   }
 
@@ -386,6 +423,7 @@ export function createLifecycleController({
   /** 清空一次性武装状态（暗骰 / 强制触发）。 */
   function resetTransient() {
     turn.resetTransient();
+    clearDailyPreviewHistory();
   }
 
   // 酒馆当前传入的 abort 是「请求中止生成」的函数，无法被监听；若未来版本改传
@@ -756,6 +794,7 @@ export function createLifecycleController({
     getArmedEventRoll, clearArmedEventRoll, stageEventRoll, rerollTopbarEventDice, toggleArmedEventRoll,
     setPlayerDiceEnabled, togglePlayerDiceEnabled, setEventDiceEnabled, toggleEventDiceEnabled,
     getArmedDailyCue, clearArmedDailyCue, cancelArmedDaily, cancelArmedRoll, armNextDailyCue, rerollArmedDailyCue,
+    undoDailyPreview, getDailyPreviewHistory, clearDailyPreviewHistory,
     getStagedRoll, clearStagedRoll, stageDiceRoll, rerollStagedRoll,
     setDiceVisibility, rerollLastDiceForSwipe, getDiceState,
     toggleDiceAutoEveryTurn, rerollTopbarDice,

@@ -931,6 +931,8 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   // v1.5：第 7 板块「叙事镜头（16 维向量）」独立开关与概率；词库与冷却与故事链 14 维完全隔离。
   dailyVectorEnabled: { default: true, normalize: asBool },
   dailyVectorChance: { default: 50, normalize: asInt(0, 100) },
+  // v1.6：日常微面板权重锁；仅防误触，绝不改写 blocks，随全局设置持久化。
+  dailyWeightsLocked: { default: false, normalize: asBool },
   // v1.1.0：6 轨独立概率（并行齐交火的唯一概率源）。
   dailyModuleRates: {
     default: { ...DEFAULT_DAILY_MODULE_RATES },

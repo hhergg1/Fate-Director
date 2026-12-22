@@ -617,6 +617,113 @@ export function rerollPendingHand(activeArc, lexicon, options = {}) {
   return hand;
 }
 
+function makeHandId(activeArc, subState, primaryCard, secondaryCard, vectorCard, twistAction) {
+  return `hand_${subState}_${hashShort([
+    activeArc.stageIndex,
+    activeArc.turnsInBeat,
+    primaryCard?.id || '',
+    secondaryCard?.id || '',
+    vectorCard?.id || '',
+    twistAction?.mode || '',
+  ].join('|'))}`;
+}
+
+function drawMovesForHand(activeArc, lexicon, subState, phase, usedWordIds, excludeIds, rng) {
+  const themes = pickThemesForHand(activeArc, lexicon, subState);
+  if (themes.length === 0) return null;
+  const primaryCard = pickCardForModule(themes[0].module, phase, usedWordIds, excludeIds, rng);
+  if (!primaryCard) return null;
+  const drawn = [primaryCard.id];
+  let secondaryCard = null;
+  if (themes[1]?.module) {
+    secondaryCard = pickCardForModule(themes[1].module, phase, usedWordIds, [...excludeIds, ...drawn], rng);
+  }
+  return { primaryCard, secondaryCard };
+}
+
+/**
+ * 只换「招式」（主卡 + 副卡），保留当前 14+N 维镜头、暗牌动作与锁牌态。
+ * 优先排除当前招式 ID；不改变已选主题、相位与节拍。
+ */
+export function rerollHandMoveOnly(activeArc, lexicon, options = {}) {
+  if (!activeArc) return null;
+  const opts = options && typeof options === 'object' ? options : {};
+  const state = resolveArcSubState(activeArc);
+  if (!isCardSubState(state)) {
+    activeArc.pendingHand = null;
+    return null;
+  }
+  const old = activeArc.pendingHand && activeArc.pendingHand.subState === state ? activeArc.pendingHand : null;
+  if (!old) return rerollPendingHand(activeArc, lexicon, opts);
+  const stage = clampInt(activeArc.stageIndex, 0, Math.max(0, (activeArc.beats?.length || 1) - 1), 0);
+  const beat = activeArc.beats?.[stage] || activeArc.beats?.[0];
+  if (!beat) return null;
+  const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+  const usedWordIds = uniqueIds(activeArc.usedWordIds || []);
+  const extraExclude = Array.isArray(opts.excludeCardIds) ? opts.excludeCardIds : [];
+  const oldIds = getArcHandCardIds(old);
+  let moves = drawMovesForHand(activeArc, lexicon, state, beat.phase, usedWordIds, [...oldIds, ...extraExclude], rng);
+  if (!moves) {
+    moves = drawMovesForHand(activeArc, lexicon, state, beat.phase, usedWordIds, [...extraExclude], rng);
+  }
+  if (!moves) return null;
+  const hand = {
+    handId: makeHandId(activeArc, state, moves.primaryCard, moves.secondaryCard, old.vectorCard, old.twistAction),
+    subState: state,
+    primaryCard: moves.primaryCard,
+    secondaryCard: moves.secondaryCard || null,
+    vectorCard: old.vectorCard || null,
+    twistAction: old.twistAction || null,
+    locked: old.locked === true,
+  };
+  activeArc.pendingHand = hand;
+  return hand;
+}
+
+/**
+ * 只换「镜头」（14+N 维），保留当前招式（主/副卡）、暗牌动作与锁牌态。
+ * 按当前节合法相位、正交避撞与最近镜头冷却重抽，优先排除当前镜头 ID。
+ */
+export function rerollHandLensOnly(activeArc, lexicon, options = {}) {
+  if (!activeArc) return null;
+  const opts = options && typeof options === 'object' ? options : {};
+  const state = resolveArcSubState(activeArc);
+  if (!isCardSubState(state)) {
+    activeArc.pendingHand = null;
+    return null;
+  }
+  const old = activeArc.pendingHand && activeArc.pendingHand.subState === state ? activeArc.pendingHand : null;
+  if (!old) return rerollPendingHand(activeArc, lexicon, opts);
+  const stage = clampInt(activeArc.stageIndex, 0, Math.max(0, (activeArc.beats?.length || 1) - 1), 0);
+  const beat = activeArc.beats?.[stage] || activeArc.beats?.[0];
+  if (!beat) return null;
+  const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+  const handModules = [old.primaryCard?.moduleId, old.secondaryCard?.moduleId].filter(Boolean);
+  const excludeVectorIds = [
+    ...(old.vectorCard?.id ? [old.vectorCard.id] : []),
+    ...(Array.isArray(opts.excludeVectorIds) ? opts.excludeVectorIds : []),
+  ];
+  const vectorCard = pickVectorDimension(activeArc, lexicon, beat, {
+    dailyIsPureSolo: opts.dailyIsPureSolo === true || opts.isPureSolo === true,
+    handModules,
+    excludeVectorIds,
+    usedWordIds: uniqueIds(activeArc.usedWordIds || []),
+    rng,
+  });
+  if (!vectorCard) return null;
+  const hand = {
+    handId: makeHandId(activeArc, state, old.primaryCard, old.secondaryCard, vectorCard, old.twistAction),
+    subState: state,
+    primaryCard: old.primaryCard,
+    secondaryCard: old.secondaryCard || null,
+    vectorCard,
+    twistAction: old.twistAction || null,
+    locked: old.locked === true,
+  };
+  activeArc.pendingHand = hand;
+  return hand;
+}
+
 export function togglePendingHandLock(activeArc) {
   if (!activeArc?.pendingHand) return false;
   activeArc.pendingHand.locked = !activeArc.pendingHand.locked;
