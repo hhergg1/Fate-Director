@@ -75,6 +75,7 @@ export function createArcReviewModal({
 } = {}) {
   let backdrop = null;
   let reviewWindow = null;
+  let reviewWindowEl = null;
   let outsideUnsubscribe = null;
   let twistRevealed = false;
   let escapeUnsubscribe = null;
@@ -96,6 +97,7 @@ export function createArcReviewModal({
     twistRevealed = false;
     reviewWindow?.destroy?.();
     reviewWindow = null;
+    reviewWindowEl = null;
     backdrop?.remove?.();
     backdrop = null;
     onOverlayVisibilityChanged?.();
@@ -429,10 +431,16 @@ export function createArcReviewModal({
   }
 
   function mountReviewWindow() {
-    reviewWindow?.destroy?.();
-    reviewWindow = null;
     const modal = backdrop?.querySelector?.('.fd-arc-review-modal');
     if (!modal) return;
+    // 同一个窗口节点只 refresh（重挂标题栏/手柄），不要销毁重建：重建会清掉内联宽高。
+    if (reviewWindow?.isActive?.() && reviewWindowEl === modal) {
+      reviewWindow.refresh?.();
+      return;
+    }
+    reviewWindow?.destroy?.();
+    reviewWindow = null;
+    reviewWindowEl = modal;
     reviewWindow = attachDesktopWindow({
       winId: 'arc_review',
       winEl: modal,

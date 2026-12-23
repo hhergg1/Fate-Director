@@ -3,6 +3,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   FONT_SCALE_STORAGE_KEY,
@@ -11,6 +12,8 @@ import {
   FONT_SCALE_STEP,
   FONT_SCALE_PRESETS,
   FONT_SCALE_ROOT_SELECTOR,
+  FONT_SCALE_COMPACT_LOCK_SELECTOR,
+  isFontScalableRoot,
   normalizeFontScale,
   getDeviceProfileKey,
   loadFontScale,
@@ -303,7 +306,7 @@ test('V143-2 字号按设备隔离落盘，损坏 JSON / 写入异常安全兜�
 
 test('V143-3 applyFontScaleToRoots 仅写插件根节点与运行时样式，绝不触碰 html/body', () => {
   const touchedRoots = [];
-  const roots = ['.fd-root', '.fd-modal-backdrop', '.fw-panel'].map((name) => ({
+  const roots = ['.fw-win', '.fd-modal-backdrop', '.fw-panel'].map((name) => ({
     name,
     style: makeStyle(),
   }));
@@ -329,13 +332,34 @@ test('V143-3 applyFontScaleToRoots 仅写插件根节点与运行时样式，绝
     touchedRoots.push(root.name);
     assert.equal(root.style.getPropertyValue('--fw-font-scale'), '1.25');
   }
-  assert.deepEqual(touchedRoots, ['.fd-root', '.fd-modal-backdrop', '.fw-panel']);
+  assert.deepEqual(touchedRoots, ['.fw-win', '.fd-modal-backdrop', '.fw-panel']);
   assert.equal(created.length, 1);
   assert.equal(created[0].id, 'fw-font-scale-runtime');
   assert.match(created[0].textContent, /--fw-fs-xs:\s*calc\(11\.5px \* var\(--fw-font-scale, 1\)\)/);
   assert.match(created[0].textContent, /--fw-fs-xl:\s*calc\(18px \* var\(--fw-font-scale, 1\)\)/);
   assert.doesNotMatch(FONT_SCALE_ROOT_SELECTOR, /(^|,\s*)(html|body|:root)(\s*,|$)/);
   assert.doesNotMatch(created[0].textContent, /\bhtml\b|\bbody\b/);
+});
+
+test('V143-13 字号白名单只含独立大窗口：共享通用类与内嵌小 UI 全部排除并硬锁 100%', () => {
+  const whitelist = FONT_SCALE_ROOT_SELECTOR.split(',').map((s) => s.trim());
+  const locked = FONT_SCALE_COMPACT_LOCK_SELECTOR.split(',').map((s) => s.trim());
+  // 大窗口保留。
+  for (const big of ['.fd-l1-panel', '.fd-workbench-modal', '.fd-arc-review-modal', '.fd-prompt-inspector', '.fd-ws-editor', '.fw-win']) {
+    assert.ok(whitelist.includes(big), `${big} 应可缩放`);
+    assert.equal(isFontScalableRoot(big), true);
+  }
+  // 共享通用类绝不能再进白名单，否则会被内嵌小 UI 继承。
+  for (const shared of ['.fd-root', '.fd-portal-root', '.fw-root']) {
+    assert.equal(whitelist.includes(shared), false, `${shared} 不应在字号白名单`);
+    assert.equal(isFontScalableRoot(shared), false);
+  }
+  // 内嵌小 UI 既被排除又被 !important 硬锁。
+  for (const compact of ['.fd-mes-controls', '.fd-floating-bar', '.fd-hand-bubble', '.fd-nudge-popover', '.fd-hand-popover', '.fd-l2-badge', '.fd-toast']) {
+    assert.equal(whitelist.includes(compact), false, `${compact} 不应可缩放`);
+    assert.ok(locked.includes(compact), `${compact} 应有 100% 硬锁`);
+    assert.equal(isFontScalableRoot(compact), false);
+  }
 });
 
 test('V143-4 字体控制器跨 768px 断点自动切换两端独立记忆并可恢复', () => {
@@ -686,4 +710,71 @@ test('V143-12 窗口：反复重挂超过 19 次后，浮窗仍低于工作台�
   assert.ok(za > zb && za < WINDOW_LAYER_BASE.workbench && za <= maxFloatZ);
   ca.destroy();
   cb.destroy();
+});
+
+test('V143-14 窗口：底边/右下角缩放同时改变高宽并落盘，重开记忆准确', () => {
+  const storage = new MemoryStorage();
+  const fx = createWindowFixture({ storage, winId: 'resize_win', layer: 'float', nonBlocking: true });
+  const controller = attachFixture(fx);
+  const handles = () => fx.winEl.children.filter((c) => c.classList.contains('fw-win-resize-handle'));
+  const s = handles().find((h) => h.getAttribute('data-fw-resize') === 's');
+  const se = handles().find((h) => h.getAttribute('data-fw-resize') === 'se');
+  assert.ok(s && se);
+
+  // 只拖底边：高度 +100，宽度不变。
+  s.dispatchEvent('pointerdown', { target: s, currentTarget: s, button: 0, clientX: 500, clientY: 500 });
+  fx.win.dispatch('pointermove', { clientX: 500, clientY: 600 });
+  fx.win.dispatch('pointerup', { clientX: 500, clientY: 600 });
+  assert.equal(controller.getGeometry().height, 600);
+  assert.equal(controller.getGeometry().width, 700);
+  assert.deepEqual(loadWindowGeometry('resize_win', storage), { left: 290, top: 150, width: 700, height: 600 });
+
+  // 右下角对角线：宽 +100、高 +40。
+  se.dispatchEvent('pointerdown', { target: se, currentTarget: se, button: 0, clientX: 900, clientY: 700 });
+  fx.win.dispatch('pointermove', { clientX: 1000, clientY: 740 });
+  fx.win.dispatch('pointerup', { clientX: 1000, clientY: 740 });
+  assert.equal(controller.getGeometry().width, 800);
+  assert.equal(controller.getGeometry().height, 640);
+  const saved = controller.getGeometry();
+  controller.destroy();
+
+  // 重开：从 localStorage 精确恢复，不再回到默认尺寸。
+  const fx2 = createWindowFixture({ storage, winId: 'resize_win', layer: 'float', nonBlocking: true });
+  const controller2 = attachFixture(fx2);
+  assert.deepEqual(controller2.getGeometry(), saved);
+  controller2.destroy();
+});
+
+test('V143-15 窗口：宿主重写 innerHTML 后 refresh 重挂手柄但保留当前几何', () => {
+  const storage = new MemoryStorage();
+  const fx = createWindowFixture({ storage, winId: 'refresh_win' });
+  const controller = attachFixture(fx);
+  const before = controller.getGeometry();
+  // 模拟 microPanel 的 el.innerHTML = ...：旧子节点被整体替换。
+  fx.winEl.children = [];
+  const header = new FakeEl('div', fx.doc);
+  header.className = 'fd-modal-head';
+  const body = new FakeEl('div', fx.doc);
+  body.className = 'fd-modal-body';
+  fx.winEl.appendChild(header);
+  fx.winEl.appendChild(body);
+  controller.refresh();
+  assert.deepEqual(controller.getGeometry(), before);
+  assert.equal(fx.winEl.children.filter((c) => c.classList.contains('fw-win-resize-handle')).length, 3);
+  assert.ok(header.children.some((c) => c.classList.contains('fw-win-reset')));
+  controller.destroy();
+});
+
+test('V143-16 style.css：桌面高度契约、正文取消封顶、手柄尺寸与内嵌小 UI 100% 硬锁', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.fw-win\.fw-win-attached\s*\{[^}]*display:\s*flex\s*!important/s);
+  assert.match(css, /\.fw-win\.fw-win-attached\s*\{[^}]*flex-direction:\s*column/s);
+  assert.match(css, /\.fw-win\.fw-win-attached\s*\{[^}]*min-height:\s*0/s);
+  assert.match(css, /\.fw-win-attached \.fd-l1-body\s*\{[^}]*min-height:\s*0;[^}]*max-height:\s*none;/s);
+  assert.match(css, /\.fw-win-resize-handle\s*\{[^}]*z-index:\s*20/s);
+  assert.match(css, /\.fw-win-resize-s\s*\{[^}]*height:\s*7px/s);
+  assert.match(css, /\.fw-win-resize-se\s*\{[^}]*width:\s*18px;\s*height:\s*18px/s);
+  // 小 UI 硬锁：选择器组里出现小 UI 后，必须在同一规则里写 !important。
+  assert.match(css, /\.fd-mes-controls,[\s\S]*?\.fd-nudge-popover,[\s\S]*?\{[^}]*--fw-font-scale:\s*1\s*!important/s);
+  assert.doesNotMatch(css, /\.fw-scale-btn\s*\{[^}]*font-size:\s*calc\(10\.5px \* var\(--fw-font-scale, 1\)\)/s);
 });

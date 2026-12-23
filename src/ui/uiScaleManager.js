@@ -22,19 +22,15 @@ export const FONT_SCALE_PRESET_META = Object.freeze([
   { value: 1.3, percent: 130, label: '大字', hint: '备菜或远看' },
 ]);
 
-/** 所有 Fate & Weave UI 根节点（弹层 / 浮窗 / 窗口 / 门户节点），绝不包含 html/body。 */
+/**
+ * 字号缩放的唯一白名单：只包含独立大窗口的根节点，绝不包含 html/body。
+ *
+ * 注意不要加入 `.fd-root` / `.fd-portal-root` 这类被内嵌小 UI 共享的通用类：
+ * 楼层胶囊、正文下悬浮条、顶栏气泡、提醒/手牌浮层必须永远保持 100%
+ * （style.css 里还有一层 `--fw-font-scale: 1 !important` 的硬锁兜底）。
+ */
 export const FONT_SCALE_ROOT_SELECTOR = [
-  '.fd-root',
-  '.fw-root',
   '.fd-drawer-root',
-  '.fd-mes-controls',
-  '.fd-wand-entry',
-  '.fd-portal-root',
-  '.fd-toast',
-  '.fd-l0-wrap',
-  '.fd-empty-entry',
-  '.fd-l2-badge',
-  '.fd-l2-popover',
   '.fd-l1-panel',
   '.fd-micro-panel',
   '.fd-modal-backdrop',
@@ -43,22 +39,40 @@ export const FONT_SCALE_ROOT_SELECTOR = [
   '.fd-prompt-inspector',
   '.fd-prompt-inspector-backdrop',
   '.fd-inspector-modal',
-  '.fd-hand-popover',
-  '.fd-nudge-popover',
-  '.fd-floating-bar',
-  '.fd-floating-minibar',
-  '.fd-hand-bubble',
   '.fw-win',
   '.fw-win-backdrop',
   '.fw-win-layer',
   '.fw-modal',
   '.fw-panel',
-  '.fw-floating-bar',
   '.fd-window-root',
   '.fd-ws-editor-overlay',
   '.fd-ws-editor-window',
   '.fd-ws-editor',
 ].join(', ');
+
+/** 内嵌小 UI 根节点：字号永久锁 100%，不随任何设备倍率缩放。 */
+export const FONT_SCALE_COMPACT_LOCK_SELECTOR = [
+  '.fd-mes-controls',
+  '.fd-hand-bubble',
+  '.fd-hand-strip',
+  '.fd-hand-popover',
+  '.fd-nudge-popover',
+  '.fd-floating-bar',
+  '.fd-floating-minibar',
+  '.fd-l2-badge',
+  '.fd-l2-popover',
+  '.fd-toast',
+  '.fd-wand-entry',
+  '.fd-l0-wrap',
+  '.fd-empty-entry',
+].join(', ');
+
+/** 判断某个选择器/类名是否被允许缩放（白名单之外一律视为 100%）。 */
+export function isFontScalableRoot(selector) {
+  const name = String(selector ?? '').trim();
+  if (!name) return false;
+  return FONT_SCALE_ROOT_SELECTOR.split(',').some((part) => part.trim() === name);
+}
 
 let lastAppliedScale = FONT_SCALE_DEFAULT;
 

@@ -157,6 +157,7 @@ export function createPromptInspectorModal({
   let escapeUnsubscribe = null;
   let resizeBound = false;
   let inspectorWindow = null;
+  let inspectorWindowEl = null;
   let outsideUnsubscribe = null;
 
   function safeCall(fn, fallback = null) {
@@ -349,9 +350,15 @@ export function createPromptInspectorModal({
   }
 
   function mountInspectorWindow() {
+    if (!panelEl) return;
+    // 同一个窗口节点只 refresh（重挂标题栏/手柄），不要销毁重建：重建会清掉内联宽高。
+    if (inspectorWindow?.isActive?.() && inspectorWindowEl === panelEl) {
+      inspectorWindow.refresh?.();
+      return;
+    }
     inspectorWindow?.destroy?.();
     inspectorWindow = null;
-    if (!panelEl) return;
+    inspectorWindowEl = panelEl;
     inspectorWindow = attachDesktopWindow({
       winId: 'prompt_inspector',
       winEl: panelEl,
@@ -450,6 +457,7 @@ export function createPromptInspectorModal({
     outsideUnsubscribe = null;
     inspectorWindow?.destroy?.();
     inspectorWindow = null;
+    inspectorWindowEl = null;
     if (panelEl) panelEl.style.display = 'none';
     if (backdropEl) backdropEl.style.display = 'none';
     onOverlayVisibilityChanged?.();

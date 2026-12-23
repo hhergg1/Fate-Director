@@ -2325,9 +2325,15 @@ export function createMicroPanel({
   }
 
   function mountMicroWindow() {
+    if (!panelEl) return;
+    // 窗口已经挂载时只同步新 DOM（标题栏/复位键/缩放手柄），绝不销毁重来：
+    // 销毁会清掉内联宽高，正在拖动/缩放或刚记住的几何会被默认值覆盖。
+    if (microWindow?.isActive?.()) {
+      microWindow.refresh?.();
+      return;
+    }
     microWindow?.destroy?.();
     microWindow = null;
-    if (!panelEl) return;
     microWindow = attachDesktopWindow({
       winId: 'micro_panel',
       winEl: panelEl,

@@ -2742,6 +2742,27 @@
   --fw-c-pink: color-mix(in srgb, #f472b6 36%, var(--fd-text));
 }
 
+/*
+ * 第二层作用域：内嵌小 UI（楼层胶囊/徽标、正文下悬浮条、顶栏气泡、
+ * 提醒/手牌浮层、提示条、菜单入口）永久锁 100%。
+ * 即使它们被挂进某个大窗口根节点，也不继承放大/缩小倍率。
+ */
+.fd-mes-controls,
+.fd-hand-bubble,
+.fd-hand-strip,
+.fd-hand-popover,
+.fd-nudge-popover,
+.fd-floating-bar,
+.fd-floating-minibar,
+.fd-l2-badge,
+.fd-l2-popover,
+.fd-toast,
+.fd-wand-entry,
+.fd-l0-wrap,
+.fd-empty-entry {
+  --fw-font-scale: 1 !important;
+}
+
 /* 标题栏极轻字号控件：桌面显示，移动端隐藏，绝不挤占手机标题栏。 */
 .fw-scale-quick {
   display: inline-flex;
@@ -2769,7 +2790,8 @@
   background: var(--fd-surface);
   color: var(--fd-text);
   font-family: inherit;
-  font-size: calc(10.5px * var(--fw-font-scale, 1));
+  /* 标题栏控件最多跟随到 1.1 倍，避免 140% 时挤掉标题或关闭键。 */
+  font-size: calc(10.5px * min(var(--fw-font-scale, 1), 1.1));
   font-weight: 600;
   line-height: 1.45;
   white-space: nowrap;
@@ -2831,6 +2853,19 @@
     max-width: none !important;
     max-height: none !important;
     touch-action: pan-y;
+    /* 高度契约：窗口本身是纵向 flex 容器，内部滚动区才能吃掉剩余高度。 */
+    display: flex !important;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .fw-win.fw-win-attached > * {
+    min-height: 0;
+  }
+  /* 微面板正文随窗口高度伸缩：取消 368px 封顶与 248px 下限，矮窗内部滚动而不是挤出底栏。 */
+  .fw-win-attached .fd-l1-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
   }
   .fd-modal.fw-win-attached,
   .fd-l1-panel.fw-win-attached,
@@ -2889,15 +2924,15 @@
   .fw-win.fw-win-resizing * { user-select: none !important; -webkit-user-select: none !important; }
   .fw-win-resize-handle {
     position: absolute;
-    z-index: 5;
+    z-index: 20;
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
   }
-  .fw-win-resize-e { top: 42px; right: 0; width: 6px; height: calc(100% - 58px); cursor: ew-resize; }
-  .fw-win-resize-s { left: 16px; right: 16px; top: calc(100% - 6px); height: 6px; cursor: ns-resize; }
+  .fw-win-resize-e { top: 42px; right: 0; width: 7px; height: calc(100% - 58px); cursor: ew-resize; }
+  .fw-win-resize-s { left: 18px; right: 18px; top: calc(100% - 7px); height: 7px; cursor: ns-resize; }
   .fw-win-resize-se {
-    right: 0; top: calc(100% - 16px); width: 16px; height: 16px; cursor: nwse-resize;
+    right: 0; top: calc(100% - 18px); width: 18px; height: 18px; cursor: nwse-resize;
     display: flex; align-items: flex-end; justify-content: flex-end;
     padding: 0 2px 1px 0; color: var(--fd-text-muted);
     font-size: calc(10px * var(--fw-font-scale, 1)); line-height: 1;

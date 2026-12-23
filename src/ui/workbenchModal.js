@@ -347,6 +347,8 @@ export function createWorkbenchModal({
   let backdrop = null;
   let workbenchWindow = null;
   let editorWindow = null;
+  let workbenchWindowEl = null;
+  let editorWindowEl = null;
   let activeHub = 'rules';
   let activeSubTab = 'studio';
   let focusCard = null;
@@ -500,8 +502,10 @@ const CARD_RENDER_ALL_LIMIT = 600;
     escapeUnsubscribe = null;
     workbenchWindow?.destroy?.();
     workbenchWindow = null;
+    workbenchWindowEl = null;
     editorWindow?.destroy?.();
     editorWindow = null;
+    editorWindowEl = null;
     backdrop?.remove();
     backdrop = null;
     // 工作台关闭后不保留编辑/试演/手机二级钻取态：下次打开回到工坊主列表。
@@ -1939,43 +1943,58 @@ const CARD_RENDER_ALL_LIMIT = 600;
   }
 
   function mountWorkbenchWindow() {
-    workbenchWindow?.destroy?.();
-    workbenchWindow = null;
-    editorWindow?.destroy?.();
-    editorWindow = null;
     const modal = backdrop?.querySelector?.('.fd-workbench-modal');
     if (!modal) return;
-    workbenchWindow = attachDesktopWindow({
-      winId: 'workbench',
-      winEl: modal,
-      headerEl: modal.querySelector?.('.fd-modal-head'),
-      backdropEl: backdrop,
-      defaultSize: ({ viewport }) => ({
-        width: Math.min(1120, Math.max(680, Math.round(viewport.width * 0.72))),
-        height: Math.min(Math.max(720, viewport.height - 48), Math.max(520, Math.round(viewport.height * 0.82))),
-      }),
-      minSize: { minWidth: 480, minHeight: 420 },
-      compactThreshold: 760,
-      resizable: true,
-      nonBlocking: false,
-      layer: 'workbench',
-    });
-    const editor = modal.querySelector?.('.fd-ws-editor');
-    if (editor) {
-      editorWindow = attachDesktopWindow({
-        winId: 'workshop_editor',
-        winEl: editor,
-        headerEl: editor.querySelector?.('.fd-ws-editor-head'),
+    // 同一个窗口节点只 refresh（重挂标题栏/手柄），不要销毁重建：重建会清掉内联宽高。
+    if (workbenchWindow?.isActive?.() && workbenchWindowEl === modal) {
+      workbenchWindow.refresh?.();
+    } else {
+      workbenchWindow?.destroy?.();
+      workbenchWindow = null;
+      workbenchWindowEl = modal;
+      workbenchWindow = attachDesktopWindow({
+        winId: 'workbench',
+        winEl: modal,
+        headerEl: modal.querySelector?.('.fd-modal-head'),
+        backdropEl: backdrop,
         defaultSize: ({ viewport }) => ({
-          width: Math.min(940, Math.max(480, viewport.width - 80)),
-          height: Math.min(680, Math.max(400, viewport.height - 80)),
+          width: Math.min(1120, Math.max(680, Math.round(viewport.width * 0.72))),
+          height: Math.min(Math.max(720, viewport.height - 48), Math.max(520, Math.round(viewport.height * 0.82))),
         }),
-        minSize: { minWidth: 460, minHeight: 380 },
-        compactThreshold: 740,
+        minSize: { minWidth: 480, minHeight: 420 },
+        compactThreshold: 760,
         resizable: true,
         nonBlocking: false,
-        layer: 'editor',
+        layer: 'workbench',
       });
+    }
+    const editor = modal.querySelector?.('.fd-ws-editor');
+    if (editor) {
+      if (editorWindow?.isActive?.() && editorWindowEl === editor) {
+        editorWindow.refresh?.();
+      } else {
+        editorWindow?.destroy?.();
+        editorWindow = null;
+        editorWindowEl = editor;
+        editorWindow = attachDesktopWindow({
+          winId: 'workshop_editor',
+          winEl: editor,
+          headerEl: editor.querySelector?.('.fd-ws-editor-head'),
+          defaultSize: ({ viewport }) => ({
+            width: Math.min(940, Math.max(480, viewport.width - 80)),
+            height: Math.min(680, Math.max(400, viewport.height - 80)),
+          }),
+          minSize: { minWidth: 460, minHeight: 380 },
+          compactThreshold: 740,
+          resizable: true,
+          nonBlocking: false,
+          layer: 'editor',
+        });
+      }
+    } else if (editorWindow) {
+      editorWindow.destroy?.();
+      editorWindow = null;
+      editorWindowEl = null;
     }
   }
 
