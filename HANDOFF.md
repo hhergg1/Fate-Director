@@ -1,9 +1,9 @@
 # Fate & Weave 项目交接文档
 
 > 最后更新：2026-12-23
-> 公开发布版本：**v1.4.0**（`manifest.json` `version: 1.4.0`；此前 `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
-> 工作区待发布：**v1.4.3 桌面端护眼缩放与窗口自由化升级**（含累计 v1.4.2 手感精修；本轮只 commit、不 push、不改 `manifest.json` 版本，详见第 14 节，v1.4.2 见第 13 节）
-> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0（七板块）/ 命运骰 2.0**（对应发布版本 1.4.0）
+> 公开发布版本：**v1.4.1**（`manifest.json` `version: 1.4.1`；此前 `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
+> 本发布内容：**v1.4.3 桌面端护眼缩放与窗口自由化升级** + 累计 **v1.4.2 移动端手感精修**（详见第 14 节与第 13 节；已于 2026-12-23 升版 v1.4.1 并推送）
+> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0（七板块）/ 命运骰 2.0**（对应发布版本 1.4.1）
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -11,7 +11,7 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.4.0`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.4.1`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
@@ -21,7 +21,8 @@
 - 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言（第 13 节）；v1.4.3 新增字号/窗口/三浮窗共存/375 兼容三套 E2E 全部通过（详见第 14 节，历史验证见第 9–12 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
-  - **发布版本为 1.4.0**；`manifest.json` 从 `1.3.2` 升级 `version` 到 `1.4.0`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布打包第 10–12 节的功能（创意工坊 Overlay 重构、工坊 IA 重整、日常第 7 板块「叙事镜头」与七板块统一命名/工坊 UX 精修），已推送至 `origin/main` 并创建附注标签 `v1.4.0`；`v1.3.2` / `v1.3.1` / `v1.3.0` 标签保持不动。
+  - **发布版本为 1.4.1**；`manifest.json` 从 `1.4.0` 升级 `version` 到 `1.4.1`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布打包第 13–14 节的功能（v1.4.2 移动端高频手感与控牌精修、v1.4.3 桌面端护眼缩放与窗口自由化升级），已推送至 `origin/main` 并创建附注标签 `v1.4.1`；`v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保持不动。
+  - **上一发布 v1.4.0（2026-12-21）**：`manifest.json` 从 `1.3.2` 升级 `version` 到 `1.4.0`，打包第 10–12 节（创意工坊 Overlay 重构、工坊 IA 重整、日常第 7 板块「叙事镜头」与七板块统一命名/工坊 UX 精修），已推送至 `origin/main` 并创建附注标签 `v1.4.0`。
   - **上一发布 v1.3.1（2026-12-16）**：`manifest.json` 从 `1.3.0` 升级到 `1.3.1`，发布内容为出牌节奏修复 + 每 X 轮推进提醒 + 手牌快捷换节；`v1.3.1` 标签指向 `8dd1e1b`，`v1.3.0` 标签指向 `57b6c13`。
   - **2026-12-16 发布修正记录**：此前曾误将 1.3.0 状态下的修复提交 `83638e1` 推送到 `origin/main`；现按用户要求回滚并从远程 main 历史移除，功能改动与 `1.3.1` 版本更新合并重做为发布提交后租约强推。`v1.3.0` 标签仍指向 `57b6c13`。
   - ⚠️ **重要提醒**：用户此前曾将工作区生成文件剪切/移动到酒馆目录；请提醒后续 AI **只复制勿剪切**，且每次修改工作区文件后需同步复制到酒馆扩展目录才会在酒馆内生效。
@@ -32,7 +33,7 @@
 
 ```text
 Fate & Weave/
-├── manifest.json                 # ST 扩展清单（version 1.4.0，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.4.1，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
@@ -614,9 +615,9 @@ node scripts/build-daily-readable.mjs --check
 
 ---
 
-## 13. 2026-12-23 v1.4.2 移动端高频手感与控牌精修（待发布）
+## 13. 2026-12-23 v1.4.2 移动端高频手感与控牌精修（随 v1.4.1 发布）
 
-> 版本说明：本轮提交为 `fix(mobile-ux): ...`，**只 commit、不 push、不改 `manifest.json` 版本**（仍为 1.4.0）；发布时再单独做升版提交。`homePage` / `auto_update` / 品牌 / storage keys 与模型通道配置均未动。
+> 版本说明：本轮功能提交为 `fix(mobile-ux): ...`，开发期只 commit、不改 `manifest.json` 版本；现已随 v1.4.1 发布（版本升至 1.4.1 并推送）。`homePage` / `auto_update` / 品牌 / storage keys 与模型通道配置均未动。
 
 ### 13.1 日常权重：局部更新 + 权重锁
 - 全局设置新增 `dailyWeightsLocked`（默认 false，仅接受布尔值，旧配置迁移不误开）。
@@ -668,9 +669,9 @@ node scripts/build-daily-readable.mjs --check
 
 ---
 
-## 14. 2026-12-23 v1.4.3 桌面端护眼缩放与窗口自由化升级（待发布）
+## 14. 2026-12-23 v1.4.3 桌面端护眼缩放与窗口自由化升级（随 v1.4.1 发布）
 
-> 版本说明：本轮提交为 `feat(desktop-ux): add device-scoped font scaling, eye-care contrast uplift, and draggable resizable desktop windows with viewport clamping`，**只 commit、不 push、不改 `manifest.json` 版本**（仍为 1.4.0）；`homePage` / `auto_update` / 品牌 / storage keys 与模型通道配置、日常 7 板块、故事链 v2.0、创意工坊 Overlay、双轨骰均未改。改动文件：`index.js`、`style.css`、`src/ui/microPanel.js`、`src/ui/workbenchModal.js`、`src/ui/arcReviewModal.js`、`src/ui/promptInspectorModal.js`、`src/ui/workshopView.js`；新增 `src/ui/uiScaleManager.js`、`src/ui/windowManager.js`、`scripts/test-ui-window-scale.mjs`。
+> 版本说明：本轮功能提交为 `feat(desktop-ux): add device-scoped font scaling, eye-care contrast uplift, and draggable resizable desktop windows with viewport clamping`，开发期只 commit、不改 `manifest.json` 版本；现已随 v1.4.1 发布（版本升至 1.4.1 并推送）。`homePage` / `auto_update` / 品牌 / storage keys 与模型通道配置、日常 7 板块、故事链 v2.0、创意工坊 Overlay、双轨骰均未改。改动文件：`index.js`、`style.css`、`src/ui/microPanel.js`、`src/ui/workbenchModal.js`、`src/ui/arcReviewModal.js`、`src/ui/promptInspectorModal.js`、`src/ui/workshopView.js`；新增 `src/ui/uiScaleManager.js`、`src/ui/windowManager.js`、`scripts/test-ui-window-scale.mjs`。
 
 ### 14.1 按设备独立的插件级字号缩放
 - **`src/ui/uiScaleManager.js`**：
