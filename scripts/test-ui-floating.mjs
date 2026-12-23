@@ -193,7 +193,8 @@ test('F1-7 manifest：只改展示名，homePage / auto_update 原样保留且�
   assert.equal(manifest.homePage, 'https://github.com/hhergg1/Fate-Director');
   assert.equal(manifest.auto_update, true);
   // 版本不再写死：manifest 是唯一事实源，README 标题与 i18n 抽屉副标题必须同步。
-  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+  // 允许三段或四段数字版本（如 1.4.1.1 热修版本）。
+  assert.match(manifest.version, /^\d+\.\d+\.\d+(?:\.\d+)?$/);
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   assert.ok(readme.includes(`扩展 v${manifest.version}`), 'README 标题版本必须与 manifest 一致');
   assert.equal(ZH_CN['drawer.subtitle'], `v${manifest.version}`, '抽屉副标题版本必须与 manifest 一致');

@@ -1,9 +1,9 @@
 # Fate & Weave 项目交接文档
 
 > 最后更新：2026-12-23
-> 公开发布版本：**v1.4.1**（`manifest.json` `version: 1.4.1`；此前 `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
-> 本发布内容：**v1.4.3 桌面端护眼缩放与窗口自由化升级** + 累计 **v1.4.2 移动端手感精修**（详见第 14 节与第 13 节；已于 2026-12-23 升版 v1.4.1 并推送）
-> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0（七板块）/ 命运骰 2.0**（对应发布版本 1.4.1）
+> 公开发布版本：**v1.4.1.1**（`manifest.json` `version: 1.4.1.1`；此前 `v1.4.1` / `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
+> 本发布内容：**v1.4.3 桌面端护眼缩放与窗口自由化升级** + 累计 **v1.4.2 移动端手感精修** + **v1.4.1.1 桌面窗口缩放与字号隔离热修**（详见第 14、15 节与第 13 节；已于 2026-12-23 升版 v1.4.1.1 并推送）
+> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0（七板块）/ 命运骰 2.0**（对应发布版本 1.4.1.1）
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -11,17 +11,18 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.4.1`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.4.1.1`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
-- `node --test scripts/test-*.mjs` → **352 / 352 全部通过（27 个测试文件）**
+- `node --test scripts/test-*.mjs` → **356 / 356 全部通过（27 个测试文件）**
   - 动态导入检查 `node scripts/check-imports.mjs` → **59 个运行时模块全部通过**
-- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言（第 13 节）；v1.4.3 新增字号/窗口/三浮窗共存/375 兼容三套 E2E 全部通过（详见第 14 节，历史验证见第 9–12 节）。
+- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言（第 13 节）；v1.4.3 新增字号/窗口/三浮窗共存/375 兼容三套 E2E 全部通过（详见第 14 节）；v1.4.1.1 热修新增 31 项 E2E 断言（底边/对角线缩放、重开记忆、字号白名单隔离、375 移动端兼容，详见第 15 节；历史验证见第 9–12 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
-  - **发布版本为 1.4.1**；`manifest.json` 从 `1.4.0` 升级 `version` 到 `1.4.1`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布打包第 13–14 节的功能（v1.4.2 移动端高频手感与控牌精修、v1.4.3 桌面端护眼缩放与窗口自由化升级），已推送至 `origin/main` 并创建附注标签 `v1.4.1`；`v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保持不动。
+  - **发布版本为 1.4.1.1**；`manifest.json` 从 `1.4.0` 升级 `version` 到 `1.4.1`，再以热修升到 `1.4.1.1`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布累计第 13–15 节的功能（v1.4.2 移动端高频手感与控牌精修、v1.4.3 桌面端护眼缩放与窗口自由化升级、v1.4.1.1 桌面窗口缩放与字号隔离热修），已推送至 `origin/main` 并创建附注标签 `v1.4.1.1`；`v1.4.1` / `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保持不动。
+  - **上一发布 v1.4.1（2026-12-23）**：`manifest.json` 从 `1.4.0` 升级 `version` 到 `1.4.1`，打包第 13–14 节（v1.4.2 移动端手感精修、v1.4.3 桌面端护眼缩放与窗口自由化升级），已推送至 `origin/main` 并创建附注标签 `v1.4.1`。
   - **上一发布 v1.4.0（2026-12-21）**：`manifest.json` 从 `1.3.2` 升级 `version` 到 `1.4.0`，打包第 10–12 节（创意工坊 Overlay 重构、工坊 IA 重整、日常第 7 板块「叙事镜头」与七板块统一命名/工坊 UX 精修），已推送至 `origin/main` 并创建附注标签 `v1.4.0`。
   - **上一发布 v1.3.1（2026-12-16）**：`manifest.json` 从 `1.3.0` 升级到 `1.3.1`，发布内容为出牌节奏修复 + 每 X 轮推进提醒 + 手牌快捷换节；`v1.3.1` 标签指向 `8dd1e1b`，`v1.3.0` 标签指向 `57b6c13`。
   - **2026-12-16 发布修正记录**：此前曾误将 1.3.0 状态下的修复提交 `83638e1` 推送到 `origin/main`；现按用户要求回滚并从远程 main 历史移除，功能改动与 `1.3.1` 版本更新合并重做为发布提交后租约强推。`v1.3.0` 标签仍指向 `57b6c13`。
@@ -33,7 +34,7 @@
 
 ```text
 Fate & Weave/
-├── manifest.json                 # ST 扩展清单（version 1.4.1，generate_interceptor: "fateDirectorInterceptor"）
+├── manifest.json                 # ST 扩展清单（version 1.4.1.1，generate_interceptor: "fateDirectorInterceptor"）
 ├── index.js                      # 入口：ST 上下文代理、拦截器注册、事件监听、抽屉与 /fd 指令挂载
 ├── style.css                     # 全部 UI 样式（4 套纯 CSS 变量主题 + 移动端抽屉）
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
@@ -704,3 +705,23 @@ node scripts/build-daily-readable.mjs --check
   - 对比度审计：深/浅主题下工作台（工坊）、微面板、大纲、检视器**全部目标控件 ≥ 4.5:1**（实测最低 6.09:1）。
 - **临时物与工作树**：本轮 `.tmp/e2e`（harness、日志、截图、探针）与本轮测试日志均已清理；保留其他会话遗留文件（`consolidate.mjs` / `debug-solo.mjs` / `lexicon_daily*` / `merge-v6.mjs` / `stray/`）。提交前工作区只剩上述改动文件。
 - **已知边界**：E2E 使用伪造 SillyTavern 上下文与无头 Chrome；真实宿主的不同用户主题、真实触屏与软键盘尺寸仍需实机确认；桌面窗口仅在内嵌浏览器视口 `width >= 769` 激活，宿主若自行修改 `window.innerWidth` 以窄屏模拟触控也不会挂载窗口。
+
+---
+
+## 15. 2026-12-23 v1.4.1.1 桌面窗口缩放与字号隔离热修（随 v1.4.1.1 发布）
+
+> 版本说明：本轮功能提交为 `0f3a5c5 fix(desktop-ux): enable vertical and diagonal resizing across all desktop windows and isolate font scaling from inline compact UI`，开发期只 commit、不改版本、不 push；现已随 v1.4.1.1 发布（版本升至 1.4.1.1 并推送），累计打包第 13–14 节与本节内容。`homePage` / `auto_update` / 品牌 / storage keys、模型通道、日常 7 板块、故事链 v2.0 均未改。改动文件：`style.css`、`src/ui/uiScaleManager.js`、`src/ui/microPanel.js`、`src/ui/arcReviewModal.js`、`src/ui/promptInspectorModal.js`、`src/ui/workbenchModal.js`、`scripts/test-ui-window-scale.mjs`。
+
+### 15.1 桌面窗口竖向/对角线缩放与几何保持
+- **根因**：`.fd-l1-body` 同时有 `max-height: 368px` 与 `min-height: min(248px, 42vh)`，窗口拉高时正文不跟随、压矮时又顶住底栏；`.fw-win.fw-win-attached` 缺少 flex 高度契约；底部/角部手柄热区仅 6px/16px 且 `z-index: 5`；微面板、大纲、检视器与工作台每次重绘都 `destroy()` + `attach()`，会清掉内联宽高并覆盖正在拖动/刚记住的几何。
+- **样式**：桌面端 `.fw-win.fw-win-attached` 加 `display:flex !important; flex-direction:column; min-height:0`，子项 `min-height:0`；`.fw-win-attached .fd-l1-body` 改为 `flex:1 1 auto; min-height:0; max-height:none`，正文随窗口高度伸缩；缩放手柄 `z-index:20`，右边缘宽 7px、底边缘高 7px、右下角 18×18px。
+- **窗口复用**：`microPanel.mountMicroWindow()` 在窗口 active 时只 `refresh()`；`arcReviewModal` / `promptInspectorModal` 记录 `reviewWindowEl` / `inspectorWindowEl`，同一节点只 refresh；`workbenchModal` 记录 `workbenchWindowEl` / `editorWindowEl`，工作台和编辑器节点未变时只 refresh，编辑器节点消失才销毁 `editorWindow`，关闭时重置引用。重绘不再丢内联几何，进行中的缩放也不会被默认值覆盖。
+
+### 15.2 字号只作用于独立大窗口
+- **白名单收窄**：`FONT_SCALE_ROOT_SELECTOR` 移除 `.fd-root` / `.fd-portal-root` 等共享根类，仅保留独立窗口与遮罩类（`.fd-l1-panel`、`.fd-micro-panel`、`.fd-modal-backdrop`、`.fd-workbench-modal`、`.fd-arc-review-modal`、`.fd-prompt-inspector`、`.fd-prompt-inspector-backdrop`、`.fd-inspector-modal`、`.fw-win`、`.fw-win-backdrop`、`.fw-win-layer`、`.fw-modal`、`.fw-panel`、`.fd-window-root`、`.fd-ws-editor-overlay`、`.fd-ws-editor-window`、`.fd-ws-editor`、`.fd-drawer-root`）；新增导出 `FONT_SCALE_COMPACT_LOCK_SELECTOR` 与 `isFontScalableRoot(selector)`。
+- **内嵌小 UI 硬锁**：楼层胶囊/徽标（`.fd-mes-controls`）、正文下悬浮条、顶栏手牌气泡、提醒/手牌浮层、提示条、菜单入口等设置 `--fw-font-scale: 1 !important`，不再随字号设置变大；标题栏字号快捷按钮只跟随至 1.1 倍，避免放大后挤占标题。
+
+### 15.3 验证与边界
+- **单测**：`node --test scripts/test-*.mjs` → **356 / 356 全部通过（27 个测试文件）**；`scripts/test-ui-window-scale.mjs` 扩为 **16 条**，新增 `V143-13` 白名单/硬锁、`V143-14` 底边+对角线缩放落盘与重开恢复、`V143-15` 宿主 `innerHTML` 重写后 refresh 保留几何、`V143-16` CSS 高度/手柄契约。`node scripts/check-imports.mjs` → **59 个运行时模块 OK**；`git diff --check` 干净。
+- **真实无头 Chrome（CDP）E2E**（临时 harness 已删除）：**31 项断言全部通过**。1280×800 下微面板底边 -120px / +100px、右下角对角线 +80px 宽 / +50px 高均生效，底栏始终完整可见，无 inline `bottom` / `inset`，关闭重开后位置与尺寸精确恢复；1920×1080 同样通过；字号 1.3 倍时大窗口正文 26px，而胶囊/悬浮条/手牌气泡/提醒与手牌浮层/锁定小 UI 均为 12px；375×667 下桌面窗口类与手柄全部消失、`scrollWidth=375` 无横向溢出、小 UI 仍保持 100%；暗/浅背景与三种尺寸截图人工检查通过。
+- **已知边界**：E2E 使用伪造 SillyTavern 上下文与无头 Chrome；真实宿主主题、触屏与软键盘尺寸仍需实机确认。桌面窗口与缩放仅在内嵌浏览器视口 `width >= 769` 激活。
