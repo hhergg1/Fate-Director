@@ -33,6 +33,7 @@ import {
 } from '../storyArcEngine.js';
 import { VALVE_LABELS, resolveDailyValveMode } from '../engines/arc/arcOrchestration.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
+import { attachDesktopWindow } from './windowManager.js';
 import { escapeHtml, bindEscapeToClose } from './dom.js';
 
 const ENDING_LABELS = {
@@ -73,6 +74,8 @@ export function createArcReviewModal({
   onOverlayVisibilityChanged,
 } = {}) {
   let backdrop = null;
+  let reviewWindow = null;
+  let outsideUnsubscribe = null;
   let twistRevealed = false;
   let escapeUnsubscribe = null;
   let busy = false;
@@ -87,8 +90,12 @@ export function createArcReviewModal({
   function close() {
     escapeUnsubscribe?.();
     escapeUnsubscribe = null;
+    outsideUnsubscribe?.();
+    outsideUnsubscribe = null;
     busy = false;
     twistRevealed = false;
+    reviewWindow?.destroy?.();
+    reviewWindow = null;
     backdrop?.remove?.();
     backdrop = null;
     onOverlayVisibilityChanged?.();
@@ -418,6 +425,29 @@ export function createArcReviewModal({
         </div>
       </div>`;
     bindEvents(backdrop, runtimeData);
+    mountReviewWindow();
+  }
+
+  function mountReviewWindow() {
+    reviewWindow?.destroy?.();
+    reviewWindow = null;
+    const modal = backdrop?.querySelector?.('.fd-arc-review-modal');
+    if (!modal) return;
+    reviewWindow = attachDesktopWindow({
+      winId: 'arc_review',
+      winEl: modal,
+      headerEl: modal.querySelector?.('.fd-modal-head'),
+      backdropEl: backdrop,
+      defaultSize: ({ viewport }) => ({
+        width: Math.min(760, Math.max(360, viewport.width - 80)),
+        height: Math.min(640, Math.max(320, viewport.height - 80)),
+      }),
+      minSize: { minWidth: 320, minHeight: 300 },
+      compactThreshold: 600,
+      resizable: true,
+      nonBlocking: true,
+      layer: 'float',
+    });
   }
 
   function applyThemes(arc, nextThemes) {
@@ -610,6 +640,17 @@ export function createArcReviewModal({
       backdrop.className = 'fd-root fd-modal-backdrop';
       document.body.appendChild(backdrop);
       escapeUnsubscribe = bindEscapeToClose(() => Boolean(backdrop), close);
+      if (typeof document.addEventListener === 'function') {
+        const onDocClick = (event) => {
+          if (!backdrop) return;
+          // 桌面浮窗模式不拦截背后聊天；只有移动端抽屉沿用点外部关闭。
+          if (typeof window !== 'undefined' && Number(window.innerWidth) >= 769) return;
+          if (backdrop.contains?.(event.target)) return;
+          close();
+        };
+        document.addEventListener('click', onDocClick, true);
+        outsideUnsubscribe = () => document.removeEventListener('click', onDocClick, true);
+      }
     }
     twistRevealed = false;
     render();

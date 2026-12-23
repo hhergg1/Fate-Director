@@ -56,6 +56,14 @@ import {
   normalizeArcRemindInterval,
 } from '../core/schema.js';
 import { fetchModelList } from '../core/modelFetcher.js';
+import { attachDesktopWindow } from './windowManager.js';
+import {
+  fontScaleQuickHtml,
+  fontScaleSettingsCardHtml,
+  getAppliedFontScale,
+  handleFontScaleQuickClick,
+  syncFontScaleUi,
+} from './uiScaleManager.js';
 
 /** 卡片所属域：创意工坊的 4 大分组筛选按它归类。 */
 const domainOfModule = (moduleId) => MODULE_ORDER.find((m) => m.id === moduleId)?.domain || '';
@@ -334,8 +342,11 @@ export function createWorkbenchModal({
   onStateChanged,
   onOverlayVisibilityChanged,
   onSetDisplayMode,
+  fontScale = null,
 }) {
   let backdrop = null;
+  let workbenchWindow = null;
+  let editorWindow = null;
   let activeHub = 'rules';
   let activeSubTab = 'studio';
   let focusCard = null;
@@ -466,6 +477,18 @@ const CARD_RENDER_ALL_LIMIT = 600;
   }
 
   function close() {
+    // 防丢稿：卡片编辑器有未保存改动时，先拦截关闭并就地弹出轻确认。
+    const editorState = workshopView?.getState?.()?.editor;
+    if (editorState) {
+      const dirty = typeof workshopView?.isEditorDirty === 'function'
+        ? workshopView.isEditorDirty(editorState)
+        : false;
+      if (dirty) {
+        // 确认放弃/保存当前草稿后继续执行这次工作台关闭。
+        workshopView.requestEditorClose?.(false, () => { close(); });
+        return;
+      }
+    }
     // 关窗立即中止在飞的模型拉取，避免结果回写到已关闭的弹窗。
     writerModelAbort?.abort();
     decisionModelAbort?.abort();
@@ -475,6 +498,10 @@ const CARD_RENDER_ALL_LIMIT = 600;
     decisionModelState.loading = false;
     escapeUnsubscribe?.();
     escapeUnsubscribe = null;
+    workbenchWindow?.destroy?.();
+    workbenchWindow = null;
+    editorWindow?.destroy?.();
+    editorWindow = null;
     backdrop?.remove();
     backdrop = null;
     // 工作台关闭后不保留编辑/试演/手机二级钻取态：下次打开回到工坊主列表。
@@ -770,6 +797,8 @@ const CARD_RENDER_ALL_LIMIT = 600;
           controlHtml: '<button type="button" class="fd-btn fd-mini-chip" id="fd_reset_floating_bar_pos" data-fd-reset-floating-bar>↺ 重置位置</button>',
         })}
       </section>
+
+      ${fontScaleSettingsCardHtml()}
 
       <section class="fd-section-card">
         <div class="fd-section-title">🎯 常用设置</div>
@@ -1876,6 +1905,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
       <div class="fd-modal fd-workbench-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 深度工作台">
         <div class="fd-modal-head">
           <strong class="fd-modal-title">${APP_DISPLAY_NAME} 工作台 <span class="fd-scope-badge">全局默认</span></strong>
+          ${fontScaleQuickHtml()}
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-modal-close" id="fd_wb_close" aria-label="关闭工作台">✕</button>
         </div>
         <div class="fd-modal-body">
@@ -1889,6 +1919,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
 
     bindEvents();
     mountWorkshop();
+    mountWorkbenchWindow();
     const paneAfter = backdrop.querySelector('.fd-modal-pane');
     if (paneAfter) paneAfter.scrollTop = keepScroll ? scrollBefore : 0;
     if (activeId) {
@@ -1907,6 +1938,63 @@ const CARD_RENDER_ALL_LIMIT = 600;
     lastRenderedHubKey = hubKey;
   }
 
+  function mountWorkbenchWindow() {
+    workbenchWindow?.destroy?.();
+    workbenchWindow = null;
+    editorWindow?.destroy?.();
+    editorWindow = null;
+    const modal = backdrop?.querySelector?.('.fd-workbench-modal');
+    if (!modal) return;
+    workbenchWindow = attachDesktopWindow({
+      winId: 'workbench',
+      winEl: modal,
+      headerEl: modal.querySelector?.('.fd-modal-head'),
+      backdropEl: backdrop,
+      defaultSize: ({ viewport }) => ({
+        width: Math.min(1120, Math.max(680, Math.round(viewport.width * 0.72))),
+        height: Math.min(Math.max(720, viewport.height - 48), Math.max(520, Math.round(viewport.height * 0.82))),
+      }),
+      minSize: { minWidth: 480, minHeight: 420 },
+      compactThreshold: 760,
+      resizable: true,
+      nonBlocking: false,
+      layer: 'workbench',
+    });
+    const editor = modal.querySelector?.('.fd-ws-editor');
+    if (editor) {
+      editorWindow = attachDesktopWindow({
+        winId: 'workshop_editor',
+        winEl: editor,
+        headerEl: editor.querySelector?.('.fd-ws-editor-head'),
+        defaultSize: ({ viewport }) => ({
+          width: Math.min(940, Math.max(480, viewport.width - 80)),
+          height: Math.min(680, Math.max(400, viewport.height - 80)),
+        }),
+        minSize: { minWidth: 460, minHeight: 380 },
+        compactThreshold: 740,
+        resizable: true,
+        nonBlocking: false,
+        layer: 'editor',
+      });
+    }
+  }
+
+  function syncScaleCard() {
+    const scale = getAppliedFontScale();
+    const section = backdrop?.querySelector?.('#fd_font_scale_section');
+    if (!section) return;
+    const percent = `${Math.round(scale * 100)}%`;
+    const range = section.querySelector?.('#fd_font_scale_range');
+    if (range) range.value = String(Math.round(scale * 100));
+    const value = section.querySelector?.('#fd_font_scale_value');
+    if (value) value.textContent = percent;
+    for (const btn of section.querySelectorAll?.('[data-fw-scale-preset]') || []) {
+      const preset = Number(btn.getAttribute('data-fw-scale-preset'));
+      btn.classList?.toggle?.('fd-btn-primary', Math.abs(preset - scale) < 0.001);
+    }
+    syncFontScaleUi();
+  }
+
   // ---------- 事件绑定（每次 render 后重建；选择器只用最简形式） ----------
 
   /** 异步按钮统一锁：防连点，并兜底上报未处理的 rejection（绝不静默）。 */
@@ -1921,6 +2009,12 @@ const CARD_RENDER_ALL_LIMIT = 600;
     const runtimeData = getRuntimeData();
 
     backdrop.querySelector('#fd_wb_close')?.addEventListener('click', close);
+    backdrop.querySelector('#fd_font_scale_range')?.addEventListener('input', (e) => {
+      const next = Number(e.target.value) / 100;
+      if (!fontScale || !Number.isFinite(next)) return;
+      fontScale.setScale(next);
+      syncScaleCard();
+    });
 
     for (const nav of backdrop.querySelectorAll('[data-fd-tab]')) {
       nav.addEventListener('click', () => {
@@ -3131,6 +3225,11 @@ const CARD_RENDER_ALL_LIMIT = 600;
       backdrop = document.createElement('div');
       backdrop.className = 'fd-modal-backdrop fd-portal-root';
       backdrop.addEventListener('click', (e) => {
+        if (handleFontScaleQuickClick(e, fontScale)) {
+          syncScaleCard();
+          e.stopPropagation?.();
+          return;
+        }
         if (e.target === backdrop) close();
       });
       document.body.appendChild(backdrop);
@@ -3150,5 +3249,5 @@ const CARD_RENDER_ALL_LIMIT = 600;
     onOverlayVisibilityChanged?.();
   }
 
-  return { open, close, render };
+  return { open, close, render, refreshFontScale: syncScaleCard };
 }

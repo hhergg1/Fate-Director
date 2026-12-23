@@ -2,7 +2,7 @@
 
 > 最后更新：2026-12-23
 > 公开发布版本：**v1.4.0**（`manifest.json` `version: 1.4.0`；此前 `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
-> 工作区待发布：**v1.4.2 移动端手感与控牌精修**（本轮只 commit、不 push、不改 `manifest.json` 版本，详见第 13 节）
+> 工作区待发布：**v1.4.3 桌面端护眼缩放与窗口自由化升级**（含累计 v1.4.2 手感精修；本轮只 commit、不 push、不改 `manifest.json` 版本，详见第 14 节，v1.4.2 见第 13 节）
 > 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0（七板块）/ 命运骰 2.0**（对应发布版本 1.4.0）
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
@@ -16,9 +16,9 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
-- `node --test scripts/test-*.mjs` → **340 / 340 全部通过（26 个测试文件）**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **57 个运行时模块全部通过**
-- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言，详见第 13 节（历史验证见第 9、10、11、12 节）。
+- `node --test scripts/test-*.mjs` → **352 / 352 全部通过（27 个测试文件）**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **59 个运行时模块全部通过**
+- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言（第 13 节）；v1.4.3 新增字号/窗口/三浮窗共存/375 兼容三套 E2E 全部通过（详见第 14 节，历史验证见第 9–12 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
   - **发布版本为 1.4.0**；`manifest.json` 从 `1.3.2` 升级 `version` 到 `1.4.0`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布打包第 10–12 节的功能（创意工坊 Overlay 重构、工坊 IA 重整、日常第 7 板块「叙事镜头」与七板块统一命名/工坊 UX 精修），已推送至 `origin/main` 并创建附注标签 `v1.4.0`；`v1.3.2` / `v1.3.1` / `v1.3.0` 标签保持不动。
@@ -40,7 +40,7 @@ Fate & Weave/
 ├── scripts/
 │   ├── build-lexicons.mjs        # 只读 lexicon_daily_pure.md（日常 v6.0）+ lexicon_story_arc_pure.md（故事链 v2.0）→ data/*.json
 │   ├── build-daily-readable.mjs  # 从 data/*.json 回写可读镜像；--check 校验零漂移
-│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，57 模块）
+│   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，59 模块）
 │   ├── test-v132-regression.mjs  # v1.3.2 回归：开关清零/双闸门/纯减法屏蔽、防急推/潜行/伏笔、显示位置与几何（19）
 │   ├── test-story-lexicon-v2.mjs # 故事链 v2 词库：37 模块 / 14 维 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 约束（13）
 │   ├── test-weave-engine.mjs     # 织布引擎：手牌 / 七子态 / 相位 / 反饥饿 / V10/V12 / 暗牌 / Swipe / 结案 / 迁移（14）
@@ -49,6 +49,7 @@ Fate & Weave/
 │   ├── test-phase3-ux.mjs        # UI v2：起幕闸门 / 节奏与提醒浮层 / 手牌快捷换节 / 沙盒蓝图 / 手牌浮层 / 迷雾暗牌 / 大纲 / 检视器 / 工作台 / 375 几何（20）
 │   ├── test-advance-reminder.mjs # 推进提醒：X 轮精确到点 / 无视再弹 / snooze / 改 X / Swipe / 挂起 / 跳节 / 末节补演（9）
 │   ├── test-mobile-ux-v142.mjs   # v1.4.2 纯函数：换招/换镜 10 次不变量、单双人边界、权重锁开关默认与迁移（4）
+│   ├── test-ui-window-scale.mjs  # v1.4.3 字号：归一/分端存储/根变量与控制器；窗口几何/记忆/拖拽缩放/跨断点/多层 z（12）
 │   ├── test-director-brain.mjs   # 3-in-1 单次 HTTP / ≤60 题 / A/B/C / 6 轨独立过线 / 动态门槛 / 降级（13）
 │   ├── test-engines.mjs          # 引擎基线、白名单、行内骰与两阶段事务（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0：迁移 / 缓存 / transport / 诊断 / 新 promptComposer（14）
@@ -90,7 +91,7 @@ Fate & Weave/
     │   │                         # arcOrchestration（三档阀/事件骰四态；旧 arcPrompts/Parser/Rhythm 已删除）
     │   └── pipeline/             # decisionPipeline（纯决策）/ turnTransaction（回合事务机）/ directorBrain（A/B/C 三区 3-in-1，无 Zone D）
     ├── st/                       # drawerSettings（原生扩展抽屉）/ slashCommands（/fd 指令）
-    └── ui/                       # dom / themeManager / capsuleKernel / statusBadge /
+    └── ui/                       # dom / themeManager / uiScaleManager / windowManager / capsuleKernel / statusBadge /
                                   # floatingDock / wandMenuEntry / microPanel /
                                   # messageBadge / arcReviewModal / workbenchModal /
                                   # handPopover（手牌浮层）/ nudgePopover（每 X 轮推进提醒）/
@@ -664,3 +665,41 @@ node scripts/build-daily-readable.mjs --check
   - 手牌与软键盘 288 项（4 组视口 375×667 / 375×812 / 1280×800 / 1920×1080；换招/换镜/全换/上一条、隐藏撤回、摘要 + textarea + 保存加戏、聚焦 330px 键盘视口全部可见、≤768px 与触摸触控尺寸）；
   - 主题对比度 648 项（8 组主题/布局配置：375×667 下 modern / j-modern / washi / native 浅 / native 深，1280×800 modern / native 浅，1920×1080 native 浅；故事大纲、起幕题材、日常预览、手牌四区所有目标元素 ≥4.5:1，圆钮为正圆且移动端 ≥30px、桌面 ≥28px；实测最低为 native 深色下 `★` 5.59:1）。
 - **已知边界**：E2E 使用伪造 SillyTavern 上下文与无头 Chrome；真实宿主的用户自定义主题、真实 iOS/Android 软键盘与触屏手势仍需实机确认。`handHidden` 隐藏态只在浮层打开期间保留，关闭浮层/暂停/切聊即复位。
+
+---
+
+## 14. 2026-12-23 v1.4.3 桌面端护眼缩放与窗口自由化升级（待发布）
+
+> 版本说明：本轮提交为 `feat(desktop-ux): add device-scoped font scaling, eye-care contrast uplift, and draggable resizable desktop windows with viewport clamping`，**只 commit、不 push、不改 `manifest.json` 版本**（仍为 1.4.0）；`homePage` / `auto_update` / 品牌 / storage keys 与模型通道配置、日常 7 板块、故事链 v2.0、创意工坊 Overlay、双轨骰均未改。改动文件：`index.js`、`style.css`、`src/ui/microPanel.js`、`src/ui/workbenchModal.js`、`src/ui/arcReviewModal.js`、`src/ui/promptInspectorModal.js`、`src/ui/workshopView.js`；新增 `src/ui/uiScaleManager.js`、`src/ui/windowManager.js`、`scripts/test-ui-window-scale.mjs`。
+
+### 14.1 按设备独立的插件级字号缩放
+- **`src/ui/uiScaleManager.js`**：
+  - 倍率范围 `FONT_SCALE_MIN=0.85` – `FONT_SCALE_MAX=1.40`（步进 `0.05`），4 档预设 `90% 紧凑 / 100% 标准 / 115% 舒适 / 130% 大字`；`normalizeFontScale` 负责钳制、对齐与非法值回退 1.0。
+  - 倍率保存在当前浏览器 `localStorage` 的 `fw_ui_font_scale_v1`（同键内保存 `{ desktop, mobile }` 两份映射；`window.innerWidth <= 768` 归 mobile，否则 desktop），损坏 JSON / 隐私模式写入异常安全兜底；**不写入** `globalSettings` / `settings.json`。
+  - `applyFontScaleToRoots` 只向插件 UI 根节点列表注入 `--fw-font-scale` / `--fw-fs-*` 与运行时 `<style>`，绝不改 `html` / `body` 或酒馆原生选择器字号，也不在 `:root` 写全局规则。
+  - `createFontScaleController` 启动应用、监听 768px 断点自动切换两端独立记忆、合并快捷点击 (`A-` / `100%` / `A+`)；`fontScaleQuickHtml` / `fontScaleSettingsCardHtml` / `handleFontScaleQuickClick` / `syncFontScaleUi` 统一工作台与微面板控件。达到 85% / 140% 时对应按钮禁用；工作台设置卡同时提供滑块、4 档预设与百分比读数。
+- **`style.css` 与标题栏接入**：
+  - 全插件 UI 的字面字号改为 `calc(<原 px> * var(--fw-font-scale, 1))`，缩放范围为插件根节点内；工作台与微面板标题栏右上角提供 `A- / 100% / A+`，工作台「显示与界面」设置提供完整字号设置卡。
+  - 新增语义对比度变量 `--fw-c-ok / warn / danger / info / violet / pink`（以 `--fd-text` 为底色的 `color-mix`），替换工坊、预览、锁、检视器、状态徽章、错误/成功框与故事大纲等处的硬编码状态色或过暗辅助灰；`.fd-ws-map-sep` 继承 muted，选中轨文字使用正文色，缩放角 `◿` 去透明度；暗/浅主题对比度均 ≥ 4.5:1。
+  - 放宽按钮/胶囊/权重格/操作行的行高与内边距（含 `min-height` 兜底），修复 130%–140% 下标题、工具栏、工作台胶囊与微面板标签裁切；新增宽屏桌面规则让日常胶囊可换行、微面板标题组可收缩。
+
+### 14.2 桌面窗口自由拖动、缩放与置顶（`src/ui/windowManager.js`）
+- **仅桌面启用**：`window.innerWidth >= 769` 才挂载桌面窗口；≤768px 清除内联坐标、隐藏拖拽/缩放/复位控件，交还原有移动端布局（`touch-action: pan-y`、软键盘避让、抽屉等不变）。
+- **分级交互**：
+  - 非阻塞浮窗：`microPanel`、`arcReviewModal`、`promptInspectorModal` 通过 `attachDesktopWindow` 挂载；其遮罩改为透明且 `pointer-events: none`（`.fw-win-backdrop-docked`），面板自身可交互，可拖到聊天区两侧继续滚动/点击/发送；桌面端点击浮窗外部不再强制拦截，页面其他区域可用；点击任一浮窗自动置顶。
+  - 工作台：保留半透明可关闭遮罩（非阻塞之外的背景交互以遮罩规则为准），支持拖拽/缩放；编辑器窗口层永远高于工作台并保留防丢稿确认。
+- **标题栏与手柄**：拖动/双击只从标题栏空白区域开始，统一过滤 `button, input, select, textarea, a, label, [data-no-drag]`，不吞关闭/标签/字号/复位点击；支持右边缘、底边缘、右下角 `◿` 三向缩放；最小宽高随窗口不同（微面板/大纲/检视器 320×300，工作台 min 480×420、初始宽 `min(1120px, max(680px, 72vw))`，编辑器 min 460×380）。
+- **容器自适应**：`ResizeObserver` 按窗口自身宽度切换 `.fw-win-compact`（阈值 760px，严格 `<760`），工作台缩至 compact 后目录/画布单栏、编辑器预览下移；工作台自身宽度 ≥1200px 时加 `.fw-win-wide` 走三列画布；窄屏挂卸与跨回桌面通过 `matchMedia`/视口变化重新激活并套用记忆几何。
+- **几何与防丢**：矩形只存本机 `localStorage` 键 `fw_win_geo_v1`（按 `winId`）；`clampWindowGeometry` 保证大窗/换屏后标题栏与左右至少 160px 可抓取、始终在可见视口内；支持双击最大（`94vw × 90vh`）↔ 默认尺寸，顶栏 `↺` 清除本窗记忆并回中复位。
+- **层级**：`WINDOW_LAYER_BASE = { float: 9980, workbench: 10000, editor: 10020 }`；层栈管理器避免反复重挂（>19 次）导致 z 饱和，仍保证浮窗低于工作台、编辑器最高、点击置顶。`index.js` 创建控制器并同步刷新工作台/微面板字号与窗口；`workshopView.js` 的脏稿关闭路径带 `requestEditorClose` / pending close，保证编辑器关闭确认不丢稿。
+- **定位红线**：所有 `.fw-win` / 遮罩 / 手柄均显式写 `top/left/width/height` 或类定位，不使用 `bottom:0` / `inset:0`；移动端不产生桌面手柄与 `position:fixed` 覆盖。
+
+### 14.3 验证与边界
+- **单测**：`node --test scripts/test-*.mjs` → **352 / 352 全部通过（27 个测试文件）**；新增 `scripts/test-ui-window-scale.mjs` **12 条**（`V143-1..12`）：字号归一、设备隔离与坏档兜底、根变量不碰 `html/body`、跨 768px 控制器、快捷/设置卡极值禁用；窗口几何钳制、居中/最大化/紧凑 759/760、按 `winId` 记忆、拖拽/三向缩放/双击/复位、窄屏不激活与跨回桌面重挂、多层 z 与 >19 次重挂后置顶。
+- `node scripts/check-imports.mjs` → **59 个运行时模块 OK**；`git diff --check` 干净。
+- **真实无头 Chrome（CDP，伪造 SillyTavern 上下文）E2E**：
+  - 字号/窗口套件：基线 100%、字号 130%/140%、工作台/微面板/编辑器/大纲/检视器窗口拖拽（+120/+60）、三向缩放、`620px` 触发 compact 单栏、关闭重开几何记忆、双击最大/还原、窄视口钳制、`↺` 复位、工作台/编辑器脏稿关闭流程、三层切换与移动端退回全部通过；`v143-suite` `0 failures`。
+  - 附加套件 `v143-extra`：1920 宽屏 900px 胶囊折行与三列画布、非阻塞三浮窗（微面板/大纲/检视器）共存与点击置顶、背景 textarea 聚焦/滚轮穿透、大纲拖拽缩放最大化还原与复位、关闭大纲后保留微面板/检视器、375px 移动端无横向溢出与无桌面控件，`0 failures`。
+  - 对比度审计：深/浅主题下工作台（工坊）、微面板、大纲、检视器**全部目标控件 ≥ 4.5:1**（实测最低 6.09:1）。
+- **临时物与工作树**：本轮 `.tmp/e2e`（harness、日志、截图、探针）与本轮测试日志均已清理；保留其他会话遗留文件（`consolidate.mjs` / `debug-solo.mjs` / `lexicon_daily*` / `merge-v6.mjs` / `stray/`）。提交前工作区只剩上述改动文件。
+- **已知边界**：E2E 使用伪造 SillyTavern 上下文与无头 Chrome；真实宿主的不同用户主题、真实触屏与软键盘尺寸仍需实机确认；桌面窗口仅在内嵌浏览器视口 `width >= 769` 激活，宿主若自行修改 `window.innerWidth` 以窄屏模拟触控也不会挂载窗口。

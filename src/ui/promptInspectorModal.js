@@ -8,6 +8,7 @@
 import { escapeHtml, bindEscapeToClose } from './dom.js';
 import { buildLastPromptView, buildInspectorPreview, VALVE_SHORT } from './promptPreview.js';
 import { EVENT_TARGET_SHORT } from '../promptComposer.js';
+import { attachDesktopWindow } from './windowManager.js';
 
 const TRACK_META = Object.freeze([
   { key: 'playerDice', icon: '🎲', label: '玩家行动骰' },
@@ -155,6 +156,8 @@ export function createPromptInspectorModal({
   let copyMessage = '';
   let escapeUnsubscribe = null;
   let resizeBound = false;
+  let inspectorWindow = null;
+  let outsideUnsubscribe = null;
 
   function safeCall(fn, fallback = null) {
     try {
@@ -175,6 +178,13 @@ export function createPromptInspectorModal({
 
   function position() {
     if (!panelEl) return;
+    if (inspectorWindow?.isActive?.()) {
+      panelEl.style.visibility = 'visible';
+      // 桌面浮动窗由 windowManager 写 top/left/width/height；仍显式给出 max-height，
+      // 避免旧样式或关闭前后的最大高度残留限制窗口。
+      panelEl.style.maxHeight = 'none';
+      return;
+    }
     const { vw, vh } = viewport();
     const geo = computeInspectorGeometry({ vw, vh });
     panelEl.style.width = `${geo.width}px`;
@@ -326,6 +336,7 @@ export function createPromptInspectorModal({
         ${tab === 'last' ? '<span class="fd-muted-note">上轮实录</span>' : '<span class="fd-muted-note">预览不会发送</span>'}
       </div>
     `;
+    mountInspectorWindow();
   }
 
   function renderWithScroll() {
@@ -335,6 +346,27 @@ export function createPromptInspectorModal({
     const after = panelEl.querySelector('.fd-inspector-body');
     if (after) after.scrollTop = before;
     position();
+  }
+
+  function mountInspectorWindow() {
+    inspectorWindow?.destroy?.();
+    inspectorWindow = null;
+    if (!panelEl) return;
+    inspectorWindow = attachDesktopWindow({
+      winId: 'prompt_inspector',
+      winEl: panelEl,
+      headerEl: panelEl.querySelector?.('.fd-inspector-head'),
+      backdropEl,
+      defaultSize: ({ viewport }) => ({
+        width: Math.min(700, Math.max(360, viewport.width - 80)),
+        height: Math.min(620, Math.max(320, viewport.height - 80)),
+      }),
+      minSize: { minWidth: 320, minHeight: 300 },
+      compactThreshold: 580,
+      resizable: true,
+      nonBlocking: true,
+      layer: 'float',
+    });
   }
 
   function handleClick(e) {
@@ -387,6 +419,17 @@ export function createPromptInspectorModal({
     panelEl.style.visibility = 'hidden';
     copyMessage = '';
     if (!escapeUnsubscribe) escapeUnsubscribe = bindEscapeToClose(() => isOpen, close);
+    if (!outsideUnsubscribe && typeof document.addEventListener === 'function') {
+      const onDocClick = (event) => {
+        if (!isOpen) return;
+        // 桌面浮窗模式不拦截背后聊天。
+        if (typeof window !== 'undefined' && Number(window.innerWidth) >= 769) return;
+        if (panelEl?.contains?.(event.target)) return;
+        close();
+      };
+      document.addEventListener('click', onDocClick, true);
+      outsideUnsubscribe = () => document.removeEventListener('click', onDocClick, true);
+    }
     if (document?.body?.contains(panelEl)) {
       // 保持节点顺序：遮罩永远在面板下方。
       panelEl.style.zIndex = 'calc(var(--fd-z-modal) + 1)';
@@ -403,6 +446,10 @@ export function createPromptInspectorModal({
     copyMessage = '';
     escapeUnsubscribe?.();
     escapeUnsubscribe = null;
+    outsideUnsubscribe?.();
+    outsideUnsubscribe = null;
+    inspectorWindow?.destroy?.();
+    inspectorWindow = null;
     if (panelEl) panelEl.style.display = 'none';
     if (backdropEl) backdropEl.style.display = 'none';
     onOverlayVisibilityChanged?.();

@@ -3064,13 +3064,21 @@ export function createWorkshopView(options = {}) {
   }
 
   /** 关闭编辑器：有未保存修改时先就地轻确认（不弹系统对话框）。 */
-  function requestEditorClose(force = false) {
+  function requestEditorClose(force = false, onClosed) {
     const ed = state.editor;
-    if (!ed) return;
+    if (!ed) {
+      if (typeof onClosed === 'function') onClosed();
+      return;
+    }
+    if (typeof onClosed === 'function') ed.afterClose = onClosed;
     if (!force && editorDirty(ed)) { ed.pendingClose = true; rerender(); return; }
+    const afterClose = typeof onClosed === 'function' ? onClosed : ed.afterClose;
     state.editor = null;
     rerender();
     scrollTop(0);
+    if (typeof afterClose === 'function') {
+      try { afterClose(); } catch { /* 工作台关闭回调失败不影响编辑器关闭 */ }
+    }
   }
 
   function closeEditor() {
@@ -3493,11 +3501,15 @@ export function createWorkshopView(options = {}) {
       return;
     }
     ensureWeightsForAction(action, res);
+    const afterSave = typeof state.editor.afterClose === 'function' ? state.editor.afterClose : null;
     state.editor = null;
     commit({ render: false });
     rerender();
     toast(res.message || '已保存并生效');
     scrollTop(0);
+    if (afterSave) {
+      try { afterSave(); } catch { /* 工作台关闭回调失败不影响保存 */ }
+    }
   }
 
   function openSlotTableManager(tableName, opts = {}) {
@@ -4019,7 +4031,7 @@ export function createWorkshopView(options = {}) {
       case 'editor-save': handleEditorSave(); return;
       case 'editor-cancel': case 'editor-close': requestEditorClose(); return;
       case 'editor-discard': requestEditorClose(true); return;
-      case 'editor-keep': if (state.editor) { state.editor.pendingClose = false; rerender(); } return;
+      case 'editor-keep': if (state.editor) { state.editor.pendingClose = false; state.editor.afterClose = null; rerender(); } return;
       case 'trial-close': state.trial = null; rerender(); return;
       case 'foreshadow-mode': {
         const mode = normalizeForeshadowMode(fv);
@@ -4261,5 +4273,15 @@ export function createWorkshopView(options = {}) {
     return state;
   }
 
-  return { render, bind, getState, runTrial, openEditor, closeEditor, resetTrial: () => { state.trial = null; } };
+  return {
+    render,
+    bind,
+    getState,
+    runTrial,
+    openEditor,
+    closeEditor,
+    requestEditorClose,
+    isEditorDirty: () => editorDirty(state.editor),
+    resetTrial: () => { state.trial = null; },
+  };
 }

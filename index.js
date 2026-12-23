@@ -24,6 +24,7 @@ import { createArcReviewModal } from './src/ui/arcReviewModal.js';
 import { createHandPopover } from './src/ui/handPopover.js';
 import { createNudgePopover } from './src/ui/nudgePopover.js';
 import { createPromptInspectorModal } from './src/ui/promptInspectorModal.js';
+import { createFontScaleController, syncFontScaleUi } from './src/ui/uiScaleManager.js';
 import { createSettingsDrawer } from './src/st/drawerSettings.js';
 import { registerFdSlashCommands } from './src/st/slashCommands.js';
 import { getDiagnostics, reportError } from './src/core/diagnostics.js';
@@ -89,6 +90,7 @@ let workbenchModal = null;
 let arcReviewModal = null;
 let handPopover = null;
 let nudgePopover = null;
+let fontScale = null;
 let promptInspector = null;
 let settingsDrawer = null;
 
@@ -248,6 +250,14 @@ async function initFateDirector() {
   await lifecycle.hydrateArc();
   const gs = getGlobalSettings(host);
   applyTheme(gs.theme);
+  if (!fontScale) {
+    fontScale = createFontScaleController({
+      onScaleChanged: () => {
+        syncFontScaleUi(typeof document !== 'undefined' ? document : undefined);
+        workbenchModal?.refreshFontScale?.();
+      },
+    });
+  }
 
   workbenchModal = createWorkbenchModal({
     host,
@@ -270,6 +280,7 @@ async function initFateDirector() {
     },
     onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
     onSetDisplayMode: setDisplayMode,
+    fontScale,
   });
 
   promptInspector = createPromptInspectorModal({
@@ -321,6 +332,7 @@ async function initFateDirector() {
     },
     onOverlayVisibilityChanged: () => floatingDock?.syncVisibility(),
     onSetDisplayMode: setDisplayMode,
+    fontScale,
   });
 
   statusBadge = createStatusBadge({

@@ -17,6 +17,11 @@ import {
 import { saveChatState, saveGlobalSettings } from '../storage.js';
 import { clearAllExtensionPrompts } from '../engines/pipeline/turnTransaction.js';
 import { resolvePromptGates } from '../promptComposer.js';
+import { attachDesktopWindow } from './windowManager.js';
+import {
+  fontScaleQuickHtml,
+  handleFontScaleQuickClick,
+} from './uiScaleManager.js';
 import {
   DICE_DIFFICULTIES,
   PLAYER_FLAVOR_OPTIONS,
@@ -216,8 +221,10 @@ export function createMicroPanel({
   onOpenHandPopover,
   onOverlayVisibilityChanged,
   onSetDisplayMode,
+  fontScale = null,
 }) {
   let panelEl = null;
+  let microWindow = null;
   let isOpen = false;
   let snoozeMenuOpen = false;
   let launcherGravity = '';
@@ -448,6 +455,8 @@ export function createMicroPanel({
     cancelArcConfirm = false;
     earlyFinaleConfirm = false;
     detachPositionObservers();
+    microWindow?.destroy?.();
+    microWindow = null;
     if (panelEl) panelEl.style.display = 'none';
     onOverlayVisibilityChanged?.();
   }
@@ -527,6 +536,11 @@ export function createMicroPanel({
    */
   function positionPanel(anchorEl) {
     if (!panelEl) return;
+    if (microWindow?.isActive?.()) {
+      panelEl.style.display = 'flex';
+      panelEl.style.visibility = 'visible';
+      return;
+    }
     const anchor = (anchorEl && anchorEl.isConnected !== false)
       ? anchorEl
       : (lastAnchorEl && lastAnchorEl.isConnected !== false ? lastAnchorEl : null);
@@ -599,6 +613,9 @@ export function createMicroPanel({
     panelEl.className = 'fd-root fd-l1-panel fd-micro-panel fd-portal-root';
     panelEl.style.display = 'none';
     document.body.appendChild(panelEl);
+    panelEl.addEventListener('click', (e) => {
+      if (handleFontScaleQuickClick(e, fontScale)) e.stopPropagation?.();
+    });
 
     // 延迟到下一轮事件循环再挂载外部点击监听：打开面板的那一次 click 不会再把它同帧关掉。
     if (!documentListenersBound) {
@@ -606,6 +623,8 @@ export function createMicroPanel({
       setTimeout(() => {
         document.addEventListener('click', (e) => {
           if (!isOpen || !panelEl) return;
+          // 桌面可拖浮窗模式下，外部点击（包括背后聊天）不关闭面板。
+          if (typeof window !== 'undefined' && Number(window.innerWidth) >= 769) return;
           // 按钮点击常触发重渲染（innerHTML 替换），冒泡到 document 时原 target 已脱链。
           // 必须先用事件派发时固化的 composedPath 判定，再对脱链 target 做保护。
           const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
@@ -835,6 +854,7 @@ export function createMicroPanel({
           <button type="button" class="fd-btn fd-icon-btn${chatState.blindMode ? ' fd-active' : ''}" id="fd_btn_blind" title="${chatState.blindMode ? '盲抽模式已开启（防剧透）' : '盲抽模式已关闭'}">${chatState.blindMode ? '🙈' : '👁️'}</button>
           <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_display_mode" title="${displayTitle}" aria-label="${displayTitle}">${displayIcon}</button>
           <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_workbench" title="打开工作台（设置 / API / 试抽）">⚙️</button>
+          ${fontScaleQuickHtml()}
           <button type="button" class="fd-btn fd-icon-btn fd-panel-close" id="fd_panel_close" title="关闭微面板" aria-label="关闭微面板">✕</button>
         </div>
       </div>
@@ -2296,11 +2316,32 @@ export function createMicroPanel({
     `;
 
     bindEvents(el);
+    mountMicroWindow();
     restoreFocusState(focusState);
     const bodyAfter = el.querySelector('.fd-l1-body');
     if (bodyAfter) bodyAfter.scrollTop = keepScroll ? scrollBefore : 0;
     lastRenderedTab = activeTab;
     requestReposition();
+  }
+
+  function mountMicroWindow() {
+    microWindow?.destroy?.();
+    microWindow = null;
+    if (!panelEl) return;
+    microWindow = attachDesktopWindow({
+      winId: 'micro_panel',
+      winEl: panelEl,
+      headerEl: panelEl.querySelector?.('.fd-l1-header'),
+      defaultSize: ({ viewport }) => ({
+        width: Math.min(640, Math.max(420, Math.round(viewport.width * 0.4))),
+        height: Math.min(640, Math.max(460, viewport.height - 80)),
+      }),
+      minSize: { minWidth: 320, minHeight: 300 },
+      compactThreshold: 520,
+      resizable: true,
+      nonBlocking: true,
+      layer: 'float',
+    });
   }
 
   function bindEvents(el) {
