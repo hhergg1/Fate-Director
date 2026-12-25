@@ -17,6 +17,8 @@ import {
   FATE_WEAVE_PACK_SCHEMA,
   LOCAL_USER_PACK_ID,
   OFFICIAL_TONE_IDS,
+  normalizeItemAudience,
+  normalizePolarity,
 } from '../constants.js';
 
 const ARC_ONION_MODES = Object.freeze(['full', 'half', 'off']);
@@ -112,6 +114,8 @@ export function normalizeDailyModule(raw, index = 0) {
     category: 'custom',
     safeRandom: asBool(raw.safeRandom, false),
     allowSolo: asBool(raw.allowSolo, false),
+    polarity: normalizePolarity(raw.polarity, 'positive'),
+    audience: normalizeItemAudience(raw.audience, 'need_duo'),
     contextReq: asStrArr(raw.contextReq, 8, 32),
     tier: str(raw.tier, 24) || undefined,
   };
@@ -136,6 +140,8 @@ export function normalizeDailyCard(raw, index = 0) {
     subtags: asStrArr(raw.subtags, 12, 32),
     motifs: asStrArr(raw.motifs, 12, 32),
     contextReq: asStrArr(raw.contextReq, 8, 32),
+    polarity: normalizePolarity(raw.polarity, '*'),
+    audience: normalizeItemAudience(raw.audience, 'need_duo'),
     isCustom: true,
   };
   if (raw.index !== undefined) out.index = asInt(raw.index, 0, 0, 999999);
@@ -155,6 +161,8 @@ export function normalizeDailySlot(raw, index = 0) {
     template: str(raw.template ?? raw.sentence ?? raw.text, 200),
     domains: normalizeDomains(raw.domains),
     allowSolo: asBool(raw.allowSolo, false),
+    polarity: normalizePolarity(raw.polarity, '*'),
+    audience: normalizeItemAudience(raw.audience, 'need_duo'),
   };
 }
 
@@ -169,6 +177,8 @@ function normalizeFurnaceEntry(raw, fallbackId) {
     image,
     actionGroups: normalizeStringGroups(raw.actionGroups),
     imageGroups: normalizeStringGroups(raw.imageGroups),
+    polarity: normalizePolarity(raw.polarity, '*'),
+    audience: normalizeItemAudience(raw.audience, 'need_duo'),
   };
   if (raw.domains !== undefined) out.domains = normalizeDomains(raw.domains);
   return out;
@@ -217,11 +227,18 @@ export function normalizeDailyPackSection(rawValue) {
       cue: str(x.cue, 220),
       tags: asStrArr(x.tags, 12, 24),
       domains: normalizeDomains(x.domains),
+      polarity: normalizePolarity(x.polarity, '*'),
+      audience: normalizeItemAudience(x.audience, 'need_duo'),
     };
   }).filter(Boolean);
   const foreshadowings = asArr(raw.foreshadowings).slice(0, 200).map((x, i) => {
     if (!isObj(x)) return null;
     const branches = isObj(x.branches) ? x.branches : {};
+    const normalizedBranches = {};
+    for (const key of ['warm', 'comedic', 'suspense', 'ferment', 'stalemate', 'erupt']) {
+      if (typeof branches[key] === 'string') normalizedBranches[key] = str(branches[key], 160);
+    }
+    // 旧自建包只认三分支；缺新负向分支时由 pickForeshadowBranch 回退到可用分支。
     return {
       id: str(x.id, 40) || `seed_custom_${i + 1}`,
       name: str(x.name, 60),
@@ -229,12 +246,10 @@ export function normalizeDailyPackSection(rawValue) {
       maxDelay: asInt(x.maxDelay ?? 6, 6, 1, 99),
       stage1: str(x.stage1, 180),
       stage2: str(x.stage2, 180),
-      branches: {
-        warm: str(branches.warm, 160),
-        comedic: str(branches.comedic, 160),
-        suspense: str(branches.suspense, 160),
-      },
+      branches: normalizedBranches,
       domains: normalizeDomains(x.domains),
+      polarity: normalizePolarity(x.polarity, '*'),
+      audience: normalizeItemAudience(x.audience, 'need_duo'),
     };
   }).filter(Boolean);
   const negatives = asArr(raw.negatives).slice(0, 200).map((x, i) => {
@@ -246,6 +261,8 @@ export function normalizeDailyPackSection(rawValue) {
       constraintText: str(x.constraintText, 220),
       excludeModules: asStrArr(x.excludeModules, 24, 40),
       domains: normalizeDomains(x.domains),
+      polarity: normalizePolarity(x.polarity, '*'),
+      audience: normalizeItemAudience(x.audience, 'need_duo'),
     };
   }).filter(Boolean);
   const vectors = asArr(raw.vectors).slice(0, 200).map((x, i) => {
@@ -257,6 +274,8 @@ export function normalizeDailyPackSection(rawValue) {
       name: str(x.name, 60) || `自定义维度 ${i + 1}`,
       weight: asNum(x.weight, 1, 0, 10),
       guide: str(x.guide, 200),
+      polarity: normalizePolarity(x.polarity, '*'),
+      audience: normalizeItemAudience(x.audience, 'need_duo'),
     };
   }).filter(Boolean);
   return { customModules, cards, slotTables, slots, furnaces, contrasts, foreshadowings, negatives, vectors };

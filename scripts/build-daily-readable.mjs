@@ -35,7 +35,11 @@ const FURNACE_TITLES = {
   journey: '旅途 / 探索与惊悚求生',
   social: '社交交涉与权力位差',
   craft: '共事协作与技艺磨合',
+  conflict: '冲突碰撞',
 };
+const POLARITY_TITLES = { positive: '☀️ 正面', negative: '⚡ 负面', '*': '🔀 兼容' };
+const AUDIENCE_TITLES = { solo_ok: '单人可', need_duo: '需双人', need_group: '需三人+' };
+const itemTag = (item) => `〔${POLARITY_TITLES[item?.polarity] || item?.polarity || '兼容'} · ${AUDIENCE_TITLES[item?.audience] || item?.audience || '单人可'}〕`;
 
 const domainLabel = (domains) => {
   const list = Array.isArray(domains) ? domains : [];
@@ -55,7 +59,7 @@ const totalFurnace = Object.values(furnaceSlots.furnace)
   .reduce((sum, t) => sum + t.action.length * t.image.length, 0);
 
 push(
-  '# Fate & Weave · 日常模块词库（v6.0 可读版）',
+  '# Fate & Weave · 日常模块词库（v7.1 可读版）',
   '',
   '> 本文件由 `node scripts/build-daily-readable.mjs` 从 `data/*.json` **自动生成**，仅供阅读，**不是构建输入**。',
   '> 唯一源文档是 `lexicon_daily_pure.md`；要改内容请改它并重新构建，本文件会随之重生。',
@@ -65,7 +69,7 @@ push(
   '| 区块 | 规模 |',
   '| :--- | :--- |',
   `| 叙事向量维度 | ${daily.gravityDimensions.length} 维 |`,
-  `| 主题方向模块 | ${daily.modules.length} 个（4 组 × 6 格） |`,
+  `| 主题方向模块 | ${daily.modules.length} 个（正面 ${daily.modules.filter((m) => m.polarity === 'positive').length} · 负面 ${daily.modules.filter((m) => m.polarity === 'negative').length}） |`,
   `| 情景词卡 | ${totalCards} 张 |`,
   `| 分支演化伏笔 | ${daily.delayedSeeds.length} 套 |`,
   `| 纯方向槽位 | ${furnaceSlots.slotTemplates.length} 套模板 · ${Object.keys(furnaceSlots.slotBanks).length} 张隔离词表 |`,
@@ -76,22 +80,22 @@ push(
 );
 
 // ---------------------------------------------------------------- 一、向量维度
-push('## 一、16 大正交叙事向量维度（底层引力焦点）', '', '| 维度 ID | 名称 | 默认权重 | 喂给 AI 的纯方向引力导向 |', '| :--- | :--- | :---: | :--- |');
+push('## 一、18 大正交叙事向量维度（底层引力焦点）', '', '| 维度 ID | 名称 | 默认权重 | 极性与人数 | 喂给 AI 的纯方向引力导向 |', '| :--- | :--- | :---: | :--- | :--- |');
 for (const d of daily.gravityDimensions) {
   const minTurnNote = d.minTurn && !d.guide.includes('minTurn') ? `（\`minTurn: ${d.minTurn}\`）` : '';
-  push(`| \`${d.id}\` | **${d.name}** | ${d.weight}% | ${d.guide}${minTurnNote} |`);
+  push(`| \`${d.id}\` | **${d.name}** | ${d.weight}% | ${itemTag(d)} | ${d.guide}${minTurnNote} |`);
 }
 push('');
 
 // ---------------------------------------------------------------- 二、主题模块
-push(`## 二、${daily.modules.length} 大单轮主题方向模块（4 组 × 6 格）`, '');
+push(`## 二、${daily.modules.length} 大单轮主题方向模块（4 大域）`, '');
 for (const domain of DOMAIN_ORDER) {
   const mods = daily.modules.filter((m) => m.domain === domain);
   push(`### ${DOMAIN_TITLES[domain]}（\`${domain}\` · ${mods.length} 模块）`, '');
   for (const mod of mods) {
-    push(`#### ${mod.num} ${mod.name}（\`${mod.id}\` · ${mod.cards.length} 条）`, '');
+    push(`#### ${mod.num} ${mod.name}（\`${mod.id}\` · ${mod.cards.length} 条）${itemTag(mod)}`, '');
     for (const card of mod.cards) {
-      const tags = [`\`[${card.level}·${card.mood}]\``];
+      const tags = [`\`[${card.level}·${card.mood}]\``, itemTag(card)];
       if (card.motifs?.length) tags.push(`\`[motif:${card.motifs.join(',')}]\``);
       if (card.phase) tags.push(`\`[phase:${card.phase}]\``);
       push(`${card.index}. **${card.title}** ${tags.join(' ')}：${card.text}`);
@@ -107,11 +111,19 @@ for (const seed of daily.delayedSeeds) {
   push(
     `### ${seed.name}`,
     '',
-    `- **适用域**：${domainLabel(seed.domains)} · **延迟**：${seed.minDelay}–${seed.maxDelay} 轮 · \`${seed.id}\``,
+    `- **适用域**：${domainLabel(seed.domains)} · **延迟**：${seed.minDelay}–${seed.maxDelay} 轮${itemTag(seed)} · \`${seed.id}\``,
     `- **前兆**：${seed.stage1}`,
-    `- **温情顺滑回收**：${seed.branches?.warm || seed.stage2}`,
-    `- **滑稽乌龙回收**：${seed.branches?.comedic || ''}`,
-    `- **轻悬念暗流回收**：${seed.branches?.suspense || ''}`,
+    ...(seed.polarity === 'negative'
+      ? [
+        `- **负向发酵回收**：${seed.branches?.ferment || seed.stage2}`,
+        `- **负向僵局回收**：${seed.branches?.stalemate || ''}`,
+        `- **负向爆发回收**：${seed.branches?.erupt || ''}`,
+      ]
+      : [
+        `- **温情顺滑回收**：${seed.branches?.warm || seed.stage2}`,
+        `- **滑稽乌龙回收**：${seed.branches?.comedic || ''}`,
+        `- **轻悬念暗流回收**：${seed.branches?.suspense || ''}`,
+      ]),
     '',
   );
 }
@@ -120,7 +132,7 @@ for (const seed of daily.delayedSeeds) {
 push(`## 四、纯方向组合槽位（${furnaceSlots.slotTemplates.length} 套模板 · ${Object.keys(furnaceSlots.slotBanks).length} 张隔离词表）`, '');
 push('### 槽位模板', '');
 for (const tpl of furnaceSlots.slotTemplates) {
-  push(`${tpl.index}. **${tpl.name}**〔${(tpl.domains || []).join('/')}〕${tpl.allowSolo === false ? '〔需他人〕' : ''}：${tpl.template}`);
+  push(`${tpl.index}. **${tpl.name}**〔${(tpl.domains || []).join('/')}〕${itemTag(tpl)}：${tpl.template}`);
 }
 push('', '### 隔离词表', '');
 for (const [name, words] of Object.entries(furnaceSlots.slotBanks)) {
@@ -134,6 +146,7 @@ for (const [key, track] of Object.entries(furnaceSlots.furnace)) {
   push(
     `### 轨 · ${FURNACE_TITLES[key] || key}（\`${key}\`）`,
     '',
+    `- 极性与人数：${itemTag(track)}`,
     `- 规模：左轴 ${track.action.length} 词 × 右轴 ${track.image.length} 词 = **${track.action.length * track.image.length} 组合**`,
     `- 左轴：${track.action.join('｜')}`,
     `- 右轴：${track.image.join('｜')}`,
@@ -148,7 +161,7 @@ for (const item of daily.negativeConstraints) {
   const excl = Array.isArray(item.excludeModules) && item.excludeModules.length
     ? ` · 与 ${item.excludeModules.join(',')} 互斥`
     : '';
-  push(`- \`${item.id}\` ${domainTag(item.domains)} **${item.label}**：${item.constraintText}${excl}`);
+  push(`- \`${item.id}\` ${domainTag(item.domains)} ${itemTag(item)} **${item.label}**：${item.constraintText}${excl}`);
   if (item.symptomPrompt) push(`  - 诊断：${item.symptomPrompt}`);
 }
 push('');
@@ -157,7 +170,7 @@ push('');
 push(`## 七、错频对撞反差配方（${daily.contrastFormulas.length} 套）`, '');
 for (const item of daily.contrastFormulas) {
   push(
-    `### ${item.title} \`${item.id}\` ${domainTag(item.domains)}`,
+    `### ${item.title} \`${item.id}\` ${domainTag(item.domains)} ${itemTag(item)}`,
     '',
     `- **外壳**：${item.container}`,
     `- **内核**：${item.payload}`,

@@ -1,4 +1,4 @@
-import { MODULE_ORDER } from './constants.js';
+import { MODULE_ORDER, normalizeAudienceMode } from './constants.js';
 import { checkItemEligibility } from './contextProbe.js';
 import { getDecisionConfig, isDecisionAvailable, scoreCandidates } from './decisionGateway.js';
 import {
@@ -14,10 +14,14 @@ import {
   detectContextSignal,
   drawFromShuffleBag,
   getEffectiveModuleWeights,
+  isItemEligibleForTurn,
+  normalizeNegativeRatio,
   pickForeshadowBranch,
   pickGravityFocus,
   planDailyLocal,
+  resolveEffectiveTurnPolarity,
   resolveLens,
+  rollTurnPolarity,
 } from './dailyDiversification.js';
 
 /** 模块权重既可能是 'off/x1/x2/x3/blocked' 状态串，也可能是数字权重。 */
@@ -135,6 +139,8 @@ export function previewNextDailyCue(chatState, globalSettings, runtimeData, opti
     contrast: decision.contrast || null,
     subtraction: decision.subtraction || null,
     foreshadow: decision.foreshadow || null,
+    turnPolarity: decision.turnPolarity ?? null,
+    audienceMode: decision.audienceMode ?? null,
     activeForeshadowing: chatState?.activeForeshadowing || null,
     rolledAt: Date.now(),
   };
@@ -145,6 +151,7 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
   const valveMode = ['escort', 'blend', 'open'].includes(options.valveMode)
     ? options.valveMode
     : (options.escort === true ? 'escort' : 'open');
+  const audienceMode = normalizeAudienceMode(options.audienceMode ?? options.dailyAudienceMode ?? chatState?.dailyAudienceMode, 'duo');
   return planDailyLocal({
     chatState, globalSettings, runtimeData, probe,
     rng: options.rng || Math.random,
@@ -154,6 +161,8 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
     excludeContrastId: options.excludeContrastId || null,
     guarantee: Boolean(options.guarantee),
     domainContext,
+    audienceMode,
+    turnPolarity: options.turnPolarity || null,
     // v2.0：三档分流阀（护航 / 混音 / 全开），不再靠降频或 L1-only 挤压日常。
     valveMode,
     escort: valveMode === 'escort',
@@ -236,7 +245,11 @@ function packDecisionContext(host, layers = 4, maxChars = 1200) {
   return parts.join('\n');
 }
 
-function buildDecksSignature(chatState, globalSettings, modules = null) {
+function buildDecksSignature(chatState, globalSettings, modules = null, {
+  audienceMode = 'duo',
+  turnPolarity = '*',
+  negativeRatio = 20,
+} = {}) {
   const blocks = chatState?.blocks || {};
   const catalog = Array.isArray(modules) && modules.length > 0 ? modules : MODULE_ORDER;
   const active = catalog
@@ -248,11 +261,17 @@ function buildDecksSignature(chatState, globalSettings, modules = null) {
     chatState?.activePresetId || '',
     globalSettings?.dailySelectorMode || 'random',
     chatState?.blindMode ? 'blind' : '',
+    audienceMode,
+    turnPolarity,
+    negativeRatio,
   ].join('|');
 }
 
-function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, excludeSet, rng, l1Only = false) {
-  const eligibleMods = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe);
+function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, excludeSet, rng, l1Only = false, {
+  audienceMode = 'duo',
+  turnPolarity = '*',
+} = {}) {
+  const eligibleMods = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe, { audienceMode, turnPolarity });
   const globalBlocked = new Set(globalSettings?.blockedCardsGlobal || []);
   const chatBlocked = new Set(chatState?.blockedCardsChat || []);
   const liked = chatState?.likedCards || {};
@@ -268,7 +287,13 @@ function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, e
       if (excludeSet.has(card.id)) continue;
       if (l1Only && card.level !== 'L1') continue;
       if (!isPhaseAllowed(card, gate)) continue;
-      if (!checkItemEligibility(card, probe, globalSettings)) continue;
+      if (!isItemEligibleForTurn(card, {
+        turnPolarity,
+        audienceMode,
+        fallbackPolarity: mod.polarity ?? '*',
+        fallbackAudience: mod.audience ?? 'need_duo',
+      })) continue;
+      if (!checkItemEligibility(card, probe, globalSettings, audienceMode)) continue;
       pool.push({
         id: card.id,
         text: card.text,
@@ -288,14 +313,16 @@ function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, e
     }
   }
 
-  // 分层多样性投喂：主氛围 40% / 相邻 30% / 反差 20% / 回忆伏笔 10%。
-  const cardEntries = stratifiedDecisionSample(pool, { rng, limit: 70, primaryMood: sched.lastMood });
-
   const activeForeshadowing = chatState?.activeForeshadowing;
   const foreshadowSeed = activeForeshadowing
     ? (runtimeData?.singleTurnPool?.delayedSeeds || []).find((s) => s.id === activeForeshadowing.id)
     : null;
-  const seedEntries = l1Only || !foreshadowSeed ? [] : (() => {
+  const seedEntries = l1Only || !foreshadowSeed || !isItemEligibleForTurn(foreshadowSeed, {
+    turnPolarity,
+    audienceMode,
+    fallbackPolarity: '*',
+    fallbackAudience: 'need_duo',
+  }) ? [] : (() => {
     const branch = pickForeshadowBranch(foreshadowSeed, chatState?.lastMood);
     const text = foreshadowSeed.branches?.[branch] || foreshadowSeed.stage2 || '';
     return [{
@@ -328,6 +355,10 @@ function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, e
       selectable: false,
     }));
 
+  // 决策题数硬上限：卡片 + 伏笔 + 故事链线头 + 静默/噪音双哨兵 <= 60。
+  const cardBudget = Math.max(0, 58 - seedEntries.length - hookEntries.length);
+  // 分层多样性投喂：主氛围 40% / 相邻 30% / 反差 20% / 回忆伏笔 10%。
+  const cardEntries = stratifiedDecisionSample(pool, { rng, limit: cardBudget, primaryMood: sched.lastMood });
   return [...cardEntries, ...seedEntries, ...hookEntries];
 }
 
@@ -338,8 +369,22 @@ function meanStd(values) {
   return { mean, sigma: Math.sqrt(variance) };
 }
 
-async function ensureDecisionPool({ chatState, globalSettings, runtimeData, probe, host, rng, excludeIds, force, l1Only = false, signal = null }) {
-  const key = `${probe?.lastUserHash || ''}|${buildDecksSignature(chatState, globalSettings, runtimeData?.singleTurnPool?.modules)}|${l1Only ? 'l1' : 'full'}`;
+async function ensureDecisionPool({
+  chatState,
+  globalSettings,
+  runtimeData,
+  probe,
+  host,
+  rng,
+  excludeIds,
+  force,
+  l1Only = false,
+  signal = null,
+  audienceMode = 'duo',
+  turnPolarity = '*',
+  negativeRatio = 20,
+}) {
+  const key = `${probe?.lastUserHash || ''}|${buildDecksSignature(chatState, globalSettings, runtimeData?.singleTurnPool?.modules, { audienceMode, turnPolarity, negativeRatio })}|${l1Only ? 'l1' : 'full'}`;
   const excludes = new Set(excludeIds || []);
 
   if (decisionPoolCache && decisionPoolCache.key === key) {
@@ -350,7 +395,7 @@ async function ensureDecisionPool({ chatState, globalSettings, runtimeData, prob
     for (const id of decisionPoolCache.tried) excludes.add(id);
   }
 
-  const entries = collectDecisionEntries(chatState, globalSettings, runtimeData, probe, excludes, rng, l1Only);
+  const entries = collectDecisionEntries(chatState, globalSettings, runtimeData, probe, excludes, rng, l1Only, { audienceMode, turnPolarity });
   const items = [
     ...entries.map((e) => ({ text: e.text })),
     { text: S_SKIP_TEXT },
@@ -445,7 +490,7 @@ function softmaxSampleEntries(entries, temperature, rng) {
   return entries[entries.length - 1];
 }
 
-function entryToDecision(entry, runtimeData, probe, rng) {
+function entryToDecision(entry, runtimeData, probe, rng, { turnPolarity = '*', audienceMode = 'duo' } = {}) {
   const focus = pickGravityFocus(runtimeData, probe, rng);
   if (entry.kind === 'seed') {
     const seed = entry.seed;
@@ -462,6 +507,8 @@ function entryToDecision(entry, runtimeData, probe, rng) {
       cueText: seed.text,
       foreshadow: { id: seed.id, branch: seed.branch, text: seed.text },
       foreshadowConsumedId: seed.id,
+      turnPolarity,
+      audienceMode,
     };
   }
   const card = entry.card;
@@ -483,8 +530,10 @@ function entryToDecision(entry, runtimeData, probe, rng) {
     cueText,
     phase: card.phase || null,
     motifs: card.motifs || [],
-    lens: resolveLens(entry.moduleId, runtimeData, rng),
+    lens: resolveLens(entry.moduleId, runtimeData, rng, { turnPolarity, audienceMode }),
     shuffleUpdate: { moduleId: entry.moduleId, cardId: card.id, reset: false },
+    turnPolarity,
+    audienceMode,
   };
 }
 
@@ -504,8 +553,26 @@ export async function planSingleTurnSmart(chatState, globalSettings, runtimeData
     return planSingleTurn(chatState, globalSettings, runtimeData, probe, options);
   }
   const cfg = getDecisionConfig(globalSettings);
+  const audienceMode = normalizeAudienceMode(options.audienceMode ?? options.dailyAudienceMode ?? chatState?.dailyAudienceMode, 'duo');
+  const negativeRatio = normalizeNegativeRatio(globalSettings?.dailyNegativeRatio);
+  const requestedPolarity = options.turnPolarity || rollTurnPolarity({ dailyNegativeRatio: negativeRatio }, rng);
+  const effectivePolarity = resolveEffectiveTurnPolarity({
+    chatState,
+    globalSettings,
+    runtimeData,
+    probe,
+    audienceMode,
+    turnPolarity: requestedPolarity,
+    rng,
+  });
+  const lockedPolarity = effectivePolarity || requestedPolarity;
+  const localOptions = {
+    ...options,
+    audienceMode,
+    turnPolarity: lockedPolarity,
+  };
   if (cfg.highHeatPolicy === 'fallback_local' && isHighHeat(chatState)) {
-    const local = planSingleTurn(chatState, globalSettings, runtimeData, probe, options);
+    const local = planSingleTurn(chatState, globalSettings, runtimeData, probe, localOptions);
     return { ...local, decisionMeta: { source: 'local', degraded: true, reason: '高热内容自动切本地防审查' } };
   }
 
@@ -521,6 +588,9 @@ export async function planSingleTurnSmart(chatState, globalSettings, runtimeData
       force: options.force,
       l1Only: Boolean(options.arcActive && options.dailyFull !== true),
       signal: options.signal || null,
+      audienceMode,
+      turnPolarity: lockedPolarity,
+      negativeRatio,
     });
     const gated = gateDecisionPool(pool, { smartSilence: cfg.smartSilence, force: options.force, silenceBias: cfg.silenceBias });
     const baseMeta = {
@@ -536,6 +606,8 @@ export async function planSingleTurnSmart(chatState, globalSettings, runtimeData
       skipScore: pool.skipScore,
       noiseScore: pool.noiseScore,
       cached: true,
+      polarity: lockedPolarity,
+      audienceMode,
     };
     if (gated.silence) {
       return {
@@ -549,7 +621,7 @@ export async function planSingleTurnSmart(chatState, globalSettings, runtimeData
       return { triggered: false, reason: 'decision_silence', decisionMeta: { ...baseMeta, silence: true } };
     }
     pool.tried.add(picked.id);
-    const decision = entryToDecision(picked, runtimeData, probe, rng);
+    const decision = entryToDecision(picked, runtimeData, probe, rng, { turnPolarity: lockedPolarity, audienceMode });
     return {
       ...decision,
       decisionMeta: {
@@ -561,7 +633,7 @@ export async function planSingleTurnSmart(chatState, globalSettings, runtimeData
       },
     };
   } catch (err) {
-    const local = planSingleTurn(chatState, globalSettings, runtimeData, probe, options);
+    const local = planSingleTurn(chatState, globalSettings, runtimeData, probe, localOptions);
     return { ...local, decisionMeta: { source: 'local', degraded: true, reason: err?.message || String(err) } };
   }
 }

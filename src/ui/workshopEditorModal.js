@@ -61,7 +61,7 @@ export const EDITOR_KIND_LABELS = Object.freeze({
   contrast: '错频对撞',
   foreshadowing: '分支伏笔',
   negative: '导演减法',
-  dailyVector: '16维向量',
+  dailyVector: '18维向量',
   storyTheme: '故事链题材',
   storyThemeCard: '题材卡',
   storyDimension: '14维镜头',
@@ -982,7 +982,7 @@ export function buildDraftPreview(editor, ctx) {
       const name = str(d.name, 60);
       if (name || d.guide) {
         hasContent = true;
-        single = { triggered: true, items: [{ track: 'cards', title: `16维引力 · ${name || '自定义维度'}`, text: `权重 ${Number(d.weight) || 0}：${str(d.guide, 200) || '（未填写导向说明）'}` }] };
+        single = { triggered: true, items: [{ track: 'cards', title: `18维引力 · ${name || '自定义维度'}`, text: `权重 ${Number(d.weight) || 0}：${str(d.guide, 200) || '（未填写导向说明）'}` }] };
       }
       break;
     }
@@ -1204,7 +1204,7 @@ export function formatPreviewText(text) {
     .join('\n');
 }
 
-/** 镜头徽章：日常 16 维与故事链 14 维用不同徽章（纯函数，便于测试）。 */
+/** 镜头徽章：日常 18 维与故事链 14 维用不同徽章（纯函数，便于测试）。 */
 export function previewBadges(text) {
   const raw = String(text ?? '');
   const out = [];
@@ -1421,7 +1421,7 @@ export function buildEditorPayload(editor, ctx) {
       if (!name) errors.push('请填写向量维度名称。');
       const weight = Math.max(0, Math.min(10, Number(d.weight) || 0));
       const base = { name, weight, guide: str(d.guide, 200) };
-      if (mode === 'create') value = { id: nextNumericId('F', 17, existing), ...base };
+      if (mode === 'create') value = { id: nextNumericId('F', 19, existing), ...base };
       else if (source === 'official') value = base;
       else value = { id: item?.id, ...base };
       break;
@@ -1840,8 +1840,8 @@ function renderKindForm(editor, ctx) {
     case 'dailyVector':
       return [
         editor.mode === 'edit' && editor.source === 'official'
-          ? `<div class="fd-ws-field"><span class="fd-ws-label">镜头维度 ID</span><div class="fd-ws-readonly">${escapeHtml(d.id)} <span class="fd-ws-hint">（官方 16 维镜头；ID 不可改）</span></div></div>`
-          : editor.mode === 'edit' ? `<div class="fd-ws-field"><span class="fd-ws-label">镜头维度 ID</span><div class="fd-ws-readonly">${escapeHtml(d.id)}</div></div>` : '<div class="fd-ws-note">新建自建维度会自动分配 F17 起的 ID（官方 16 维为 F01–F16）。</div>',
+          ? `<div class="fd-ws-field"><span class="fd-ws-label">镜头维度 ID</span><div class="fd-ws-readonly">${escapeHtml(d.id)} <span class="fd-ws-hint">（官方 18 维镜头；ID 不可改）</span></div></div>`
+          : editor.mode === 'edit' ? `<div class="fd-ws-field"><span class="fd-ws-label">镜头维度 ID</span><div class="fd-ws-readonly">${escapeHtml(d.id)}</div></div>` : '<div class="fd-ws-note">新建自建维度会自动分配 F19 起的 ID（官方 18 维为 F01–F18）。</div>',
         textField('维度名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：突如其来的旧物' }),
         textField('权重 0–10', 'weight', d.weight, { type: 'number', num: true, min: 0, max: 10, step: 0.5, hint: '权重越高，抽卡与决策评分时越偏向该维度。' }),
         areaField('导向说明 guide', 'guide', d.guide, { rows: 3, maxlength: 200, placeholder: '这个维度希望把剧情往哪个方向带。' }),

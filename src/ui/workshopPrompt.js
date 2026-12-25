@@ -18,7 +18,7 @@ export const AI_PROMPT_SECTIONS = Object.freeze([
   { id: 'contrasts', group: 'daily', label: '错频对撞（daily.contrasts）', hint: '外壳 × 内核 + 触发说明' },
   { id: 'foreshadowings', group: 'daily', label: '分支伏笔（daily.foreshadowings）', hint: '轻埋前兆 + 正式落地 + 温暖/喜剧/悬疑三分支' },
   { id: 'negatives', group: 'daily', label: '导演减法（daily.negatives）', hint: '防套路硬约束；不写字数限制 / 禁玩家措辞' },
-  { id: 'vectors', group: 'daily', label: '16维引力向量（daily.vectors）', hint: 'F17 起自建维度，权重 0–10' },
+  { id: 'vectors', group: 'daily', label: '18维引力向量（daily.vectors）', hint: 'F19 起自建维度，权重 0–10' },
   { id: 'customThemes', group: 'storyArc', label: '故事链题材（storyArc.customThemes）', hint: '必须含 P1/P2/P3/P4 相位；分布 25/30/25/20' },
   { id: 'themeCards', group: 'storyArc', label: '题材卡（storyArc.themeCards）', hint: '补挂到已有/自建题材的指定相位' },
   { id: 'storyVectors', group: 'storyArc', label: '14维镜头词条（storyArc.vectors）', hint: '自建维度 V15 起，或 Vxx_nnn 词条' },
@@ -197,7 +197,7 @@ export function buildAiExpansionPrompt(options = {}) {
     ];
   }
   if (selected.has('vectors')) {
-    exampleDay.vectors = [{ id: 'F17', name: '示例：旧物突然回响', weight: 1, guide: '让一件被忽略的旧物件在本轮成为情绪触发点。' }];
+  exampleDay.vectors = [{ id: 'F19', name: '示例：旧物突然回响', weight: 1, guide: '让一件被忽略的旧物件在本轮成为情绪触发点。' }];
   }
   if (useCustomTheme) {
     exampleStory.customThemes = [
@@ -320,7 +320,7 @@ export function buildAiExpansionPrompt(options = {}) {
   if (selected.has('contrasts')) sectionGuide.push('- daily.contrasts[]：`{ id, title, container, payload, cue, tags: [模块ID], domains: [] }`；`container` / `payload` / `cue` 必填，`tags` 可留空数组表示全部模块适用。');
   if (selected.has('foreshadowings')) sectionGuide.push('- daily.foreshadowings[]：`{ id, name, minDelay, maxDelay, stage1, stage2, branches: { warm, comedic, suspense }, domains: [] }`；`stage1`（轻埋）与 `stage2`（落地）必填；`minDelay` ≤ `maxDelay`。');
   if (selected.has('negatives')) sectionGuide.push('- daily.negatives[]：`{ id, label, symptomPrompt, constraintText, excludeModules: [模块ID], domains: [] }`；`constraintText` 写具体可判定的剧情/行为限制，不写「不超过 N 字」或「禁止玩家…」等会与抢玩开关冲突的措辞。');
-  if (selected.has('vectors')) sectionGuide.push('- daily.vectors[]：`{ id: "F17" 起, name, weight: 0–10, guide }`；F01–F16 为官方保留，自建从 F17 起且不得重复。');
+  if (selected.has('vectors')) sectionGuide.push('- daily.vectors[]：`{ id: "F19" 起, name, weight: 0–10, guide }`；F01–F18 为官方保留，自建从 F19 起且不得重复。');
   if (selected.has('customThemes')) sectionGuide.push('- storyArc.customThemes[]：`{ id: "XM_xxx", name, intensity: "light"|"tension"|"intense", domains: [], allowSolo, description, phases: { P1: [{id, phase, text}], P2: [...], P3: [...], P4: [...] } }`；**P1/P2/P3/P4 四个相位必须同时存在**；内联卡 `id` 必须形如 `XM_xxx_P1_001`（`P1` 与相位桶一致，序号三位补零）。');
   if (selected.has('themeCards')) sectionGuide.push('- storyArc.themeCards[]：`{ id: "XM_xxx_P2_004", moduleId, phase: "P1"|"P2"|"P3"|"P4", text }`；`id` 形如 `XM_xxx_P2_004`，`moduleId` 必须是合并库已有题材或本包 `customThemes` 的 `XM_` ID；`phase` 必填。');
   if (selected.has('storyVectors')) sectionGuide.push('- storyArc.vectors[]：自建维度 `{ id: "V15" 起, name, phaseAffinity: ["P1".."P4"], conflictTags: [], vectors: [{ id: "V15_001", text }, ...] }`；或单条词条 `{ id: "Vxx_nnn", dimensionId: "Vxx", text }`（`V01`–`V14` 为官方维度，`V15`–`V99` 为自建维度）。');
@@ -358,7 +358,7 @@ ${selectedLabels.map((x) => `- ${x}`).join('\n')}
 4. **P1–P4 分布规范**：每个自建题材的 \`phases\` 必须同时包含 P1 / P2 / P3 / P4；各相位卡数按 25% / 30% / 25% / 20% 分布（总量少时至少 P1–P4 各 1 张，P2 可多 1 张）；8 字用途说明：${themeMetaText}。不要把所有卡都堆在 P1 或 P3。
 5. **域必须真实合法**：\`domains\` 只能取 ${domainText}，不可自造域；不需要绑定时用数组 \`["life"]\` 等，不要写 \`"*"\`。
 6. **槽位引用不能断链**：\`{{slot:表名}}\` 只能引用下方「当前可用槽位词表名」或本包 \`daily.slotTables\` 中定义的词表；表名两侧不能有空格，不能为空。引用了新表就必须同时提供该表且非空。
-7. **ID 规则**：自建日常大类 \`cm_\` 前缀；日常卡建议 \`uc_\` 开头且唯一；槽位 \`sl_\`；熔炉 \`fu_\`；错频 \`dis_\`；伏笔 \`seed_\`；减法 \`sub_\`；叙事镜头 \`F17\` 起；故事题材 \`XM_\`（如 \`XM_rain_bookstore\`）；题材卡 \`XM_xxx_P2_004\`；镜头词条 \`Vxx_nnn\`；自建镜头维度 \`V15\` 起；骨架 \`sk_\`；蓝图 \`bp_\`；暗牌 \`tw_\`；尾声 \`tone_\`；主轴参考 \`g_\`。
+7. **ID 规则**：自建日常大类 \`cm_\` 前缀；日常卡建议 \`uc_\` 开头且唯一；槽位 \`sl_\`；熔炉 \`fu_\`；错频 \`dis_\`；伏笔 \`seed_\`；减法 \`sub_\`；叙事镜头 \`F19\` 起；故事题材 \`XM_\`（如 \`XM_rain_bookstore\`）；题材卡 \`XM_xxx_P2_004\`；镜头词条 \`Vxx_nnn\`；自建镜头维度 \`V15\` 起；骨架 \`sk_\`；蓝图 \`bp_\`；暗牌 \`tw_\`；尾声 \`tone_\`；主轴参考 \`g_\`。
 8. **引用必须真实**：日常卡 \`moduleId\`、蓝图 \`skeletonId\` / \`themes[].id\`、主题卡 \`moduleId\` 只能引用下方真实 ID 或本包内自建 ID；蓝图 \`themes\` 至少一个 \`primary: true\`。
 9. **输出格式**：只给一个 \`\`\`json ... \`\`\` 代码块；JSON 内不能有注释、尾逗号、未转义换行；字符串里不要出现未转义的英文双引号。
 

@@ -58,33 +58,53 @@ export const FORBIDDEN_CONTROL_TAGS = [
   '<think>',
 ];
 
+/** v7.1 官方 31 模块（18 正面 + 13 负面）：顺序与数据/UI 分组一致，移除旧 `friction_repair`。 */
 export const MODULE_ORDER = [
-  { id: 'life_friction', num: '①', domain: 'life', name: '物理微摩擦与环境落地', short: '微摩擦', icon: '☕', color: '#6b9b8e', safeRandom: true },
-  { id: 'human_quirk', num: '②', domain: 'life', name: '活人毛边与反差破功', short: '活人感', icon: '🎭', color: '#7aa874', safeRandom: true },
-  { id: 'romance_sweet', num: '③', domain: 'romance', name: '慢热暧昧与纯爱拉扯', short: '慢暧昧', icon: '💕', color: '#d97a96', safeRandom: true, context_req: ['affinity_mid'] },
-  { id: 'ensemble_banter', num: '④', domain: 'social', name: '群像化学与多边互动', short: '群像', icon: '🥂', color: '#6b96c4', safeRandom: true, context_req: ['multi_npc'] },
-  { id: 'world_alive', num: '⑤', domain: 'world', name: '外部世界与生态呼吸', short: '生态', icon: '🍃', color: '#5fa897', safeRandom: true },
-  { id: 'mystery_hook', num: '⑥', domain: 'world', name: '探索好奇与轻度悬念', short: '轻悬念', icon: '🔍', color: '#7e78b8', safeRandom: false },
-  { id: 'dilemma_bargain', num: '⑦', domain: 'social', name: '心理博弈与趣味两难', short: '微两难', icon: '⚖️', color: '#8f74ab', safeRandom: false },
-  { id: 'slice_vibe', num: '⑧', domain: 'life', name: '留白治愈与空气滤镜', short: '空气感', icon: '🫧', color: '#76b5c5', safeRandom: true },
-  { id: 'edge_tease', num: '⑨', domain: 'romance', name: '极致擦边与临界寸止', short: '擦边', icon: '🔥', color: '#d9843b', safeRandom: false, tier: 'edge_tease' },
-  { id: 'nsfw_play', num: '⑩', domain: 'romance', name: '亲密实战与感官潮汐', short: '色色', icon: '💋', color: '#b54865', safeRandom: false, tier: 'nsfw_play' },
-  { id: 'bond_depth', num: '⑪', domain: 'romance', name: '羁绊深潜与灵魂剖白', short: '走心', icon: '🕯️', color: '#6c85ad', safeRandom: false },
-  { id: 'comedy_chaos', num: '⑫', domain: 'life', name: '荒诞喜剧与脱线整活', short: '喜剧', icon: '🎪', color: '#d4a24c', safeRandom: true },
-  { id: 'caretaking_vuln', num: '⑬', domain: 'romance', name: '照料依赖与脆弱卸防', short: '照料', icon: '🩹', color: '#d18888', safeRandom: true },
-  { id: 'jealousy_arena', num: '⑭', domain: 'social', name: '暗流修罗场与体面较劲', short: '修罗场', icon: '🦊', color: '#c46a87', safeRandom: false, context_req: ['multi_npc'] },
-  { id: 'combat_tactic', num: '⑮', domain: 'world', name: '战术交锋与危机博弈', short: '战术', icon: '⚔️', color: '#5b7fa8', safeRandom: false },
-  { id: 'stranger_clash', num: '⑯', domain: 'social', name: '初遇试探与立场摩擦', short: '初遇', icon: '🤝', color: '#8a8f98', safeRandom: false, context_req: ['stranger_low'] },
-  { id: 'solo_ambient', num: '⑰', domain: 'world', name: '单人独处与独行留白', short: '独处', icon: '🌙', color: '#7d8fa8', safeRandom: true, context_req: ['solo_only'] },
-  { id: 'banter_turn', num: '⑱', domain: 'life', name: '纯对话与闲扯拐点', short: '纯对话', icon: '💬', color: '#c9a227', safeRandom: true },
-  // v6.0 新增 6 模块（19–24）。
-  { id: 'coop_craft', num: '⑲', domain: 'life', name: '共事协作与师徒切磋', short: '共事', icon: '🛠️', color: '#8f9e6a', safeRandom: true },
-  { id: 'journey_wander', num: '⑳', domain: 'world', name: '旅途迁徙与异境漫游', short: '旅途', icon: '🧳', color: '#6a9ea8', safeRandom: true },
-  { id: 'power_shadow', num: '㉑', domain: 'social', name: '权力位差与暗面牵引', short: '位差', icon: '👑', color: '#a2738f', safeRandom: false },
-  { id: 'friction_repair', num: '㉒', domain: 'romance', name: '真实摩擦与裂痕修复', short: '修复', icon: '💔', color: '#c47a86', safeRandom: false },
-  { id: 'social_mask', num: '㉓', domain: 'social', name: '社交交涉与公开假面', short: '假面', icon: '🎩', color: '#7f8fb0', safeRandom: false },
-  { id: 'crisis_eerie', num: '㉔', domain: 'world', name: '危机求生与诡异惊悚', short: '惊悚', icon: '👁️', color: '#8a6f5e', safeRandom: false },
+  // ☀️ 正面 18
+  { id: 'life_friction', num: '①', domain: 'life', name: '物理微摩擦与环境落地', short: '微摩擦', icon: '☕', color: '#6b9b8e', safeRandom: true, polarity: 'positive', audience: 'solo_ok', category: 'daily' },
+  { id: 'human_quirk', num: '②', domain: 'life', name: '活人毛边与反差破功', short: '活人感', icon: '🎭', color: '#7aa874', safeRandom: true, polarity: 'positive', audience: 'need_duo', category: 'daily' },
+  { id: 'slice_vibe', num: '③', domain: 'life', name: '留白治愈与空气滤镜', short: '空气感', icon: '🫧', color: '#76b5c5', safeRandom: true, polarity: 'positive', audience: 'solo_ok', category: 'daily' },
+  { id: 'comedy_chaos', num: '④', domain: 'life', name: '荒诞喜剧与脱线整活', short: '喜剧', icon: '🎪', color: '#d4a24c', safeRandom: true, polarity: 'positive', audience: 'need_duo', category: 'daily' },
+  { id: 'banter_turn', num: '⑤', domain: 'life', name: '纯对话与闲扯拐点', short: '纯对话', icon: '💬', color: '#c9a227', safeRandom: true, polarity: 'positive', audience: 'need_duo', category: 'daily' },
+  { id: 'coop_craft', num: '⑥', domain: 'life', name: '共事协作与技艺切磋', short: '共事', icon: '🛠️', color: '#8f9e6a', safeRandom: true, polarity: 'positive', audience: 'need_duo', category: 'daily' },
+  { id: 'romance_sweet', num: '⑦', domain: 'romance', name: '慢热暧昧与纯爱拉扯', short: '慢暧昧', icon: '💕', color: '#d97a96', safeRandom: true, polarity: 'positive', audience: 'need_duo', category: 'emotion' },
+  { id: 'edge_tease', num: '⑧', domain: 'romance', name: '极致擦边与临界寸止', short: '擦边', icon: '🔥', color: '#d9843b', safeRandom: false, polarity: 'positive', audience: 'need_duo', category: 'edge_tease', tier: 'edge_tease' },
+  { id: 'nsfw_play', num: '⑨', domain: 'romance', name: '亲密实战与感官潮汐', short: '色色', icon: '💋', color: '#b54865', safeRandom: false, polarity: 'positive', audience: 'need_duo', category: 'nsfw_play', tier: 'nsfw_play' },
+  { id: 'bond_depth', num: '⑩', domain: 'romance', name: '羁绊深潜与灵魂剖白', short: '走心', icon: '🕯️', color: '#6c85ad', safeRandom: false, polarity: 'positive', audience: 'need_duo', category: 'drama' },
+  { id: 'caretaking_vuln', num: '⑪', domain: 'romance', name: '照料依赖与脆弱卸防', short: '照料', icon: '🩹', color: '#d18888', safeRandom: true, polarity: 'positive', audience: 'need_duo', category: 'emotion' },
+  { id: 'ensemble_banter', num: '⑫', domain: 'social', name: '群像化学与多边互动', short: '群像', icon: '🥂', color: '#6b96c4', safeRandom: true, polarity: 'positive', audience: 'need_group', category: 'group' },
+  { id: 'dilemma_bargain', num: '⑬', domain: 'social', name: '心理博弈与趣味两难', short: '微两难', icon: '⚖️', color: '#8f74ab', safeRandom: false, polarity: 'positive', audience: 'need_duo', category: 'drama' },
+  { id: 'jealousy_arena', num: '⑭', domain: 'social', name: '轻甜修罗场与暗流争宠', short: '修罗场', icon: '🦊', color: '#c46a87', safeRandom: false, polarity: 'positive', audience: 'need_group', category: 'group' },
+  { id: 'world_alive', num: '⑮', domain: 'world', name: '外部世界与生态呼吸', short: '生态', icon: '🍃', color: '#5fa897', safeRandom: true, polarity: 'positive', audience: 'solo_ok', category: 'daily' },
+  { id: 'mystery_hook', num: '⑯', domain: 'world', name: '探索好奇与轻度悬念', short: '轻悬念', icon: '🔍', color: '#7e78b8', safeRandom: false, polarity: 'positive', audience: 'solo_ok', category: 'drama' },
+  { id: 'solo_ambient', num: '⑰', domain: 'world', name: '单人独处与独行留白', short: '独处', icon: '🌙', color: '#7d8fa8', safeRandom: true, polarity: 'positive', audience: 'solo_ok', category: 'daily', context_req: ['solo_only'] },
+  { id: 'journey_wander', num: '⑱', domain: 'world', name: '旅途迁徙与异境漫游', short: '旅途', icon: '🧳', color: '#6a9ea8', safeRandom: true, polarity: 'positive', audience: 'solo_ok', category: 'daily' },
+  // ⚡ 负面 13
+  { id: 'life_setback', num: '⑲', domain: 'life', name: '状态烦躁与诸事不顺', short: '不顺', icon: '🪫', color: '#8b7d6b', safeRandom: false, polarity: 'negative', audience: 'solo_ok', category: 'daily' },
+  { id: 'emotional_crash', num: '⑳', domain: 'life', name: '情绪低谷与失控溃堤', short: '低谷', icon: '🌧️', color: '#7b7fa3', safeRandom: false, polarity: 'negative', audience: 'solo_ok', category: 'emotion' },
+  { id: 'romance_quarrel', num: '㉑', domain: 'romance', name: '恋爱争执与情绪爆发', short: '争执', icon: '💥', color: '#c56b7f', safeRandom: false, polarity: 'negative', audience: 'need_duo', category: 'emotion' },
+  { id: 'romance_coldwar', num: '㉒', domain: 'romance', name: '冷战僵持与信任裂痕', short: '冷战', icon: '🧊', color: '#7d8ba8', safeRandom: false, polarity: 'negative', audience: 'need_duo', category: 'emotion' },
+  { id: 'high_stakes_arena', num: '㉓', domain: 'romance', name: '高压修罗场与当场逼宫', short: '逼宫', icon: '⚔️', color: '#b34d4d', safeRandom: false, polarity: 'negative', audience: 'need_group', category: 'group' },
+  { id: 'obsessive_pull', num: '㉔', domain: 'romance', name: '偏执占有与情感拉扯', short: '偏执', icon: '⛓️', color: '#9b5f8f', safeRandom: false, polarity: 'negative', audience: 'need_duo', category: 'emotion' },
+  { id: 'social_rupture', num: '㉕', domain: 'social', name: '立场翻脸与正面冲突', short: '翻脸', icon: '💢', color: '#b06d6d', safeRandom: false, polarity: 'negative', audience: 'need_duo', category: 'drama' },
+  { id: 'external_pressure', num: '㉖', domain: 'social', name: '外部审视与处境受限', short: '受迫', icon: '🌐', color: '#8a7890', safeRandom: false, polarity: 'negative', audience: 'need_duo', category: 'drama' },
+  { id: 'stranger_clash', num: '㉗', domain: 'social', name: '初遇试探与立场摩擦', short: '初遇', icon: '🤝', color: '#8a8f98', safeRandom: false, polarity: 'negative', audience: 'need_duo', category: 'drama', context_req: ['stranger_low'] },
+  { id: 'power_shadow', num: '㉘', domain: 'social', name: '权力位差与暗面牵引', short: '位差', icon: '👑', color: '#a2738f', safeRandom: false, polarity: 'negative', audience: 'need_duo', category: 'drama' },
+  { id: 'social_mask', num: '㉙', domain: 'social', name: '社交交涉与公开假面', short: '假面', icon: '🎩', color: '#7f8fb0', safeRandom: false, polarity: 'negative', audience: 'need_group', category: 'group' },
+  { id: 'combat_tactic', num: '㉚', domain: 'world', name: '战术交锋与危机博弈', short: '战术', icon: '⚔️', color: '#5b7fa8', safeRandom: false, polarity: 'negative', audience: 'need_duo', category: 'drama' },
+  { id: 'crisis_eerie', num: '㉛', domain: 'world', name: '危机求生与诡异惊悚', short: '惊悚', icon: '👁️', color: '#8a6f5e', safeRandom: false, polarity: 'negative', audience: 'solo_ok', category: 'drama' },
 ];
+
+export const MODULE_BY_ID = Object.freeze(Object.fromEntries(MODULE_ORDER.map((m) => [m.id, m])));
+/** 官方负面 8 个强风格模块（旧存档迁移补齐默认权重为 off）。 */
+export const V71_STRONG_NEGATIVE_MODULE_IDS = Object.freeze([
+  'high_stakes_arena', 'obsessive_pull', 'external_pressure', 'stranger_clash',
+  'power_shadow', 'social_mask', 'combat_tactic', 'crisis_eerie',
+]);
+/** 官方负面 5 个通用模块（开箱默认 x1）。 */
+export const V71_CORE_NEGATIVE_MODULE_IDS = Object.freeze([
+  'life_setback', 'emotional_crash', 'romance_quarrel', 'romance_coldwar', 'social_rupture',
+]);
 
 /** 4 大 UI 分组（4×6 矩阵）：与词库文档「分组与域绑定」表严格一致。 */
 export const MODULE_DOMAIN_GROUPS = Object.freeze([
@@ -157,7 +177,7 @@ export const DAILY_TRACKS = Object.freeze([
     key: 'vectors',
     icon: '🎚️',
     name: '叙事镜头',
-    sub: '从 16 维视角里抽一条运镜',
+    sub: '从 18 维视角里抽一条运镜',
     rate: 0.50,
     rateLabel: '触发概率',
     sample: '示例：叙事镜头（角色内在起意）：先拍对方的手，再拍表情',
@@ -207,6 +227,67 @@ export const DEFAULT_DAILY_MODULE_RATES = Object.freeze(
 /** 题材安全锁的默认锁单：等价于旧版 R18 硬锁（擦边 + 色色）。 */
 export const DEFAULT_LOCKED_MODULE_IDS = Object.freeze(['edge_tease', 'nsfw_play']);
 
+/** v7.1 三档人数门控：日常所有板块共用。 */
+export const DAILY_AUDIENCE_MODES = Object.freeze(['solo', 'duo', 'group']);
+export const DAILY_ITEM_AUDIENCES = Object.freeze(['solo_ok', 'need_duo', 'need_group']);
+
+export function normalizeAudienceMode(value, fallback = 'duo') {
+  return DAILY_AUDIENCE_MODES.includes(value) ? value : fallback;
+}
+
+export function normalizeItemAudience(value, fallback = 'need_duo') {
+  return DAILY_ITEM_AUDIENCES.includes(value) ? value : fallback;
+}
+
+/** v7.1 极性：positive / negative；旧条目缺省用 `*` 表示两种极性都可用。 */
+export const DAILY_POLARITIES = Object.freeze(['positive', 'negative']);
+export const DAILY_ITEM_POLARITIES = Object.freeze(['positive', 'negative', '*']);
+
+export function normalizePolarity(value, fallback = '*') {
+  return DAILY_ITEM_POLARITIES.includes(value) ? value : fallback;
+}
+
+/** 某条目极性是否允许在当前已锁定的 turnPolarity 下被抽中。 */
+export function isPolarityAllowed(itemPolarity, turnPolarity) {
+  const item = normalizePolarity(itemPolarity, '*');
+  if (item === '*') return true;
+  const turn = normalizePolarity(turnPolarity, '*');
+  return turn === '*' ? true : item === turn;
+}
+
+/**
+ * 当前在场人数档位是否允许某个日常条目。
+ * solo 只放 solo_ok；duo 放 solo_ok + need_duo；group 全放。
+ */
+export function isAudienceAllowed(itemAudience, chatAudienceMode) {
+  const mode = normalizeAudienceMode(chatAudienceMode, 'duo');
+  const audience = normalizeItemAudience(itemAudience, 'need_duo');
+  if (mode === 'solo') return audience === 'solo_ok';
+  if (mode === 'duo') return audience !== 'need_group';
+  return true;
+}
+
+/**
+ * solo 独处时，模板词表不得带出第二人或群体指涉。
+ *
+ * 源文档与 data 词表仍按 SSOT 无损保留；仅在 solo 运行时投影过滤，
+ * 避免把「同伴」「众人」等需要额外角色配合的措辞抽进单人场景。
+ * 一对一对话里的「对方 / 彼此 / 双方 / 两人」属于合法双人语汇，不在此列。
+ */
+export const SOLO_MULTI_PERSON_MARKERS = Object.freeze([
+  '同伴', '众人', '旁人', '大家', '大伙', '他们', '她们',
+  '多人', '三人', '你俩', '所有人', '别人', '他人',
+  '熟人', '路人',
+]);
+
+export function getSoloSafeBankEntries(entries) {
+  if (!Array.isArray(entries)) return [];
+  return entries.filter((entry) => {
+    const text = String(entry ?? '');
+    return !SOLO_MULTI_PERSON_MARKERS.some((marker) => text.includes(marker));
+  });
+}
+
 /**
  * 某题材此刻是否被题材安全锁屏蔽（纯读，绝不改写任何状态）。
  *
@@ -243,10 +324,9 @@ export function createDefaultBlocks() {
   blocks.human_quirk = 'x1';
   blocks.world_alive = 'x1';
   blocks.slice_vibe = 'x1';
-  // v6.0 新增模块的默认权重：只温和开启两条与日常画风最兼容的轨，
-  // 强风格模块（旅途 / 位差 / 假面 / 惊悚）默认关闭，由预设或用户按需开启。
   blocks.coop_craft = 'x1';
-  blocks.friction_repair = 'x1';
+  // v7.1：5 个通用负面模块默认 x1；8 个强风格负面模块保持关闭，由预设或用户按需开启。
+  for (const id of V71_CORE_NEGATIVE_MODULE_IDS) blocks[id] = 'x1';
   return blocks;
 }
 

@@ -9,6 +9,7 @@ import { PROMPT_TAG } from '../../constants.js';
 import { getChatState, saveChatState, saveGlobalSettings, appendHistory, writeFloorSnapshot } from '../../storage.js';
 import { createStagedRoll, getDiceSettings, rollEvent1d100, rollOnce, stageSwipeReroll } from '../../diceEngine.js';
 import { resolveDomainContext } from '../../singleTurnEngine.js';
+import { normalizeNegativeRatio } from '../../dailyDiversification.js';
 import { recordDiagnostic } from '../../core/diagnostics.js';
 import {
   advancePhaseCursor,
@@ -618,6 +619,29 @@ export function createTurnTransactionManager({
     }
   }
 
+  /**
+   * 纯甜模式（dailyNegativeRatio=0）：静默失效所有在途负面伏笔。
+   * 旧档 activeForeshadowing 不保存极性，按运行库里的种子定义判定；查不到时不误删。
+   */
+  async function purgePureSweetNegativeForeshadow(chatState, globalSettings) {
+    if (!chatState?.activeForeshadowing) return;
+    if (normalizeNegativeRatio(globalSettings?.dailyNegativeRatio) > 0) return;
+    try {
+      const runtimeData = await getRuntimeData();
+      const seed = (runtimeData?.singleTurnPool?.delayedSeeds || [])
+        .find((entry) => entry?.id === chatState.activeForeshadowing?.id);
+      if (seed?.polarity === 'negative') chatState.activeForeshadowing = null;
+    } catch (err) {
+      recordDiagnostic({
+        scope: 'turnTransaction.pureSweetForeshadow',
+        level: 'warn',
+        code: 'PURE_SWEET_FORESHADOW_LOOKUP_FAILED',
+        message: err?.message || 'failed to inspect delayed seed polarity',
+        detail: null,
+      });
+    }
+  }
+
   // ---------- 提交 ----------
   async function commit(msgIndex, msgObj = null) {
     const chat = host?.chat || [];
@@ -702,6 +726,8 @@ export function createTurnTransactionManager({
 
     if (chatState.snoozeTurns > 0) chatState.snoozeTurns = Math.max(0, chatState.snoozeTurns - 1);
 
+    await purgePureSweetNegativeForeshadow(chatState, globalSettings);
+
     // 分支演化伏笔：只在真正落地且非 Swipe/Regen / 非护航时递减（同一楼层重录绝不重复扣减）。
     // 护航 1/6 期间伏笔轨被暂停：已有倒计时原地停留；已到期（<=0）顺延 1 轮，状态/域绝不丢失。
     if (
@@ -733,6 +759,9 @@ export function createTurnTransactionManager({
         // 兼容旧单轨对象：顶层字段也结算一次（幂等）。
         applyShuffleUpdate(chatState, st.shuffleUpdate);
         applyForeshadowEffects(chatState, st);
+        // 纯甜清理必须晚于本轮 applyForeshadowEffects：ratio=0 时既清在途负面，
+        // 也清掉本轮无条件埋下的任何旧/越锁负面伏笔，确保纯甜局不存活负面种子。
+        await purgePureSweetNegativeForeshadow(chatState, globalSettings);
         // 第 7 板块「叙事镜头」：只记真正落地的维度，最近 4 轮去重，Swipe 不推进。
         const vectorIds = items
           .filter((item) => item?.track === 'vectors' && item.id)

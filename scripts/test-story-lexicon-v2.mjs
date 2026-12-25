@@ -175,10 +175,10 @@ test('14 维向量：V01–V12 × 100 / V13–V14 × 50，V12 只允许 P4，与
       ['P1', 'P2', 'P3'], ['P2', 'P3'], ['P4'], ['P1', 'P2', 'P3'], ['P1', 'P2', 'P3'],
     ],
   );
-  // 与日常 16 维（F01–F16）在 ID / 命名空间上零交叉。
+  // 与日常 18 维（F01–F18）在 ID / 命名空间上零交叉。
   const dailyPool = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'single_turn_pool.json'), 'utf8'));
   const dailyIds = new Set(dailyPool.gravityDimensions.map((dim) => dim.id));
-  assert.equal(dailyIds.size, 16);
+  assert.equal(dailyIds.size, 18);
   for (const id of dailyIds) {
     assert.match(id, /^F\d{2}$/);
     assert.ok(!source.dimensions.some((dim) => dim.id === id));

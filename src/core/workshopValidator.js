@@ -1468,14 +1468,14 @@ function validateDaily(rawDaily, ctx) {
     rawDaily.vectors.forEach((item, i) => {
       const p = `daily.vectors[${i}]`;
       if (!isObj(item)) {
-        pushError(errors, p, 'daily_vector_type', '日常向量条目必须是对象（含 id: F17 / name / guide）');
+        pushError(errors, p, 'daily_vector_type', '日常向量条目必须是对象（含 id: F19 / name / guide）');
         return;
       }
       const rawId = asStr(item.id, 16);
       const effId = rawId.trim();
       scanSlotFields(item, p, ['name', 'guide'], ctx);
       if (!/^F\d{2}$/.test(effId)) {
-        pushError(errors, `${p}.id`, 'daily_vector_id_invalid', `日常向量 id 非法：「${effId || '缺失'}」；必须为 F01–F99 形式（如 F17），否则归一化会丢弃该条`);
+        pushError(errors, `${p}.id`, 'daily_vector_id_invalid', `日常向量 id 非法：「${effId || '缺失'}」；必须为 F01–F99 形式（如 F19），否则归一化会丢弃该条`);
       }
       if (!nonEmptyStr(item.name)) pushWarning(warnings, `${p}.name`, 'daily_vector_field_missing', '日常向量缺少 name：归一化会回退为默认名');
       if (!nonEmptyStr(item.guide)) pushWarning(warnings, `${p}.guide`, 'daily_vector_field_missing', '日常向量缺少 guide（给主 LLM 的引导语）');

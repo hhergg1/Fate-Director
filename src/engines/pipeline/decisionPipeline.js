@@ -2,8 +2,12 @@
  * 零副作用纯规划管线（v2.0）：只读 chatState / chat，产出四轨决策与报告。
  * 不修改 chatState、不落盘、不改写 host.chat；所有“预订 / 核销”动作由提交阶段执行。
  */
-import { ALLOWED_GENERATION_TYPES } from '../../constants.js';
-import { attachDailyVector } from '../../dailyDiversification.js';
+import {
+  ALLOWED_GENERATION_TYPES,
+  normalizeAudienceMode,
+  normalizePolarity,
+} from '../../constants.js';
+import { attachDailyVector, resolveDailyTurnScope } from '../../dailyDiversification.js';
 import {
   planSingleTurn,
   resolveDomainContext,
@@ -206,7 +210,18 @@ function skipResult({
   decisionXray = null,
   dailyDecisionMeta = null,
   inert = false,
+  polarity = null,
+  audienceMode = null,
 }) {
+  const singleForReport = decision?.singleDecision || null;
+  const reportPolarity = polarity
+    ?? singleForReport?.turnPolarity
+    ?? singleForReport?.decisionMeta?.polarity
+    ?? null;
+  const reportAudienceMode = audienceMode
+    ?? singleForReport?.audienceMode
+    ?? singleForReport?.decisionMeta?.audienceMode
+    ?? null;
   const report = enforceReportByteBudget({
     status,
     timestamp: Date.now(),
@@ -225,6 +240,8 @@ function skipResult({
     injectSlot: injectSlot || null,
     deliveryCheck: null,
     dailyDecisionMeta: dailyDecisionMeta || decision?.singleDecision?.decisionMeta || null,
+    ...(reportPolarity ? { polarity: reportPolarity } : {}),
+    ...(reportAudienceMode ? { audienceMode: reportAudienceMode } : {}),
     ...(dailyItems ? { dailyItems: summarizeDailyItems({ items: dailyItems }) } : {}),
   }, 3900);
   return {
@@ -437,6 +454,8 @@ export async function runDecisionPipeline({
       contrast: armedDailyForTurn.contrast || null,
       subtraction: armedDailyForTurn.subtraction || null,
       foreshadow: armedDailyForTurn.foreshadow || null,
+      turnPolarity: armedDailyForTurn.turnPolarity ?? null,
+      audienceMode: armedDailyForTurn.audienceMode ?? null,
       shuffleUpdate: armedDailyForTurn.moduleId && armedDailyForTurn.moduleId !== 'contrast'
         ? { moduleId: armedDailyForTurn.moduleId, cardId: armedDailyForTurn.cardId || '', reset: false }
         : null,
@@ -585,10 +604,54 @@ export async function runDecisionPipeline({
 
   const usedForce = Boolean(forceNextTrigger) && dailyModuleEnabled;
   const forceDaily = usedForce || swipeRerollActive || Boolean(swipeStagedCue?.manualStaged);
+  let dailyScope = null;
+  const preLockedDecision = armedDailyDecision
+    || swipeStagedCue?.singleDecision
+    || (lockedLast ? (lockedLast.singleDecision || null) : null);
+  if (dailyActive && preLockedDecision) {
+    // 锁定/挂起/预抽决策沿用自身极性，不重新掷骰；只按当前设置重过滤。
+    const lockedPolarity = normalizePolarity(
+      preLockedDecision.turnPolarity ?? preLockedDecision.decisionMeta?.polarity ?? 'positive',
+      '*',
+    );
+    // 人数档位是当前会话设置：锁定/挂起决策也必须服从玩家此时的选择。
+    const lockedAudience = normalizeAudienceMode(chatState?.dailyAudienceMode, 'duo');
+    dailyScope = resolveDailyTurnScope({
+      chatState,
+      globalSettings,
+      runtimeData,
+      probe,
+      rng,
+      audienceMode: lockedAudience,
+      turnPolarity: lockedPolarity === '*' ? null : lockedPolarity,
+    });
+  }
+  const scopedFilter = (decision) => {
+    if (!decision) return decision;
+    const filtered = filterDailyDecisionTracks(
+      decision,
+      globalSettings,
+      dailyScope ? {
+        turnPolarity: dailyScope.effectivePolarity,
+        audienceMode: dailyScope.audienceMode,
+        negativeRatio: dailyScope.negativeRatio,
+        runtimeData,
+      } : null,
+    );
+    if (filtered && dailyScope && dailyScope.effectivePolarity === null) return null;
+    return filtered;
+  };
   let singleDecision = filterDailyDecisionTracks(
-    armedDailyDecision || swipeStagedCue?.singleDecision || (lockedLast ? (lockedLast.singleDecision || null) : null),
+    preLockedDecision,
     globalSettings,
+    dailyScope ? {
+      turnPolarity: dailyScope.effectivePolarity,
+      audienceMode: dailyScope.audienceMode,
+      negativeRatio: dailyScope.negativeRatio,
+      runtimeData,
+    } : null,
   );
+  if (singleDecision && dailyScope && dailyScope.effectivePolarity === null) singleDecision = null;
   const coreLocked = Boolean(singleDecision);
   let decisionXray = null;
   let brainMeta = null;
@@ -607,6 +670,13 @@ export async function runDecisionPipeline({
       }
       if (callBrain) {
         brainAttempted = true;
+        if (!dailyScope) dailyScope = resolveDailyTurnScope({
+          chatState,
+          globalSettings,
+          runtimeData,
+          probe,
+          rng,
+        });
         const brain = await runDirectorBrain({
           host,
           chatState,
@@ -625,6 +695,7 @@ export async function runDecisionPipeline({
           rng,
           fetchImpl,
           signal,
+          dailyScope,
         });
         if (!brain.fallbackLocal && !brain.skipped) {
           singleDecision = brain.singleDecision || null;
@@ -635,6 +706,8 @@ export async function runDecisionPipeline({
             durationMs: brain.meta.durationMs,
             protocolUsed: brain.meta.protocolUsed,
             questionCount: brain.meta.questionCount,
+            polarity: brain.meta.polarity ?? dailyScope.effectivePolarity,
+            audienceMode: brain.meta.audienceMode ?? dailyScope.audienceMode,
           } : null;
           localNeeded = false;
         }
@@ -644,15 +717,38 @@ export async function runDecisionPipeline({
     }
     if (localNeeded && !localRateBlocked && !signal?.aborted) {
       // 决策关闭 / 决策失败 / 无题：一次降级为本地调度；绝不再发起第二次 HTTP。
-      singleDecision = planSingleTurn(chatState, globalSettings, runtimeData, probe, {
-        valveMode,
-        escortDomains,
-        forceTrigger: forceDaily,
-        excludeCardIds: swipeRerollActive ? swipeRerollExcludes : null,
-        rng,
-        domainContext,
-      });
+      if (dailyScope && dailyScope.effectivePolarity === null) {
+        singleDecision = {
+          triggered: false,
+          reason: 'empty_pool',
+          turnPolarity: dailyScope.requestedPolarity,
+          audienceMode: dailyScope.audienceMode,
+        };
+      } else {
+        singleDecision = planSingleTurn(chatState, globalSettings, runtimeData, probe, {
+          valveMode,
+          escortDomains,
+          forceTrigger: forceDaily,
+          excludeCardIds: swipeRerollActive ? swipeRerollExcludes : null,
+          rng,
+          domainContext,
+          ...(dailyScope ? {
+            turnPolarity: dailyScope.effectivePolarity,
+            audienceMode: dailyScope.audienceMode,
+          } : {}),
+        });
+      }
     }
+  }
+  // 缺失本轮锁定字段时才补齐；已有字段（决策模型/挂起/预抽/锁）必须保持对象引用不变，
+  // 否则 Swipe / 重生成无法判定「同一决策」。
+  if (!preLockedDecision && singleDecision?.triggered === true && dailyScope
+    && (singleDecision.turnPolarity == null || singleDecision.audienceMode == null)) {
+    singleDecision = {
+      ...singleDecision,
+      turnPolarity: singleDecision.turnPolarity ?? dailyScope.effectivePolarity ?? singleDecision.turnPolarity,
+      audienceMode: singleDecision.audienceMode ?? dailyScope.audienceMode ?? singleDecision.audienceMode,
+    };
   }
   // 第 7 板块「叙事镜头」零决策配额：仅在决策模型胜出、本地日常流程不参与时补齐。
   if (brainMeta && dailyActive && !armedDailyForTurn) {
@@ -663,9 +759,11 @@ export async function runDecisionPipeline({
       domainContext,
       valveMode,
       rng,
+      turnPolarity: dailyScope?.effectivePolarity ?? brainMeta?.polarity ?? null,
+      audienceMode: dailyScope?.audienceMode ?? brainMeta?.audienceMode,
     });
   }
-  singleDecision = filterDailyDecisionTracks(singleDecision, globalSettings);
+  singleDecision = scopedFilter(singleDecision);
 
   let diceDecision = playerDiceEnabled
     ? (lockedLast
@@ -761,6 +859,8 @@ export async function runDecisionPipeline({
       injectSlot,
       decisionXray,
       dailyDecisionMeta: singleDecision?.decisionMeta || brainMeta,
+      polarity: dailyScope?.effectivePolarity ?? singleDecision?.turnPolarity ?? brainMeta?.polarity ?? null,
+      audienceMode: dailyScope?.audienceMode ?? singleDecision?.audienceMode ?? brainMeta?.audienceMode ?? null,
     });
   }
 
@@ -819,6 +919,16 @@ export async function runDecisionPipeline({
     : undefined;
   const arcStageLabel = arcDecision ? `${arcDecision.beatIndex + 1}/${arcDecision.beatCount}` : undefined;
   const estTokens = Math.ceil(cueText.length / 1.5);
+  const reportPolarity = dailyScope?.effectivePolarity
+    ?? singleDecision?.turnPolarity
+    ?? singleDecision?.decisionMeta?.polarity
+    ?? brainMeta?.polarity
+    ?? null;
+  const reportAudienceMode = dailyScope?.audienceMode
+    ?? singleDecision?.audienceMode
+    ?? singleDecision?.decisionMeta?.audienceMode
+    ?? brainMeta?.audienceMode
+    ?? null;
 
   const report = enforceReportByteBudget({
     status: 'injected',
@@ -851,6 +961,8 @@ export async function runDecisionPipeline({
       ? (globalSettings?.enabled === false ? '独立掷骰（总开关暂停）' : '独立掷骰（日常/故事链未参与）')
       : (diceDecision || eventDiceDecision ? '独立掷骰（随消息尾部附着）' : (swipeStagedCue ? '已采用预抽待命卡' : `模式：${injectionMode}`)),
     dailyDecisionMeta: singleDecision?.decisionMeta || brainMeta || null,
+    polarity: reportPolarity,
+    audienceMode: reportAudienceMode,
     decisionXray,
     deliveryCheck,
   }, 3900);

@@ -72,8 +72,8 @@ const onlySub = (key) => ({
 
 test('V52-1 第 18 模块 banter_turn：24 张卡且结构完整、id 唯一', async () => {
   const base = await loadBaseData();
-  assert.equal(base.singleTurnPool.modules.length, 24);
-  assert.equal(base.singleTurnPool.modules.reduce((sum, m) => sum + m.cards.length, 0), 516);
+  assert.equal(base.singleTurnPool.modules.length, 31);
+  assert.equal(base.singleTurnPool.modules.reduce((sum, m) => sum + m.cards.length, 0), 660);
   const banter = base.singleTurnPool.modules.find((m) => m.id === 'banter_turn');
   assert.ok(banter, '必须有第 18 模块');
   assert.equal(banter.cards.length, 24);
@@ -89,12 +89,12 @@ test('V52-1 第 18 模块 banter_turn：24 张卡且结构完整、id 唯一', a
   }
 });
 
-test('V52-2 减法禁令：40 条、≤18 字、无字数/篇幅/玩家视角越权条款', async () => {
+test('V52-2 减法禁令：46 条、≤18 字、无字数/篇幅/玩家视角越权条款', async () => {
   const base = await loadBaseData();
   const list = base.singleTurnPool.negativeConstraints;
   const moduleIds = new Set(MODULE_ORDER.map((m) => m.id));
-  assert.equal(list.length, 40);
-  assert.equal(new Set(list.map((c) => c.id)).size, 40);
+  assert.equal(list.length, 46);
+  assert.equal(new Set(list.map((c) => c.id)).size, 46);
   for (const item of list) {
     assert.equal(typeof item.constraintText, 'string');
     assert.ok(item.constraintText.length <= MAX_SUBTRACTION_CHARS, `${item.id} 超长 ${item.constraintText.length}`);
@@ -105,12 +105,12 @@ test('V52-2 减法禁令：40 条、≤18 字、无字数/篇幅/玩家视角越
   }
 });
 
-test('V52-3 错频对撞：16 套配方字段完整、静默标签均为合法模块', async () => {
+test('V52-3 错频对撞：21 套配方字段完整、静默标签均为合法模块', async () => {
   const base = await loadBaseData();
   const list = base.singleTurnPool.contrastFormulas;
   const moduleIds = new Set(MODULE_ORDER.map((m) => m.id));
-  assert.equal(list.length, 16);
-  assert.equal(new Set(list.map((c) => c.id)).size, 16);
+  assert.equal(list.length, 21);
+  assert.equal(new Set(list.map((c) => c.id)).size, 21);
   for (const item of list) {
     assert.ok(item.id && item.title && item.container && item.payload && item.cue);
     assert.ok(Array.isArray(item.tags));
@@ -118,15 +118,18 @@ test('V52-3 错频对撞：16 套配方字段完整、静默标签均为合法�
   }
 });
 
-test('V52-4 伏笔：28 套 × 3 分支非空，延迟范围合法', async () => {
+test('V52-4 伏笔：36 套 × 3 分支非空，延迟范围合法', async () => {
   const base = await loadBaseData();
   const seeds = base.singleTurnPool.delayedSeeds;
-  assert.equal(seeds.length, 28);
+  assert.equal(seeds.length, 36);
   for (const seed of seeds) {
     assert.ok(seed.id && seed.name && seed.stage1);
     assert.ok(Number.isInteger(seed.minDelay) && Number.isInteger(seed.maxDelay));
     assert.ok(seed.minDelay >= 1 && seed.maxDelay >= seed.minDelay);
-    for (const branch of ['warm', 'comedic', 'suspense']) {
+    const branches = seed.polarity === 'negative'
+      ? ['ferment', 'stalemate', 'erupt']
+      : ['warm', 'comedic', 'suspense'];
+    for (const branch of branches) {
       assert.ok(typeof seed.branches?.[branch] === 'string' && seed.branches[branch].length > 0, `${seed.id}.${branch} 为空`);
     }
   }

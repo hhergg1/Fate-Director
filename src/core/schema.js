@@ -18,6 +18,7 @@ import {
   isAnyToneId,
   isAnyTwistId,
   isCustomDailyModuleId,
+  normalizeAudienceMode,
 } from '../constants.js';
 import { MAX_PHASE_CURSOR, PHASE_CURSOR_IDS, normalizeMotifCooldowns } from '../scheduling.js';
 import { migrateLegacyArc } from './arcMigration.js';
@@ -193,6 +194,24 @@ function normalizeBlocks(value, fallback) {
   }
   for (const [id, state] of Object.entries(value)) {
     if (isCustomDailyModuleId(id) && ['off', 'x1', 'x2', 'x3', 'blocked'].includes(state)) out[id] = state;
+  }
+  return out;
+}
+
+const MODULE_WEIGHT_STATES = ['off', 'x1', 'x2', 'x3', 'blocked'];
+
+/** 旧 `moduleWeights` 兼容归一化：清理已删除模块，补齐新模块默认值且不覆盖用户旧权重。 */
+export function normalizeModuleWeights(value, fallback = createDefaultBlocks()) {
+  const out = { ...fallback };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [id, raw] of Object.entries(value)) {
+    let state = raw;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      const n = Math.max(0, Math.min(3, Math.trunc(raw)));
+      state = n === 0 ? 'off' : `x${n}`;
+    }
+    if (!MODULE_WEIGHT_STATES.includes(state)) continue;
+    if (MODULE_IDS.includes(id) || isCustomDailyModuleId(id)) out[id] = state;
   }
   return out;
 }
@@ -844,6 +863,10 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     default: ARC_REMIND_INTERVAL_DEFAULT,
     normalize: (value, fallback) => normalizeArcRemindInterval(value, fallback),
   },
+  // v7.1：负面轮占比（0–100，默认 20）；纯甜 = 0，纯负 = 100。
+  dailyNegativeRatio: { default: 20, normalize: asInt(0, 100) },
+  // v7.1：仅用于承接旧 `moduleWeights` 存档；实际运行时权重仍以 chatState.blocks 为准。
+  moduleWeights: { default: createDefaultBlocks, normalize: normalizeModuleWeights },
   // v2.0：上次开拍表单（不含主轴文本，避免自动带入主轴）。
   lastArcSetup: { default: null, normalize: normalizeLastArcSetup },
   // v7：起幕烈度偏好（auto = 跟随日常模块软协同）与拐点暗牌开关。
@@ -928,7 +951,7 @@ export const GLOBAL_SETTINGS_SCHEMA = {
     },
     normalize: normalizeDailySubModules,
   },
-  // v1.5：第 7 板块「叙事镜头（16 维向量）」独立开关与概率；词库与冷却与故事链 14 维完全隔离。
+  // v1.5：第 7 板块「叙事镜头（18 维向量）」独立开关与概率；词库与冷却与故事链 14 维完全隔离。
   dailyVectorEnabled: { default: true, normalize: asBool },
   dailyVectorChance: { default: 50, normalize: asInt(0, 100) },
   // v1.6：日常微面板权重锁；仅防误触，绝不改写 blocks，随全局设置持久化。
@@ -996,6 +1019,11 @@ export const CHAT_STATE_SCHEMA = {
   stagedRoll: { default: null, normalize: asObjectOrNull },
   diceAutoEveryTurn: { default: false, normalize: asBool },
   dailyEnabled: { default: true, normalize: asBool },
+  // v7.1：按聊天独立记忆的在场人数档位（solo / duo / group）；旧 soloMode 迁移为唯一真源。
+  dailyAudienceMode: {
+    default: 'duo',
+    normalize: (value, fallback) => normalizeAudienceMode(value, fallback),
+  },
   // 第 7 板块「叙事镜头」最近 4 轮维度 id（Swipe 不推进，commit 后截断）。
   recentDailyVectorIds: { default: [], normalize: (value) => normalizeRecentDailyVectorIds(value) },
   arcDailyMode: { default: 'coexist_full', normalize: asEnum(['coexist_full', 'coexist_l1', 'arc_only']) },
@@ -1069,6 +1097,8 @@ export function migrateGlobalSettings(raw) {
   delete pre.swipeLock;
   delete pre.rerollOnSwipe;
   delete pre.customDials;
+  // v7.1：旧 `soloMode` 不再保留（听众档位按聊天存于 chatState.dailyAudienceMode）。
+  delete pre.soloMode;
 
   // v5.1：安全随机池一次性补入新模块默认值（幂等，迁移后由标记封口）。
   if (pre.safeRandomPoolV51 !== true && Array.isArray(pre.safeRandomPool)) {
@@ -1148,6 +1178,11 @@ export function migrateChatState(raw) {
   const src = asRecord(raw);
   const pre = { ...src };
   delete pre.arcCreationStatus;
+  // v7.1：旧 `soloMode: true` 平滑迁为三档门控唯一真源；避免两套状态打架。
+  if (pre.dailyAudienceMode === undefined && pre.soloMode !== undefined) {
+    pre.dailyAudienceMode = pre.soloMode === true ? 'solo' : 'duo';
+  }
+  delete pre.soloMode;
   // v2.0：旧聊天「只要故事链」映射为关闭该聊天的日常（仍可在 UI 重新打开）。
   if (pre.arcDailyMode === 'arc_only' && pre.dailyEnabled !== false) pre.dailyEnabled = false;
   // v5.2：旧的 2 槽 activeSeeds → 单槽 activeForeshadowing（只保留最近到期的一条）。

@@ -8,6 +8,9 @@
 import {
   FATE_WEAVE_PACK_SCHEMA,
   LOCAL_USER_PACK_ID,
+  MODULE_ORDER,
+  normalizeItemAudience,
+  normalizePolarity,
 } from '../constants.js';
 import {
   normalizeDailyCard,
@@ -136,12 +139,22 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
   const baseModules = Array.isArray(poolBase.modules) ? poolBase.modules : [];
   const moduleMap = new Map();
   for (const raw of baseModules) {
-    const mod = raw;
+    const mod = {
+      ...raw,
+      polarity: normalizePolarity(raw?.polarity, 'positive'),
+      audience: normalizeItemAudience(raw?.audience, 'need_duo'),
+    };
     const cards = (Array.isArray(mod.cards) ? mod.cards : []).map((card, i) => {
       const id = String(card?.id || `${mod.id}_${i + 1}`);
       const disabledCard = disabled.has(id);
       // 官方卡片保持原始形状（只在最外层附加来源元数据），避免改动已发布的提示词/测试夹具字段。
-      return withMeta({ ...card, id, moduleId: card?.moduleId || mod.id }, 'official', '', disabledCard);
+      return withMeta({
+        ...card,
+        id,
+        moduleId: card?.moduleId || mod.id,
+        polarity: normalizePolarity(card?.polarity, mod.polarity),
+        audience: normalizeItemAudience(card?.audience, mod.audience),
+      }, 'official', '', disabledCard);
     });
     const modDisabled = disabled.has(mod.id);
     let modOut = {
@@ -173,6 +186,8 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
       if (moduleMap.has(mod.id)) continue;
       moduleMap.set(mod.id, withMeta({
         ...mod,
+        polarity: normalizePolarity(mod.polarity, 'positive'),
+        audience: normalizeItemAudience(mod.audience, 'need_duo'),
         moduleId: mod.id,
         cards: [],
         category: 'custom',
@@ -185,15 +200,23 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
     if (!rawCard?.id || !rawCard?.moduleId) return;
     const target = moduleMap.get(rawCard.moduleId);
     if (!target) return;
+    const sourceCard = source === 'custom'
+      ? {
+        ...rawCard,
+        polarity: normalizePolarity(rawCard.polarity, '*'),
+        // 自建卡缺省 audience 跟随所属模块；模块未标注时按 need_duo 兜底。
+        audience: normalizeItemAudience(rawCard.audience || target.audience, 'need_duo'),
+      }
+      : rawCard;
     const idx = target.cards.findIndex((c) => c.id === rawCard.id);
     const disabledCard = packEnabled === false || disabled.has(rawCard.id)
       || (source === 'custom' && target._disabled === true)
       || (idx >= 0 && target.cards[idx]._disabled === true && source === 'custom' && packEnabled !== true);
     const marked = withMeta({
-      ...stripMeta(rawCard),
-      id: rawCard.id,
-      moduleId: rawCard.moduleId,
-      index: rawCard.index ?? (idx >= 0 ? target.cards[idx].index : target.cards.length),
+      ...stripMeta(sourceCard),
+      id: sourceCard.id,
+      moduleId: sourceCard.moduleId,
+      index: sourceCard.index ?? (idx >= 0 ? target.cards[idx].index : target.cards.length),
     }, source, packId, disabledCard);
     if (idx >= 0) target.cards[idx] = marked;
     else target.cards.push(marked);
@@ -250,11 +273,38 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
     return outList;
   };
 
-  const gravityDimensions = mergeList(poolBase.gravityDimensions, packs.map((p) => [p.daily.vectors, p]), ['vector', 'vectors', 'dimension', 'gravityDimension']);
-  const delayedSeeds = mergeList(poolBase.delayedSeeds, packs.map((p) => [p.daily.foreshadowings, p]), ['foreshadowing', 'foreshadowings', 'delayedSeed']);
-  const contrastFormulas = mergeList(poolBase.contrastFormulas, packs.map((p) => [p.daily.contrasts, p]), ['contrast', 'contrasts']);
-  const negativeConstraints = mergeList(poolBase.negativeConstraints, packs.map((p) => [p.daily.negatives, p]), ['negative', 'negatives', 'negativeConstraint']);
-  const slotTemplates = mergeList(slotBase.slotTemplates, packs.map((p) => [p.daily.slots, p]), ['slot', 'slots', 'slotTemplate']);
+  // v7.1：旧自建包 / 旧版向量缺少极性与人数标签时在合并边界补安全默认值，
+  // 只补不覆盖，保证 `FateWeavePack v1` 仍可参与两级抽选。
+  const mergeVectors = (raw) => ({
+    ...raw,
+    polarity: normalizePolarity(raw.polarity, '*'),
+    audience: normalizeItemAudience(raw.audience, 'need_duo'),
+  });
+  const mergeSeeds = (raw) => ({
+    ...raw,
+    polarity: normalizePolarity(raw.polarity, '*'),
+    audience: normalizeItemAudience(raw.audience, 'need_duo'),
+  });
+  const mergeContrast = (raw) => ({
+    ...raw,
+    polarity: normalizePolarity(raw.polarity, '*'),
+    audience: normalizeItemAudience(raw.audience, 'need_duo'),
+  });
+  const mergeConstraints = (raw) => ({
+    ...raw,
+    polarity: normalizePolarity(raw.polarity, '*'),
+    audience: normalizeItemAudience(raw.audience, 'need_duo'),
+  });
+  const mergeSlots = (raw) => ({
+    ...raw,
+    polarity: normalizePolarity(raw.polarity, '*'),
+    audience: normalizeItemAudience(raw.audience, 'need_duo'),
+  });
+  const gravityDimensions = mergeList(poolBase.gravityDimensions, packs.map((p) => [p.daily.vectors, p]), ['vector', 'vectors', 'dimension', 'gravityDimension'], mergeVectors);
+  const delayedSeeds = mergeList(poolBase.delayedSeeds, packs.map((p) => [p.daily.foreshadowings, p]), ['foreshadowing', 'foreshadowings', 'delayedSeed'], mergeSeeds);
+  const contrastFormulas = mergeList(poolBase.contrastFormulas, packs.map((p) => [p.daily.contrasts, p]), ['contrast', 'contrasts'], mergeContrast);
+  const negativeConstraints = mergeList(poolBase.negativeConstraints, packs.map((p) => [p.daily.negatives, p]), ['negative', 'negatives', 'negativeConstraint'], mergeConstraints);
+  const slotTemplates = mergeList(slotBase.slotTemplates, packs.map((p) => [p.daily.slots, p]), ['slot', 'slots', 'slotTemplate'], mergeSlots);
 
   // 伏笔对象里的 content 字段可能沿用旧名；原样保留，不强行重命名。
   const slotBanks = {};
@@ -619,14 +669,8 @@ function activeDomainSet(gs, chatState) {
   }
   const blocks = asObj(chatState?.blocks);
   const locked = gs?.moduleLockEnabled === false ? new Set() : new Set(uniqueStrings(gs?.lockedModuleIds));
-  const official = {
-    life_friction: ['life'], human_quirk: ['life'], romance_sweet: ['romance'], ensemble_banter: ['social'],
-    world_alive: ['world'], mystery_hook: ['world'], dilemma_bargain: ['social'], slice_vibe: ['life'],
-    edge_tease: ['romance'], nsfw_play: ['romance'], bond_depth: ['romance'], comedy_chaos: ['life'],
-    caretaking_vuln: ['romance'], jealousy_arena: ['social'], combat_tactic: ['world'], stranger_clash: ['social'],
-    solo_ambient: ['world'], banter_turn: ['life'], coop_craft: ['life'], journey_wander: ['world'],
-    power_shadow: ['social'], friction_repair: ['romance'], social_mask: ['social'], crisis_eerie: ['world'],
-  };
+  // v7.1：31 个官方日常大类直接由常量表派生，避免硬编码 24 模块残留。
+  const official = Object.fromEntries(MODULE_ORDER.map((mod) => [mod.id, [mod.domain]]));
   const catalog = new Map(Object.entries(official).map(([id, domains]) => [id, domains]));
   for (const mod of customModules) {
     const domains = Array.isArray(mod.domains) && mod.domains.length > 0 ? mod.domains : (mod.domain ? [mod.domain] : []);

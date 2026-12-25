@@ -374,7 +374,7 @@ let cardDomainFilter = 'ALL';
     if (typeof lifecycle?.clearAllExtensionPrompts === 'function') return lifecycle.clearAllExtensionPrompts();
     return clearAllExtensionPrompts(host);
   };
-// 首屏全量渲染阈值：≤600 条一次画完（v6.0 共 516 卡）；更多则用 IntersectionObserver 滚动追加，绝不设不可达上限。
+// 首屏全量渲染阈值：≤600 条一次画完（v7.1 共 660 卡）；更多则用 IntersectionObserver 滚动追加，绝不设不可达上限。
 const CARD_RENDER_ALL_LIMIT = 600;
   const CARD_RENDER_CHUNK = 200;
   let cardRenderLimit = CARD_RENDER_ALL_LIMIT;

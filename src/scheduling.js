@@ -231,6 +231,9 @@ export function formatArcCapsule({
 export const LENS_TONE = {
   F01: 'soft', F02: 'sharp', F03: 'sensory', F04: 'soft', F05: 'soft', F06: 'rhythm',
   F07: 'sharp', F08: 'sensory', F09: 'power', F10: 'sharp', F11: 'sharp', F12: 'power',
+  // v7.1 新增 6 维：F17/F18 为负面运镜，但仍映射到通用色调（极性由数据层门控）。
+  F13: 'soft', F14: 'sensory', F15: 'sharp', F16: 'power',
+  F17: 'power', F18: 'sharp',
 };
 
 const MODULE_LENS_TONES = {
@@ -251,6 +254,19 @@ const MODULE_LENS_TONES = {
   combat_tactic: ['sharp', 'rhythm', 'power'],
   stranger_clash: ['sharp', 'power'],
   solo_ambient: ['sensory', 'soft'],
+  // v7.1 新增负面模块：与各自语境匹配的副透镜色调。
+  life_setback: ['soft', 'sensory', 'sharp'],
+  emotional_crash: ['soft', 'sensory', 'sharp'],
+  romance_quarrel: ['sharp', 'power'],
+  romance_coldwar: ['sharp', 'rhythm'],
+  high_stakes_arena: ['sharp', 'power'],
+  obsessive_pull: ['sensory', 'power'],
+  social_rupture: ['sharp', 'power'],
+  external_pressure: ['sharp', 'rhythm'],
+  power_shadow: ['power', 'sharp'],
+  social_mask: ['sharp', 'rhythm'],
+  crisis_eerie: ['sharp', 'sensory'],
+  journey_wander: ['sensory', 'soft', 'rhythm'],
 };
 
 export const LENS_PROBABILITY = 0.55;

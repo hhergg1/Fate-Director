@@ -7,7 +7,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'data');
 
-// v6.0：日常相关的全部详细源文档已无损整合进这一个文件，构建只读它。
+// v7.1：日常词库唯一 SSOT。全部终稿已无损整合进这一个文件，构建只读它。
 const FILE_DAILY = path.join(ROOT, 'lexicon_daily_pure.md');
 // 故事链 v2.0 词库唯一真相源：VN 向量 / 题材模块 / 结构骨架 / 蓝图 / 暗牌 / 尾声 / 主轴参考全部在此。
 const FILE_STORY_LEXICON = path.join(ROOT, 'lexicon_story_arc_pure.md');
@@ -17,79 +17,21 @@ export const STORY_DOMAIN_IDS = ['life', 'romance', 'social', 'world'];
 export const STORY_INTENSITY_IDS = ['light', 'tension', 'intense'];
 
 /**
- * 按 `<!-- FD_SOURCE:xxx -->` 标记切出各历史层。
- * 后面的层优先级更高（v6.0 的「全量替换」区块覆盖 v5.0 的同名区块）。
+ * 按 `<!-- FD_SOURCE:xxx -->` 标记切出 v7.1 的完整终稿层。
+ * 文件只保留 daily_v71_final 一个完整源段，不再叠加 v5/v6 历史层。
  */
 function readDailyLayers() {
   const raw = fs.readFileSync(FILE_DAILY, 'utf8').replace(/\r\n/g, '\n');
   const layers = {};
   const re = /<!-- FD_SOURCE:([a-z0-9_]+) -->\n([\s\S]*?)\n<!-- \/FD_SOURCE:\1 -->/g;
   for (const match of raw.matchAll(re)) layers[match[1]] = match[2];
-  if (!layers.single_v50) throw new Error('lexicon_daily_pure.md 缺少 FD_SOURCE:single_v50 段');
+  if (!layers.daily_v71_final) throw new Error('lexicon_daily_pure.md 缺少 FD_SOURCE:daily_v71_final 段');
   return layers;
 }
 
 const DAILY_LAYERS = readDailyLayers();
-
-const SINGLE_TURN_REPLACEMENTS = [
-  ['静电', '细微刺痛'],
-  ['学术', '严谨考据'],
-  ['约定“今天丢的脸谁说出去谁是小狗”', '立下极其严肃的保密誓言'],
-  ['谁说出去谁是小狗', '极其严肃的保密誓言'],
-  ['敲门现身', '意外推门打断并现身'],
-  ['敲门', '意外推门打断'],
-  ['在走廊或角落', '在私下角落'],
-  ['走廊', '私下角落'],
-];
-
-const SINGLE_MODULE_ORDER = [
-  { id: 'life_friction', num: '①', name: '物理微摩擦与环境落地', icon: '☕', color: '#6b9b8e', safeRandom: true, category: 'daily' },
-  { id: 'human_quirk', num: '②', name: '活人毛边与反差破功', icon: '🎭', color: '#7aa874', safeRandom: true, category: 'daily' },
-  { id: 'romance_sweet', num: '③', name: '慢热暧昧与纯爱拉扯', icon: '💕', color: '#d97a96', safeRandom: true, category: 'emotion', context_req: ['affinity_mid'] },
-  { id: 'ensemble_banter', num: '④', name: '群像化学与多边互动', icon: '🥂', color: '#6b96c4', safeRandom: true, category: 'group', context_req: ['multi_npc'] },
-  { id: 'world_alive', num: '⑤', name: '外部世界与生态呼吸', icon: '🍃', color: '#5fa897', safeRandom: true, category: 'daily' },
-  { id: 'mystery_hook', num: '⑥', name: '探索好奇与轻度悬念', icon: '🔍', color: '#7e78b8', safeRandom: false, category: 'drama' },
-  { id: 'dilemma_bargain', num: '⑦', name: '心理博弈与趣味两难', icon: '⚖️', color: '#8f74ab', safeRandom: false, category: 'drama' },
-  { id: 'slice_vibe', num: '⑧', name: '留白治愈与空气滤镜', icon: '🫧', color: '#76b5c5', safeRandom: true, category: 'daily' },
-  { id: 'edge_tease', num: '⑨', name: '极致擦边与临界寸止', icon: '🔥', color: '#d9843b', safeRandom: false, category: 'edge_tease', tier: 'edge_tease' },
-  { id: 'nsfw_play', num: '⑩', name: '亲密实战与感官潮汐', icon: '💋', color: '#b54865', safeRandom: false, category: 'nsfw_play', tier: 'nsfw_play' },
-  { id: 'bond_depth', num: '⑪', name: '羁绊深潜与灵魂剖白', icon: '🕯️', color: '#6c85ad', safeRandom: false, category: 'drama' },
-  { id: 'comedy_chaos', num: '⑫', name: '荒诞喜剧与脱线整活', icon: '🎪', color: '#d4a24c', safeRandom: true, category: 'daily' },
-  { id: 'caretaking_vuln', num: '⑬', name: '照料依赖与脆弱卸防', icon: '🩹', color: '#d18888', safeRandom: true, category: 'emotion' },
-  { id: 'jealousy_arena', num: '⑭', name: '暗流修罗场与体面较劲', icon: '🦊', color: '#c46a87', safeRandom: false, category: 'group', context_req: ['multi_npc'] },
-  { id: 'combat_tactic', num: '⑮', name: '战术交锋与危机博弈', icon: '⚔️', color: '#5b7fa8', safeRandom: false, category: 'drama' },
-  { id: 'stranger_clash', num: '⑯', name: '初遇试探与立场摩擦', icon: '🤝', color: '#8a8f98', safeRandom: false, category: 'drama', contextReq: ['stranger_low'] },
-  { id: 'solo_ambient', num: '⑰', name: '单人独处与独行留白', icon: '🌙', color: '#7d8fa8', safeRandom: true, category: 'daily', contextReq: ['solo_only'] },
-  { id: 'banter_turn', num: '⑱', name: '纯对话与闲扯拐点', icon: '💬', color: '#c9a227', safeRandom: true, category: 'daily' },
-  // v6.0 新增 6 模块：编号 ⑲–㉔，域绑定见下方 DOMAIN_GROUPS。
-  { id: 'coop_craft', num: '⑲', name: '共事协作与师徒切磋', icon: '🛠️', color: '#8f9e6a', safeRandom: true, category: 'daily', domain: 'life' },
-  { id: 'journey_wander', num: '⑳', name: '旅途迁徙与异境漫游', icon: '🧳', color: '#6a9ea8', safeRandom: true, category: 'daily', domain: 'world' },
-  { id: 'power_shadow', num: '㉑', name: '权力位差与暗面牵引', icon: '👑', color: '#a2738f', safeRandom: false, category: 'drama', domain: 'social' },
-  { id: 'friction_repair', num: '㉒', name: '真实摩擦与裂痕修复', icon: '💔', color: '#c47a86', safeRandom: false, category: 'emotion', domain: 'romance' },
-  { id: 'social_mask', num: '㉓', name: '社交交涉与公开假面', icon: '🎩', color: '#7f8fb0', safeRandom: false, category: 'group', domain: 'social' },
-  { id: 'crisis_eerie', num: '㉔', name: '危机求生与诡异惊悚', icon: '👁️', color: '#8a6f5e', safeRandom: false, category: 'drama', domain: 'world' },
-];
-
-/** 4 大 UI 分组 → 模块编号（唯一真源，与词库文档的「分组与域绑定」表一一对应）。 */
-export const DOMAIN_GROUPS = [
-  { domain: 'life', title: '🌿 日常与共处', nums: ['①', '②', '⑧', '⑫', '⑱', '⑲'] },
-  { domain: 'romance', title: '💗 情感与亲密', nums: ['③', '⑨', '⑩', '⑪', '⑬', '㉒'] },
-  { domain: 'social', title: '🎭 关系与博弈', nums: ['④', '⑦', '⑭', '⑯', '㉑', '㉓'] },
-  { domain: 'world', title: '🧭 世界与危机', nums: ['⑤', '⑥', '⑮', '⑰', '⑳', '㉔'] },
-];
-
-function parseNumberedStream(text) {
-  const results = [];
-  const normalized = text.replace(/\r?\n/g, '、').replace(/、+/g, '、');
-  const regex = /(?:^|、)\s*(\d+)\.\s*([^]*?)(?=(?:、\s*\d+\.\s)|$)/g;
-  let m;
-  while ((m = regex.exec(normalized)) !== null) {
-    const num = Number(m[1]);
-    const content = m[2].replace(/^、+|、+$/g, '').trim();
-    if (content) results.push({ num, content });
-  }
-  return results;
-}
+/** 减法体检黑名单：禁止出现字数/篇幅/代写玩家视角等越权条款。 */
+const FORBIDDEN_SUBTRACTION_RE = /(\d+\s*字|字数|篇幅|不超过.{0,4}字|玩家视角|代写玩家|禁止玩家)/;
 
 // ---------- 故事链词库 v2.0（织布版）：解析 + 静态质检（唯一源：lexicon_story_arc_pure.md） ----------
 export const STORY_PHASE_IDS = ['P1', 'P2', 'P3', 'P4'];
@@ -677,684 +619,497 @@ export function buildStoryLexiconAssets(raw = fs.readFileSync(FILE_STORY_LEXICON
 
 
 
-function applySingleTurnReplacements(str) {
-  let out = str;
-  for (const [from, to] of SINGLE_TURN_REPLACEMENTS) {
-    if (out.includes(from)) out = out.split(from).join(to);
-  }
-  return out;
+// ---------- v7.1 干净 SSOT 解析（唯一源：lexicon_daily_pure.md 的 daily_v71_final） ----------
+const CLEAN_AUDIENCES = new Set(['solo_ok', 'need_duo', 'need_group']);
+const CLEAN_POLARITIES = new Set(['positive', 'negative', '*']);
+
+function cleanFail(message) {
+  throw new Error(`v7.1 SSOT: ${message}`);
 }
 
-const MEMORY_DETECT_RE = /(前文|旧事|旧约|陈年|兑现|黑历史|后台伏笔|之前托人)/;
-
-/**
- * 解析一条单轮卡（主词库与 v5.2 补充包共用同一套结构）：
- * `N. **`[L1·氛围][motif:x]` 标题**（`minTurn: 6`）：正文`
- */
-function parseSingleTurnCard(cardMatch, currentMod, currentSubsection, singleRewriteLog) {
-  const idx = Number(cardMatch[1]);
-  const bracketRaw = cardMatch[2];
-  let title = cardMatch[3].trim();
-  // 标题后的可选注解既可能是 `minTurn: 6`，也可能是 `context_req: multi_npc`。
-  const annotation = cardMatch[4] || '';
-  const minTurnMatch = annotation.match(/minTurn:\s*(\d+)/);
-  const explicitMinTurn = minTurnMatch ? Number(minTurnMatch[1]) : null;
-  let body = cardMatch[5].trim();
-  const origCombined = `${title}：${body}`;
-  title = applySingleTurnReplacements(title);
-  body = applySingleTurnReplacements(body);
-
-  const inlineReq = [...`${annotation} ${body}`.matchAll(/context_req:\s*([a-z_,\s]+)/g)]
-    .flatMap((m) => m[1].split(/[,，\s]+/))
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (inlineReq.length > 0) {
-    body = body.replace(/（`context_req:[^`]*`）/g, '').replace(/\s{2,}/g, ' ').trim();
-  }
-
-  if (`${title}：${body}` !== origCombined) {
-    singleRewriteLog.push({ key: `${currentMod.id}#${idx}`, from: origCombined, to: `${title}：${body}` });
-  }
-
-  const tags = [...bracketRaw.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]);
-  const primaryParts = tags[0].split('·');
-  const level = primaryParts[0];
-  const mood = primaryParts[1] || '轻松';
-  const subtags = [];
-  const inlineMotifs = [];
-  let phase = null;
-  for (const tag of tags.slice(1)) {
-    if (tag.startsWith('phase:')) phase = tag.slice(6).trim();
-    else if (tag.startsWith('motif:')) inlineMotifs.push(tag.slice(6).trim());
-    else subtags.push(tag);
-  }
-  if (!phase) phase = PHASE_BY_SUBSECTION[currentMod.id]?.[currentSubsection] || null;
-
-  const needsMemory = subtags.includes('memory') || MEMORY_DETECT_RE.test(title) || MEMORY_DETECT_RE.test(body);
-  if (needsMemory && !subtags.includes('memory')) subtags.push('memory');
-
-  const motifs = [...new Set(inlineMotifs.map((m) => m.toLowerCase()).filter(Boolean))].slice(0, 2);
-  if (motifs.length === 0) motifs.push(...deriveMotifs(`${title}${body}`));
-
-  const card = {
-    id: `${currentMod.id}_${String(idx).padStart(2, '0')}`,
-    index: idx,
-    moduleId: currentMod.id,
-    level,
-    intensity: Number(String(level).replace(/\D/g, '')) || 1,
-    mood,
-    subtags,
-    motifs,
-    title,
-    text: body,
-    contextReq: [...new Set([...currentMod.contextReq, ...inlineReq])],
-  };
-  if (phase) card.phase = phase;
-  if (explicitMinTurn !== null) card.minTurn = explicitMinTurn;
-  else if (needsMemory) card.minTurn = 6;
-  if (currentMod.tier) card.tier = currentMod.tier;
-  return card;
+function cleanSection(raw, keyword) {
+  const parts = raw.split(/\n(?=## )/);
+  const found = parts.find((part) => part.split('\n', 1)[0].includes(keyword));
+  if (!found) cleanFail(`缺少章节「${keyword}」`);
+  return found.split('\n');
 }
 
-// ---------- 单轮词库解析（v5.1：17 模块 / 阶段标签 / 母题 / 14 槽位 / 4 轨分组熔炉） ----------
-const PHASE_BY_SUBSECTION = {
-  nsfw_play: { A: 'foreplay', B: 'sensory', C: 'tempo', D: 'reversal', E: 'aftercare' },
-  edge_tease: { A: 'light_tease', B: 'light_tease', C: 'brink_tension', D: 'brink_tension' },
-  combat_tactic: { A: 'opening', B: 'clash', C: 'climax', D: 'aftermath' },
-};
+function cleanJsonMeta(line, label, where) {
+  const match = line.trim().match(/^<!-- ([a-z-]+) (\{.*\}) -->$/);
+  if (!match || match[1] !== label) cleanFail(`${where} 缺少 ${label} 元数据`);
+  try {
+    return JSON.parse(match[2]);
+  } catch {
+    cleanFail(`${where} 的 ${label} 元数据不是合法 JSON`);
+  }
+  return null;
+}
 
-// 16 个标准母题：卡片无内联 `[motif:x]` 时按关键词确定性归类，保证三层衰减洗牌袋始终有键可用。
-const MOTIF_RULES = [
-  [/摩擦|卡顿|打滑|阻力|绊|磕|撞|失衡/, 'friction'],
-  [/嘴硬|傲娇|别扭|口是心非|破功|脸红|逞强|找补/, 'tsundere'],
-  [/怪癖|习惯|偏门|奇葩|脑洞|执着|毛边/, 'quirk'],
-  [/视线|对视|目光|眼神|注视|移开眼/, 'eye_contact'],
-  [/距离|退开|贴近|半步|边界|站位|疏离/, 'distance'],
-  [/背德|隐秘|偷|藏着|被撞见|门外|无人处|压低声音/, 'public_risk'],
-  [/照顾|照料|护|安慰|体贴|温柔|善后|关心|卸防/, 'care'],
-  [/赌约|交换|条件|打赌|两难|取舍|筹码|交易/, 'bet'],
-  [/信息|情报|隐瞒|试探|误判|真相|线索|打听|口风|错位/, 'info'],
-  [/第三方|旁人|外人|插话|搅局|旁观|群体|在场者/, 'third_party'],
-  [/回忆|旧事|前文|曾经|记忆|兑现|旧约|陈年/, 'memory'],
-  [/感官|气息|温度|声音|光线|触感|嗅觉|味道|空气感|声响/, 'sensory'],
-  [/权力|主导|命令|掌控|上位|规矩|威压|安排|立场/, 'power'],
-  [/节奏|变速|停顿|放慢|加快|节拍|呼吸|蓄势/, 'tempo'],
-  [/地形|环境|空间|角落|场地|遮蔽|掩体|地势/, 'terrain'],
-  [/规则|机制|陷阱|条件|原理|漏洞|反噬/, 'mechanism'],
-];
+function cleanPolarity(value, where) {
+  if (!CLEAN_POLARITIES.has(value)) cleanFail(`${where} 极性非法：${value}`);
+  return value;
+}
 
-function deriveMotifs(text, limit = 2) {
+function cleanAudience(value, where) {
+  if (!CLEAN_AUDIENCES.has(value)) cleanFail(`${where} 人数档非法：${value}`);
+  return value;
+}
+
+function parseCleanV71Vectors(raw) {
+  const lines = cleanSection(raw, '18 大正交叙事向量维度');
   const out = [];
-  for (const [re, motif] of MOTIF_RULES) {
-    if (out.includes(motif)) continue;
-    if (re.test(text)) out.push(motif);
-    if (out.length >= limit) break;
+  for (const line of lines) {
+    const match = line.match(/^\| `(F\d+)` \| (.+?) \| `([^`]+)` \| `\[([^\]]+)\]` \| (\d+) \| (.*?) \|(?: <!-- vector-meta (\{.*\}) -->)?$/);
+    if (!match) continue;
+    const meta = match[7] ? JSON.parse(match[7]) : {};
+    const item = {
+      id: match[1],
+      name: match[2],
+      weight: Number(match[5]),
+      polarity: cleanPolarity(match[3], `向量 ${match[1]}`),
+      audience: cleanAudience(match[4], `向量 ${match[1]}`),
+      guide: match[6],
+      ...meta,
+    };
+    out.push(item);
+  }
+  if (out.length !== 18) cleanFail(`向量维度应为 18，实际 ${out.length}`);
+  return out;
+}
+
+function parseCleanV71Modules(raw) {
+  const lines = cleanSection(raw, '31 个日常模块');
+  const out = [];
+  let mod = null;
+  let cardCount = 0;
+  const finish = () => {
+    if (!mod) return;
+    if (cardCount !== mod.expectedCards) cleanFail(`模块 ${mod.id} 卡数 ${cardCount} ≠ 标题 ${mod.expectedCards}`);
+    out.push(mod);
+    mod = null;
+    cardCount = 0;
+  };
+  for (const line of lines) {
+    const head = line.match(/^#### (\S+) (.+?)（`([^`]+)` · `polarity: ([^`]+)` · `domain: ([^`]+)` · `\[([^\]]+)\]` · (\d+) 条）$/);
+    if (head) {
+      finish();
+      const where = `模块 ${head[3]}`;
+      mod = {
+        id: head[3],
+        num: head[1],
+        name: head[2],
+        polarity: cleanPolarity(head[4], where),
+        domain: head[5],
+        audience: cleanAudience(head[6], where),
+        expectedCards: Number(head[7]),
+        cards: [],
+        meta: null,
+      };
+      continue;
+    }
+    if (!mod) continue;
+    if (mod.meta === null) {
+      if (line.trim().startsWith('<!-- module-meta ')) {
+        mod.meta = cleanJsonMeta(line, 'module-meta', `模块 ${mod.id}`);
+        continue;
+      }
+      if (line.trim() !== '') cleanFail(`模块 ${mod.id} 缺少 module-meta`);
+      continue;
+    }
+    const card = line.match(/^(\d+)\. \*\*(.+?)\*\* ((?:\[[^\]]+\] ?)+)：(.+)$/);
+    if (card) {
+      cardCount += 1;
+      const index = Number(card[1]);
+      const where = `${mod.id} 第 ${index} 卡`;
+      if (index !== cardCount) cleanFail(`${where} 序号不连续`);
+      const tags = [...card[3].matchAll(/\[([^\]]+)\]/g)].map((x) => x[1]);
+      let level = null;
+      let intensity = 0;
+      let mood = '';
+      let audiences = '';
+      let phase;
+      let motifs = [];
+      for (const tag of tags) {
+        const levelMatch = tag.match(/^L([1-3])·(.+)$/);
+        if (levelMatch) {
+          level = `L${levelMatch[1]}`;
+          intensity = Number(levelMatch[1]);
+          mood = levelMatch[2];
+        } else if (tag.startsWith('motif:')) {
+          motifs = tag.slice(6).split(',').filter(Boolean);
+        } else if (CLEAN_AUDIENCES.has(tag)) {
+          audiences = tag;
+        } else if (tag.startsWith('phase:')) {
+          phase = tag.slice(6);
+        } else {
+          cleanFail(`${where} 含未知标签 [${tag}]`);
+        }
+      }
+      if (!level || !audiences) cleanFail(`${where} 缺少层级/人数标签`);
+      const item = {
+        id: `${mod.id}_${String(index).padStart(2, '0')}`,
+        index,
+        moduleId: mod.id,
+        level,
+        intensity,
+        mood,
+        tone: mood,
+        subtags: [],
+        motifs,
+        title: card[2],
+        text: card[4],
+        audience: cleanAudience(audiences, where),
+        polarity: mod.polarity,
+        contextReq: [...(mod.meta.contextReq || [])],
+      };
+      item.phase = phase ?? null;
+      mod.cards.push(item);
+    }
+  }
+  finish();
+  if (out.length !== 31) cleanFail(`模块应为 31，实际 ${out.length}`);
+  return out.map((m) => {
+    const item = {
+      id: m.id,
+      num: m.num,
+      name: m.name,
+      icon: m.meta.icon,
+      color: m.meta.color,
+      category: m.meta.category,
+      safeRandom: m.meta.safeRandom,
+    };
+    if (m.meta.tier !== undefined) item.tier = m.meta.tier;
+    item.contextReq = Array.isArray(m.meta.contextReq) ? m.meta.contextReq : [];
+    item.polarity = m.polarity;
+    item.domain = m.domain;
+    item.domains = [m.domain];
+    item.audience = m.audience;
+    item.cards = m.cards;
+    return item;
+  });
+}
+
+function parseCleanV71Seeds(raw) {
+  const lines = cleanSection(raw, '分支演化伏笔库');
+  const out = [];
+  let seed = null;
+  const finish = () => {
+    if (!seed) return;
+    if (Object.keys(seed.branches).length !== 3) cleanFail(`伏笔 ${seed.id} 分支应为 3`);
+    out.push(seed);
+    seed = null;
+  };
+  for (const line of lines) {
+    const head = line.match(/^#### `(seed_\d+)` · (.+?) `polarity: ([^`]+)` `\[([^\]]+)\]`$/);
+    if (head) {
+      finish();
+      const where = `伏笔 ${head[1]}`;
+      seed = {
+        id: head[1],
+        name: head[2],
+        minDelay: 0,
+        maxDelay: 0,
+        stage1: '',
+        stage2: '',
+        branches: {},
+        domains: [],
+        polarity: cleanPolarity(head[3], where),
+        audience: cleanAudience(head[4], where),
+      };
+      continue;
+    }
+    if (!seed) continue;
+    if (line.startsWith('- 适用域：')) {
+      seed.domains = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    } else if (line.startsWith('- 延迟：')) {
+      const delay = line.match(/^\- 延迟：(\d+)[–-](\d+) 轮$/);
+      if (!delay) cleanFail(`伏笔 ${seed.id} 延迟格式非法`);
+      seed.minDelay = Number(delay[1]);
+      seed.maxDelay = Number(delay[2]);
+    } else if (line.startsWith('- 前兆：')) {
+      seed.stage1 = line.slice('- 前兆：'.length);
+    } else if (line.startsWith('- 延展：')) {
+      seed.stage2 = line.slice('- 延展：'.length);
+    } else if (line.startsWith('- 分支 ')) {
+      const branch = line.match(/^- 分支 `([^`]+)`（[^）]*）：(.*)$/);
+      if (!branch) cleanFail(`伏笔 ${seed.id} 分支格式非法`);
+      seed.branches[branch[1]] = branch[2];
+    }
+  }
+  finish();
+  if (out.length !== 36) cleanFail(`伏笔应为 36，实际 ${out.length}`);
+  return out;
+}
+
+function parseCleanV71TemplatesAndBanks(raw) {
+  const lines = cleanSection(raw, '纯方向组合槽位');
+  const templates = [];
+  const banks = {};
+  let tpl = null;
+  let bankName = null;
+  const finishTemplate = () => {
+    if (!tpl) return;
+    if (!tpl.template) cleanFail(`模板 ${tpl.id} 缺少模板正文`);
+    templates.push(tpl);
+    tpl = null;
+  };
+  const finishBank = (words) => {
+    if (bankName === null) return;
+    const list = words.split('｜').map((w) => w.trim()).filter(Boolean);
+    if (list.length === 0) cleanFail(`词表 ${bankName} 为空`);
+    banks[bankName] = list;
+    bankName = null;
+  };
+  let pendingWords = null;
+  for (const line of lines) {
+    if (line.startsWith('### 隔离词表')) {
+      finishTemplate();
+      continue;
+    }
+    const tplHead = line.match(/^### `(tpl_\d+)` · (.+?) · (.+?) `polarity: ([^`]+)` `\[([^\]]+)\]`$/);
+    if (tplHead) {
+      finishTemplate();
+      const where = `模板 ${tplHead[1]}`;
+      tpl = {
+        id: tplHead[1],
+        index: Number(tplHead[1].slice(4)),
+        name: tplHead[2],
+        sentence: tplHead[3],
+        domains: [],
+        allowSolo: false,
+        template: '',
+        polarity: cleanPolarity(tplHead[4], where),
+        audience: cleanAudience(tplHead[5], where),
+      };
+      continue;
+    }
+    if (tpl) {
+      if (line.startsWith('<!-- template-meta ')) {
+        const meta = cleanJsonMeta(line, 'template-meta', `模板 ${tpl.id}`);
+        tpl.domains = meta.domains || [];
+        tpl.allowSolo = meta.allowSolo === true;
+      } else if (line.startsWith('- 模板：')) {
+        tpl.template = line.slice('- 模板：'.length);
+      }
+      continue;
+    }
+    if (line.startsWith('#### ')) {
+      finishTemplate();
+      finishBank(pendingWords || '');
+      pendingWords = null;
+      const bankHead = line.match(/^#### (.+?)（\d+ 词）$/);
+      if (!bankHead) cleanFail(`词表标题非法：${line}`);
+      bankName = bankHead[1];
+      continue;
+    }
+    if (bankName !== null) {
+      if (line.trim() === '') {
+        finishBank(pendingWords || '');
+        pendingWords = null;
+      } else if (pendingWords === null) {
+        pendingWords = line;
+      }
+    }
+  }
+  finishTemplate();
+  finishBank(pendingWords || '');
+  if (templates.length !== 36) cleanFail(`模板应为 36，实际 ${templates.length}`);
+  if (Object.keys(banks).length !== 28) cleanFail(`词表应为 28，实际 ${Object.keys(banks).length}`);
+  return { templates, banks };
+}
+
+function parseCleanV71Furnace(raw) {
+  const lines = cleanSection(raw, '灵感熔炉');
+  const out = {};
+  let track = null;
+  let side = null;
+  const finish = () => {
+    if (!track) return;
+    if (track.action.length !== track.actionGroups.length || track.image.length !== track.imageGroups.length) {
+      cleanFail(`熔炉 ${track.key} 分组错位`);
+    }
+    const item = {
+      action: track.action,
+      image: track.image,
+      actionGroups: track.actionGroups,
+      imageGroups: track.imageGroups,
+      ...track.meta,
+    };
+    out[track.key] = item;
+    track = null;
+    side = null;
+  };
+  for (const line of lines) {
+    const head = line.match(/^### `([a-z_]+)` · .+$/);
+    if (head) {
+      finish();
+      track = { key: head[1], action: [], image: [], actionGroups: [], imageGroups: [], meta: null };
+      continue;
+    }
+    if (!track) continue;
+    if (track.meta === null) {
+      if (line.startsWith('<!-- furnace-meta ')) {
+        track.meta = cleanJsonMeta(line, 'furnace-meta', `熔炉 ${track.key}`);
+        cleanPolarity(track.meta.polarity, `熔炉 ${track.key}`);
+        cleanAudience(track.meta.audience, `熔炉 ${track.key}`);
+        continue;
+      }
+      if (line.trim() !== '') cleanFail(`熔炉 ${track.key} 缺少 furnace-meta`);
+    }
+    if (line.startsWith('- 左轴（动作）：')) {
+      side = 'action';
+      continue;
+    }
+    if (line.startsWith('- 右轴（意象）：')) {
+      side = 'image';
+      continue;
+    }
+    if (!side) continue;
+    const row = line.match(/^\s+- `(G\d)`：(.*)$/);
+    if (row) {
+      const words = row[2].split('｜').map((w) => w.trim()).filter(Boolean);
+      track[side].push(...words);
+      track[`${side}Groups`].push(...words.map(() => row[1]));
+    }
+  }
+  finish();
+  const keys = Object.keys(out);
+  if (keys.length !== 8) cleanFail(`熔炉应为 8 轨，实际 ${keys.length}`);
+  for (const key of keys) {
+    for (const sideName of ['action', 'image']) {
+      const groups = new Set(out[key][`${sideName}Groups`]);
+      if (groups.size !== 4) cleanFail(`熔炉 ${key}.${sideName} 应有 4 个语义子组`);
+    }
   }
   return out;
 }
 
-// 熔炉语义分组：4 条轨道共用「每轨一套 G1–G4 语义命名空间」，左右词表同空间才可能真正筛掉同义组合。
-const FURNACE_LABEL_GROUPS = { 攻势: 'G1', 空间: 'G1', 防反: 'G2', 节奏: 'G2', 智谋: 'G3', 机制: 'G3', 变局: 'G4', 外力: 'G4' };
-
-const FURNACE_GROUP_RULES = {
-  general: [
-    { group: 'G1', words: ['试探', '打断', '反驳', '炫耀', '追问', '起哄', '凑近', '赌气', '反撩', '越界', '邀约', '较劲', '抢先', '直球', '催', '挑逗', '逼问', '抢白', '压上', '争', '主动', '挑衅', '打趣', '怼', '停顿', '逼近', '抢先', '邀'] },
-    { group: 'G2', words: ['掩饰', '迁就', '偏离', '借口', '藏匿', '迟到', '顺手', '妥协', '退让', '偷懒', '冷落', '装傻', '认输', '圆场', '兜底', '默许', '放水', '解围', '缓和', '回避', '躲闪', '压声', '缓冲', '迟疑'] },
-    { group: 'G3', words: ['遗忘', '误判', '跑题', '失手', '改口', '破功', '偶遇', '打听', '旁观', '转移', '模仿', '拆台', '插话', '错位', '恍惚', '愣', '混淆', '反将', '卖关子', '误解', '破绽'] },
-    { group: 'G4', words: ['交换', '兑现', '归还', '重逢', '收尾', '阻拦', '暗示', '护短', '陪伴', '照顾', '偏袒', '托付', '撮合', '分享', '留白', '偏心', '默契', '余波', '回声', '归属', '安全感', '占有欲', '共犯感'] },
-  ],
-  intimate: [
-    { group: 'G1', words: ['体温', '温差', '掌心', '阻力', '包裹', '紧致', '贴合', '按压', '扣腕', '轻咬', '湿热', '水光', '温存', '依偎', '缠绕', '轻颤', '酸软', '发烫', '触碰', '触感'] },
-    { group: 'G2', words: ['呼吸', '喘息', '吐息', '鼻息', '低吟', '颤音', '声线', '沙哑', '低语', '压声', '听觉', '昵称', '心跳', '脉搏', '催'] },
-    { group: 'G3', words: ['羞耻', '克制', '松动', '依赖', '占有', '偏爱', '纵容', '默许', '倦怠', '安抚', '贪恋', '沉沦', '失守', '破防', '迎合', '主导', '妥协', '迷恋', '珍视', '反差'] },
-    { group: 'G4', words: ['节奏', '潮汐', '余韵', '临界', '张力', '气息', '私密', '清晨', '余温', '怀抱', '盲区', '暗光', '失焦', '停顿', '放缓', '加深', '翻转', '缓神', '复燃', '缠绵', '寸止', '轻磨', '试探', '挑逗', '诱哄', '忍耐', '索求', '越界', '遮蔽', '藏匿', '失神', '遮掩'] },
-  ],
-  dramatic: [
-    { group: 'G1', words: ['对峙', '质疑', '制衡', '承压', '立威', '揭露', '打破', '交换', '抉择', '割舍', '退让', '坚守', '守护', '护短', '破局', '直面', '确认', '剖白'] },
-    { group: 'G2', words: ['信任', '托付', '接纳', '倾听', '体谅', '和解', '成全', '释怀', '袒露', '坦诚', '依赖', '共谋', '共生', '平视'] },
-    { group: 'G3', words: ['筹码', '谎言', '真相', '面具', '铠甲', '承诺', '代价', '立场', '尊严', '时间', '遗憾', '归属', '自由', '秘密', '分歧', '因果', '宿命', '秩序', '偏见', '滤镜', '脆弱', '担当', '勇气', '危机', '转机', '暗流', '平衡'] },
-    { group: 'G4', words: ['沉默', '留白', '回望', '余韵', '微光', '余生', '牵绊', '真心', '默契', '界限', '退路', '软肋', '执念', '孤独', '底线', '旧伤'] },
-  ],
-  combat: [
-    { group: 'G1', words: ['强攻', '突袭', '佯攻', '压制', '连击', '破防', '抢先', '奇袭', '追击', '截断', '死角', '高地', '掩体', '退路', '狭道', '视野', '落差', '距离', '阴影', '障碍'] },
-    { group: 'G2', words: ['格挡', '卸力', '闪避', '反制', '借力', '诱敌', '卖绽', '拖延', '固守', '脱身', '先手', '空档', '冷却', '错拍', '倒计时', '余波', '重心', '耐力', '破绽', '临界'] },
-    { group: 'G3', words: ['试探', '诈招', '设局', '破译', '洞察', '预判', '伪装', '声东', '反杀', '掀桌', '规则', '盲区', '代价', '克制', '底牌', '弱点', '陷阱', '变量', '反噬', '伏笔'] },
-    { group: 'G4', words: ['换位', '掩护', '合围', '护短', '止损', '赌命', '借势', '破局', '撤退', '留手', '声响', '光线', '烟尘', '风向', '第三方', '人质', '筹码', '情报', '巧合', '天时'] },
-  ],
-};
-
-function resolveFurnaceGroup(trackKey, label, word, index) {
-  const tagged = label.match(/·(攻势|防反|智谋|变局|空间|节奏|机制|外力)$/);
-  if (tagged) return FURNACE_LABEL_GROUPS[tagged[1]] || 'G1';
-  for (const rule of FURNACE_GROUP_RULES[trackKey] || []) {
-    if (rule.words.includes(word)) return rule.group;
-  }
-  return `G${(index % 4) + 1}`;
-}
-
-function newFurnaceTrack() {
-  return { action: [], image: [], actionGroups: [], imageGroups: [] };
-}
-
-function buildSingleTurnAssets(singleRewriteLog) {
-  const raw3 = DAILY_LAYERS.single_v50;
-  const lines = raw3.split(/\r?\n/);
-
-  const gravityDimensions = [];
-  const modules = [];
-  const delayedSeeds = [];
-  const slotTemplates = [];
-  const slotBanks = {};
-  const furnace = { general: newFurnaceTrack(), intimate: newFurnaceTrack(), dramatic: newFurnaceTrack(), combat: newFurnaceTrack() };
-
-  let section = '';
-  let currentMod = null;
-  let currentSubsection = '';
-  let furnaceTrack = '';
-  for (const line of lines) {
-    if (/^##\s+一、/.test(line)) { section = 'gravity'; continue; }
-    if (/^##\s+二、/.test(line)) { section = 'modules'; continue; }
-    if (/^##\s+三、/.test(line)) { section = 'seeds'; currentMod = null; continue; }
-    if (/^##\s+四、/.test(line)) { section = 'slots'; continue; }
-    if (/^##\s+五、/.test(line)) { section = 'furnace'; continue; }
-    if (/^##\s+六、/.test(line)) { section = 'done'; continue; }
-
-    if (section === 'gravity') {
-      const gm = line.match(/^\|\s*`(F\d{2})`\s*\|\s*\*\*([^*]+)\*\*\s*\|\s*(\d+%)\s*\|\s*(.+?)\s*\|$/);
-      if (gm) {
-        const guide = gm[4].trim();
-        const item = { id: gm[1], name: gm[2].trim(), weight: Number(gm[3].replace('%', '')), guide };
-        if (guide.includes('minTurn: 6') || MEMORY_DETECT_RE.test(guide)) item.minTurn = 6;
-        gravityDimensions.push(item);
-      }
-    } else if (section === 'modules') {
-      const modHead = line.match(/^###\s+([①-⑰])\s+(?:【新增】)?(.+?)\s*（`([a-z_]+)`\s*·\s*\d+\s*条）/);
-      if (modHead) {
-        const meta = SINGLE_MODULE_ORDER.find((m) => m.id === modHead[3]);
-        if (!meta) throw new Error(`Unknown single turn module: ${modHead[3]}`);
-        currentMod = {
-          id: meta.id, num: meta.num, name: meta.name, icon: meta.icon, color: meta.color,
-          category: meta.category, safeRandom: meta.safeRandom,
-          contextReq: [...(meta.contextReq || [])],
-          ...(meta.tier ? { tier: meta.tier } : {}),
-          cards: [],
-        };
-        currentSubsection = '';
-        modules.push(currentMod);
-        continue;
-      }
-      if (currentMod) {
-        const subHead = line.match(/^####\s+([A-E])\.\s/);
-        if (subHead) { currentSubsection = subHead[1]; continue; }
-        const cardMatch = line.match(/^(\d+)\.\s+\*\*`([^`]+)`\s*(.+?)\*\*(?:（`([^`]+)`）)?：(.+)$/);
-        if (cardMatch) {
-          currentMod.cards.push(parseSingleTurnCard(cardMatch, currentMod, currentSubsection, singleRewriteLog));
-        }
-      }
-    } else if (section === 'seeds') {
-      const sm = line.match(/^\|\s*`(seed_\d+)`\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|$/);
-      if (sm) {
-        const [minD, maxD] = sm[3].trim().replace(/轮/, '').trim().split(/[–-]/).map((n) => Number(n.trim()));
-        delayedSeeds.push({
-          id: sm[1].trim(), name: sm[2].trim(), minDelay: minD, maxDelay: maxD,
-          stage1: applySingleTurnReplacements(sm[4].trim()),
-          stage2: applySingleTurnReplacements(sm[5].trim()),
-        });
-      }
-    } else if (section === 'slots') {
-      const tm = line.match(/^模板\s*(\d+)（([^）]+)）：(.+)$/);
-      if (tm) {
-        const name = tm[2].trim();
-        let tier = 'general';
-        if (name.includes('擦边') || name.includes('隐秘刺激')) tier = 'edge_tease';
-        else if (name.includes('亲密') || name.includes('破防与余韵')) tier = 'nsfw_play';
-        else if (name.includes('纯爱') || name.includes('灵魂')) tier = 'dramatic';
-        else if (name.includes('战术') || name.includes('初遇')) tier = 'combat';
-        slotTemplates.push({ id: `tpl_${String(tm[1]).padStart(2, '0')}`, index: Number(tm[1]), name, tier, template: tm[3].trim() });
-      }
-      const bm = line.match(/^\s*\*\s+\*\*`([^`]+)`（\d+\s*词）\*\*：(.+)$/);
-      if (bm) {
-        const name = bm[1].trim();
-        const words = bm[2].split('｜').map((w) => applySingleTurnReplacements(w.trim())).filter(Boolean);
-        slotBanks[name] = (slotBanks[name] || []).concat(words);
-      }
-    } else if (section === 'furnace') {
-      if (line.includes('通用日常')) { furnaceTrack = 'general'; continue; }
-      if (line.includes('擦边 / 亲密')) { furnaceTrack = 'intimate'; continue; }
-      if (line.includes('深情与戏剧')) { furnaceTrack = 'dramatic'; continue; }
-      if (line.includes('战术与奇遇')) { furnaceTrack = 'combat'; continue; }
-      const fm = line.match(/^\s*\*\s+\*\*([^*（]+)（\d+）\*\*：(.+)$/);
-      if (fm && furnaceTrack) {
-        const label = fm[1].trim();
-        const words = fm[2].split('、').map((w) => w.trim()).filter(Boolean);
-        // 分组后缀（如「·节奏」）不参与左右侧判定，只看词表本体名。
-        const bankLabel = label.split('·')[0];
-        const side = /动作|节奏|心境/.test(bankLabel) ? 'action' : 'image';
-        const track = furnace[furnaceTrack];
-        for (const word of words) {
-          const idx = track[side].length;
-          track[side].push(word);
-          track[`${side}Groups`].push(resolveFurnaceGroup(furnaceTrack, label, word, idx));
-        }
-      }
-    }
-  }
-
-  return { gravityDimensions, modules, delayedSeeds, slotTemplates, slotBanks, furnace };
-}
-
-// ---------- v5.2 日常多元化补充包（第 18 模块 / 减法禁令 / 错频对撞 / 伏笔三分支） ----------
-
-/**
- * 24 条减法禁令的精简定稿：补充包原表标注 ≤20 字，任务书要求 ≤18 字。
- * 只去冗余、不改语义，绝不引入任何字数 / 篇幅 / 玩家视角限制。
- */
-const SUBTRACTION_REWRITES = {
-  sub_01: '禁止彻底解开当前误会，留到下一拍。',
-  sub_02: '不急着道歉圆场，允许保留小固执。',
-  sub_03: '悬念钩子不急于揭底，保留未尽感。',
-  sub_04: '不强行达成共识，允许保留半步分歧。',
-  sub_05: '禁止旁白解释动机，情绪只借动作透出。',
-  sub_06: '少写内心独白，多留外部细节与对话。',
-  sub_07: '禁止点破角色在害羞、吃醋或紧张。',
-  sub_08: '不给行为贴性格标签，让反应自己说话。',
-  sub_09: '用极小的停顿或视线变化代替情绪总结。',
-  sub_10: '不必急着顺从配合，先按自己念头回应。',
-  sub_11: '允许对无关话题敷衍或慢半拍接话。',
-  sub_12: '禁止像客服一样列举选项供挑选。',
-  sub_13: '保持自身节奏，不必立刻接住所有话茬。',
-  sub_14: '允许带一点无伤大雅的小私心或小脾气。',
-  sub_15: '收尾禁止总结人生道理或强行抒情升华。',
-  sub_16: '收尾停在具体日常动作或半句话上。',
-  sub_17: '禁止空洞华丽排比堆砌氛围，保持克制。',
-  sub_18: '删掉“一切美好”感叹只留真实细节。',
-  sub_19: '不强行拔高小插曲的深意，点到即止。',
-  sub_20: '允许几秒没人接话的安静，不必填满。',
-  sub_21: '只聚焦眼下微互动，不额外节外生枝。',
-  sub_22: '放慢推进速度，不急着切下一阶段。',
-  sub_23: '话留三分，把解读空间留给下一轮。',
-  sub_24: '压低夸张度，用平淡接地气的口吻演。',
-};
-
-/**
- * v6.0 新增 16 条的精简定稿：补充包原文 ≤20 字，运行时上限是 18 字（MAX_SUBTRACTION_CHARS）。
- * 只压字数、不改语义，绝不引入任何玩家视角 / 篇幅限制。
- */
-const V60_SUBTRACTION_REWRITES = {
-  sub_25: '只凭可见言行回应，不读心猜未说心理。',
-  sub_26: '不得知晓自己不在场时的细节。',
-  sub_27: '允许误解意图，不必每次都秒懂。',
-  sub_28: '旁白不剧透角色未表露的真相。',
-  sub_29: '别用旁白像说明书一样拆解招式。',
-  sub_30: '不许一回合碾压终结，留出反制空隙。',
-  sub_31: '对手不许自爆底牌或长篇宣言。',
-  sub_32: '写出真实的体力消耗与环境阻力。',
-  sub_33: '不点破异常真相，只留感官违和。',
-  sub_34: '别堆砌吓人形容词，用具体错位立寒意。',
-  sub_35: '不许角色立刻用科学解释强行安抚。',
-  sub_36: '配角不许当背景板，给出独立态度。',
-  sub_37: '不许机械轮流发言，允许自然插话。',
-  sub_38: '不许跳过铺垫直接快进，放慢焦距。',
-  sub_39: '不许抹平性格变成套路顺从台词。',
-  sub_40: '峰值后不许立刻跳切，留出缓神余韵。',
-};
-
-/** 减法禁令的分类短标签（X-Ray / 挂件展示用）。 */
-const SUBTRACTION_LABELS = {
-  sub_01: '秒解冲突', sub_02: '秒解冲突', sub_03: '秒解冲突', sub_04: '秒解冲突',
-  sub_05: '心理说明书', sub_06: '心理说明书', sub_07: '心理说明书', sub_08: '心理说明书', sub_09: '心理说明书',
-  sub_10: '客服顺从', sub_11: '客服顺从', sub_12: '客服顺从', sub_13: '客服顺从', sub_14: '客服顺从',
-  sub_15: '强行升华', sub_16: '强行升华', sub_17: '强行升华', sub_18: '强行升华', sub_19: '强行升华',
-  sub_20: '回复过满', sub_21: '回复过满', sub_22: '回复过满', sub_23: '回复过满', sub_24: '回复过满',
-};
-
-/** 24 条病症诊断句：供决策模型 B 区判断「上一楼是否犯了该毛病」。 */
-const SUBTRACTION_SYMPTOMS = {
-  sub_01: '把当前误会或小别扭一次性彻底解开了。',
-  sub_02: '急着道歉圆场，抹平了本该保留的小固执。',
-  sub_03: '悬念或好奇钩子被急于揭底，未尽感消失。',
-  sub_04: '双方被写成完全一致，没有保留半步分歧。',
-  sub_05: '旁白直接解释了角色的动机或情绪。',
-  sub_06: '内心独白过多，挤掉了外部细节与对话。',
-  sub_07: '旁白直接点破角色正在害羞、吃醋或紧张。',
-  sub_08: '给角色行为贴了性格标签，而非让反应自己说话。',
-  sub_09: '用一句情绪总结收尾，而非停顿或视线变化。',
-  sub_10: '角色急着顺从配合，没有先按自己的念头回应。',
-  sub_11: '角色对无关话题也全力接话，毫无敷衍或慢半拍。',
-  sub_12: '角色像客服一样列举选项供人挑选。',
-  sub_13: '角色丢掉自身节奏，立刻接住了所有话茬。',
-  sub_14: '角色过于无害完美，没有一点私心或小脾气。',
-  sub_15: '收尾总结了人生道理或强行抒情升华。',
-  sub_16: '收尾落在抽象感慨，而非具体动作或半句话。',
-  sub_17: '用空洞华丽的排比堆砌氛围。',
-  sub_18: '出现“一切都很美好”式的空泛感叹。',
-  sub_19: '把小插曲强行拔高成深刻意义。',
-  sub_20: '台词写得太满，没有留白或安静。',
-  sub_21: '节外生枝，没有聚焦眼下这一处微互动。',
-  sub_22: '推进过快，急着替场景切换下一阶段。',
-  sub_23: '把话说完说尽，没给下一轮留接球空间。',
-  sub_24: '戏剧夸张度太高，口吻不够平淡接地气。',
-};
-
-/** 减法禁令绝不允许夹带字数 / 篇幅 / 玩家视角类越权条款。 */
-const FORBIDDEN_SUBTRACTION_RE = /(\d+\s*字|字数|篇幅|不超过.{0,4}字|玩家视角|代写玩家|禁止玩家)/;
-
-function parseModuleIdList(cell) {
-  return [...String(cell || '').matchAll(/`([a-z_]+)`/g)].map((m) => m[1]);
-}
-
-/**
- * 解析 v5.2 补充包：第 18 模块 24 卡、24 条减法、8 套错频、16 套三分支伏笔。
- * 纯本地 Markdown 解析，产物直接并入 data/*.json。
- */
-function buildDailyV52Assets(singleRewriteLog) {
-  const raw = DAILY_LAYERS.daily_v52;
-  const meta = SINGLE_MODULE_ORDER.find((m) => m.id === 'banter_turn');
-  if (!meta) throw new Error('banter_turn module meta missing');
-  const banterModule = {
-    id: meta.id, num: meta.num, name: meta.name, icon: meta.icon, color: meta.color,
-    category: meta.category, safeRandom: meta.safeRandom, contextReq: [], cards: [],
+function parseCleanV71Constraints(raw) {
+  const lines = cleanSection(raw, '导演减法层');
+  const out = [];
+  let item = null;
+  let hasMeta = false;
+  const finish = () => {
+    if (!item) return;
+    if (!hasMeta) cleanFail(`减法 ${item.id} 缺少 constraint-meta`);
+    out.push(item);
+    item = null;
+    hasMeta = false;
   };
-  const contrastFormulas = [];
-  const negativeConstraints = [];
-  const seedBranches = {};
-  let mode = '';
-
-  for (const line of raw.split(/\r?\n/)) {
-    if (/^##\s+一、/.test(line)) { mode = 'banter'; continue; }
-    if (/^##\s+二、/.test(line)) { mode = 'subtractions'; continue; }
-    if (/^##\s+三、/.test(line)) { mode = 'contrast'; continue; }
-    if (/^##\s+四、/.test(line)) { mode = 'seedBranches'; continue; }
-    if (/^##\s+五、/.test(line)) { mode = 'done'; continue; }
-
-    if (mode === 'banter') {
-      const cardMatch = line.match(/^(\d+)\.\s+\*\*`([^`]+)`\s*(.+?)\*\*(?:（`([^`]+)`）)?：(.+)$/);
-      if (cardMatch) banterModule.cards.push(parseSingleTurnCard(cardMatch, banterModule, '', singleRewriteLog));
-      continue;
-    }
-
-    if (mode === 'subtractions') {
-      const row = line.match(/^\|\s*`(sub_\d+)`\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|$/);
-      if (!row) continue;
-      const id = row[1];
-      const constraintText = SUBTRACTION_REWRITES[id];
-      const label = SUBTRACTION_LABELS[id];
-      const symptomPrompt = SUBTRACTION_SYMPTOMS[id];
-      if (!constraintText || !label || !symptomPrompt) throw new Error(`Subtraction ${id} missing rewrite/label/symptom`);
-      if (constraintText.length > 18) throw new Error(`Subtraction ${id} too long: ${constraintText.length}`);
-      if (FORBIDDEN_SUBTRACTION_RE.test(constraintText)) throw new Error(`Subtraction ${id} contains forbidden clause`);
-      negativeConstraints.push({
-        id,
-        label,
-        symptomPrompt,
-        constraintText,
-        excludeModules: parseModuleIdList(row[4]),
-      });
-      continue;
-    }
-
-    if (mode === 'contrast') {
-      const row = line.match(/^\|\s*`(dis_\d+)`\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|$/);
-      if (!row) continue;
-      contrastFormulas.push({
-        id: row[1],
-        title: row[2].replace(/\*\*/g, '').trim(),
-        container: row[3].trim(),
-        payload: row[4].trim(),
-        cue: row[5].trim(),
-        tags: parseModuleIdList(row[6]),
-      });
-      continue;
-    }
-
-    if (mode === 'seedBranches') {
-      const row = line.match(/^\|\s*`(seed_\d+)`\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|$/);
-      if (!row) continue;
-      seedBranches[row[1]] = {
-        warm: row[5].trim(),
-        comedic: row[6].trim(),
-        suspense: row[7].trim(),
-      };
-    }
-  }
-
-  if (banterModule.cards.length !== 24) throw new Error(`banter_turn cards mismatch: ${banterModule.cards.length}`);
-  if (contrastFormulas.length !== 8) throw new Error(`contrast formulas mismatch: ${contrastFormulas.length}`);
-  if (negativeConstraints.length !== 24) throw new Error(`negative constraints mismatch: ${negativeConstraints.length}`);
-  if (Object.keys(seedBranches).length !== 16) throw new Error(`seed branch sets mismatch: ${Object.keys(seedBranches).length}`);
-  return { banterModule, contrastFormulas, negativeConstraints, seedBranches };
-}
-
-// ---------- v6.0 全域升级层（16 维 / 6 新模块 / 30 槽位 / 7 熔炉 / 12 伏笔 / 16 减法 / 8 错频） ----------
-
-const V60_FURNACE_KEYS = ['general', 'intimate', 'dramatic', 'combat', 'journey', 'social', 'craft'];
-
-/** 词库文档与运行时常量的命名对齐（仅此一处历史拼写差异）。 */
-const V60_MODULE_ID_ALIAS = { social_facade: 'social_mask', survival_eerie: 'crisis_eerie' };
-
-function splitTableRow(line) {
-  return line.split('|').map((c) => c.trim()).filter((cell, i, arr) => !(i === 0 || i === arr.length - 1));
-}
-
-function buildDailyV60Assets(singleRewriteLog, legacy = {}) {
-  const raw = DAILY_LAYERS.daily_v60;
-  if (!raw) throw new Error('lexicon_daily_pure.md 缺少 FD_SOURCE:daily_v60 段');
-
-  const gravityExtra = [];
-  const modules = [];
-  const soloExtra = [];
-  const seeds = [];
-  const constraints = [];
-  const contrastFormulas = [];
-  let slotTemplates = [];
-  const slotBanks = {};
-  const furnace = {};
-
-  let mode = '';
-  let current = null;
-  let soloMode = false;
-  let furnaceTrack = null;
-  let furnaceAxis = null;
-  let furnaceGroup = null;
-  const furnaceAxisIndex = { action: 0, image: 0 };
-
-  for (const line of raw.split(/\r?\n/)) {
-    if (/^##\s+一、/.test(line)) { mode = 'gravity'; soloMode = false; continue; }
-    if (/^##\s+二、/.test(line)) { mode = 'modules'; continue; }
-    if (/^##\s+三、/.test(line)) { mode = 'slots'; continue; }
-    if (/^##\s+四、/.test(line)) { mode = 'furnace'; continue; }
-    if (/^##\s+五、/.test(line)) { mode = 'seeds'; continue; }
-    if (/^##\s+六、/.test(line)) { mode = 'subtractions'; continue; }
-    if (/^##\s+七、/.test(line)) { mode = 'contrast'; continue; }
-    if (/^##\s+/.test(line)) { mode = 'done'; continue; }
-
-    if (mode === 'gravity') {
-      const m = line.match(/^(1[3-6])\.\s+\*\*(.+?)\*\*：(.+)$/);
-      if (m) gravityExtra.push({ id: `F${String(m[1]).padStart(2, '0')}`, name: m[2].trim(), weight: 8, guide: m[3].trim() });
-      continue;
-    }
-
-    if (mode === 'modules') {
-      if (/^###\s+补齐 ⑰/.test(line)) { soloMode = true; current = null; continue; }
-      const head = line.match(/^###\s+([①-㉔])\s+(.+?)（`([a-z_]+)`\s*·\s*(\d+)\s*条(?:\s*·\s*归属\s*`([a-z_]+)`)?）\s*$/);
-      if (head) {
-        soloMode = false;
-        const moduleId = V60_MODULE_ID_ALIAS[head[3]] || head[3];
-        const meta = SINGLE_MODULE_ORDER.find((x) => x.id === moduleId);
-        if (!meta) throw new Error(`Unknown v6 module: ${head[3]}`);
-        current = {
-          id: meta.id, num: meta.num, name: meta.name, icon: meta.icon, color: meta.color,
-          category: meta.category, safeRandom: meta.safeRandom, contextReq: [...(meta.contextReq || [])],
-          domain: meta.domain || head[5] || '',
-          cards: [],
-        };
-        modules.push(current);
-        continue;
-      }
-      const item = line.match(/^(\d+)\.\s+\*\*(.+?)\*\*：(.+)$/);
-      if (item && soloMode) { soloExtra.push({ index: Number(item[1]), title: item[2].trim(), body: item[3].trim() }); continue; }
-      if (item && current) {
-        const title = item[2].trim();
-        const body = applySingleTurnReplacements(item[3].trim());
-        const idx = Number(item[1]);
-        current.cards.push({
-          id: `${current.id}_${String(idx).padStart(2, '0')}`,
-          index: idx,
-          moduleId: current.id,
-          level: 'L1',
-          intensity: 1,
-          mood: '轻松',
-          subtags: [],
-          motifs: deriveMotifs(`${title}${body}`),
-          title,
-          text: body,
-          contextReq: [...current.contextReq],
-        });
-        if (`${title}：${body}` !== `${item[2]}：${item[3]}`) {
-          singleRewriteLog.push({ key: `${current.id}#${idx}`, from: `${item[2]}：${item[3]}`, to: `${title}：${body}` });
-        }
-      }
-      continue;
-    }
-
-    if (mode === 'slots') {
-      const tpl = line.match(/^(\d+)\.\s+`\[([a-z]+)\]`\s+\*\*(.+?)（(.+?)）\*\*：(.+)$/);
-      if (tpl) {
-        const name = tpl[3].trim();
-        slotTemplates.push({
-          id: `tpl_${String(tpl[1]).padStart(2, '0')}`,
-          index: Number(tpl[1]),
-          name,
-          sentence: tpl[4].trim(),
-          domains: [tpl[2]],
-          // 纯独处态只允许不依赖第二人在场的模板（多人 / 亲密 / 博弈类一律排除）。
-          allowSolo: !/群像|修罗场|博弈|对撞|亲密|擦边|社交|权力|暗面|裂痕|共事|师徒|暧昧/.test(name),
-          template: tpl[5].trim(),
-        });
-        continue;
-      }
-      const bankHead = line.match(/^####\s+(\d+)\.\s+(.+)$/);
-      if (bankHead) {
-        const packIndex = Number(bankHead[1]);
-        const name = bankHead[2].trim();
-        const legacyName = { 15: '擦边力场', 16: '亲密节奏向量', 17: '感官与破防信号', 18: '战术变数' }[packIndex];
-        if (legacyName) {
-          const words = legacy.slotBanks?.[legacyName];
-          if (!words?.length) throw new Error(`缺少旧词表 ${legacyName}`);
-          slotBanks[name] = [...words];
-        } else {
-          slotBanks[name] = [];
-        }
-        continue;
-      }
-      if (/^[^ *#\-|].*｜/.test(line)) {
-        const name = Object.keys(slotBanks).pop();
-        if (name && slotBanks[name].length === 0) {
-          slotBanks[name] = line.split('｜').map((w) => applySingleTurnReplacements(w.trim())).filter(Boolean);
-        }
-      }
-      continue;
-    }
-
-    if (mode === 'furnace') {
-      const head = line.match(/^###\s+轨\s+(\d+)\s*·\s*(.+?)（(?:重构|新增|保留原样)[^）]*`([a-z/ ]+)`[^）]*）\s*$/);
-      if (head) {
-        const slot = Number(head[1]) - 1;
-        const key = V60_FURNACE_KEYS[slot];
-        furnaceTrack = { key, domains: head[3].trim().split('/').map((d) => d.trim()) };
-        furnaceAxis = null;
-        furnaceGroup = null;
-        furnaceAxisIndex.action = 0;
-        furnaceAxisIndex.image = 0;
-        if (key === 'combat' && legacy.furnace?.combat) {
-          furnace[key] = legacy.furnace.combat;
-        } else {
-          furnace[key] = { ...newFurnaceTrack(), domains: furnaceTrack.domains };
-        }
-        continue;
-      }
-      if (!furnaceTrack || !furnace[furnaceTrack.key]) continue;
-      const axis = line.match(/^\* \*\*(左轴|右轴) · (.+?)（\d+×\d+）\*\*/);
-      if (axis) { furnaceAxis = /左轴/.test(axis[1]) ? 'action' : 'image'; furnaceGroup = null; continue; }
-      const group = line.match(/^\s+\* `([^`]+)`：(.*)$/);
-      if (group && furnaceAxis) {
-        furnaceGroup = group[1].trim();
-        // 子分组按轴内位置映射到共享的 G1–G4：左右同号即同一语义槽，抽词时被避开。
-        const gid = `G${(furnaceAxisIndex[furnaceAxis] % 4) + 1}`;
-        furnaceAxisIndex[furnaceAxis] += 1;
-        const track = furnace[furnaceTrack.key];
-        for (const word of group[2].split('｜').map((w) => w.trim()).filter(Boolean)) {
-          track[furnaceAxis].push(word);
-          track[`${furnaceAxis}Groups`].push(gid);
-        }
-        continue;
-      }
-      if (/^\*\s*完整保留现有/.test(line)) {
-        furnace[furnaceTrack.key] = legacy.furnace.combat;
-      }
-      continue;
-    }
-
-    if (mode === 'seeds') {
-      const row = line.match(/^\|\s*`(seed_\d+)`\s*\|/);
-      if (!row) continue;
-      const cells = splitTableRow(line);
-      const [, domainCell, name, delay, stage1, branchA, branchB, branchC] = cells;
-      const [minD, maxD] = String(delay).replace(/轮/, '').split(/[–-]/).map((n) => Number(n.trim()));
-      seeds.push({
-        id: cells[0].replace(/`/g, ''),
-        name,
-        minDelay: minD,
-        maxDelay: Number.isFinite(maxD) ? maxD : minD,
-        stage1: applySingleTurnReplacements(stage1),
-        stage2: applySingleTurnReplacements(branchA),
-        domains: [domainCell.replace(/`/g, '')],
-        branches: {
-          warm: applySingleTurnReplacements(branchA),
-          comedic: applySingleTurnReplacements(branchB),
-          suspense: applySingleTurnReplacements(branchC),
-        },
-      });
-      continue;
-    }
-
-    if (mode === 'subtractions') {
-      const row = line.match(/^\|\s*`(sub_\d+)`\s*\|/);
-      if (!row) continue;
-      const [idCell, domainCell, category, text, symptom] = splitTableRow(line);
-      const id = idCell.replace(/`/g, '');
-      const domain = domainCell.replace(/`/g, '');
-      const constraintText = V60_SUBTRACTION_REWRITES[id] || text.trim();
-      if (constraintText.length > 18) throw new Error(`v6 减法 ${id} 超 18 字：${constraintText.length}`);
-      if (FORBIDDEN_SUBTRACTION_RE.test(constraintText)) throw new Error(`v6 减法 ${id} 含字数/越权限制`);
-      constraints.push({
-        id,
-        label: category.trim(),
-        symptomPrompt: symptom.trim(),
-        constraintText,
+  for (const line of lines) {
+    const head = line.match(/^- `(sub_\d+)` · (.+?) `polarity: ([^`]+)` `\[([^\]]+)\]`$/);
+    if (head) {
+      finish();
+      const where = `减法 ${head[1]}`;
+      item = {
+        id: head[1],
+        label: head[2],
+        symptomPrompt: '',
+        constraintText: '',
         excludeModules: [],
-        domains: [domain === 'all' ? '*' : domain],
-      });
+        polarity: cleanPolarity(head[3], where),
+        audience: cleanAudience(head[4], where),
+        domains: [],
+      };
       continue;
     }
-
-    if (mode === 'contrast') {
-      const row = line.match(/^\|\s*`(dis_\d+)`\s*\|/);
-      if (!row) continue;
-      const [idCell, domainCell, nameCell, container, payload, cue] = splitTableRow(line);
-      contrastFormulas.push({
-        id: idCell.replace(/`/g, ''),
-        title: nameCell.replace(/\*\*/g, '').trim(),
-        container: container.trim(),
-        payload: payload.trim(),
-        cue: cue.trim(),
-        domains: domainCell.replace(/`/g, '').split('/').map((d) => d.trim()).filter(Boolean),
-        tags: [],
-      });
+    if (!item) continue;
+    if (line.startsWith('  <!-- constraint-meta ')) {
+      const meta = cleanJsonMeta(line, 'constraint-meta', `减法 ${item.id}`);
+      item.domains = meta.domains || [];
+      item.excludeModules = meta.excludeModules || [];
+      hasMeta = true;
+    } else if (line.startsWith('  - 诊断：')) {
+      item.symptomPrompt = line.slice('  - 诊断：'.length);
+    } else if (line.startsWith('  - 禁令：')) {
+      item.constraintText = line.slice('  - 禁令：'.length);
     }
   }
+  finish();
+  if (out.length !== 46) cleanFail(`减法应为 46，实际 ${out.length}`);
+  return out;
+}
 
-  return { gravityExtra, modules, soloExtra, seeds, constraints, contrastFormulas, slotTemplates, slotBanks, furnace };
+function parseCleanV71Contrasts(raw) {
+  const lines = cleanSection(raw, '错频反差');
+  const out = [];
+  let item = null;
+  let hasMeta = false;
+  const finish = () => {
+    if (!item) return;
+    if (!hasMeta) cleanFail(`错频 ${item.id} 缺少 contrast-meta`);
+    out.push(item);
+    item = null;
+    hasMeta = false;
+  };
+  for (const line of lines) {
+    const head = line.match(/^### `(dis_\d+)` · (.+?) `polarity: ([^`]+)` `\[([^\]]+)\]`$/);
+    if (head) {
+      finish();
+      const where = `错频 ${head[1]}`;
+      item = {
+        id: head[1],
+        title: head[2],
+        container: '',
+        payload: '',
+        cue: '',
+        tags: [],
+        polarity: cleanPolarity(head[3], where),
+        audience: cleanAudience(head[4], where),
+        domains: [],
+      };
+      continue;
+    }
+    if (!item) continue;
+    if (line.startsWith('<!-- contrast-meta ')) {
+      const meta = cleanJsonMeta(line, 'contrast-meta', `错频 ${item.id}`);
+      item.domains = meta.domains || [];
+      item.tags = meta.tags || [];
+      hasMeta = true;
+    } else if (line.startsWith('- 外壳：')) {
+      item.container = line.slice('- 外壳：'.length);
+    } else if (line.startsWith('- 内核：')) {
+      item.payload = line.slice('- 内核：'.length);
+    } else if (line.startsWith('- 指令：')) {
+      item.cue = line.slice('- 指令：'.length);
+    }
+  }
+  finish();
+  if (out.length !== 21) cleanFail(`错频应为 21，实际 ${out.length}`);
+  return out;
+}
+
+function buildDailyV71CleanAssets() {
+  const raw = DAILY_LAYERS.daily_v71_final;
+  const gravityDimensions = parseCleanV71Vectors(raw);
+  const modules = parseCleanV71Modules(raw);
+  const delayedSeeds = parseCleanV71Seeds(raw);
+  const { templates: slotTemplates, banks: slotBanks } = parseCleanV71TemplatesAndBanks(raw);
+  const furnace = parseCleanV71Furnace(raw);
+  const negativeConstraints = parseCleanV71Constraints(raw);
+  const contrastFormulas = parseCleanV71Contrasts(raw);
+
+  const totalCards = modules.reduce((sum, mod) => sum + mod.cards.length, 0);
+  if (totalCards !== 660) cleanFail(`总卡数应为 660，实际 ${totalCards}`);
+  if (gravityDimensions.length !== 18) cleanFail('向量数不为 18');
+  if (delayedSeeds.length !== 36) cleanFail('伏笔数不为 36');
+  if (slotTemplates.length !== 36) cleanFail('模板数不为 36');
+  if (Object.keys(slotBanks).length !== 28) cleanFail('词表数不为 28');
+  if (Object.keys(furnace).length !== 8) cleanFail('熔炉轨数不为 8');
+  if (negativeConstraints.length !== 46) cleanFail('减法则数不为 46');
+  if (contrastFormulas.length !== 21) cleanFail('错频数不为 21');
+  for (const c of negativeConstraints) {
+    if (c.constraintText.length > 18) cleanFail(`减法 ${c.id} 超 18 字：${c.constraintText}`);
+    if (FORBIDDEN_SUBTRACTION_RE.test(c.constraintText)) cleanFail(`减法 ${c.id} 含越权限制`);
+  }
+  if (Object.keys(furnace).includes('conflict')) {
+    const conflict = furnace.conflict;
+    if (conflict.action.length !== 40 || conflict.image.length !== 40) cleanFail('v7.1 冲突熔炉应为 40×40');
+  }
+  return {
+    gravityDimensions, modules, delayedSeeds, contrastFormulas, negativeConstraints,
+    slotTemplates, slotBanks, furnace, totalCards,
+  };
 }
 
 function buildDiceAndPresets() {
@@ -1442,13 +1197,13 @@ function buildDiceAndPresets() {
   };
 
   const presets = [
-    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', flavor: 'none', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 0, coop_craft: 2, friction_repair: 1, journey_wander: 1, power_shadow: 0, social_mask: 0, crisis_eerie: 0 } },
-    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', flavor: 'romance_sweet', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1, coop_craft: 1, friction_repair: 2, journey_wander: 0, power_shadow: 1, social_mask: 0, crisis_eerie: 0 } },
-    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', flavor: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1, banter_turn: 1, combat_tactic: 0, stranger_clash: 1, coop_craft: 0, friction_repair: 1, journey_wander: 0, power_shadow: 1, social_mask: 0, crisis_eerie: 0 } },
-    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', flavor: 'nsfw_tide', weights: { nsfw_play: 2, edge_tease: 1, banter_turn: 0, combat_tactic: 0, stranger_clash: 0, coop_craft: 0, friction_repair: 1, journey_wander: 0, power_shadow: 1, social_mask: 0, crisis_eerie: 0 } },
-    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', flavor: 'none', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1, banter_turn: 1, combat_tactic: 1, stranger_clash: 2, coop_craft: 1, friction_repair: 1, journey_wander: 1, power_shadow: 2, social_mask: 2, crisis_eerie: 0 } },
-    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', flavor: 'none', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1, coop_craft: 2, friction_repair: 1, journey_wander: 1, power_shadow: 0, social_mask: 1, crisis_eerie: 0 } },
-    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', flavor: 'none', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1, banter_turn: 1, combat_tactic: 3, stranger_clash: 2, coop_craft: 1, friction_repair: 1, journey_wander: 2, power_shadow: 2, social_mask: 2, crisis_eerie: 3, solo_ambient: 1 } },
+    { id: 'daily', name: '日常', icon: '🍵', dial: 'daily', flavor: 'none', weights: { life_friction: 1, human_quirk: 1, world_alive: 1, slice_vibe: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 0, coop_craft: 2, journey_wander: 1, power_shadow: 0, social_mask: 0, crisis_eerie: 0 } },
+    { id: 'romance', name: '暧昧', icon: '💕', dial: 'romance', flavor: 'romance_sweet', weights: { romance_sweet: 2, slice_vibe: 1, human_quirk: 1, caretaking_vuln: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1, coop_craft: 1, journey_wander: 0, power_shadow: 1, social_mask: 0, crisis_eerie: 0 } },
+    { id: 'edge_tease', name: '擦边', icon: '🔥', dial: 'edge_tease', flavor: 'edge_tease', weights: { edge_tease: 2, romance_sweet: 1, banter_turn: 1, combat_tactic: 0, stranger_clash: 1, coop_craft: 0, journey_wander: 0, power_shadow: 1, social_mask: 0, crisis_eerie: 0 } },
+    { id: 'nsfw_play', name: '色色', icon: '💋', dial: 'nsfw_play', flavor: 'nsfw_tide', weights: { nsfw_play: 2, edge_tease: 1, banter_turn: 0, combat_tactic: 0, stranger_clash: 0, coop_craft: 0, journey_wander: 0, power_shadow: 1, social_mask: 0, crisis_eerie: 0 } },
+    { id: 'ensemble', name: '群像', icon: '🥂', dial: 'daily', flavor: 'none', weights: { ensemble_banter: 2, comedy_chaos: 1, world_alive: 1, jealousy_arena: 1, banter_turn: 1, combat_tactic: 1, stranger_clash: 2, coop_craft: 1, journey_wander: 1, power_shadow: 2, social_mask: 2, crisis_eerie: 0 } },
+    { id: 'comedy', name: '乐子', icon: '🎪', dial: 'daily', flavor: 'none', weights: { comedy_chaos: 2, human_quirk: 1, life_friction: 1, banter_turn: 2, combat_tactic: 0, stranger_clash: 1, coop_craft: 2, journey_wander: 1, power_shadow: 0, social_mask: 1, crisis_eerie: 0 } },
+    { id: 'mystery', name: '悬念', icon: '🔍', dial: 'daily', flavor: 'none', weights: { mystery_hook: 2, dilemma_bargain: 1, bond_depth: 1, world_alive: 1, banter_turn: 1, combat_tactic: 3, stranger_clash: 2, coop_craft: 1, journey_wander: 2, power_shadow: 2, social_mask: 2, crisis_eerie: 3, solo_ambient: 1 } },
     { id: 'random_all', name: '全随机', icon: '🌀', dial: 'daily', flavor: 'none', isFullRandom: true, weights: {} },
   ];
 
@@ -1524,67 +1279,51 @@ function buildDiceAndPresets() {
     map14to28,
     difficulties,
     tracks,
-    safeRandomDefaultIds: SINGLE_MODULE_ORDER.filter((m) => m.safeRandom).map((m) => m.id),
+    safeRandomDefaultIds: [],
   };
 }
 
 function main() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  const singleRewriteLog = [];
   const storyLexicon = buildStoryLexiconAssets(fs.readFileSync(FILE_STORY_LEXICON, 'utf8'));
-  const singleTurn = buildSingleTurnAssets(singleRewriteLog);
-  const dailyV52 = buildDailyV52Assets(singleRewriteLog);
-  singleTurn.modules.push(dailyV52.banterModule);
-  // v6.0 解析必须在槽位 / 熔炉被替换前完成：它要复用旧词表与战术熔炉。
-  const dailyV60 = buildDailyV60Assets(singleRewriteLog, singleTurn);
-  let seedBranchSets = 0;
-  for (const seed of singleTurn.delayedSeeds) {
-    const branches = dailyV52.seedBranches[seed.id];
-    if (!branches) throw new Error(`Seed ${seed.id} has no v5.2 branch set`);
-    seed.branches = branches;
-    seed.domains = ['life', 'romance'];
-    seedBranchSets += 1;
-  }
-
-  // ---------- v6.0 平滑升级：16 维 / 24 模块 516 卡 / 28 伏笔 / 30 槽位 / 7 熔炉 / 40 减法 / 16 错频 ----------
-  singleTurn.gravityDimensions.push(...dailyV60.gravityExtra);
-  singleTurn.modules.push(...dailyV60.modules);
-  const soloModule = singleTurn.modules.find((m) => m.id === 'solo_ambient');
-  for (const extra of dailyV60.soloExtra) {
-    soloModule.cards.push({
-      id: `solo_ambient_${String(extra.index).padStart(2, '0')}`,
-      index: extra.index,
-      moduleId: 'solo_ambient',
-      level: 'L1',
-      intensity: 1,
-      mood: '轻松',
-      subtags: [],
-      motifs: deriveMotifs(`${extra.title}${extra.body}`),
-      title: extra.title,
-      text: extra.body,
-      contextReq: [...(soloModule.contextReq || [])],
-    });
-  }
-  for (const seed of dailyV60.seeds) {
-    singleTurn.delayedSeeds.push(seed);
-    seedBranchSets += 1;
-  }
-  singleTurn.slotTemplates = dailyV60.slotTemplates;
-  singleTurn.slotBanks = dailyV60.slotBanks;
-  singleTurn.furnace = dailyV60.furnace;
-  const contrastFormulas = [...dailyV52.contrastFormulas, ...dailyV60.contrastFormulas];
-  const negativeConstraints = [...dailyV52.negativeConstraints, ...dailyV60.constraints];
+  // ---------- v7.1 全量单层日常词库：31 模块 / 660 卡 / 18 维 / 36 伏笔 / 36 模板 / 28 词表 / 8 熔炉轨 ----------
+  // 只读 lexicon_daily_pure.md 的 daily_v71_final 段，不再加载任何 v5/v6 旧层。
+  const daily = buildDailyV71CleanAssets();
+  const singleTurn = {
+    gravityDimensions: daily.gravityDimensions,
+    modules: daily.modules,
+    delayedSeeds: daily.delayedSeeds,
+    slotTemplates: daily.slotTemplates,
+    slotBanks: daily.slotBanks,
+    furnace: daily.furnace,
+  };
+  const contrastFormulas = daily.contrastFormulas;
+  const negativeConstraints = daily.negativeConstraints;
+  const seedBranchSets = singleTurn.delayedSeeds.length;
 
   // 4 大分组 / 域标签：模块、伏笔、减法、错频全部挂 domains，供 Domain Binding 过滤。
-  const numToDomain = {};
-  for (const group of DOMAIN_GROUPS) for (const num of group.nums) numToDomain[num] = group.domain;
   for (const mod of singleTurn.modules) {
-    mod.domain = numToDomain[mod.num] || mod.domain || 'life';
+    if (!mod.domain) throw new Error(`模块 ${mod.id} 缺少 domain`);
     mod.domains = [mod.domain];
   }
   for (const formula of contrastFormulas) formula.domains = formula.domains?.length ? formula.domains : ['*'];
   for (const constraint of negativeConstraints) constraint.domains = constraint.domains?.length ? constraint.domains : ['*'];
   const diceAndPresets = buildDiceAndPresets();
+  // 8 个快捷预设适配 v7.1：补齐新负模块覆盖、全随机安全池跟随新模块。
+  const presetExtras = {
+    daily: { life_setback: 1, emotional_crash: 1, external_pressure: 1 },
+    romance: { romance_quarrel: 1, romance_coldwar: 1, obsessive_pull: 1, high_stakes_arena: 1 },
+    edge_tease: { obsessive_pull: 1, romance_coldwar: 1 },
+    nsfw_play: { obsessive_pull: 1, romance_quarrel: 1 },
+    ensemble: { high_stakes_arena: 2, social_rupture: 1, external_pressure: 1, obsessive_pull: 1 },
+    comedy: { life_setback: 1, social_rupture: 1, emotional_crash: 1 },
+    mystery: { external_pressure: 1, stranger_clash: 1, social_rupture: 1, high_stakes_arena: 1 },
+  };
+  for (const preset of diceAndPresets.presets) {
+    if (!preset.weights || preset.id === 'random_all') continue;
+    Object.assign(preset.weights, presetExtras[preset.id] || {});
+  }
+  diceAndPresets.safeRandomDefaultIds = singleTurn.modules.filter((m) => m.safeRandom).map((m) => m.id);
 
   const totalDimVectors = storyLexicon.dimensions.reduce((acc, d) => acc + d.count, 0);
   const totalModVectors = storyLexicon.modules.reduce((acc, m) => acc + m.count, 0);
@@ -1626,13 +1365,13 @@ function main() {
     storyTwists: 16,
     storyEndingTones: 4,
     storyGravityReferences: 24,
-    singleModules: 24,
-    singleCards: 516,
-    contrastFormulas: 16,
-    negativeConstraints: 40,
-    seedBranchSets: 28,
-    slotTemplates: 30,
-    slotBanks: 20,
+    singleModules: 31,
+    singleCards: 660,
+    contrastFormulas: 21,
+    negativeConstraints: 46,
+    seedBranchSets: 36,
+    slotTemplates: 36,
+    slotBanks: 28,
   };
   const actual = {
     storyDimensions: storyLexicon.dimensions.length,
@@ -1714,7 +1453,6 @@ function main() {
     furnaceTracks: Object.keys(singleTurn.furnace).length,
     diceDials: Object.keys(diceAndPresets.dials).length,
     quickPresets: diceAndPresets.presets.length,
-    rewrittenSingleTurnItems: singleRewriteLog.length,
   }));
 }
 

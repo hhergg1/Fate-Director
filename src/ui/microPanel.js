@@ -238,7 +238,7 @@ export function createMicroPanel({
     if (typeof lifecycle?.clearAllExtensionPrompts === 'function') return lifecycle.clearAllExtensionPrompts();
     return clearAllExtensionPrompts(host);
   };
-  // v1.4.0：日常题材池由运行时词库驱动，自定义大类与官方 24 模块并排展示、同样可调权重。
+  // v1.4.0：日常题材池由运行时词库驱动，自定义大类与官方 31 模块并排展示、同样可调权重。
   const dailyModuleCatalog = () => {
     const runtimeModules = getRuntimeData()?.singleTurnPool?.modules;
     if (!Array.isArray(runtimeModules) || runtimeModules.length === 0) return MODULE_ORDER;

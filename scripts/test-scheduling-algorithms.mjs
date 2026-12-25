@@ -184,7 +184,7 @@ test('S2-5 七轨熔炉异组配对：每轨 200 次连续抽样恒满足 left.g
   clearDataCache();
   const base = await loadBaseData();
   const tracks = base.furnaceAndSlots.furnace;
-  assert.deepEqual(Object.keys(tracks).sort(), ['combat', 'craft', 'dramatic', 'general', 'intimate', 'journey', 'social']);
+  assert.deepEqual(Object.keys(tracks).sort(), ['combat', 'conflict', 'craft', 'dramatic', 'general', 'intimate', 'journey', 'social']);
   for (const [trackKey, track] of Object.entries(tracks)) {
     const rng = mulberry32(7);
     for (let i = 0; i < 200; i += 1) {

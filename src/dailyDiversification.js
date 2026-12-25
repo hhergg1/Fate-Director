@@ -12,7 +12,13 @@ import {
   DAILY_TRACKS,
   DAILY_TRACK_BY_KEY,
   MODULE_ORDER,
+  isAudienceAllowed,
+  isPolarityAllowed,
   isModuleLocked,
+  getSoloSafeBankEntries,
+  normalizeAudienceMode,
+  normalizeItemAudience,
+  normalizePolarity,
 } from './constants.js';
 import { checkItemEligibility } from './contextProbe.js';
 import {
@@ -30,12 +36,123 @@ export const DAILY_SUBMODULE_KEYS = Object.freeze([
 
 /** 伏笔埋设概率（dailyModuleRates 缺省时的兜底；沿用 v5.1 的 12%）。 */
 export const FORESHADOW_PLANT_RATE = 0.12;
+export const NEGATIVE_FORESHADOW_BRANCHES = Object.freeze(['ferment', 'stalemate', 'erupt']);
+export const DAILY_NEGATIVE_RATIO_DEFAULT = 20;
+
+/** v7.1 负面比例：整数 0–100；缺失/非法回退 20。 */
+export function normalizeNegativeRatio(value) {
+  if (value === '' || value === null || value === undefined) return DAILY_NEGATIVE_RATIO_DEFAULT;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DAILY_NEGATIVE_RATIO_DEFAULT;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+/** 第一级：机械掷出本轮目标极性；0 / 100 时确定性返回，不消耗随机数。 */
+export function rollTurnPolarity(globalSettings, rng = Math.random) {
+  const ratio = normalizeNegativeRatio(globalSettings?.dailyNegativeRatio);
+  if (ratio <= 0) return 'positive';
+  if (ratio >= 100) return 'negative';
+  return rng() * 100 < ratio ? 'negative' : 'positive';
+}
+
+/**
+ * 第一级回退：目标极性无合法模块池时，100% 改用另一极性；
+ * 双侧皆空返回 null（调用方安全跳过）；纯甜 ratio=0 绝不回退到负面。
+ */
+export function resolveEffectiveTurnPolarity({
+  chatState,
+  globalSettings,
+  runtimeData,
+  probe,
+  audienceMode = 'duo',
+  turnPolarity = 'positive',
+  rng = Math.random,
+} = {}) {
+  const ratio = normalizeNegativeRatio(globalSettings?.dailyNegativeRatio);
+  let target = normalizePolarity(turnPolarity, '*');
+  if (ratio <= 0) target = 'positive';
+  else if (ratio >= 100) target = 'negative';
+  else if (target === '*') target = rollTurnPolarity({ dailyNegativeRatio: ratio }, rng);
+  const same = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe, {
+    audienceMode,
+    turnPolarity: target,
+  });
+  if (same.length > 0) return target;
+  // 纯甜局（ratio=0）绝不回退到负面。
+  if (ratio <= 0) return null;
+  const fallback = target === 'negative' ? 'positive' : 'negative';
+  const other = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe, {
+    audienceMode,
+    turnPolarity: fallback,
+  });
+  return other.length > 0 ? fallback : null;
+}
+
+/**
+ * 一次决策轮的统一日常作用域：只掷一次极性并完成空池回退。
+ * 决策脑、本地兜底与报告必须复用同一份作用域，避免各自重掷造成极性漂移。
+ */
+export function resolveDailyTurnScope({
+  chatState,
+  globalSettings,
+  runtimeData,
+  probe,
+  rng = Math.random,
+  audienceMode = null,
+  turnPolarity = null,
+} = {}) {
+  const mode = normalizeAudienceMode(audienceMode ?? chatState?.dailyAudienceMode, 'duo');
+  const negativeRatio = normalizeNegativeRatio(globalSettings?.dailyNegativeRatio);
+  let requestedPolarity = 'positive';
+  if (negativeRatio >= 100) requestedPolarity = 'negative';
+  else if (negativeRatio > 0) {
+    const locked = turnPolarity ? normalizePolarity(turnPolarity, '*') : '*';
+    requestedPolarity = locked === '*'
+      ? rollTurnPolarity({ dailyNegativeRatio: negativeRatio }, rng)
+      : locked;
+  }
+  const effectivePolarity = resolveEffectiveTurnPolarity({
+    chatState,
+    globalSettings,
+    runtimeData,
+    probe,
+    audienceMode: mode,
+    turnPolarity: requestedPolarity,
+    rng,
+  });
+  return {
+    audienceMode: mode,
+    negativeRatio,
+    requestedPolarity,
+    effectivePolarity,
+  };
+}
+
+/** 统一判定单个条目是否通过当前轮极性、人数档位与旧准入检查（缺省字段安全兜底）。 */
+export function isItemEligibleForTurn(item, {
+  turnPolarity = '*',
+  audienceMode = 'duo',
+  fallbackPolarity = '*',
+  fallbackAudience = 'need_duo',
+} = {}) {
+  if (!item) return false;
+  if (!isPolarityAllowed(item.polarity ?? fallbackPolarity, turnPolarity)) return false;
+  if (!isAudienceAllowed(item.audience ?? fallbackAudience, audienceMode)) return false;
+  return true;
+}
 
 /** 本地伏笔分支与氛围的亲和映射：只读 lastMood，绝不读取任何骰点。 */
 export const MOOD_BRANCH_AFFINITY = Object.freeze({
   温情: 'warm', 走心: 'warm', 暧昧: 'warm', 擦边: 'warm', 色色: 'warm',
   搞怪: 'comedic', 轻松: 'comedic',
   悬疑: 'suspense', 严肃: 'suspense',
+});
+
+/** 负面伏笔的三档张力演进轨：只走 ferment / stalemate / erupt，绝不回落温情搞笑。 */
+export const NEGATIVE_MOOD_BRANCH_AFFINITY = Object.freeze({
+  温情: 'ferment', 走心: 'ferment', 暧昧: 'ferment', 擦边: 'erupt', 色色: 'erupt',
+  搞怪: 'stalemate', 轻松: 'stalemate',
+  悬疑: 'erupt', 严肃: 'erupt',
 });
 
 /** 决策模型 A 区的两条参考线（与单轮静默/噪音语义一致）。 */
@@ -105,7 +222,10 @@ function moduleRoutingMultiplier(mod, probe) {
   return mult;
 }
 
-export function getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe) {
+export function getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe, {
+  audienceMode = 'duo',
+  turnPolarity = '*',
+} = {}) {
   const blocks = chatState?.blocks || {};
   const modules = runtimeData?.singleTurnPool?.modules || [];
   const explicitActive = [];
@@ -115,7 +235,8 @@ export function getEffectiveModuleWeights(chatState, globalSettings, runtimeData
     if (isModuleLocked(globalSettings, mod.id)) continue;
     const st = blocks[mod.id] || 'off';
     if (st === 'x1' || st === 'x2' || st === 'x3') {
-      if (!checkItemEligibility(mod, probe, globalSettings)) continue;
+      if (!isItemEligibleForTurn(mod, { turnPolarity, audienceMode, fallbackPolarity: 'positive' })) continue;
+      if (!checkItemEligibility(mod, probe, globalSettings, audienceMode)) continue;
       explicitActive.push({ mod, weight: (st === 'x3' ? 3 : st === 'x2' ? 2 : 1) * moduleRoutingMultiplier(mod, probe) });
     }
   }
@@ -124,17 +245,30 @@ export function getEffectiveModuleWeights(chatState, globalSettings, runtimeData
   return explicitActive;
 }
 
-export function drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, excludeSet, rng = Math.random, sched = null, gate = null) {
+export function drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL1Only, excludeSet, rng = Math.random, sched = null, gate = null, {
+  audienceMode = 'duo',
+  turnPolarity = '*',
+} = {}) {
   const globalBlocked = new Set(globalSettings?.blockedCardsGlobal || []);
   const chatBlocked = new Set(chatState?.blockedCardsChat || []);
   const likedMap = chatState?.likedCards || {};
   const drawnSet = new Set(chatState?.shuffleBags?.[mod.id] || []);
+  // 旧自建包的单卡可能没有 audience：缺省回退到模块默认，再兜底 need_duo。
+  const fallbackAudience = normalizeItemAudience(mod?.audience, 'need_duo');
+  // 缺 polarity 的旧自建卡跟随模块默认；模块也缺省时按「正面」兼容。
+  const fallbackPolarity = normalizePolarity(mod?.polarity, 'positive');
 
   const isCardAllowed = (card) => {
     if (globalBlocked.has(card.id) || chatBlocked.has(card.id)) return false;
     if (forceL1Only && card.level !== 'L1') return false;
+    if (!isItemEligibleForTurn(card, {
+      turnPolarity,
+      audienceMode,
+      fallbackPolarity,
+      fallbackAudience,
+    })) return false;
     if (!isPhaseAllowed(card, gate)) return false;
-    return checkItemEligibility(card, probe, globalSettings);
+    return checkItemEligibility(card, probe, globalSettings, audienceMode);
   };
 
   let candidates = mod.cards.filter((c) => isCardAllowed(c) && !drawnSet.has(c.id) && !excludeSet?.has(c.id));
@@ -168,15 +302,29 @@ export function pickGravityFocus(runtimeData, probe, rng = Math.random) {
   return pickWeighted(dims, (d) => d.weight, rng);
 }
 
-export function fillSlotTemplate(mod, runtimeData, rng = Math.random, domainContext = null) {
+export function fillSlotTemplate(mod, runtimeData, rng = Math.random, domainContext = null, {
+  audienceMode = 'duo',
+  turnPolarity = '*',
+} = {}) {
   const allTemplates = runtimeData?.furnaceAndSlots?.slotTemplates || [];
   const banks = runtimeData?.furnaceAndSlots?.slotBanks || {};
   // 域绑定：只从当前启用模块覆盖的域里挑模板；纯独处态再排除多人模板。
-  const templates = allTemplates.filter((tpl) => {
+  const eligibleTemplates = allTemplates.filter((tpl) => {
+    if (!isAudienceAllowed(tpl.audience, audienceMode)) return false;
     if (!domainContext) return true;
     if (domainContext.isPureSolo && tpl.allowSolo === false) return false;
     return domainAllowed(tpl.domains, domainContext, { strict: true });
   });
+  // 正面轮绝不抽负面模板；负面轮优先抽负面模板，若当前域没有负面模板则回退正面模板。
+  let templates = eligibleTemplates.filter((tpl) => {
+    const polarity = normalizePolarity(tpl.polarity, '*');
+    if (turnPolarity === 'positive') return polarity !== 'negative';
+    if (turnPolarity === 'negative') return polarity === 'negative';
+    return true;
+  });
+  if (!templates.length && turnPolarity === 'negative') {
+    templates = eligibleTemplates.filter((tpl) => normalizePolarity(tpl.polarity, '*') !== 'negative');
+  }
   if (!templates.length) return null;
 
   let tierMatch = 'general';
@@ -189,16 +337,23 @@ export function fillSlotTemplate(mod, runtimeData, rng = Math.random, domainCont
   if (pool.length === 0) pool = templates;
 
   const tpl = pool[Math.floor(rng() * pool.length)];
+  const soloSafe = audienceMode === 'solo' || domainContext?.isPureSolo === true;
   const filled = tpl.template.replace(/\{\{slot:([^}]+)\}\}/g, (_, bankName) => {
     const bank = banks[bankName];
     if (!Array.isArray(bank) || bank.length === 0) return bankName;
-    return bank[Math.floor(rng() * bank.length)];
+    const items = soloSafe ? getSoloSafeBankEntries(bank) : bank;
+    if (items.length === 0) return bankName;
+    return items[Math.floor(rng() * items.length)];
   });
 
   return { id: tpl.id, title: `槽位·${tpl.name}`, text: filled, level: 'L1', domains: tpl.domains || [], allowSolo: tpl.allowSolo !== false };
 }
 
-export function drawFurnaceSparks(mod, runtimeData, rng = Math.random, domainContext = null) {
+export function drawFurnaceSparks(mod, runtimeData, rng = Math.random, domainContext = null, {
+  audienceMode = 'duo',
+  turnPolarity = '*',
+  negativeRatio = DAILY_NEGATIVE_RATIO_DEFAULT,
+} = {}) {
   const furnace = runtimeData?.furnaceAndSlots?.furnace;
   if (!furnace) return null;
 
@@ -209,19 +364,31 @@ export function drawFurnaceSparks(mod, runtimeData, rng = Math.random, domainCon
   else if (mod.id === 'coop_craft') trackKey = 'craft';
   else if (mod.id === 'journey_wander' || mod.id === 'crisis_eerie') trackKey = 'journey';
   else if (mod.id === 'power_shadow' || mod.id === 'social_mask') trackKey = 'social';
-  else if (mod.id === 'friction_repair') trackKey = 'dramatic';
   // 纯独处态只走旅途 / 探索轨，杜绝多人意象。
   if (domainContext?.isPureSolo) trackKey = furnace.journey ? 'journey' : 'general';
 
+  // 纯甜局彻底静默 conflict；负面轮优先冲突轨，但须通过人数与域门控。
+  const pureSweet = negativeRatio <= 0;
+  const isNegativeRound = turnPolarity === 'negative' && !pureSweet;
+  const conflictOk = isNegativeRound
+    && furnace.conflict
+    && !(furnace.conflict.polarity === 'negative' && pureSweet)
+    && isItemEligibleForTurn(furnace.conflict, { turnPolarity, audienceMode, fallbackPolarity: '*', fallbackAudience: 'need_duo' })
+    && domainAllowed(furnace.conflict.domains, domainContext, { strict: false });
+  if (conflictOk) trackKey = 'conflict';
+
   const officialTrack = furnace[trackKey] || furnace.general;
   // 自定义熔炉没有官方轨道键，与官方轨道词库合并后一起参与双词抽取。
-  const trackKeys = new Set(['general', 'intimate', 'dramatic', 'combat', 'journey', 'social', 'craft']);
+  const trackKeys = new Set(['general', 'intimate', 'dramatic', 'combat', 'journey', 'social', 'craft', 'conflict']);
   const customTracks = Object.entries(furnace)
     .filter(([key, group]) => group && group._source === 'custom' && !trackKeys.has(key)
+      && isItemEligibleForTurn(group, { turnPolarity, audienceMode, fallbackPolarity: '*', fallbackAudience: 'need_duo' })
       && domainAllowed(group.domains, domainContext, { strict: false }))
     .map(([, group]) => group);
   const parts = [officialTrack, ...customTracks]
-    .filter((track) => Array.isArray(track?.action) && track.action.length > 0
+    .filter((track) => track
+      && isItemEligibleForTurn(track, { turnPolarity, audienceMode, fallbackPolarity: '*', fallbackAudience: 'need_duo' })
+      && Array.isArray(track?.action) && track.action.length > 0
       && Array.isArray(track?.image) && track.image.length > 0);
   if (parts.length === 0) return null;
 
@@ -262,12 +429,23 @@ export function drawFurnaceSparks(mod, runtimeData, rng = Math.random, domainCon
   };
 }
 
-export function resolveLens(moduleId, runtimeData, rng) {
-  const lens = pickLens({
+export function resolveLens(moduleId, runtimeData, rng, { turnPolarity = '*', audienceMode = 'duo' } = {}) {
+  let lensPool = runtimeData?.singleTurnPool?.gravityDimensions || [];
+  lensPool = lensPool.filter((lens) => isItemEligibleForTurn(lens, {
+    turnPolarity,
+    audienceMode,
+    fallbackPolarity: '*',
+    fallbackAudience: 'solo_ok',
+  }) && !(lens.id === 'F07' && audienceMode !== 'group'));
+  let lens = pickLens({
     moduleId,
-    lensPool: runtimeData?.singleTurnPool?.gravityDimensions || [],
+    lensPool,
     rng,
   });
+  if (!lens && audienceMode !== 'group') {
+    // 非三人群像时群像镜头不可用；没有可用的同色调镜头时降级到 F01。
+    lens = lensPool.find((item) => item && item.id === 'F01') || null;
+  }
   return lens ? { id: lens.id, name: lens.name, guide: lens.guide } : null;
 }
 
@@ -372,15 +550,30 @@ export function buildContrastDecision(recipe, focus) {
 // ---------------------------------------------------------------- v5.2 新轨
 
 /** 从 8 套错频配方里抽一套；最近 6 轮出现过的 id 优先回避（简单防连抽冷却）。 */
-export function pickContrastRecipe({ formulas = [], chatState = null, rng = Math.random, excludeId = null } = {}) {
+export function pickContrastRecipe({
+  formulas = [],
+  chatState = null,
+  rng = Math.random,
+  excludeId = null,
+  turnPolarity = '*',
+  audienceMode = 'duo',
+} = {}) {
   if (!Array.isArray(formulas) || formulas.length === 0) return null;
+  let allowed = formulas.filter((f) => isItemEligibleForTurn(f, {
+    turnPolarity, audienceMode, fallbackPolarity: '*', fallbackAudience: 'need_duo',
+  }));
+  if (turnPolarity === 'negative') {
+    const negative = allowed.filter((f) => f.polarity === 'negative');
+    if (negative.length > 0) allowed = negative;
+  }
+  if (allowed.length === 0) return null;
   const recent = new Set();
   for (const entry of (chatState?.history || []).slice(-6)) {
     if (entry && typeof entry.contrastId === 'string') recent.add(entry.contrastId);
   }
   if (excludeId) recent.add(excludeId);
-  let pool = formulas.filter((f) => !recent.has(f.id));
-  if (pool.length === 0) pool = formulas;
+  let pool = allowed.filter((f) => !recent.has(f.id));
+  if (pool.length === 0) pool = allowed;
   return pool[Math.floor(rng() * pool.length)] || null;
 }
 
@@ -390,10 +583,19 @@ export function pickNegativeConstraint({
   primaryModuleId = '',
   allowPlayerImpersonation = false,
   rng = Math.random,
+  turnPolarity = '*',
+  audienceMode = 'duo',
+  negativeRatio = null,
 } = {}) {
   if (!Array.isArray(constraints) || constraints.length === 0) return null;
+  const pureSweet = negativeRatio !== null
+    && negativeRatio !== undefined
+    && normalizeNegativeRatio(negativeRatio) <= 0;
   const pool = constraints.filter((c) => {
     if (!c || typeof c.constraintText !== 'string') return false;
+    if (!isItemEligibleForTurn(c, { turnPolarity, audienceMode, fallbackPolarity: '*', fallbackAudience: 'solo_ok' })) return false;
+    if (turnPolarity !== 'negative' && c.polarity === 'negative') return false;
+    if (pureSweet && c.polarity === 'negative') return false;
     if (Array.isArray(c.excludeModules) && c.excludeModules.includes(primaryModuleId)) return false;
     if (allowPlayerImpersonation && /(玩家视角|代写玩家|禁止玩家)/.test(c.constraintText)) return false;
     return true;
@@ -405,21 +607,36 @@ export function pickNegativeConstraint({
 
 /** 本地分支选择：完全由 lastMood 亲和度决定，绝不读取骰点。 */
 export function pickForeshadowBranch(seed, lastMood) {
-  const preferred = MOOD_BRANCH_AFFINITY[lastMood] || 'warm';
   const branches = seed?.branches || {};
+  const isNegative = seed?.polarity === 'negative'
+    || (NEGATIVE_FORESHADOW_BRANCHES.some((key) => branches[key])
+      && !['warm', 'comedic', 'suspense'].some((key) => branches[key]));
+  if (isNegative) {
+    const preferred = NEGATIVE_MOOD_BRANCH_AFFINITY[lastMood] || 'ferment';
+    if (branches[preferred]) return preferred;
+    for (const key of NEGATIVE_FORESHADOW_BRANCHES) if (branches[key]) return key;
+    return NEGATIVE_FORESHADOW_BRANCHES[0];
+  }
+  const preferred = MOOD_BRANCH_AFFINITY[lastMood] || 'warm';
   if (branches[preferred]) return preferred;
   for (const key of ['warm', 'comedic', 'suspense']) if (branches[key]) return key;
   return 'warm';
 }
 
 /** 到期伏笔：只在开关开启时返回可回收决策；绝不消费状态（消费在回合提交时）。 */
-export function maturedForeshadow({ chatState, runtimeData }) {
+export function maturedForeshadow({
+  chatState,
+  runtimeData,
+  turnPolarity = '*',
+  audienceMode = 'duo',
+}) {
   const active = chatState?.activeForeshadowing;
   if (!active || Number(active.turnsLeft) > 0) return null;
   const seed = (runtimeData?.singleTurnPool?.delayedSeeds || []).find((s) => s.id === active.id);
   if (!seed) return null;
+  if (!isItemEligibleForTurn(seed, { turnPolarity, audienceMode, fallbackPolarity: '*', fallbackAudience: 'need_duo' })) return null;
   const branch = pickForeshadowBranch(seed, chatState?.lastMood);
-  const text = seed.branches?.[branch] || seed.stage2 || '';
+  const text = seed.branches?.[branch] || seed.stage2 || seed.stage1 || '';
   return {
     triggered: true,
     kind: 'seed_branch',
@@ -437,15 +654,30 @@ export function maturedForeshadow({ chatState, runtimeData }) {
 }
 
 /** 埋设新伏笔：已有活动伏笔时绝不叠加（并发上限 1）。rate 由 6 轨概率表提供。 */
-export function plantForeshadow({ chatState, runtimeData, probe, rng = Math.random, rate = FORESHADOW_PLANT_RATE, domainContext = null }) {
+export function plantForeshadow({
+  chatState,
+  runtimeData,
+  probe,
+  rng = Math.random,
+  rate = FORESHADOW_PLANT_RATE,
+  domainContext = null,
+  turnPolarity = '*',
+  audienceMode = 'duo',
+}) {
   if (chatState?.activeForeshadowing) return null;
   const seeds = (runtimeData?.singleTurnPool?.delayedSeeds || [])
-    .filter((seed) => domainAllowed(seed.domains, domainContext));
-  if (seeds.length === 0) return null;
+    .filter((seed) => domainAllowed(seed.domains, domainContext)
+      && isItemEligibleForTurn(seed, { turnPolarity, audienceMode, fallbackPolarity: '*', fallbackAudience: 'need_duo' }));
+  let pool = seeds;
+  if (turnPolarity === 'negative') {
+    const negative = seeds.filter((seed) => seed.polarity === 'negative');
+    if (negative.length > 0) pool = negative;
+  }
+  if (pool.length === 0) return null;
   const chance = Math.max(0, Math.min(1, Number(rate) || 0));
   if (chance <= 0) return null;
   if (chance < 1 && rng() >= chance) return null;
-  const seed = seeds[Math.floor(rng() * seeds.length)];
+  const seed = pool[Math.floor(rng() * pool.length)];
   const minDelay = Math.max(1, Number(seed.minDelay) || 1);
   const maxDelay = Math.max(minDelay, Number(seed.maxDelay) || minDelay);
   const delay = Math.floor(rng() * (maxDelay - minDelay + 1)) + minDelay;
@@ -600,26 +832,35 @@ const TRACK_ATTEMPTS = {
     const mod = pickModuleForTrack(ctx);
     if (!mod) return null;
     const gate = ctx.gateFor(mod);
-    const draw = drawFromShuffleBag(mod, ctx.chatState, ctx.globalSettings, ctx.probe, ctx.forceL1Only, ctx.excludeSet, ctx.rng, ctx.sched, gate);
+    const draw = drawFromShuffleBag(mod, ctx.chatState, ctx.globalSettings, ctx.probe, ctx.forceL1Only, ctx.excludeSet, ctx.rng, ctx.sched, gate, ctx.filters);
     if (!draw?.card) return null;
-    return toItem('cards', buildCardDecision({ mod, card: draw.card, focus: ctx.focus, lens: resolveLens(mod.id, ctx.runtimeData, ctx.rng) }));
+    return toItem('cards', buildCardDecision({ mod, card: draw.card, focus: ctx.focus, lens: resolveLens(mod.id, ctx.runtimeData, ctx.rng, ctx.filters) }));
   },
   slots(ctx) {
     const mod = pickModuleForTrack(ctx);
     if (!mod) return null;
-    const slot = fillSlotTemplate(mod, ctx.runtimeData, ctx.rng, ctx.domainContext);
+    const slot = fillSlotTemplate(mod, ctx.runtimeData, ctx.rng, ctx.domainContext, ctx.filters);
     return slot ? toItem('slots', buildSlotDecision({ mod, slot, focus: ctx.focus })) : null;
   },
   furnace(ctx) {
     const mod = pickModuleForTrack(ctx);
     if (!mod) return null;
-    const sparks = drawFurnaceSparks(mod, ctx.runtimeData, ctx.rng, ctx.domainContext);
+    const sparks = drawFurnaceSparks(mod, ctx.runtimeData, ctx.rng, ctx.domainContext, {
+      ...ctx.filters,
+      negativeRatio: ctx.negativeRatio,
+    });
     return sparks ? toItem('furnace', buildFurnaceDecision({ mod, sparks, focus: ctx.focus })) : null;
   },
   contrast(ctx) {
     const formulas = (ctx.runtimeData?.singleTurnPool?.contrastFormulas || [])
       .filter((f) => domainAllowed(f.domains, ctx.domainContext, { strict: true }));
-    const recipe = pickContrastRecipe({ formulas, chatState: ctx.chatState, rng: ctx.rng, excludeId: ctx.excludeContrastId });
+    const recipe = pickContrastRecipe({
+      formulas,
+      chatState: ctx.chatState,
+      rng: ctx.rng,
+      excludeId: ctx.excludeContrastId,
+      ...ctx.filters,
+    });
     return recipe ? toItem('contrast', buildContrastDecision(recipe, ctx.focus)) : null;
   },
   foreshadowing(ctx) {
@@ -630,6 +871,7 @@ const TRACK_ATTEMPTS = {
       rng: ctx.rng,
       rate: ctx.rates.foreshadowing,
       domainContext: ctx.domainContext,
+      ...ctx.filters,
     });
     return planted ? toItem('foreshadowing', planted) : null;
   },
@@ -639,6 +881,7 @@ const TRACK_ATTEMPTS = {
       chatState: ctx.chatState,
       domainContext: ctx.domainContext,
       rng: ctx.rng,
+      ...ctx.filters,
     });
     return dim ? toItem('vectors', buildDailyVectorDecision(dim)) : null;
   },
@@ -650,13 +893,15 @@ const TRACK_ATTEMPTS = {
       primaryModuleId: ctx.primaryModuleId || '',
       allowPlayerImpersonation: ctx.globalSettings?.allowPlayerImpersonation === true,
       rng: ctx.rng,
+      negativeRatio: ctx.negativeRatio,
+      ...ctx.filters,
     });
     if (!picked) return null;
     return toItem('negativeConstraints', buildSubtractionDecision(picked));
   },
 };
 
-/** 16 维叙事镜头的可执行运镜引导（约 20–40 字，超长安全截断）。 */
+/** 18 维叙事镜头的可执行运镜引导（约 20–40 字，超长安全截断）。 */
 function vectorGuideText(dim) {
   const guide = String(dim?.guide || '').replace(/\s+/g, ' ').trim();
   if (!guide) return '';
@@ -668,15 +913,49 @@ function vectorGuideText(dim) {
  * 抽一条叙事镜头：跳过屏蔽维度，4 轮内不重复（池耗尽才回退），
  * 纯单人独处时优先 allowSolo !== false 且措辞中性的维度。
  */
-export function drawDailyVectorDimension({ runtimeData, chatState, domainContext, rng = Math.random } = {}) {
-  const all = (runtimeData?.singleTurnPool?.gravityDimensions || [])
+export function drawDailyVectorDimension({
+  runtimeData,
+  chatState,
+  domainContext,
+  rng = Math.random,
+  turnPolarity = '*',
+  audienceMode = 'duo',
+} = {}) {
+  const raw = (runtimeData?.singleTurnPool?.gravityDimensions || [])
     .filter((d) => d && d.id && d._disabled !== true && vectorGuideText(d));
+  if (raw.length === 0) return null;
+  const audience = normalizeAudienceMode(audienceMode, 'duo');
+  const groupOnly = raw.find((d) => d.id === 'F07');
+  let all = raw.filter((d) => audience === 'group' || d.id !== 'F07');
+  if (audience !== 'group' && groupOnly) {
+    const f01 = all.find((d) => d.id === 'F01');
+    if (f01) {
+      all = all.map((d) => (d.id === 'F01'
+        ? { ...d, weight: Math.max(0, Number(d.weight) || 0) + Math.max(0, Number(groupOnly.weight) || 0) }
+        : d));
+    }
+  }
   if (all.length === 0) return null;
+  const eligible = all.filter((d) => isItemEligibleForTurn(d, {
+    turnPolarity,
+    audienceMode,
+    fallbackPolarity: '*',
+    fallbackAudience: 'solo_ok',
+  }));
+  let base = eligible.filter((d) => !(d.id === 'F07' && audienceMode !== 'group'));
+  if (base.length === 0 && audienceMode !== 'group') {
+    // 非三人群像：F07（群像冰点）降级到它的安全替代 F01。
+    const fallback = all.find((d) => d.id === 'F01' && isItemEligibleForTurn(d, {
+      turnPolarity, audienceMode, fallbackPolarity: '*', fallbackAudience: 'solo_ok',
+    }));
+    if (fallback) base = [fallback];
+  }
+  if (base.length === 0) return null;
   const recent = new Set(Array.isArray(chatState?.recentDailyVectorIds) ? chatState.recentDailyVectorIds : []);
-  let pool = all.filter((d) => !recent.has(d.id));
-  if (pool.length === 0) pool = all;
+  let pool = base.filter((d) => !recent.has(d.id));
+  if (pool.length === 0) pool = base;
   if (domainContext?.isPureSolo) {
-    const solo = pool.filter((d) => d.allowSolo !== false);
+    const solo = pool.filter((d) => d.allowSolo !== false && d.audience !== 'need_group');
     if (solo.length > 0) pool = solo;
   }
   return pickWeighted(pool, (d) => d.weight, rng);
@@ -733,6 +1012,8 @@ export function attachDailyVector(decision, {
   domainContext = null,
   valveMode = 'open',
   rng = Math.random,
+  turnPolarity = null,
+  audienceMode = undefined,
 } = {}) {
   if (!decision || decision.triggered !== true) return decision;
   if (valveMode !== 'open') return decision;
@@ -746,7 +1027,18 @@ export function attachDailyVector(decision, {
     ? existing
     : [baseItemOfSingleDecision(decision)].filter(Boolean);
   if (baseItems.length === 0) return decision;
-  const dim = drawDailyVectorDimension({ runtimeData, chatState, domainContext, rng });
+  const mode = normalizeAudienceMode(audienceMode ?? chatState?.dailyAudienceMode, 'duo');
+  const polarity = turnPolarity
+    ? normalizePolarity(turnPolarity, '*')
+    : rollTurnPolarity(globalSettings, rng);
+  const dim = drawDailyVectorDimension({
+    runtimeData,
+    chatState,
+    domainContext,
+    rng,
+    turnPolarity: polarity,
+    audienceMode: mode,
+  });
   const vectorItem = dim ? toDailyBundleItem('vectors', buildDailyVectorDecision(dim)) : null;
   if (!vectorItem) return decision;
   const originalCue = decision.cueText || '';
@@ -758,7 +1050,13 @@ export function attachDailyVector(decision, {
 }
 
 function pickModuleForTrack(ctx) {
-  const eligibleMods = getEffectiveModuleWeights(ctx.chatState, ctx.globalSettings, ctx.runtimeData, ctx.probe);
+  const eligibleMods = getEffectiveModuleWeights(
+    ctx.chatState,
+    ctx.globalSettings,
+    ctx.runtimeData,
+    ctx.probe,
+    ctx.filters,
+  );
   if (eligibleMods.length === 0) return null;
   return pickWeighted(eligibleMods, (e) => e.weight, ctx.rng)?.mod || null;
 }
@@ -820,9 +1118,37 @@ export function planDailyLocal({
   escort = false,
   escortDomains = null,
   valveMode = null,
+  dailyAudienceMode = null,
+  audienceMode = null,
+  turnPolarity = null,
 } = {}) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   if (chatState?.snoozeTurns > 0) return { triggered: false, reason: 'snoozed' };
+
+  const scope = resolveDailyTurnScope({
+    chatState,
+    globalSettings,
+    runtimeData,
+    probe,
+    rng,
+    audienceMode: audienceMode ?? dailyAudienceMode,
+    turnPolarity,
+  });
+  const {
+    audienceMode: chatAudienceMode,
+    negativeRatio,
+    requestedPolarity,
+    effectivePolarity,
+  } = scope;
+  if (effectivePolarity === null) {
+    return {
+      triggered: false,
+      reason: 'empty_pool',
+      turnPolarity: requestedPolarity,
+      audienceMode: chatAudienceMode,
+    };
+  }
+  const turnMeta = { turnPolarity: effectivePolarity, audienceMode: chatAudienceMode };
 
   const subs = resolveDailySubModules(globalSettings, runtimeData);
   const rates = resolveDailyModuleRates(globalSettings);
@@ -843,8 +1169,14 @@ export function planDailyLocal({
 
   // 到期伏笔优先于触发率与冷却：这是上一轮埋下的债，必须兑现。
   if (subs.foreshadowing && trackAllowed('foreshadowing') && !noSeeds) {
-    const matured = maturedForeshadow({ chatState, runtimeData });
-    if (matured) return buildDailyBundle([toItem('foreshadowing', matured)]);
+    const matured = maturedForeshadow({ chatState, runtimeData, ...turnMeta });
+    if (matured) {
+      return {
+        ...buildDailyBundle([toItem('foreshadowing', matured)]),
+        ...turnMeta,
+        negativeRatio,
+      };
+    }
   }
 
   if (!forceTrigger && chatState?.cooldownTurns > 0) return { triggered: false, reason: 'cooldown' };
@@ -860,6 +1192,10 @@ export function planDailyLocal({
     runtimeData,
     probe,
     rng,
+    turnPolarity: effectivePolarity,
+    audienceMode: chatAudienceMode,
+    negativeRatio,
+    filters: { ...turnMeta },
     rates,
     subs,
     noSeeds,
@@ -909,7 +1245,7 @@ export function planDailyLocal({
   if (items.length === 0) {
     return { triggered: false, reason: enabledKeys.length > 0 ? 'empty_pool' : 'daily_all_off' };
   }
-  return buildDailyBundle(items);
+  return { ...buildDailyBundle(items), ...turnMeta, negativeRatio };
 }
 
 // ---------------------------------------------------------------- 决策模型 A 区候选
@@ -944,6 +1280,8 @@ export function buildDailyBrainCandidates({
   domainContext = null,
   contrastBudget = 5,
   allowedTracks = null,
+  turnPolarity = null,
+  audienceMode = null,
 }) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   const subs = resolveDailySubModules(globalSettings, runtimeData);
@@ -955,14 +1293,32 @@ export function buildDailyBrainCandidates({
   const entries = [];
   if (!subs.cards && !subs.slots && !subs.furnace && !subs.contrast) return entries;
 
-  const eligibleMods = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe);
+  const scope = resolveDailyTurnScope({
+    chatState,
+    globalSettings,
+    runtimeData,
+    probe,
+    rng,
+    audienceMode,
+    turnPolarity,
+  });
+  const { audienceMode: mode, effectivePolarity } = scope;
+  if (effectivePolarity === null) return entries;
+  const limit = Math.max(0, Math.min(60, Number.isFinite(Number(maxCandidates)) ? Math.floor(Number(maxCandidates)) : 48));
+  const filters = { turnPolarity: effectivePolarity, audienceMode: mode };
+  const eligibleMods = getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe, filters);
   const sched = buildSchedulingContext(chatState);
   const focus = pickGravityFocus(runtimeData, probe, rng);
-  const formulas = (runtimeData?.singleTurnPool?.contrastFormulas || [])
-    .filter((f) => domainAllowed(f.domains, domainContext, { strict: true }));
+  let formulas = (runtimeData?.singleTurnPool?.contrastFormulas || [])
+    .filter((f) => domainAllowed(f.domains, domainContext, { strict: true }))
+    .filter((f) => isItemEligibleForTurn(f, { ...filters, fallbackPolarity: '*', fallbackAudience: 'need_duo' }));
+  if (effectivePolarity === 'negative') {
+    const negative = formulas.filter((f) => f.polarity === 'negative');
+    if (negative.length > 0) formulas = negative;
+  }
   const contrastPool = subs.contrast ? Math.min(formulas.length, Math.max(0, contrastBudget)) : 0;
   const fixedCount = (subs.slots ? 2 : 0) + (subs.furnace ? 2 : 0) + contrastPool;
-  const cardBudget = Math.max(0, maxCandidates - fixedCount);
+  const cardBudget = Math.max(0, limit - fixedCount);
   const totalEligibleCards = eligibleMods.reduce((sum, e) => sum + (e.mod.cards?.length || 0), 0);
 
   if (subs.cards && cardBudget > 0 && eligibleMods.length > 0) {
@@ -974,15 +1330,16 @@ export function buildDailyBrainCandidates({
           if (excludeSet?.has(card.id)) continue;
           if (l1Only && card.level !== 'L1') continue;
           if (!isPhaseAllowed(card, gate)) continue;
-          if (!checkItemEligibility(card, probe, globalSettings)) continue;
+          if (!isItemEligibleForTurn(card, { ...filters, fallbackPolarity: '*' })) continue;
+          if (!checkItemEligibility(card, probe, globalSettings, mode)) continue;
           entries.push(cardEntry(mod, card, focus, null));
         }
       }
     } else {
       for (const { mod } of eligibleMods) {
         if (entries.length >= cardBudget) break;
-        const draw = drawFromShuffleBag(mod, chatState, globalSettings, probe, l1Only, excludeSet, rng, sched, gateFor(mod));
-        if (draw?.card) entries.push(cardEntry(mod, draw.card, focus, resolveLens(mod.id, runtimeData, rng)));
+        const draw = drawFromShuffleBag(mod, chatState, globalSettings, probe, l1Only, excludeSet, rng, sched, gateFor(mod), filters);
+        if (draw?.card) entries.push(cardEntry(mod, draw.card, focus, resolveLens(mod.id, runtimeData, rng, filters)));
       }
     }
   }
@@ -992,7 +1349,7 @@ export function buildDailyBrainCandidates({
     : (runtimeData?.singleTurnPool?.modules || [])[0];
   if (modForAmmo && subs.slots) {
     for (let i = 0; i < 2; i += 1) {
-      const slot = fillSlotTemplate(modForAmmo, runtimeData, rng, domainContext);
+      const slot = fillSlotTemplate(modForAmmo, runtimeData, rng, domainContext, filters);
       if (slot) entries.push({
         track: 'slot',
         label: `🧩 ${slot.title}`,
@@ -1003,7 +1360,10 @@ export function buildDailyBrainCandidates({
   }
   if (modForAmmo && subs.furnace) {
     for (let i = 0; i < 2; i += 1) {
-      const sparks = drawFurnaceSparks(modForAmmo, runtimeData, rng, domainContext);
+      const sparks = drawFurnaceSparks(modForAmmo, runtimeData, rng, domainContext, {
+        ...filters,
+        negativeRatio: normalizeNegativeRatio(globalSettings?.dailyNegativeRatio),
+      });
       if (sparks) entries.push({
         track: 'furnace',
         label: `🔥 ${sparks.title}`,
@@ -1025,5 +1385,5 @@ export function buildDailyBrainCandidates({
       });
     }
   }
-  return entries;
+  return entries.slice(0, limit);
 }

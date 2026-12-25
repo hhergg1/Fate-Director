@@ -366,7 +366,7 @@ test('B-12 动态门槛单调：概率越高越容易过线，rate=0 永不参�
   assert.equal(res.singleDecision, null, '概率全为 0 时绝不因模型高分而出手');
 });
 
-test('B-13 24 模块 + 全词库全开：仍 1 次 HTTP、noul ≤ 60，A 区覆盖启用模块、B 区含激活域病症', async () => {
+test('B-13 31 模块 + 全词库全开：仍 1 次 HTTP、noul ≤ 60，A 区覆盖本极性启用模块、B 区含激活域病症', async () => {
   const { gs, cs, runtimeData } = await setup();
   for (const mod of MODULE_ORDER) cs.blocks[mod.id] = 'x1';
   gs.dailyModuleRates = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 1, negativeConstraints: 1 };
@@ -376,8 +376,11 @@ test('B-13 24 模块 + 全词库全开：仍 1 次 HTTP、noul ≤ 60，A 区覆
   });
   assert.ok(plan.questionCount <= BRAIN_MAX_QUESTIONS, `题数超限：${plan.questionCount}`);
   const coveredModules = new Set(plan.zones.daily.entries.map((e) => e.decision.moduleId));
-  const eligibleIds = getEffectiveModuleWeights(cs, gs, runtimeData, probe).map((e) => e.mod.id);
-  assert.ok(eligibleIds.length >= 20, `启用模块应足够多：${eligibleIds.length}`);
+  const eligibleIds = getEffectiveModuleWeights(cs, gs, runtimeData, probe, {
+    turnPolarity: plan.zones.polarity,
+    audienceMode: plan.zones.audienceMode,
+  }).map((e) => e.mod.id);
+  assert.ok(eligibleIds.length >= 10, `启用模块应足够多：${eligibleIds.length}`);
   for (const id of eligibleIds) {
     assert.ok(coveredModules.has(id), `A 区未覆盖启用模块：${id}`);
   }

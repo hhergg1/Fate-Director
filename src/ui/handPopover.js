@@ -426,7 +426,7 @@ export function createHandPopover({
       <div class="fd-hand-cards${fogHidden ? ' fd-hand-blurred' : ''}" aria-hidden="${fogHidden ? 'true' : 'false'}">
         ${cardHtml({ label: '🎴 招式：题材招式（主卡）', text: primary?.text || '', meta: lookupMeta(runtimeData, primary, 'module'), kind: 'move' })}
         ${secondary ? cardHtml({ label: '🎴 招式：质感副卡', text: secondary.text || '', meta: lookupMeta(runtimeData, secondary, 'module'), kind: 'move' }) : ''}
-        ${vector ? cardHtml({ label: '🎯 镜头：14维镜头', text: vector.text || '', meta: lookupMeta(runtimeData, vector, 'vector'), kind: 'lens' }) : ''}
+        ${vector ? cardHtml({ label: '🎯 镜头：故事链镜头（14维）', text: vector.text || '', meta: lookupMeta(runtimeData, vector, 'vector'), kind: 'lens' }) : ''}
         ${focusNote ? `<div class="fd-hand-focus"><span class="fd-hand-focus-label">✏️ 加戏：</span><span>${escapeHtml(focusNote)}</span></div>` : ''}
         ${twistBlock}
       </div>`;
@@ -492,7 +492,7 @@ export function createHandPopover({
       </div>
       <div class="fd-hand-tools" role="group" aria-label="手牌调整">
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-move" ${disabledAttr} title="${escapeHtml(actionTitle || '只换主干招式，保留镜头、暗牌与锁牌态')}">🔄 换招</button>
-        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-lens" ${disabledAttr} title="${escapeHtml(actionTitle || '只换 14 维镜头，保留招式、暗牌与锁牌态')}">🎯 换镜</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-lens" ${disabledAttr} title="${escapeHtml(actionTitle || '只换故事链 14 维镜头，保留招式、暗牌与锁牌态')}">🎯 换镜</button>
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll" ${disabledAttr} title="${escapeHtml(actionTitle || '整套重抽：招式与镜头一起换，解开锁牌')}">🎲 全换</button>
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="hand-undo"${undoAttr} title="${canUndo ? '回退到上一份手牌' : '没有可撤回的手牌记录'}">↩️ 上一条</button>
       </div>

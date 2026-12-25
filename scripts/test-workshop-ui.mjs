@@ -538,7 +538,7 @@ test('prepareData + countSection：官方词库生效数/总数真实', () => {
   const gs = createDefaultGlobalSettings();
   const data = prepareData(fullLex(gs), gs);
   const expect = {
-    modules: [516, 516], slots: [30, 30], furnace: [7, 7], contrast: [16, 16], foreshadowing: [28, 28], negative: [40, 40], vector: [16, 16],
+    modules: [660, 660], slots: [36, 36], furnace: [8, 8], contrast: [21, 21], foreshadowing: [36, 36], negative: [46, 46], vector: [18, 18],
     themes: [37, 37], dimensions: [14, 14], skeletons: [10, 10], blueprints: [28, 28], twists: [16, 16], endings: [28, 28],
   };
   for (const [track, secs] of Object.entries(SECTIONS)) {
@@ -558,14 +558,14 @@ test('懒渲染与分页：516 张日常卡只先渲染 24 张（不一次铺满
   const gs = createDefaultGlobalSettings();
   const data = prepareData(fullLex(gs), gs);
   const all = collectBoardEntries(data, 'daily', 'modules', {});
-  assert.equal(all.length, 516);
+  assert.equal(all.length, 660);
   const p1 = paginateEntries(all, PAGE_SIZE);
   assert.equal(p1.visible.length, 24);
-  assert.equal(p1.total, 516);
+  assert.equal(p1.total, 660);
   assert.equal(p1.hasMore, true);
-  assert.equal(p1.remaining, 492);
-  const many = paginateEntries(all, 600);
-  assert.equal(many.visible.length, 516);
+  assert.equal(p1.remaining, 636);
+  const many = paginateEntries(all, 1000);
+  assert.equal(many.visible.length, 660);
   assert.equal(many.hasMore, false);
 });
 
@@ -574,7 +574,7 @@ test('筛选：全部/只看自建/已改写/已屏蔽 + 搜索', () => {
   gs.workshop = { packs: [], officialOverrides: { daily: { 'card:life_friction_01': { text: '改写后的正文' } }, storyArc: {} }, disabledIds: { daily: ['life_friction_02'], storyArc: [] } };
   const data = prepareData(fullLex(gs), gs);
   const all = collectBoardEntries(data, 'daily', 'modules', {});
-  assert.equal(filterBoardEntries(all, { filter: 'all' }).length, 516);
+  assert.equal(filterBoardEntries(all, { filter: 'all' }).length, 660);
   assert.equal(filterBoardEntries(all, { filter: 'modified' }).length, 1);
   assert.equal(filterBoardEntries(all, { filter: 'modified' })[0].key, 'dailyCard:life_friction_01');
   assert.equal(filterBoardEntries(all, { filter: 'disabled' }).length, 1);
@@ -818,7 +818,7 @@ test('槽位词表：新建自建表 / 覆盖官方表 / 恢复原版 / 屏蔽�
   assert.deepEqual(partsOf(gs).local.daily.slotTables['雨夜词表'], ['雨声', '伞骨', '湿发', '路灯']);
   let tables = collectAllSlotTables(fullLex(gs), gs);
   assert.ok(tables.some((t) => t.name === '雨夜词表' && t.source !== 'official'));
-  assert.equal(tables.filter((t) => t.source === 'official').length, 20);
+  assert.equal(tables.filter((t) => t.source === 'official').length, 28);
   // 官方表覆盖
   res = applyWorkshopAction(gs, { type: 'saveSlotTable', name: '日常微触发', words: ['新触发一', '新触发二', '新触发三', '新触发四'], source: 'official' });
   assert.equal(res.ok, true);
@@ -1206,7 +1206,7 @@ test('目录完整性：24 个官方日常大类 / 37 个故事题材 / V01–V1
   h.mount();
   expandAllNavGroups(h);
   const moduleRows = qa(h.hostEl, '[data-fd-ws-act="nav-module"]');
-  assert.equal(moduleRows.length, 24, '左栏应列出全部 24 个官方日常大类');
+  assert.equal(moduleRows.length, 31, '左栏应列出全部 31 个官方日常大类');
   const moduleIds = moduleRows.map((el) => el.getAttribute('data-fd-ws-fv'));
   for (const id of ['life_friction', 'nsfw_play', 'crisis_eerie']) assert.ok(moduleIds.includes(id), `缺少大类 ${id}`);
   const groups = qa(h.hostEl, '.fd-ws-nav-group .fd-ws-nav-group-label').map((el) => el.textContent);
@@ -1214,7 +1214,7 @@ test('目录完整性：24 个官方日常大类 / 37 个故事题材 / V01–V1
   // 槽位词表
   clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="slots"]');
   clickEl(h.hostEl, '[data-fd-ws-act="slot-tab"][data-fd-ws-fv="tables"]');
-  assert.equal(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]').length, 20, '词库页左栏应列出 20 张官方词表');
+  assert.equal(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]').length, 28, '词库页左栏应列出 28 张官方词表');
   // 故事链题材
   clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
   expandAllNavGroups(h);
@@ -1443,7 +1443,7 @@ test('填空造句双页签：模板页无常驻词表栏，词库页承载词�
   assert.ok(!card.innerHTML.includes('{{slot:'), '模板卡不应显示原始 {{slot:}} token');
   assert.ok(qa(card, '[data-fd-ws-act="slot-preview"]').length >= 1, '模板卡应把词块渲染为可点击芯片');
   dispatchClick(tabs[1]);
-  assert.equal(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]').length, 20, '词库页左栏应列出 20 张官方词表');
+  assert.equal(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]').length, 28, '词库页左栏应列出 28 张官方词表');
   dispatchClick(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]')[0]);
   assert.ok(h.hostEl.querySelector('[data-fd-ws-slot-batch]'), '词库详情应有多行批量录入框');
 });

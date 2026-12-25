@@ -497,11 +497,13 @@
         "combat_tactic": 0,
         "stranger_clash": 0,
         "coop_craft": 2,
-        "friction_repair": 1,
         "journey_wander": 1,
         "power_shadow": 0,
         "social_mask": 0,
-        "crisis_eerie": 0
+        "crisis_eerie": 0,
+        "life_setback": 1,
+        "emotional_crash": 1,
+        "external_pressure": 1
       }
     },
     {
@@ -519,11 +521,14 @@
         "combat_tactic": 0,
         "stranger_clash": 1,
         "coop_craft": 1,
-        "friction_repair": 2,
         "journey_wander": 0,
         "power_shadow": 1,
         "social_mask": 0,
-        "crisis_eerie": 0
+        "crisis_eerie": 0,
+        "romance_quarrel": 1,
+        "romance_coldwar": 1,
+        "obsessive_pull": 1,
+        "high_stakes_arena": 1
       }
     },
     {
@@ -539,11 +544,12 @@
         "combat_tactic": 0,
         "stranger_clash": 1,
         "coop_craft": 0,
-        "friction_repair": 1,
         "journey_wander": 0,
         "power_shadow": 1,
         "social_mask": 0,
-        "crisis_eerie": 0
+        "crisis_eerie": 0,
+        "obsessive_pull": 1,
+        "romance_coldwar": 1
       }
     },
     {
@@ -559,11 +565,12 @@
         "combat_tactic": 0,
         "stranger_clash": 0,
         "coop_craft": 0,
-        "friction_repair": 1,
         "journey_wander": 0,
         "power_shadow": 1,
         "social_mask": 0,
-        "crisis_eerie": 0
+        "crisis_eerie": 0,
+        "obsessive_pull": 1,
+        "romance_quarrel": 1
       }
     },
     {
@@ -581,11 +588,14 @@
         "combat_tactic": 1,
         "stranger_clash": 2,
         "coop_craft": 1,
-        "friction_repair": 1,
         "journey_wander": 1,
         "power_shadow": 2,
         "social_mask": 2,
-        "crisis_eerie": 0
+        "crisis_eerie": 0,
+        "high_stakes_arena": 2,
+        "social_rupture": 1,
+        "external_pressure": 1,
+        "obsessive_pull": 1
       }
     },
     {
@@ -602,11 +612,13 @@
         "combat_tactic": 0,
         "stranger_clash": 1,
         "coop_craft": 2,
-        "friction_repair": 1,
         "journey_wander": 1,
         "power_shadow": 0,
         "social_mask": 1,
-        "crisis_eerie": 0
+        "crisis_eerie": 0,
+        "life_setback": 1,
+        "social_rupture": 1,
+        "emotional_crash": 1
       }
     },
     {
@@ -622,14 +634,16 @@
         "world_alive": 1,
         "banter_turn": 1,
         "combat_tactic": 3,
-        "stranger_clash": 2,
+        "stranger_clash": 1,
         "coop_craft": 1,
-        "friction_repair": 1,
         "journey_wander": 2,
         "power_shadow": 2,
         "social_mask": 2,
         "crisis_eerie": 3,
-        "solo_ambient": 1
+        "solo_ambient": 1,
+        "external_pressure": 1,
+        "social_rupture": 1,
+        "high_stakes_arena": 1
       }
     },
     {
@@ -1096,15 +1110,15 @@
   "safeRandomDefaultIds": [
     "life_friction",
     "human_quirk",
-    "romance_sweet",
-    "ensemble_banter",
-    "world_alive",
     "slice_vibe",
     "comedy_chaos",
-    "caretaking_vuln",
-    "solo_ambient",
     "banter_turn",
     "coop_craft",
+    "romance_sweet",
+    "caretaking_vuln",
+    "ensemble_banter",
+    "world_alive",
+    "solo_ambient",
     "journey_wander"
   ]
 }

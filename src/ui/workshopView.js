@@ -429,7 +429,7 @@ export function prepareData(rawLex, gs) {
   const contrastFormulas = listWithPack(d0.contrastFormulas, (p) => p.daily && p.daily.contrasts, 'contrast');
   const foreshadowings = listWithPack(d0.foreshadowings, (p) => p.daily && p.daily.foreshadowings, 'foreshadowing');
   const negativeConstraints = listWithPack(d0.negativeConstraints, (p) => p.daily && p.daily.negatives, 'negative');
-  // full 合并视图（getWorkshopLexicon）把 16 维向量放在 gravityDimensions / vectors 下；旧 runtimeData 兜底用 dailyVectors。
+  // full 合并视图（getWorkshopLexicon）把 18 维向量放在 gravityDimensions / vectors 下；旧 runtimeData 兜底用 dailyVectors。
   const dailyVectors = listWithPack(d0.dailyVectors || d0.gravityDimensions || d0.vectors, (p) => p.daily && p.daily.vectors, 'dailyVector').filter((v) => /^F\d{2}$/.test(String(v.id || '')));
 
   // ---- 熔炉 ----
@@ -1018,7 +1018,7 @@ function setPackItemText(pack, kind, id, patch) {
   return null;
 }
 
-/** 导入同 packId 的无损合并：保留旧包启用状态、16 维权重，以及新包中没有的旧条目。 */
+/** 导入同 packId 的无损合并：保留旧包启用状态、镜头维权重，以及新包中没有的旧条目。 */
 export function mergeImportedPack(oldPack, newPack) {
   const next = { ...obj(newPack) };
   if (!oldPack || typeof oldPack !== 'object') return next;
@@ -1485,7 +1485,7 @@ function copyItemToLocal(w, kind, item, context, existing) {
       return out(value, '已复制为自建减法条目');
     }
     case 'dailyVector': {
-      const id = nextNumericId('F', 17, existing);
+      const id = nextNumericId('F', 19, existing);
       const value = { id, name: `${item.name || '向量维度'}（副本）`, weight: Number.isFinite(Number(item.weight)) ? Number(item.weight) : 1, guide: item.guide || '' };
       pack.daily.vectors.push(value);
       return out(value, `已复制为自建向量 ${id}`);
@@ -2363,7 +2363,7 @@ function packSectionRows(pack) {
   const rows = [];
   const daily = obj(pack?.daily);
   const story = obj(pack?.storyArc);
-  const dailyLabels = { customModules: '自定义大类', cards: '日常卡', slotTables: '隔离词表', slots: '槽位模板', furnaces: '灵感熔炉', contrasts: '错频对撞', foreshadowings: '分支伏笔', negatives: '导演减法', vectors: '16维向量' };
+  const dailyLabels = { customModules: '自定义大类', cards: '日常卡', slotTables: '隔离词表', slots: '槽位模板', furnaces: '灵感熔炉', contrasts: '错频对撞', foreshadowings: '分支伏笔', negatives: '导演减法', vectors: '18维向量' };
   const storyLabels = { customThemes: '故事链题材', themeCards: '题材卡', vectors: '镜头维度/词条', skeletons: '结构骨架', blueprints: '一键蓝图', twists: '分阶段暗牌', endingTones: '尾声风味', gravityRefs: '主轴参考' };
   for (const k of DAILY_PACK_KEYS) {
     const n = k === 'slotTables' ? Object.keys(obj(daily[k])).length : arr(daily[k]).length;
@@ -2477,7 +2477,7 @@ function renderImportPanel(state, ctx, data) {
       <div class="fd-ws-hint">合计：新增 ${diff.added} 条 · 覆盖/更新 ${diff.updated} 条${oldPack ? ` · 同 packId 已安装（v${esc(oldPack.version || '?')} → v${esc(res.version || '?')}）：将按无损升级合并，保留你的向量权重与屏蔽记录` : ' · 新扩展包：追加到「我的扩展包」'}</div>
     </div>`;
     resultHtml += info;
-    if (oldPack) resultHtml += `<div class="fd-ws-notice">♻️ 检测到同 packId「${esc(res.packId)}」已安装：确认导入会保留旧包启用状态、16 维权重、屏蔽记录，以及新包中没有的旧条目（无损升级）。</div>`;
+    if (oldPack) resultHtml += `<div class="fd-ws-notice">♻️ 检测到同 packId「${esc(res.packId)}」已安装：确认导入会保留旧包启用状态、镜头维权重、屏蔽记录，以及新包中没有的旧条目（无损升级）。</div>`;
     if (bigPack) resultHtml += `<div class="fd-ws-warn-box">⚠️ 温和提示：包体积约 ${kb} KB，超过 256 KB。导入后首次合并与渲染会变慢，建议拆分为多个小包或精简重复条目；不影响继续导入。</div>`;
     if (blocked) resultHtml += `<div class="fd-ws-errors" role="alert"><strong>🚫 预检未通过：存在 ${errors.length} 条阻断错误，禁止强行导入。</strong>${errors.slice(0, 30).map((e) => `<div class="fd-ws-err-line"><code>${esc(e.path || '$')}</code> ${esc(e.message || '')}</div>`).join('')}${errors.length > 30 ? `<div>… 另有 ${errors.length - 30} 条错误</div>` : ''}</div>`;
     if (warnings.length) resultHtml += `<div class="fd-ws-warn-box"><strong>🟡 软建议 ${warnings.length} 条（不阻断；确认导入即视为接受）</strong><ul>${warnings.slice(0, 20).map((w) => `<li><code>${esc(w.path || '$')}</code> ${esc(w.message || '')}</li>`).join('')}${warnings.length > 20 ? `<li>… 另有 ${warnings.length - 20} 条软建议</li>` : ''}</ul></div>`;

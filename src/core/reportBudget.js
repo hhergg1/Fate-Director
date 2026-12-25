@@ -111,6 +111,12 @@ function stepCompress(report) {
       mode: report.dailyDecisionMeta.mode || '',
       durationMs: report.dailyDecisionMeta.durationMs,
       questionCount: report.dailyDecisionMeta.questionCount,
+      ...(report.polarity || report.dailyDecisionMeta.polarity
+        ? { polarity: report.polarity || report.dailyDecisionMeta.polarity }
+        : {}),
+      ...(report.audienceMode || report.dailyDecisionMeta.audienceMode
+        ? { audienceMode: report.audienceMode || report.dailyDecisionMeta.audienceMode }
+        : {}),
     };
   }
   delete report.rawCue;
@@ -133,7 +139,11 @@ export function enforceReportByteBudget(report, maxBytes = REPORT_BYTE_BUDGET) {
   delete out.dailyItems;
   delete out.dailyDecisionMeta;
   if (out.deliveryCheck) {
-    out.deliveryCheck = { channel: out.deliveryCheck.channel, position: out.deliveryCheck.position };
+    out.deliveryCheck = {
+      attached: Boolean(out.deliveryCheck.attached),
+      channel: out.deliveryCheck.channel,
+      position: out.deliveryCheck.position,
+    };
   }
   if (reportByteLength(out) <= budget) return out;
   out.decisionXray = null;
@@ -170,6 +180,8 @@ export function enforceReportByteBudget(report, maxBytes = REPORT_BYTE_BUDGET) {
     eventDiceTierShort: truncateChars(out.eventDiceTierShort || '', 8),
     eventDiceVisibility: out.eventDiceVisibility || '',
     decisionXray: null,
+    ...(out.polarity ? { polarity: out.polarity } : {}),
+    ...(out.audienceMode ? { audienceMode: out.audienceMode } : {}),
     injectSlot: out.injectSlot || null,
     charCount: out.charCount || 0,
     estTokens: out.estTokens || 0,

@@ -1,5 +1,7 @@
 import { reportError } from './core/diagnostics.js';
-import { isModuleLocked } from './constants.js';
+import { isAudienceAllowed, isModuleLocked } from './constants.js';
+
+export { isAudienceAllowed } from './constants.js';
 
 export function probeContext(host, chatSnapshot) {
   const result = {
@@ -75,8 +77,11 @@ export function probeContext(host, chatSnapshot) {
   return result;
 }
 
-export function checkItemEligibility(item, probe, globalSettings) {
+export function checkItemEligibility(item, probe, globalSettings, chatAudienceMode) {
   if (!item) return false;
+
+  // v7.1：人数档位门控（solo / duo / group）；未传档位时保持旧调用兼容。
+  if (chatAudienceMode !== undefined && !isAudienceAllowed(item.audience, chatAudienceMode)) return false;
 
   if (typeof item.minTurn === 'number' && probe.turnCount < item.minTurn) {
     return false;

@@ -15,9 +15,12 @@ import { resolveDomainContext } from '../../singleTurnEngine.js';
 import { resolveArcSubState, SUB_STATE_LABELS } from '../arc/arcWeave.js';
 import { isDailyTrackAllowed, resolveValveAllowedTracks } from '../arc/arcOrchestration.js';
 import {
+  NEGATIVE_FORESHADOW_BRANCHES,
   buildDailyBrainCandidates,
   buildDailyBundle,
   buildSubtractionDecision,
+  isItemEligibleForTurn,
+  resolveDailyTurnScope,
   resolveDailyModuleRates,
   resolveDailySubModules,
   toDailyBundleItem,
@@ -38,6 +41,7 @@ export const BRAIN_DIAGNOSIS_SPAN = 0.35;
 const HIGH_FREQUENCY_DIAGNOSIS = ['sub_05', 'sub_01', 'sub_15', 'sub_16', 'sub_13'];
 
 const BRANCH_LABELS = { warm: '温情顺滑', comedic: '滑稽乌龙', suspense: '轻悬念暗流' };
+const NEGATIVE_BRANCH_LABELS = { ferment: '暗涌发酵', stalemate: '露馅僵局', erupt: '正面引爆' };
 const VALVE_MODES = ['escort', 'blend', 'open'];
 
 const clamp01 = (value) => {
@@ -162,6 +166,9 @@ export function buildBrainPlan({
   escortDomains = null,
   armedDailyCue = null,
   excludeCardIds = null,
+  dailyScope = null,
+  turnPolarity = null,
+  audienceMode = null,
 }) {
   const effectiveValve = VALVE_MODES.includes(valveMode) ? valveMode : (escort ? 'escort' : 'open');
   const allowedTracks = resolveValveAllowedTracks(effectiveValve);
@@ -183,6 +190,19 @@ export function buildBrainPlan({
   const cfg = getDecisionConfig(globalSettings);
   const provider = getDecisionProvider(cfg.providerId);
   const cap = Math.max(4, Math.min(BRAIN_MAX_QUESTIONS, Number(provider.maxQuestionsPerBatch) || BRAIN_MAX_QUESTIONS));
+  // 第一级极性只在本轮作用域里掷一次；A/B/C 三区与本地兜底必须共用同一份结果。
+  const scope = dailyScope || resolveDailyTurnScope({
+    chatState,
+    globalSettings,
+    runtimeData,
+    probe,
+    rng,
+    audienceMode,
+    turnPolarity,
+  });
+  const effectivePolarity = scope.effectivePolarity;
+  const scopeAudienceMode = scope.audienceMode;
+  const negativeRatio = scope.negativeRatio;
 
   const questions = {};
   const rates = resolveDailyModuleRates(globalSettings);
@@ -194,6 +214,9 @@ export function buildBrainPlan({
     escort: effectiveValve === 'escort',
     valveMode: effectiveValve,
     armedDailyCue: Boolean(armedDailyCue),
+    polarity: effectivePolarity,
+    audienceMode: scopeAudienceMode,
+    negativeRatio,
   };
   const stateParts = [];
   const context = packBrainContext(host);
@@ -208,29 +231,50 @@ export function buildBrainPlan({
   const seed = activeForeshadowing
     ? (runtimeData?.singleTurnPool?.delayedSeeds || []).find((s) => s.id === activeForeshadowing.id)
     : null;
+  const seedIsNegative = seed?.polarity === 'negative';
+  const branchKeys = seedIsNegative ? NEGATIVE_FORESHADOW_BRANCHES : ['warm', 'comedic', 'suspense'];
+  const branchLabels = seedIsNegative ? NEGATIVE_BRANCH_LABELS : BRANCH_LABELS;
   const canRecoverSeed = Boolean(
     !dailyCoreLocked
     && subs.foreshadowing
     && seed
-    && (Number(activeForeshadowing?.turnsLeft) || 0) <= 0,
+    && (Number(activeForeshadowing?.turnsLeft) || 0) <= 0
+    && effectivePolarity !== null
+    && !(seedIsNegative && negativeRatio <= 0)
+    && isItemEligibleForTurn(seed, {
+      turnPolarity: effectivePolarity,
+      audienceMode: scopeAudienceMode,
+      fallbackPolarity: '*',
+      fallbackAudience: 'need_duo',
+    }),
   );
   if (canRecoverSeed) {
-    zones.foreshadow = { seedId: seed.id, seedName: seed.name, branches: {} };
-    for (const branch of ['warm', 'comedic', 'suspense']) {
+    zones.foreshadow = {
+      seedId: seed.id,
+      seedName: seed.name,
+      polarity: seed.polarity || '*',
+      branches: {},
+    };
+    for (const branch of branchKeys) {
       const text = seed.branches?.[branch];
       if (!text) continue;
       const qid = `foreshadow_${branch}`;
-      zones.foreshadow.branches[branch] = { qid, text, label: BRANCH_LABELS[branch] };
+      zones.foreshadow.branches[branch] = { qid, text, label: branchLabels[branch] };
       questions[qid] = {
         type: 'noul',
-        instructions: `上轮埋下的伏笔「${seed.name}」到期了。是否适合用「${BRANCH_LABELS[branch]}」的方式回收：${text}`,
+        instructions: `上轮埋下的伏笔「${seed.name}」到期了。是否适合用「${branchLabels[branch]}」的方式回收：${text}`,
         criteria: { true: '与当前场景氛围高度贴合，可自然回收', false: '当前氛围不搭，应换别的方式或再等' },
       };
     }
   }
 
   // ---------- Zone A · 日常跨轨主竞标（按阀位放行） ----------
-  const canBidDaily = Boolean(dailyActive && !dailyCoreLocked && effectiveValve !== 'escort');
+  const canBidDaily = Boolean(
+    dailyActive
+    && !dailyCoreLocked
+    && effectiveValve !== 'escort'
+    && effectivePolarity !== null,
+  );
   const cCount = zones.foreshadow ? Object.keys(zones.foreshadow.branches).length : 0;
   // 优先给 B 区保留完整 8–10 题，再给 A 区静默 / 噪音参考线留 2 题。
   const aCandidateBudget = Math.max(0, cap - cCount - BRAIN_MAX_DIAGNOSIS - 2);
@@ -247,6 +291,8 @@ export function buildBrainPlan({
       contrastBudget: 5,
       allowedTracks,
       excludeCardIds,
+      turnPolarity: effectivePolarity,
+      audienceMode: scopeAudienceMode,
     }).slice(0, aCandidateBudget);
   }
 
@@ -260,11 +306,20 @@ export function buildBrainPlan({
     && rates.negativeConstraints > 0
     && !dailyCoreLocked
     && dailyActive
+    && effectivePolarity !== null
     && coreLikely,
   );
   let diagnosisItems = [];
   if (canDiagnose) {
-    const constraints = runtimeData?.singleTurnPool?.negativeConstraints || [];
+    const constraints = (runtimeData?.singleTurnPool?.negativeConstraints || []).filter((item) => (
+      !(item?.polarity === 'negative' && negativeRatio <= 0)
+      && isItemEligibleForTurn(item, {
+        turnPolarity: effectivePolarity,
+        audienceMode: scopeAudienceMode,
+        fallbackPolarity: '*',
+        fallbackAudience: 'solo_ok',
+      })
+    ));
     const reservedForA = dailyEntries.length > 0 ? 2 : 0;
     const available = Math.max(0, cap - cCount - reservedForA);
     const want = Math.min(BRAIN_MAX_DIAGNOSIS, available);
@@ -308,7 +363,20 @@ export function buildBrainPlan({
     };
   }
 
-  return { state, questions, zones, questionCount: Object.keys(questions).length, cap, subs };
+  return {
+    state,
+    questions,
+    zones,
+    questionCount: Object.keys(questions).length,
+    cap,
+    subs,
+    scope: {
+      requestedPolarity: scope.requestedPolarity,
+      effectivePolarity,
+      audienceMode: scopeAudienceMode,
+      negativeRatio,
+    },
+  };
 }
 
 function branchDecision(seed, branch, text) {
@@ -425,7 +493,14 @@ export function interpretBrainAnswers({ answers = {}, zones = {}, force = false,
   }
 
   const bundleItems = hitEntries.map((e) => toDailyBundleItem(e.track, e.decision)).filter(Boolean);
-  const singleDecision = bundleItems.length > 0 ? buildDailyBundle(bundleItems) : null;
+  const bundled = bundleItems.length > 0 ? buildDailyBundle(bundleItems) : null;
+  const singleDecision = bundled
+    ? {
+      ...bundled,
+      turnPolarity: zones.polarity || null,
+      audienceMode: zones.audienceMode || 'duo',
+    }
+    : null;
   const winner = hitEntries[0]
     ? {
       track: hitEntries[0].track,
@@ -437,6 +512,8 @@ export function interpretBrainAnswers({ answers = {}, zones = {}, force = false,
   const xray = {
     mode: '3-in-1',
     valveMode: zones.valveMode || 'open',
+    polarity: zones.polarity || null,
+    audienceMode: zones.audienceMode || 'duo',
     intervention: {
       topScore: trackResults.length ? round2(Math.max(...trackResults.map((r) => r.score))) : 0,
       silenceScore: round2(silenceScore),
@@ -473,12 +550,16 @@ export async function runDirectorBrain({
   rng = Math.random,
   fetchImpl = null,
   signal = null,
+  dailyScope = null,
+  turnPolarity = null,
+  audienceMode = null,
 } = {}) {
   if (!isDecisionAvailable(globalSettings)) return { skipped: true, reason: 'unavailable' };
   const arc = arcOverride || chatState?.activeArc || null;
   const plan = buildBrainPlan({
     host, chatState, globalSettings, runtimeData, probe, dailyCoreLocked, dailyActive, arc, rng,
     escort, valveMode, escortDomains, armedDailyCue, excludeCardIds,
+    dailyScope, turnPolarity, audienceMode,
   });
   if (plan.questionCount === 0) return { skipped: true, reason: 'no_questions', subs: plan.subs };
 
@@ -503,6 +584,8 @@ export async function runDirectorBrain({
         protocolUsed: res.protocol,
         questionCount: plan.questionCount,
         subs: plan.subs,
+        polarity: plan.scope?.effectivePolarity ?? null,
+        audienceMode: plan.scope?.audienceMode || 'duo',
       },
     };
   } catch (err) {

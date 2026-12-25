@@ -73,7 +73,7 @@ const ALL_RATES = { cards: 1, slots: 1, furnace: 1, contrast: 1, foreshadowing: 
 const ALL_SUBS = { cards: true, slots: true, furnace: true, contrast: true, foreshadowing: true, negativeConstraints: true };
 const ACTIVE_BLOCKS = {
   life_friction: 'x1', human_quirk: 'x1', romance_sweet: 'x2', world_alive: 'x1',
-  mystery_hook: 'x1', slice_vibe: 'x1', coop_craft: 'x1', friction_repair: 'x1',
+  mystery_hook: 'x1', slice_vibe: 'x1', coop_craft: 'x1',
 };
 const ARC_SETUP = {
   arcGravity: '旧案与当下关系互相映照',

@@ -1,9 +1,10 @@
 # Fate & Weave 项目交接文档
 
-> 最后更新：2026-12-23
+> 最后更新：2026-12-25
 > 公开发布版本：**v1.4.1.1**（`manifest.json` `version: 1.4.1.1`；此前 `v1.4.1` / `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
 > 本发布内容：**v1.4.3 桌面端护眼缩放与窗口自由化升级** + 累计 **v1.4.2 移动端手感精修** + **v1.4.1.1 桌面窗口缩放与字号隔离热修**（详见第 14、15 节与第 13 节；已于 2026-12-23 升版 v1.4.1.1 并推送）
-> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v6.0（七板块）/ 命运骰 2.0**（对应发布版本 1.4.1.1）
+> 当前工作树：在发布版 1.4.1.1 之上包含 **v7.1 日常词库重构**（31 模块 / 660 卡正负两级 + 三档受众门控；仅本地提交，**未升版、未推送**；详见第 16 节）
+> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v7.1（七板块正负两级 + 三档受众）/ 命运骰 2.0**（发布基线 1.4.1.1；v7.1 为未升版开发提交）
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -11,14 +12,14 @@
 
 ## 1. 项目概览与当前状态
 
-**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.4.1.1`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v6.0 微导演」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
+**Fate & Weave** 是一款 SillyTavern 第三方扩展插件（`manifest.json` `version: 1.4.1.1`），采用**「战略层：纯机械故事链 v2.0（织布引擎）」+「战术层：日常 v7.1 微导演（31 模块 / 660 卡，正负两极 + 三档受众）」+「物理层：1d100 命运骰 2.0」**三位一体架构。v2.0 起故事链彻底移除 AI 编剧 / 场记裁判 / 单节重写/生成，引擎链路拆为 `core/`（schema / store / transport / diagnostics / i18n / arcMigration / reportBudget / writerChannel）、`engines/arc/`（arcWeave / arcPlanner / arcStateMachine / arcOrchestration）、`engines/pipeline/`（纯决策流水线 + 回合事务机 + 3 区决策大脑）与 `st/`（原生抽屉 / 斜杠指令）。
 
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
-- `node --test scripts/test-*.mjs` → **356 / 356 全部通过（27 个测试文件）**
+- `node --test scripts/test-*.mjs` → **378 / 378 全部通过（29 个测试文件）**
   - 动态导入检查 `node scripts/check-imports.mjs` → **59 个运行时模块全部通过**
-- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言（第 13 节）；v1.4.3 新增字号/窗口/三浮窗共存/375 兼容三套 E2E 全部通过（详见第 14 节）；v1.4.1.1 热修新增 31 项 E2E 断言（底边/对角线缩放、重开记忆、字号白名单隔离、375 移动端兼容，详见第 15 节；历史验证见第 9–12 节）。
+- 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言（第 13 节）；v1.4.3 新增字号/窗口/三浮窗共存/375 兼容三套 E2E 全部通过（详见第 14 节）；v1.4.1.1 热修新增 31 项 E2E 断言（底边/对角线缩放、重开记忆、字号白名单隔离、375 移动端兼容，详见第 15 节；历史验证见第 9–12 节）。v7.1 词库重构本轮以 Node 单测与构建/导入/镜像校验为准（378/378）；改动不触及浏览器布局与交互路径，未重跑 Chrome E2E，正式发布前需按下方实机清单复核。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
   - **发布版本为 1.4.1.1**；`manifest.json` 从 `1.4.0` 升级 `version` 到 `1.4.1`，再以热修升到 `1.4.1.1`，`homePage` / `auto_update` / 品牌与 storage keys 均未改。本次发布累计第 13–15 节的功能（v1.4.2 移动端高频手感与控牌精修、v1.4.3 桌面端护眼缩放与窗口自由化升级、v1.4.1.1 桌面窗口缩放与字号隔离热修），已推送至 `origin/main` 并创建附注标签 `v1.4.1.1`；`v1.4.1` / `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保持不动。
@@ -40,7 +41,7 @@ Fate & Weave/
 ├── README.md                     # 玩家向：定位、安装、双轨上手、十渠道速查、FAQ、隐私与开发
 ├── HANDOFF.md                    # 本文档
 ├── scripts/
-│   ├── build-lexicons.mjs        # 只读 lexicon_daily_pure.md（日常 v6.0）+ lexicon_story_arc_pure.md（故事链 v2.0）→ data/*.json
+│   ├── build-lexicons.mjs        # 只读 lexicon_daily_pure.md（日常 v7.1 唯一真相源）+ lexicon_story_arc_pure.md（故事链 v2.0）→ data/*.json
 │   ├── build-daily-readable.mjs  # 从 data/*.json 回写可读镜像；--check 校验零漂移
 │   ├── check-imports.mjs         # 动态导入自检（index.js + src/**/*.js，59 模块）
 │   ├── test-v132-regression.mjs  # v1.3.2 回归：开关清零/双闸门/纯减法屏蔽、防急推/潜行/伏笔、显示位置与几何（19）
@@ -51,7 +52,9 @@ Fate & Weave/
 │   ├── test-phase3-ux.mjs        # UI v2：起幕闸门 / 节奏与提醒浮层 / 手牌快捷换节 / 沙盒蓝图 / 手牌浮层 / 迷雾暗牌 / 大纲 / 检视器 / 工作台 / 375 几何（20）
 │   ├── test-advance-reminder.mjs # 推进提醒：X 轮精确到点 / 无视再弹 / snooze / 改 X / Swipe / 挂起 / 跳节 / 末节补演（9）
 │   ├── test-mobile-ux-v142.mjs   # v1.4.2 纯函数：换招/换镜 10 次不变量、单双人边界、权重锁开关默认与迁移（4）
-│   ├── test-ui-window-scale.mjs  # v1.4.3 字号：归一/分端存储/根变量与控制器；窗口几何/记忆/拖拽缩放/跨断点/多层 z（12）
+│   ├── test-ui-window-scale.mjs  # v1.4.3 字号：归一/分端存储/根变量与控制器；窗口几何/记忆/拖拽缩放/跨断点/多层 z（16）
+│   ├── test-daily-lexicon-v7.mjs # v7.1 词库完整性：31 模块 660 卡 / 18 维 / 36 伏笔 / 36 模板 / 8 轨熔炉 / 46 减法 / 21 错频（10）
+│   ├── test-daily-polarity-engine.mjs # v7.1 两级极性 / 三档受众 / F07 与 solo 模板 / 负面伏笔 / 纯甜清理 / 决策锁定 / 旧包（12）
 │   ├── test-director-brain.mjs   # 3-in-1 单次 HTTP / ≤60 题 / A/B/C / 6 轨独立过线 / 动态门槛 / 降级（13）
 │   ├── test-engines.mjs          # 引擎基线、白名单、行内骰与两阶段事务（12）
 │   ├── test-core-and-p0.mjs      # 核心与 P0：迁移 / 缓存 / transport / 诊断 / 新 promptComposer（14）
@@ -67,8 +70,8 @@ Fate & Weave/
 │   ├── test-release-hardening.mjs # 发版加固：路由 / Key 门控 / Retry-After / 截断 / 竞态 / 坏档（14）
 │   └── test-ui-floating.mjs      # 三形态 Schema / 悬浮几何 / 小魔棒 / fixed 红线 / manifest 兼容（9）
 ├── data/                         # 只读静态数据包（由 build-lexicons.mjs 生成，勿手改）
-│   ├── single_turn_pool.json     # 16 引力维度 / 24 模块 516 卡 / 28 伏笔 / 16 错频 / 40 减法
-│   ├── furnace_and_slots.json    # 30 槽位模板 + 7 轨 9,472 组合熔炉
+│   ├── single_turn_pool.json     # 18 引力维度 / 31 模块（正 18 / 负 13）660 卡（正 396 / 负 264）/ 36 伏笔 / 21 错频 / 46 减法
+│   ├── furnace_and_slots.json    # 36 槽位模板 + 28 张隔离词表 + 8 轨熔炉（含 conflict 40×40）
 │   ├── dice_and_presets.json     # 5 套 1d100 刻度盘 + 8 档快捷预设 + 4 级难度区间 + 玩家/事件双轨基底
 │   └── story_lexicon.json        # 故事链 v2：37 模块 2,100 词 / 14 维 1,300 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 24 主轴参考
 └── src/
@@ -162,13 +165,13 @@ v1.2 时期用户曾调试独立旁路 AI 编剧通道连接 **OpenCode Zen**（
 ## 5. 常用验证命令
 
 ```bash
-# 1. 重新清洗并生成 data/*.json（日常 v6.0：24 模块 516 卡 / 30 槽位 / 7 轨熔炉等；故事链 v2.0：37 模块 2100 词 / 14 维 1300 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 24 主轴参考）
+# 1. 重新清洗并生成 data/*.json（日常 v7.1：31 模块 660 卡 / 18 维 / 36 伏笔 / 36 槽位 + 28 词表 / 8 轨熔炉 / 46 减法 / 21 错频；故事链 v2.0：37 模块 2100 词 / 14 维 1300 / 10 骨架 / 28 蓝图 / 16 暗牌 / 4 尾声 / 24 主轴参考）
 node scripts/build-lexicons.mjs
 
-# 2. 运行全部单元测试（216/216）
+# 2. 运行全部单元测试（378/378，29 个文件）
 node --test scripts/test-*.mjs
 
-# 3. 动态导入自检（index.js + src/**/*.js，共 49 个运行时模块）
+# 3. 动态导入自检（index.js + src/**/*.js，共 59 个运行时模块）
 node scripts/check-imports.mjs
 
 # 4. 日常可读镜像漂移检查（不是构建输入）
@@ -725,3 +728,33 @@ node scripts/build-daily-readable.mjs --check
 - **单测**：`node --test scripts/test-*.mjs` → **356 / 356 全部通过（27 个测试文件）**；`scripts/test-ui-window-scale.mjs` 扩为 **16 条**，新增 `V143-13` 白名单/硬锁、`V143-14` 底边+对角线缩放落盘与重开恢复、`V143-15` 宿主 `innerHTML` 重写后 refresh 保留几何、`V143-16` CSS 高度/手柄契约。`node scripts/check-imports.mjs` → **59 个运行时模块 OK**；`git diff --check` 干净。
 - **真实无头 Chrome（CDP）E2E**（临时 harness 已删除）：**31 项断言全部通过**。1280×800 下微面板底边 -120px / +100px、右下角对角线 +80px 宽 / +50px 高均生效，底栏始终完整可见，无 inline `bottom` / `inset`，关闭重开后位置与尺寸精确恢复；1920×1080 同样通过；字号 1.3 倍时大窗口正文 26px，而胶囊/悬浮条/手牌气泡/提醒与手牌浮层/锁定小 UI 均为 12px；375×667 下桌面窗口类与手柄全部消失、`scrollWidth=375` 无横向溢出、小 UI 仍保持 100%；暗/浅背景与三种尺寸截图人工检查通过。
 - **已知边界**：E2E 使用伪造 SillyTavern 上下文与无头 Chrome；真实宿主主题、触屏与软键盘尺寸仍需实机确认。桌面窗口与缩放仅在内嵌浏览器视口 `width >= 769` 激活。
+
+---
+
+## 16. 2026-12-25 v7.1 日常词库重构（两级极性 + 三档受众；未升版、未推送）
+
+> 工作树状态：在发布版 v1.4.1.1（`62c99bd`）之上完成本次开发提交 `feat(daily-v7): rebuild daily lexicon SSOT with positive/negative polarity, 3-tier audience gating, and two-tier anti-hijack draw engine`；`manifest.json` 版本仍 `1.4.1.1`，不创建标签、不推送。
+
+### 16.1 单一真相源与构建
+- `lexicon_daily_pure.md` 已按三份 v7.1 终稿（Part1 正面 18 模块、Part2 负面 13 模块、Part3 其余板块）重建为**唯一干净 SSOT**（`FD_SOURCE:daily_v71_final`，1817 行；不再保留旧 v6.0 分层与旧模板/旧计数），公开数据全部由构建生成，不手改 JSON。
+- `scripts/build-lexicons.mjs` 清理旧 v5/v6 解析器，只解析 v7.1 SSOT；保留故事链 v2.0 构建，生成 `data/single_turn_pool.json`、`furnace_and_slots.json`、`dice_and_presets.json`；`lexicon_daily_readable.md` 由 `build-daily-readable.mjs` 从数据镜像回写。
+- 构建规模：31 模块 / 660 卡（正 396 / 负 264）、18 维镜头、36 伏笔（正 24 / 负 12）、36 槽位模板 + 28 隔离词表、8 轨熔炉（新增 `conflict` 40×40）、46 条减法（`sub_41–46` 负面）、21 套错频（`dis_17–21` 负面）；快捷预设与工坊提示同步适配 31 模块。全库 0 处 `friction_repair`。
+- 数据结构：模块 / 卡 / 镜头 / 伏笔 / 模板 / 减法 / 错频 / 熔炉均带 `polarity` 与 `audience`；负面伏笔 `seed_25–36` 仅使用 `ferment / stalemate / erupt` 三档张力演进，不再含 `warm / comedic / suspense`。
+
+### 16.2 配置、迁移与 UI 桥接
+- `src/constants.js`：31 模块元数据、`DAILY_AUDIENCE_MODES`、`SOLO_MULTI_PERSON_MARKERS`、`isAudienceAllowed`、`getSoloSafeBankEntries`、新默认权重与强负面模块清单；移除旧 `friction_repair`。
+- `src/core/schema.js`：全局 `dailyNegativeRatio` 默认 20（整数 0–100）；聊天级 `dailyAudienceMode` 默认 `duo`（旧 `soloMode===true → solo`，否则 `duo`）；旧权重静默清理 `friction_repair`、补齐新模块默认权重且不丢其他自定义权重。
+- `lexiconRegistry` / `workshopModel` / `workshopValidator` / `workshopPrompt` 与工坊 UI：自建模块缺省 `polarity='positive'`、`audience='need_duo'`，自建子卡缺省 `polarity='*'`、`audience='need_duo'`；移除旧 24 模块 / 16 维 / 旧三分支假设，31 模块下微面板、工坊与检视器保持可打开、可调权重。
+- `promptPreview`：当本轮报告被裁掉分段标题时，用 `lastTurnReport` 的骰 / 叙事镜头 / 事件等字段补全推演路径，避免小屏丢失轨道显示。
+
+### 16.3 抽选引擎与决策防劫持
+- `src/dailyDiversification.js`：新增 `rollTurnPolarity`、`resolveEffectiveTurnPolarity`、`resolveDailyTurnScope`、`isItemEligibleForTurn`；所有 7 轨（模块 / 卡、伏笔、模板、镜头、熔炉、减法、错频）统一应用极性与受众过滤。先掷极性再锁池；单侧空池 100% 回退另一侧，双侧空安全跳过；纯甜 `ratio=0` 不回退负面。`solo` 模板槽位投影过滤多人字眼；`F07` 在非 `group` 降级 `F01`；负面伏笔只走三档张力支。
+- `src/singleTurnEngine.js`、`src/engines/pipeline/directorBrain.js`、`src/engines/pipeline/decisionPipeline.js`：决策模型前先锁定本轮 scope（极性 + 受众），A/B/C 共用同一 scope；只把锁定极性且受众合法的候选送给模型打分，总题数 ≤60；`lastTurnReport` 追加 `polarity` / `audienceMode`，仍保持 <4096B；模型失败降级本地也沿用同一 scope。
+- `src/engines/pipeline/turnTransaction.js`：纯甜清理在途负面伏笔，并在本轮应用伏笔后再次清理，确保无旧 / 越锁负面种子在纯甜局存活；正常提交不改变手牌、故事链、双轨骰其他语义。
+
+### 16.4 验证与边界
+- `node --test scripts/test-*.mjs` → **378 / 378 全部通过（29 个测试文件）**；新增 `test-daily-lexicon-v7.mjs`（10 条）与 `test-daily-polarity-engine.mjs`（12 条），同步更新旧测试的 24→31 模块、16→18 向量、30→36 模板、28→36 伏笔、16→21 错频、7→8 熔炉轨、40→46 减法等计数断言。
+- `node scripts/check-imports.mjs` → **59 个运行时模块 OK**；`node scripts/build-lexicons.mjs` 成功；`node scripts/build-daily-readable.mjs --check` → `READABLE MIRROR OK`；`git diff --check` 干净。
+- 覆盖范围：比例 0/100/20/70 分布、空池回退与双空、solo/duo/group 门控与泄漏、F07 降级、单人模板多人字眼过滤、负面伏笔三支与不回落、纯甜清理、决策候选锁极性与 ≤60、报告字段、旧档清 `friction_repair` 不丢权重、旧自建包缺省极性/受众合并且可被 duo 抽到。
+- 已知边界：本轮未跑真实 SillyTavern / Chrome E2E；新测试使用确定性随机与内存伪造 host。v1.4.x 的旧 UI / E2E 基线逻辑未改，但正式发版前仍需实机复核 31 模块下微面板 / 工坊交互、真实宿主主题与旧扩展包导入。
+- 提交信息：`feat(daily-v7): rebuild daily lexicon SSOT with positive/negative polarity, 3-tier audience gating, and two-tier anti-hijack draw engine`（只 commit，不 push、不升版本）。

@@ -338,6 +338,12 @@ export function buildLastPromptView(report) {
   const segments = normalizeSegmentOffsets(text, report.segmentsMeta)
     .concat([]);
   const effectiveSegments = segments.length > 0 ? segments : splitPromptByHeadings(text);
+  // 报告落盘超预算时 composedPrompt 会被截断且 segmentsMeta 被清空：
+  // 此时若事件骰段恰好落在截断尾巴之外，仅靠剩余标题会误判该轨未运行。
+  // 因此标题推断之外再以报告中仍然保留的骰面/摘要字段做并集兜底。
+  const inferred = effectiveSegments.length > 0
+    ? inferTracksFromSegments(effectiveSegments)
+    : { playerDice: false, arc: false, daily: false, eventDice: false };
   const tracks = report.tracks && typeof report.tracks === 'object'
     ? {
       playerDice: report.tracks.playerDice === true,
@@ -345,14 +351,12 @@ export function buildLastPromptView(report) {
       daily: report.tracks.daily === true,
       eventDice: report.tracks.eventDice === true,
     }
-    : (effectiveSegments.length > 0
-      ? inferTracksFromSegments(effectiveSegments)
-      : {
-        playerDice: report.diceRoll != null,
-        arc: Boolean(report.arcSubState || report.arcStage || report.storyHandSummary),
-        daily: Boolean(report.dailySummary || report.summaryTitle || report.dailyItems?.length),
-        eventDice: report.eventDiceRoll != null,
-      });
+    : {
+      playerDice: inferred.playerDice || report.diceRoll != null,
+      arc: inferred.arc || Boolean(report.arcSubState || report.arcStage || report.storyHandSummary),
+      daily: inferred.daily || Boolean(report.dailySummary || report.summaryTitle || report.dailyItems?.length),
+      eventDice: inferred.eventDice || report.eventDiceRoll != null,
+    };
   const valve = ['escort', 'blend', 'open'].includes(report.valveMode) ? report.valveMode : null;
   const target = ['both', 'arc', 'daily', 'ambient'].includes(report.eventDieTarget) ? report.eventDieTarget : null;
   return {

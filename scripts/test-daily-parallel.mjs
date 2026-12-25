@@ -138,7 +138,7 @@ test('D1-3 透明全随机与旧存档迁移：contrastRate / negativeConstraint
   assert.equal(clamped.dailyModuleRates.slots, 0);
 
   // 全随机是批量赋值：锁开 16 项、锁关 18 项（UI 侧已由 P4-29c 覆盖，这里校验数据契约）。
-  assert.equal(MODULE_ORDER.length, 24);
+  assert.equal(MODULE_ORDER.length, 31);
   assert.equal(createDefaultGlobalSettings().dailyModuleRates.foreshadowing, 0.3);
   assert.equal(resolveDailyModuleRates({}).cards, 1);
 });

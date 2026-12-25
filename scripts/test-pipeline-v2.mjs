@@ -48,7 +48,7 @@ const ARC_SETUP = {
 
 const ACTIVE_BLOCKS = {
   life_friction: 'x1', human_quirk: 'x1', romance_sweet: 'x2', world_alive: 'x1',
-  mystery_hook: 'x1', slice_vibe: 'x1', coop_craft: 'x1', friction_repair: 'x1',
+  mystery_hook: 'x1', slice_vibe: 'x1', coop_craft: 'x1',
 };
 
 const CARDS_ONLY_RATES = { cards: 1, slots: 0, furnace: 0, contrast: 0, foreshadowing: 0, negativeConstraints: 0 };

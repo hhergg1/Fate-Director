@@ -7,7 +7,13 @@
  * 所有生效内容由同一个 composer 生成，供实际注入与「总体注入」检视器共用；
  * 预览模式可对尚未摇出的轨道输出 `[发送时动态抽选]` 占位。
  */
-import { FORBIDDEN_CONTROL_TAGS, DAILY_TRACK_KEYS } from './constants.js';
+import {
+  FORBIDDEN_CONTROL_TAGS,
+  DAILY_TRACK_KEYS,
+  isAudienceAllowed,
+  isPolarityAllowed,
+} from './constants.js';
+import { buildDailyBundle } from './dailyDiversification.js';
 import { stripImpersonationGuard } from './impersonation.js';
 
 export function sanitizeCueText(raw) {
@@ -144,20 +150,105 @@ function dailyItemTrack(item) {
   return 'cards';
 }
 
+function resolveDecisionMeta(item, runtimeData) {
+  if (!item || typeof item !== 'object' || !runtimeData) return null;
+  const pool = runtimeData.singleTurnPool || {};
+  const slots = runtimeData.furnaceAndSlots || {};
+  const track = dailyItemTrack(item);
+  const id = String(item.cardId || item.id || '');
+  if (track === 'vectors' || item.kind === 'vector') {
+    const lensId = item.lens?.id || id;
+    const dim = (pool.gravityDimensions || []).find((d) => d && d.id === lensId);
+    return dim ? { polarity: dim.polarity, audience: dim.audience, id: dim.id } : null;
+  }
+  if (track === 'contrast' || item.kind === 'contrast') {
+    const f = item.contrast || (pool.contrastFormulas || []).find((x) => x && x.id === id.replace(/^contrast:/, ''));
+    return f ? { polarity: f.polarity, audience: f.audience, id: f.id } : null;
+  }
+  if (track === 'negativeConstraints' || item.kind === 'subtraction') {
+    const subId = item.subtraction?.id || id.replace(/^sub:/, '');
+    const c = (pool.negativeConstraints || []).find((x) => x && x.id === subId);
+    return c ? { polarity: c.polarity, audience: c.audience, id: c.id } : null;
+  }
+  if (track === 'foreshadowing' || item.foreshadow || item.foreshadowPlanted) {
+    const seedId = item.foreshadow?.id || item.foreshadowPlanted?.id || item.cardId || item.id;
+    const seed = (pool.delayedSeeds || []).find((s) => s && s.id === seedId);
+    return seed ? { polarity: seed.polarity, audience: seed.audience, id: seed.id } : null;
+  }
+  if (track === 'slots' || item.kind === 'slot') {
+    const tpl = (slots.slotTemplates || []).find((t) => t && t.id === id);
+    return tpl ? { polarity: tpl.polarity, audience: tpl.audience, id: tpl.id } : null;
+  }
+  if (track === 'furnace' || item.kind === 'furnace') {
+    const furnace = slots.furnace || {};
+    const key = item.furnaceTrack || id.replace(/^furnace_/, '');
+    const group = furnace[key];
+    return group ? { polarity: group.polarity, audience: group.audience, id: key } : null;
+  }
+  const modules = pool.modules || [];
+  let mod = modules.find((m) => m && m.id === item.moduleId);
+  let card = mod?.cards?.find((c) => c && c.id === id);
+  if (!mod) {
+    mod = modules.find((m) => (m.cards || []).some((c) => c && c.id === id));
+    card = mod?.cards?.find((c) => c && c.id === id);
+  }
+  if (!mod) return null;
+  return {
+    polarity: card?.polarity ?? mod.polarity,
+    audience: card?.audience ?? mod.audience,
+    id: card?.id || mod.id,
+  };
+}
+
+function scopeAllowsItem(item, scope, runtimeData, track) {
+  if (!scope) return true;
+  const meta = resolveDecisionMeta(item, runtimeData);
+  const polarity = item?.polarity ?? meta?.polarity;
+  const audience = item?.audience ?? meta?.audience;
+  const turn = scope.turnPolarity;
+  if (turn !== undefined && turn !== null) {
+    if (polarity !== undefined && polarity !== null && !isPolarityAllowed(polarity, turn)) return false;
+    if (!polarity && (track === 'negativeConstraints' && meta === null)) {
+      // 旧单轨减法决策无法回查词库时，仍不得越过纯甜/正面轮。
+      if (turn !== 'negative') return false;
+    }
+  }
+  const mode = scope.audienceMode;
+  if (mode && audience !== undefined && audience !== null && !isAudienceAllowed(audience, mode)) return false;
+  if (scope.negativeRatio !== undefined && scope.negativeRatio !== null) {
+    const ratio = Number(scope.negativeRatio);
+    if (Number.isFinite(ratio) && ratio <= 0) {
+      if (polarity === 'negative') return false;
+      if (!polarity && track === 'negativeConstraints') return false;
+    }
+  }
+  if (meta?.id === 'F07' && mode && mode !== 'group') return false;
+  return true;
+}
+
 /**
  * 按六轨开关过滤收窄一条日常决策（已挂起/手抽/旧锁决策同样受限）。
  * 全部条目都被关闭时返回 null，确保上游不会把空壳当作有效日常。
+ * 传入 scope（当前轮已锁定的极性/人数/负比 + runtimeData）时，还会拦下越权、
+ * 错极性、纯甜局负面与 F07 群像项，避免锁定/挂起/旧决策绕过两级门控。
  */
-export function filterDailyDecisionTracks(decision, globalSettings) {
+export function filterDailyDecisionTracks(decision, globalSettings, scope = null) {
   if (!decision || typeof decision !== 'object' || decision.triggered !== true) return decision;
-  const subs = dailySubModulesOf(globalSettings);
-  if (!subs) return decision;
+  const runtimeData = scope?.runtimeData || null;
   const items = Array.isArray(decision.items) ? decision.items : [];
   if (items.length > 0) {
-    const filtered = items.filter((item) => item && isDailyTrackEnabled(globalSettings, dailyItemTrack(item)));
+    const filtered = items.filter((item) => {
+      if (!item) return false;
+      const track = dailyItemTrack(item);
+      return isDailyTrackEnabled(globalSettings, track) && scopeAllowsItem(item, scope, runtimeData, track);
+    });
     if (filtered.length === 0) return null;
     if (filtered.length === items.length) return decision;
-    return { ...decision, items: filtered };
+    // 子集收窄后必须重建领衔字段（kind/moduleId/cardId/title/cueText 等），
+    // 否则被过滤掉的首项会以旧 lead 形式泄漏到当前轮/当前极性。
+    const rebuilt = buildDailyBundle(filtered);
+    if (!rebuilt) return null;
+    return { ...decision, ...rebuilt };
   }
   let track = 'cards';
   if (decision.kind === 'subtraction' || decision.moduleId === 'negativeConstraints' || decision.subtraction) {
@@ -169,7 +260,8 @@ export function filterDailyDecisionTracks(decision, globalSettings) {
   } else if (decision.contrast) {
     track = 'contrast';
   }
-  return isDailyTrackEnabled(globalSettings, track) ? decision : null;
+  if (!isDailyTrackEnabled(globalSettings, track)) return null;
+  return scopeAllowsItem(decision, scope, runtimeData, track) ? decision : null;
 }
 
 /**
