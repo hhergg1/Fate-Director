@@ -962,6 +962,7 @@ export async function runDecisionPipeline({
       : (diceDecision || eventDiceDecision ? '独立掷骰（随消息尾部附着）' : (swipeStagedCue ? '已采用预抽待命卡' : `模式：${injectionMode}`)),
     dailyDecisionMeta: singleDecision?.decisionMeta || brainMeta || null,
     polarity: reportPolarity,
+    requestedPolarity: dailyScope?.requestedPolarity ?? reportPolarity,
     audienceMode: reportAudienceMode,
     decisionXray,
     deliveryCheck,

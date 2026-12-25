@@ -52,6 +52,7 @@ export const FONT_SCALE_ROOT_SELECTOR = [
 
 /** 内嵌小 UI 根节点：字号永久锁 100%，不随任何设备倍率缩放。 */
 export const FONT_SCALE_COMPACT_LOCK_SELECTOR = [
+  '.fw-compact-fixed-ui',
   '.fd-mes-controls',
   '.fd-hand-bubble',
   '.fd-hand-strip',

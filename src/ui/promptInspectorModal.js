@@ -6,7 +6,7 @@
  * 面板 position: fixed，动态计算 top / left / max-height，绝不写 bottom / inset。
  */
 import { escapeHtml, bindEscapeToClose } from './dom.js';
-import { buildLastPromptView, buildInspectorPreview, VALVE_SHORT } from './promptPreview.js';
+import { buildLastPromptView, buildInspectorPreview, formatDailyEngineSummary, VALVE_SHORT } from './promptPreview.js';
 import { EVENT_TARGET_SHORT } from '../promptComposer.js';
 import { attachDesktopWindow } from './windowManager.js';
 
@@ -273,10 +273,22 @@ export function createPromptInspectorModal({
       parts.push(`≈ ${escapeHtml(view.estTokens)} tokens`);
       if (view.valveMode) parts.push(`阀位：${escapeHtml(VALVE_SHORT[view.valveMode] || view.valveMode)}`);
       if (view.eventDieTarget) parts.push(`事件骰：${escapeHtml(EVENT_TARGET_SHORT[view.eventDieTarget] || view.eventDieTarget)}`);
+      const daily = formatDailyEngineSummary({
+        polarity: view.polarity,
+        requestedPolarity: view.requestedPolarity,
+        negativeRatio: state.globalSettings?.dailyNegativeRatio,
+        audienceMode: view.audienceMode || state.chatState?.dailyAudienceMode,
+        placeholder: '未记录',
+      });
       return `
         <div class="fd-inspector-meta">
           <span class="fd-inspector-meta-tag fd-on">📨 上轮真实发送</span>
           ${parts.map((part) => `<span class="fd-inspector-meta-item">${part}</span>`).join('')}
+        </div>
+        <div class="fd-inspector-daily" data-fd-inspector-daily="last">
+          <span class="fd-inspector-daily-item fd-inspector-daily-polarity">${escapeHtml(daily.polarityText)}</span>
+          <span class="fd-inspector-daily-item">${escapeHtml(daily.ratioText)}</span>
+          <span class="fd-inspector-daily-item">${escapeHtml(daily.audienceText)}</span>
         </div>`;
     }
     const view = state.preview;
@@ -285,11 +297,23 @@ export function createPromptInspectorModal({
     parts.push(view.eventDieTarget
       ? `事件骰：${escapeHtml(EVENT_TARGET_SHORT[view.eventDieTarget] || view.eventDieTarget)}`
       : '事件骰：发送时动态判定');
+    const daily = formatDailyEngineSummary({
+      polarity: view.dailyStatus?.polarity,
+      requestedPolarity: view.dailyStatus?.requestedPolarity,
+      negativeRatio: view.dailyStatus?.negativeRatio ?? state.globalSettings?.dailyNegativeRatio,
+      audienceMode: view.dailyStatus?.audienceMode ?? state.chatState?.dailyAudienceMode,
+      placeholder: '发送时抽取',
+    });
     return `
       <div class="fd-inspector-meta">
         <span class="fd-inspector-meta-tag fd-preview">🔮 下轮实时预览 · 零副作用</span>
         ${parts.map((part) => `<span class="fd-inspector-meta-item">${part}</span>`).join('')}
         <span class="fd-inspector-meta-item fd-muted">未摇出的内容以 [发送时动态抽选] 标注</span>
+      </div>
+      <div class="fd-inspector-daily" data-fd-inspector-daily="preview">
+        <span class="fd-inspector-daily-item fd-inspector-daily-polarity">${escapeHtml(daily.polarityText)}</span>
+        <span class="fd-inspector-daily-item">${escapeHtml(daily.ratioText)}</span>
+        <span class="fd-inspector-daily-item">${escapeHtml(daily.audienceText)}</span>
       </div>`;
   }
 
@@ -417,7 +441,9 @@ export function createPromptInspectorModal({
     if (initialTab === 'preview' || initialTab === 'last') activeTab = initialTab;
     else if (!isOpen) {
       const state = buildState();
-      activeTab = state.lastView.available ? 'last' : 'preview';
+      // 尚无上轮报告（lifecycle 返回 status='never' 的占位对象）时默认展示下轮实时预览，
+      // 这样顶部的日常极性/配比/门控摘要不会落在空的「上轮空注入」页。
+      activeTab = state.lastView.available && state.lastView.status !== 'never' ? 'last' : 'preview';
     }
     ensureEl();
     isOpen = true;

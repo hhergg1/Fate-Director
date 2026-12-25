@@ -53,7 +53,7 @@ export function createStatusBadge({
 
   function createLatestBar() {
     const el = document.createElement('div');
-    el.className = 'fd-mes-controls';
+    el.className = 'fd-mes-controls fw-compact-fixed-ui';
     el.setAttribute('role', 'toolbar');
     el.setAttribute('aria-label', `${APP_DISPLAY_NAME} 三引擎快捷控制`);
 
@@ -93,7 +93,7 @@ export function createStatusBadge({
     // 手牌小气泡：仅当故事链运行中且有预抽手牌时出现，紧贴故事链胶囊右侧。
     const handBubble = document.createElement('button');
     handBubble.type = 'button';
-    handBubble.className = 'fd-hand-bubble';
+    handBubble.className = 'fd-hand-bubble fw-compact-fixed-ui';
     handBubble.setAttribute('aria-label', '查看本轮故事链手牌');
     handBubble.title = '查看本轮故事链手牌';
     handBubble.textContent = '🃏';

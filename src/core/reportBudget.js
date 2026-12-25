@@ -181,6 +181,7 @@ export function enforceReportByteBudget(report, maxBytes = REPORT_BYTE_BUDGET) {
     eventDiceVisibility: out.eventDiceVisibility || '',
     decisionXray: null,
     ...(out.polarity ? { polarity: out.polarity } : {}),
+    ...(out.requestedPolarity ? { requestedPolarity: out.requestedPolarity } : {}),
     ...(out.audienceMode ? { audienceMode: out.audienceMode } : {}),
     injectSlot: out.injectSlot || null,
     charCount: out.charCount || 0,

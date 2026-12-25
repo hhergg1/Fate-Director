@@ -16,7 +16,7 @@ export const AI_PROMPT_SECTIONS = Object.freeze([
   { id: 'slots', group: 'daily', label: '槽位模板（daily.slots）', hint: '必须带 {{slot:表名}} 占位符' },
   { id: 'furnaces', group: 'daily', label: '灵感熔炉（daily.furnaces）', hint: '4 组 × 左右双栏：行动词 / 意象词，左右不重词' },
   { id: 'contrasts', group: 'daily', label: '错频对撞（daily.contrasts）', hint: '外壳 × 内核 + 触发说明' },
-  { id: 'foreshadowings', group: 'daily', label: '分支伏笔（daily.foreshadowings）', hint: '轻埋前兆 + 正式落地 + 温暖/喜剧/悬疑三分支' },
+  { id: 'foreshadowings', group: 'daily', label: '分支伏笔（daily.foreshadowings）', hint: '轻埋前兆 + 正式落地 + 正向（温暖/喜剧/悬疑）或负向（暗涌发酵/露馅僵局/正面引爆）三分支' },
   { id: 'negatives', group: 'daily', label: '导演减法（daily.negatives）', hint: '防套路硬约束；不写字数限制 / 禁玩家措辞' },
   { id: 'vectors', group: 'daily', label: '18维引力向量（daily.vectors）', hint: 'F19 起自建维度，权重 0–10' },
   { id: 'customThemes', group: 'storyArc', label: '故事链题材（storyArc.customThemes）', hint: '必须含 P1/P2/P3/P4 相位；分布 25/30/25/20' },
@@ -127,15 +127,15 @@ export function buildAiExpansionPrompt(options = {}) {
 
   if (dailySel.length > 0) {
     exampleDay.customModules = [
-      { id: 'cm_example_nook', name: '示例：旧书角', icon: '📚', domains: ['life'], description: '只作为示例的自建日常大类，可替换为你的主题。', safeRandom: true },
+      { id: 'cm_example_nook', name: '示例：旧书角', icon: '📚', domains: ['life'], description: '只作为示例的自建日常大类，可替换为你的主题。', safeRandom: true, polarity: 'positive', audience: 'need_duo' },
     ];
   }
   if (selected.has('cards')) {
     exampleDay.cards = [
-      { id: 'uc_example_1', moduleId: officialModuleId, title: '示例：把随口一句当真', text: '对方随口说了句「改天一起去」，你当场翻开日历问「改天是哪天」。', level: 'L1', intensity: 1, mood: '轻微较真', subtags: ['口是心非'], motifs: ['试探'] },
-      { id: 'uc_example_2', moduleId: 'cm_example_nook', title: '示例：把书签放错页', text: '你故意把对方夹在书里的书签往后挪了两页，等对方翻到那里愣住。', level: 'L1', intensity: 1, mood: '促狭', subtags: ['小动作'], motifs: ['逗弄'] },
+      { id: 'uc_example_1', moduleId: officialModuleId, title: '示例：把随口一句当真', text: '对方随口说了句「改天一起去」，你当场翻开日历问「改天是哪天」。', level: 'L1', intensity: 1, mood: '轻微较真', subtags: ['口是心非'], motifs: ['试探'], polarity: 'positive', audience: 'need_duo' },
+      { id: 'uc_example_2', moduleId: 'cm_example_nook', title: '示例：把书签放错页', text: '你故意把对方夹在书里的书签往后挪了两页，等对方翻到那里愣住。', level: 'L1', intensity: 1, mood: '促狭', subtags: ['小动作'], motifs: ['逗弄'], polarity: 'positive', audience: 'need_duo' },
     ];
-    if (!exampleDay.customModules) exampleDay.customModules = [{ id: 'cm_example_nook', name: '示例：旧书角', icon: '📚', domains: ['life'], description: '只作为示例的自建日常大类，可替换为你的主题。', safeRandom: true }];
+    if (!exampleDay.customModules) exampleDay.customModules = [{ id: 'cm_example_nook', name: '示例：旧书角', icon: '📚', domains: ['life'], description: '只作为示例的自建日常大类，可替换为你的主题。', safeRandom: true, polarity: 'positive', audience: 'need_duo' }];
   }
   if (selected.has('slotTables')) {
     exampleDay.slotTables = {
@@ -152,6 +152,8 @@ export function buildAiExpansionPrompt(options = {}) {
         domains: ['life'],
         allowSolo: true,
         template: `因「{{slot:${slotTableRef || '日常微触发'}}}」起了个小头，对方先是「{{slot:${slotTableRef || '活人毛边偏转'}}}」，最后落在「{{slot:${slotTableRef || '温软与轻快余韵'}}}」。`,
+        polarity: 'positive',
+        audience: 'solo_ok',
       },
     ];
   }
@@ -165,12 +167,14 @@ export function buildAiExpansionPrompt(options = {}) {
         image: ['像一句没说出口的话', '杯口的热气', '午后斜进来的光', '桌上那道旧划痕', '窗外的半截车铃', '茶汤里晃动的影子', '纸页翻动的轻响', '空气里淡淡的甜'],
         actionGroups: ['G1', 'G1', 'G2', 'G2', 'G3', 'G3', 'G4', 'G4'],
         imageGroups: ['G1', 'G1', 'G2', 'G2', 'G3', 'G3', 'G4', 'G4'],
+        polarity: 'positive',
+        audience: 'need_duo',
       },
     ];
   }
   if (selected.has('contrasts')) {
     exampleDay.contrasts = [
-      { id: 'dis_example_1', title: '示例：温柔外壳 × 冷硬内核', container: '温声细语地递上一杯热茶', payload: '用最轻的语气划清界限', cue: '表面在照顾对方，句尾却把退路一条条收走。', tags: [officialModuleId], domains: ['life'] },
+      { id: 'dis_example_1', title: '示例：温柔外壳 × 冷硬内核', container: '温声细语地递上一杯热茶', payload: '用最轻的语气划清界限', cue: '表面在照顾对方，句尾却把退路一条条收走。', tags: [officialModuleId], domains: ['life'], polarity: 'positive', audience: 'need_duo' },
     ];
   }
   if (selected.has('foreshadowings')) {
@@ -188,16 +192,18 @@ export function buildAiExpansionPrompt(options = {}) {
           suspense: '信纸背面还有一行被涂掉的字，越擦越显出轮廓。',
         },
         domains: ['life'],
+        polarity: 'positive',
+        audience: 'need_duo',
       },
     ];
   }
   if (selected.has('negatives')) {
     exampleDay.negatives = [
-      { id: 'sub_example_1', label: '示例：避免全员读心', symptomPrompt: '角色还没开口，对方就准确说出全部心事。', constraintText: '角色只能根据可见动作、语气与已有信息推断对方心思；推断可以出错，不能直接读心。', excludeModules: [], domains: ['life'] },
+      { id: 'sub_example_1', label: '示例：避免全员读心', symptomPrompt: '角色还没开口，对方就准确说出全部心事。', constraintText: '角色只能根据可见动作、语气与已有信息推断对方心思；推断可以出错，不能直接读心。', excludeModules: [], domains: ['life'], polarity: 'negative', audience: 'need_duo' },
     ];
   }
   if (selected.has('vectors')) {
-  exampleDay.vectors = [{ id: 'F19', name: '示例：旧物突然回响', weight: 1, guide: '让一件被忽略的旧物件在本轮成为情绪触发点。' }];
+  exampleDay.vectors = [{ id: 'F19', name: '示例：旧物突然回响', weight: 1, guide: '让一件被忽略的旧物件在本轮成为情绪触发点。', polarity: '*', audience: 'need_duo' }];
   }
   if (useCustomTheme) {
     exampleStory.customThemes = [
@@ -313,14 +319,14 @@ export function buildAiExpansionPrompt(options = {}) {
   const domainText = ref.domains.map((d) => `${d.id}（${d.label.replace(/^\S+\s*/, '')}）`).join(' / ');
   const themeMetaText = 'P1 起势埋钩带入主线（25%）、P2 加压拉扯放大张力（30%）、P3 正面回收引爆拐点（25%）、P4 收束余韵留白落定（20%）';
   const sectionGuide = [];
-  if (selected.has('cards')) sectionGuide.push('- daily.cards[]：`{ id, moduleId, title, text, level: "L1"|"L2"|"L3", intensity: 1–3, mood, subtags: [], motifs: [] }`；`moduleId` 必须引用真实日常大类（下方模块 ID）或本包 `customModules` 的 `cm_` ID；`text` 必填。');
+  if (selected.has('cards')) sectionGuide.push('- daily.cards[]：`{ id, moduleId, title, text, level: "L1"|"L2"|"L3", intensity: 1–3, mood, subtags: [], motifs: [], polarity: "positive"|"negative", audience: "solo_ok"|"need_duo"|"need_group" }`；`moduleId` 必须引用真实日常大类（下方模块 ID）或本包 `customModules` 的 `cm_` ID；`text` 必填；`polarity` 缺省继承所属模块，`audience` 缺省 `need_duo`。');
   if (selected.has('slotTables')) sectionGuide.push('- daily.slotTables{}：`{ "词表名": ["词条1", "词条2", ...] }`；表名 1–40 字且不要与官方 20 表重名（重名会按追加合并处理）；每条非空。');
-  if (selected.has('slots')) sectionGuide.push('- daily.slots[]：`{ id, name, sentence, domains: [], allowSolo, template }`；`template` 必填，必须用 `{{slot:表名}}` 引用下方「当前可用槽位词表名」或本包 `slotTables` 中的表，表名两侧不能有空格。');
-  if (selected.has('furnaces')) sectionGuide.push('- daily.furnaces[]：`{ id, name, domains: [], action: string[8–40], image: string[8–40], actionGroups: ["G1".."G4"], imageGroups: ["G1".."G4"] }`；4×4 左右双栏（G1–G4 各一组），左栏行动词、右栏意象词，左右与同栏都不得重复词。');
-  if (selected.has('contrasts')) sectionGuide.push('- daily.contrasts[]：`{ id, title, container, payload, cue, tags: [模块ID], domains: [] }`；`container` / `payload` / `cue` 必填，`tags` 可留空数组表示全部模块适用。');
-  if (selected.has('foreshadowings')) sectionGuide.push('- daily.foreshadowings[]：`{ id, name, minDelay, maxDelay, stage1, stage2, branches: { warm, comedic, suspense }, domains: [] }`；`stage1`（轻埋）与 `stage2`（落地）必填；`minDelay` ≤ `maxDelay`。');
-  if (selected.has('negatives')) sectionGuide.push('- daily.negatives[]：`{ id, label, symptomPrompt, constraintText, excludeModules: [模块ID], domains: [] }`；`constraintText` 写具体可判定的剧情/行为限制，不写「不超过 N 字」或「禁止玩家…」等会与抢玩开关冲突的措辞。');
-  if (selected.has('vectors')) sectionGuide.push('- daily.vectors[]：`{ id: "F19" 起, name, weight: 0–10, guide }`；F01–F18 为官方保留，自建从 F19 起且不得重复。');
+  if (selected.has('slots')) sectionGuide.push('- daily.slots[]：`{ id, name, sentence, domains: [], allowSolo, template, polarity: "positive"|"negative"|"*", audience: "solo_ok"|"need_duo"|"need_group" }`；`template` 必填，必须用 `{{slot:表名}}` 引用下方「当前可用槽位词表名」或本包 `slotTables` 中的表，表名两侧不能有空格；`polarity` / `audience` 缺省为 `*` / `need_duo`。');
+  if (selected.has('furnaces')) sectionGuide.push('- daily.furnaces[]：`{ id, name, domains: [], action: string[8–40], image: string[8–40], actionGroups: ["G1".."G4"], imageGroups: ["G1".."G4"], polarity: "positive"|"negative"|"*", audience: "solo_ok"|"need_duo"|"need_group" }`；4×4 左右双栏（G1–G4 各一组），左栏行动词、右栏意象词，左右与同栏都不得重复词；`polarity` / `audience` 缺省为 `*` / `need_duo`。');
+  if (selected.has('contrasts')) sectionGuide.push('- daily.contrasts[]：`{ id, title, container, payload, cue, tags: [模块ID], domains: [], polarity: "positive"|"negative"|"*", audience: "solo_ok"|"need_duo"|"need_group" }`；`container` / `payload` / `cue` 必填，`tags` 可留空数组表示全部模块适用；`polarity` / `audience` 缺省为 `*` / `need_duo`。');
+  if (selected.has('foreshadowings')) sectionGuide.push('- daily.foreshadowings[]：`{ id, name, minDelay, maxDelay, stage1, stage2, branches: { warm, comedic, suspense } | { ferment, stalemate, erupt }, domains: [], polarity: "positive"|"negative"|"*", audience: "solo_ok"|"need_duo"|"need_group" }`；`stage1`（轻埋）与 `stage2`（落地）必填；`minDelay` ≤ `maxDelay`；正向伏笔写 `warm/comedic/suspense`（温情顺滑/滑稽乌龙/轻悬念暗流），负面伏笔写 `ferment/stalemate/erupt`（暗涌发酵回收/露馅僵局回收/正面引爆回收），`*` 通用伏笔可六键全写；`polarity` / `audience` 缺省为 `*` / `need_duo`。');
+  if (selected.has('negatives')) sectionGuide.push('- daily.negatives[]：`{ id, label, symptomPrompt, constraintText, excludeModules: [模块ID], domains: [], polarity: "positive"|"negative"|"*", audience: "solo_ok"|"need_duo"|"need_group" }`；`constraintText` 写具体可判定的剧情/行为限制，不写「不超过 N 字」或「禁止玩家…」等会与抢玩开关冲突的措辞；`polarity` / `audience` 缺省为 `*` / `need_duo`。');
+  if (selected.has('vectors')) sectionGuide.push('- daily.vectors[]：`{ id: "F19" 起, name, weight: 0–10, guide, polarity: "positive"|"negative"|"*", audience: "solo_ok"|"need_duo"|"need_group" }`；F01–F18 为官方保留，自建从 F19 起且不得重复；`polarity` / `audience` 缺省为 `*` / `need_duo`。');
   if (selected.has('customThemes')) sectionGuide.push('- storyArc.customThemes[]：`{ id: "XM_xxx", name, intensity: "light"|"tension"|"intense", domains: [], allowSolo, description, phases: { P1: [{id, phase, text}], P2: [...], P3: [...], P4: [...] } }`；**P1/P2/P3/P4 四个相位必须同时存在**；内联卡 `id` 必须形如 `XM_xxx_P1_001`（`P1` 与相位桶一致，序号三位补零）。');
   if (selected.has('themeCards')) sectionGuide.push('- storyArc.themeCards[]：`{ id: "XM_xxx_P2_004", moduleId, phase: "P1"|"P2"|"P3"|"P4", text }`；`id` 形如 `XM_xxx_P2_004`，`moduleId` 必须是合并库已有题材或本包 `customThemes` 的 `XM_` ID；`phase` 必填。');
   if (selected.has('storyVectors')) sectionGuide.push('- storyArc.vectors[]：自建维度 `{ id: "V15" 起, name, phaseAffinity: ["P1".."P4"], conflictTags: [], vectors: [{ id: "V15_001", text }, ...] }`；或单条词条 `{ id: "Vxx_nnn", dimensionId: "Vxx", text }`（`V01`–`V14` 为官方维度，`V15`–`V99` 为自建维度）。');

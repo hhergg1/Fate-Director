@@ -238,6 +238,12 @@ export function normalizeDailyPackSection(rawValue) {
     for (const key of ['warm', 'comedic', 'suspense', 'ferment', 'stalemate', 'erupt']) {
       if (typeof branches[key] === 'string') normalizedBranches[key] = str(branches[key], 160);
     }
+    const polarity = normalizePolarity(x.polarity, '*');
+    // v7.1：负面伏笔三分支（ferment / stalemate / erupt）。旧包只带暖向三分支时，
+    // 缺失的负向分支补为空串，保证编辑器与导出结构稳定（不伪造文案）。
+    for (const key of ['ferment', 'stalemate', 'erupt']) {
+      if (typeof normalizedBranches[key] !== 'string') normalizedBranches[key] = '';
+    }
     // 旧自建包只认三分支；缺新负向分支时由 pickForeshadowBranch 回退到可用分支。
     return {
       id: str(x.id, 40) || `seed_custom_${i + 1}`,
@@ -248,7 +254,7 @@ export function normalizeDailyPackSection(rawValue) {
       stage2: str(x.stage2, 180),
       branches: normalizedBranches,
       domains: normalizeDomains(x.domains),
-      polarity: normalizePolarity(x.polarity, '*'),
+      polarity,
       audience: normalizeItemAudience(x.audience, 'need_duo'),
     };
   }).filter(Boolean);

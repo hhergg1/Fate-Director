@@ -1416,13 +1416,13 @@ function validateDaily(rawDaily, ctx) {
       const rawId = asStr(item.id, 40);
       const effId = rawId.trim() || `seed_custom_${i + 1}`;
       scanSlotFields(item, p, ['name', 'stage1', 'stage2'], ctx);
-      if (isObj(item.branches)) scanSlotFields(item.branches, `${p}.branches`, ['warm', 'comedic', 'suspense'], ctx);
+      if (isObj(item.branches)) scanSlotFields(item.branches, `${p}.branches`, ['warm', 'comedic', 'suspense', 'ferment', 'stalemate', 'erupt'], ctx);
       if (!nonEmptyStr(item.stage1)) pushWarning(warnings, `${p}.stage1`, 'foreshadowing_stage_missing', '伏笔缺少 stage1（埋设阶段文本）：运行时无法正常埋下伏笔');
       if (!nonEmptyStr(item.stage2)) pushWarning(warnings, `${p}.stage2`, 'foreshadowing_stage_missing', '伏笔缺少 stage2（回收阶段文本）：运行时无法正常回收伏笔');
       if (item.branches !== undefined && !isObj(item.branches)) {
-        pushWarning(warnings, `${p}.branches`, 'foreshadowing_branches_type', 'branches 应为 { warm, comedic, suspense } 对象');
+        pushWarning(warnings, `${p}.branches`, 'foreshadowing_branches_type', 'branches 应为 { warm, comedic, suspense, ferment, stalemate, erupt } 对象');
       } else if (isObj(item.branches)) {
-        for (const b of ['warm', 'comedic', 'suspense']) {
+        for (const b of ['warm', 'comedic', 'suspense', 'ferment', 'stalemate', 'erupt']) {
           if (item.branches[b] !== undefined && typeof item.branches[b] !== 'string') {
             pushWarning(warnings, `${p}.branches.${b}`, 'field_type', `branches.${b} 应为字符串`);
           }
@@ -2353,7 +2353,7 @@ function collectLengthBodies(kind, draft) {
     case 'foreshadowing':
       push(draft.stage1, 'stage1');
       push(draft.stage2, 'stage2');
-      if (isObj(draft.branches)) for (const b of ['warm', 'comedic', 'suspense']) push(draft.branches[b], `branches.${b}`);
+      if (isObj(draft.branches)) for (const b of ['warm', 'comedic', 'suspense', 'ferment', 'stalemate', 'erupt']) push(draft.branches[b], `branches.${b}`);
       break;
     case 'negative':
       push(draft.constraintText ?? draft.text, 'constraintText');

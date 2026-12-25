@@ -140,6 +140,7 @@ export function previewNextDailyCue(chatState, globalSettings, runtimeData, opti
     subtraction: decision.subtraction || null,
     foreshadow: decision.foreshadow || null,
     turnPolarity: decision.turnPolarity ?? null,
+    requestedPolarity: decision.requestedPolarity ?? null,
     audienceMode: decision.audienceMode ?? null,
     activeForeshadowing: chatState?.activeForeshadowing || null,
     rolledAt: Date.now(),

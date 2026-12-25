@@ -280,11 +280,22 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
     polarity: normalizePolarity(raw.polarity, '*'),
     audience: normalizeItemAudience(raw.audience, 'need_duo'),
   });
-  const mergeSeeds = (raw) => ({
-    ...raw,
-    polarity: normalizePolarity(raw.polarity, '*'),
-    audience: normalizeItemAudience(raw.audience, 'need_duo'),
-  });
+  const mergeSeeds = (raw) => {
+    const polarity = normalizePolarity(raw.polarity, '*');
+    const out = {
+      ...raw,
+      polarity,
+      audience: normalizeItemAudience(raw.audience, 'need_duo'),
+    };
+    // v7.1：负面伏笔三轨（ferment / stalemate / erupt）缺失时补空串，旧包仍可导入与编辑。
+    const base = raw.branches && typeof raw.branches === 'object' && !Array.isArray(raw.branches) ? raw.branches : {};
+    const branches = { ...base };
+    for (const key of ['ferment', 'stalemate', 'erupt']) {
+      if (typeof branches[key] !== 'string') branches[key] = '';
+    }
+    out.branches = branches;
+    return out;
+  };
   const mergeContrast = (raw) => ({
     ...raw,
     polarity: normalizePolarity(raw.polarity, '*'),

@@ -306,7 +306,7 @@ export function createFloatingDock({
     orbEl = document.createElement('button');
     orbEl.type = 'button';
     orbEl.id = 'fd-floating-orb';
-    orbEl.className = 'fd-floating-orb';
+    orbEl.className = 'fd-floating-orb fw-compact-fixed-ui';
     orbEl.setAttribute('aria-label', `${APP_DISPLAY_NAME} 悬浮窗`);
     orbEl.setAttribute('aria-expanded', 'false');
     orbEl.innerHTML = '<span class="fd-floating-orb-icon">🎲</span><span class="fd-floating-orb-sleep">💤</span><span class="fd-floating-orb-armed">⏳</span>';
@@ -320,7 +320,7 @@ export function createFloatingDock({
 
     miniBarEl = document.createElement('div');
     miniBarEl.id = 'fd-floating-minibar';
-    miniBarEl.className = 'fd-floating-minibar';
+    miniBarEl.className = 'fd-floating-minibar fw-compact-fixed-ui';
     miniBarEl.setAttribute('role', 'toolbar');
     miniBarEl.setAttribute('aria-label', `${APP_DISPLAY_NAME} 悬浮快捷条`);
     miniBarEl.addEventListener('pointerdown', onBarPointerDown);

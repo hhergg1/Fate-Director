@@ -21,6 +21,8 @@ import {
 } from '../promptComposer.js';
 import { describeArmedRoll, getDiceSettings } from '../diceEngine.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
+import { normalizeAudienceMode } from '../constants.js';
+import { normalizeNegativeRatio } from '../dailyDiversification.js';
 
 const VALVE_SHORT = Object.freeze({ escort: '护航1/6', blend: '混音3/6', open: '全开6/6' });
 
@@ -88,6 +90,46 @@ export function cueToSingleDecision(cue) {
     subtraction: cue.subtraction || null,
     foreshadow: cue.foreshadow || null,
     contrast: cue.contrast || null,
+    turnPolarity: cue.turnPolarity ?? null,
+    requestedPolarity: cue.requestedPolarity ?? null,
+    audienceMode: cue.audienceMode ?? null,
+  };
+}
+
+const AUDIENCE_SHORT = Object.freeze({ solo: '独处', duo: '双人', group: '群像' });
+
+/**
+ * 「总体注入」检视器顶部的日常引擎摘要（纯格式化，零副作用）。
+ * 极性来源可为上轮报告或预览的已锁定决策；未知时显示占位文案。
+ */
+export function formatDailyEngineSummary({
+  polarity = null,
+  requestedPolarity = null,
+  negativeRatio = 20,
+  audienceMode = 'duo',
+  placeholder = '发送时抽取',
+} = {}) {
+  const ratio = normalizeNegativeRatio(negativeRatio);
+  const audience = normalizeAudienceMode(audienceMode, 'duo');
+  const effective = polarity === 'positive' || polarity === 'negative' ? polarity : null;
+  const requestedRaw = requestedPolarity === 'positive' || requestedPolarity === 'negative'
+    ? requestedPolarity
+    : effective;
+  const fallback = Boolean(effective && requestedRaw && requestedRaw !== effective);
+  const label = (value) => (value === 'positive' ? '☀️ 正面' : '⚡ 负面');
+  const bare = (value) => (value === 'positive' ? '正面' : '负面');
+  const polarityText = effective
+    ? `本轮命中极性：${label(effective)}${fallback ? `（原抽${bare(requestedRaw)}，因合法候选为空自动回退${bare(effective)}）` : ''}`
+    : `本轮命中极性：${placeholder}`;
+  return {
+    polarity: effective,
+    requestedPolarity: requestedRaw,
+    fallback,
+    negativeRatio: ratio,
+    audienceMode: audience,
+    polarityText,
+    ratioText: `当前极性配比：正 ${100 - ratio}% / 负 ${ratio}%`,
+    audienceText: `场景门控：${AUDIENCE_SHORT[audience] || '双人'}`,
   };
 }
 
@@ -247,6 +289,13 @@ export function buildInspectorPreview({
     disabledReason: gates.disabled ? PROMPT_DISABLED_TEXT : '',
     chars: composed.fullText.length,
     estTokens: Math.ceil(composed.fullText.length / 1.5),
+    dailyStatus: {
+      polarity: singleDecision?.turnPolarity ?? singleDecision?.decisionMeta?.polarity ?? null,
+      requestedPolarity: singleDecision?.requestedPolarity ?? singleDecision?.decisionMeta?.requestedPolarity ?? null,
+      negativeRatio: normalizeNegativeRatio(globalSettings?.dailyNegativeRatio),
+      audienceMode: normalizeAudienceMode(singleDecision?.audienceMode ?? chatState?.dailyAudienceMode, 'duo'),
+      hasCue: Boolean(singleDecision),
+    },
   };
 }
 
@@ -326,6 +375,7 @@ export function buildLastPromptView(report) {
     return {
       available: false, text: '', segments: [], tracks: null, chars: 0, estTokens: 0,
       valveMode: null, valveShort: '', eventDieTarget: null, injectSlot: '', decisionXray: null,
+      polarity: null, requestedPolarity: null, audienceMode: null,
       status: 'never', reasonText: '', empty: false, disabled: false,
     };
   }
@@ -374,6 +424,9 @@ export function buildLastPromptView(report) {
     eventDieTargetShort: target ? (EVENT_TARGET_SHORT[target] || '') : '',
     injectSlot: firstText(report.injectSlot || report.deliveryCheck?.position || report.injectionMode || ''),
     decisionXray: report.decisionXray || report.dailyDecisionMeta || null,
+    polarity: report.polarity || report.dailyDecisionMeta?.polarity || null,
+    requestedPolarity: report.requestedPolarity || report.dailyDecisionMeta?.requestedPolarity || null,
+    audienceMode: report.audienceMode || report.dailyDecisionMeta?.audienceMode || null,
     status: report.status || (text ? 'injected' : 'skipped'),
     reasonText: asText(report.reasonText || report.skipReason || '', 200),
     summaryTitle: asText(report.summaryTitle || report.dailySummary || report.storyHandSummary || '', 80),

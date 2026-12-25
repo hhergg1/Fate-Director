@@ -52,6 +52,44 @@ export const LEVEL_OPTIONS = Object.freeze([
   { value: 'L3', label: 'L3 · 强事件' },
 ]);
 
+// v7.1 日常词库：极性（正/负/通用）与人数门控（独处/双人/多人）。
+export const POLARITY_OPTIONS = Object.freeze([
+  { value: 'positive', label: '☀️ 正面' },
+  { value: 'negative', label: '⚡ 负面' },
+]);
+
+export const POLARITY_ANY_OPTIONS = Object.freeze([
+  { value: 'positive', label: '☀️ 正面' },
+  { value: 'negative', label: '⚡ 负面' },
+  { value: '*', label: '✦ 正负通用' },
+]);
+
+export const AUDIENCE_OPTIONS = Object.freeze([
+  { value: 'solo_ok', label: '🕊 独处可用' },
+  { value: 'need_duo', label: '👥 需双人' },
+  { value: 'need_group', label: '👨‍👩‍👧 需多人' },
+]);
+
+const POLARITY_VALUES = ['positive', 'negative', '*'];
+const AUDIENCE_VALUES = ['solo_ok', 'need_duo', 'need_group'];
+
+function draftPolarity(value, fallback = '*') {
+  return POLARITY_VALUES.includes(value) ? value : fallback;
+}
+
+function draftAudience(value, fallback = 'need_duo') {
+  return AUDIENCE_VALUES.includes(value) ? value : fallback;
+}
+
+/** 日常卡的极性/人数门控默认跟随所属大类（取不到时回退 positive / need_duo）。 */
+function moduleDefaultsOf(ctx, moduleId) {
+  const mod = allModulesOf(ctx).find((m) => m.id === moduleId);
+  return {
+    polarity: draftPolarity(mod?.polarity, 'positive'),
+    audience: draftAudience(mod?.audience, 'need_duo'),
+  };
+}
+
 export const EDITOR_KIND_LABELS = Object.freeze({
   dailyModule: '日常大类',
   dailyCard: '日常卡',
@@ -390,23 +428,23 @@ function existingIdSet(kind, ctx) {
 function freshDraft(kind) {
   switch (kind) {
     case 'dailyModule':
-      return { name: '', icon: '🧰', domains: ['life'], description: '', safeRandom: true, allowSolo: false };
+      return { name: '', icon: '🧰', domains: ['life'], description: '', safeRandom: true, allowSolo: false, polarity: 'positive', audience: 'need_duo' };
     case 'dailyCard':
-      return { moduleId: '', title: '', text: '', level: 'L1', intensity: 1, mood: '', subtags: '', motifs: '' };
+      return { moduleId: '', title: '', text: '', level: 'L1', intensity: 1, mood: '', subtags: '', motifs: '', polarity: 'positive', audience: 'need_duo' };
     case 'slot':
-      return { name: '', template: '', domains: ['life'], allowSolo: false, sentence: '', tableName: '', tableWords: '', tableSource: 'new' };
+      return { name: '', template: '', domains: ['life'], allowSolo: false, sentence: '', tableName: '', tableWords: '', tableSource: 'new', polarity: '*', audience: 'need_duo' };
     case 'slotTable':
       return { tableName: '', tableWords: '', tableSource: 'new' };
     case 'furnace':
-      return { name: '', domains: ['life'], groups: [0, 1, 2, 3].map(() => ({ action: '', image: '' })) };
+      return { name: '', domains: ['life'], groups: [0, 1, 2, 3].map(() => ({ action: '', image: '' })), polarity: '*', audience: 'need_duo' };
     case 'contrast':
-      return { title: '', container: '', payload: '', cue: '', tags: [], domains: ['life'] };
+      return { title: '', container: '', payload: '', cue: '', tags: [], domains: ['life'], polarity: '*', audience: 'need_duo' };
     case 'foreshadowing':
-      return { name: '', stage1: '', stage2: '', warm: '', comedic: '', suspense: '', minDelay: 2, maxDelay: 6, domains: ['life'] };
+      return { name: '', stage1: '', stage2: '', warm: '', comedic: '', suspense: '', ferment: '', stalemate: '', erupt: '', minDelay: 2, maxDelay: 6, domains: ['life'], polarity: '*', audience: 'need_duo' };
     case 'negative':
-      return { label: '', symptomPrompt: '', constraintText: '', excludeModules: [], domains: ['life'] };
+      return { label: '', symptomPrompt: '', constraintText: '', excludeModules: [], domains: ['life'], polarity: '*', audience: 'need_duo' };
     case 'dailyVector':
-      return { id: '', name: '', weight: 1, guide: '' };
+      return { id: '', name: '', weight: 1, guide: '', polarity: '*', audience: 'need_duo' };
     case 'storyTheme':
       return { name: '', icon: '📖', domains: ['life'], intensity: 'light', allowSolo: false, description: '', phases: { P1: '', P2: '', P3: '', P4: '' } };
     case 'storyThemeCard':
@@ -457,6 +495,13 @@ export function createEditorState(request, ctx) {
       const mods = allModulesOf(ctx);
       draft.moduleId = context.moduleId || mods[0]?.id || '';
     }
+    if (kind === 'dailyCard') {
+      // 新建日常卡：极性/人数门控默认跟随所属大类（显式传入的 draft 值优先）。
+      const passed = request?.draft && typeof request.draft === 'object' ? request.draft : {};
+      const defaults = moduleDefaultsOf(ctx, draft.moduleId);
+      if (passed.polarity === undefined) draft.polarity = defaults.polarity;
+      if (passed.audience === undefined) draft.audience = defaults.audience;
+    }
     if (kind === 'storyThemeCard' && !draft.themeId) {
       const themes = allThemesOf(ctx);
       draft.themeId = context.themeId || themes[0]?.id || '';
@@ -488,13 +533,15 @@ export function createEditorState(request, ctx) {
   packId = item._packId || (itemSource === 'custom' ? 'local_user_pack' : '');
   switch (kind) {
     case 'dailyModule':
-      draft = { name: str(item.name, 40), icon: str(item.icon, 8) || '🧰', domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'], description: str(item.description, 200), safeRandom: item.safeRandom !== false, allowSolo: item.allowSolo === true };
+      draft = { name: str(item.name, 40), icon: str(item.icon, 8) || '🧰', domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'], description: str(item.description, 200), safeRandom: item.safeRandom !== false, allowSolo: item.allowSolo === true, polarity: draftPolarity(item.polarity, 'positive'), audience: draftAudience(item.audience, 'need_duo') };
       break;
-    case 'dailyCard':
-      draft = { moduleId: item.moduleId || '', title: str(item.title, 80), text: str(item.text || item.cue, 400), level: item.level || 'L1', intensity: Number.isFinite(Number(item.intensity)) ? Number(item.intensity) : 1, mood: str(item.mood, 40), subtags: (item.subtags || []).join('、'), motifs: (item.motifs || []).join('、') };
+    case 'dailyCard': {
+      const modDefaults = moduleDefaultsOf(ctx, item.moduleId || '');
+      draft = { moduleId: item.moduleId || '', title: str(item.title, 80), text: str(item.text || item.cue, 400), level: item.level || 'L1', intensity: Number.isFinite(Number(item.intensity)) ? Number(item.intensity) : 1, mood: str(item.mood, 40), subtags: (item.subtags || []).join('、'), motifs: (item.motifs || []).join('、'), polarity: draftPolarity(item.polarity, modDefaults.polarity), audience: draftAudience(item.audience, modDefaults.audience) };
       break;
+    }
     case 'slot':
-      draft = { name: str(item.name, 60), template: str(item.template || item.text, 500), domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'], allowSolo: item.allowSolo === true, sentence: str(item.sentence, 40), tableName: '', tableWords: '', tableSource: 'new' };
+      draft = { name: str(item.name, 60), template: str(item.template || item.text, 500), domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'], allowSolo: item.allowSolo === true, sentence: str(item.sentence, 40), tableName: '', tableWords: '', tableSource: 'new', polarity: draftPolarity(item.polarity, '*'), audience: draftAudience(item.audience, 'need_duo') };
       break;
     case 'slotTable':
       draft = { tableName: str(context.tableName || item.name, 40), tableWords: splitWords(item.words || []).join('\n'), tableSource: 'official' };
@@ -502,20 +549,20 @@ export function createEditorState(request, ctx) {
     case 'furnace': {
       const aTexts = parseGroupsToText(item.action || [], item.actionGroups);
       const iTexts = parseGroupsToText(item.image || [], item.imageGroups);
-      draft = { name: str(item.name || item.label, 60), domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'], groups: [0, 1, 2, 3].map((i) => ({ action: aTexts[i], image: iTexts[i] })) };
+      draft = { name: str(item.name || item.label, 60), domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'], groups: [0, 1, 2, 3].map((i) => ({ action: aTexts[i], image: iTexts[i] })), polarity: draftPolarity(item.polarity, '*'), audience: draftAudience(item.audience, 'need_duo') };
       break;
     }
     case 'contrast':
-      draft = { title: str(item.title, 60), container: str(item.container, 80), payload: str(item.payload, 160), cue: str(item.cue, 220), tags: Array.isArray(item.tags) ? item.tags.slice() : [], domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'] };
+      draft = { title: str(item.title, 60), container: str(item.container, 80), payload: str(item.payload, 160), cue: str(item.cue, 220), tags: Array.isArray(item.tags) ? item.tags.slice() : [], domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'], polarity: draftPolarity(item.polarity, '*'), audience: draftAudience(item.audience, 'need_duo') };
       break;
     case 'foreshadowing':
-      draft = { name: str(item.name, 60), stage1: str(item.stage1, 180), stage2: str(item.stage2, 180), warm: str(item.branches?.warm, 160), comedic: str(item.branches?.comedic, 160), suspense: str(item.branches?.suspense, 160), minDelay: Number.isFinite(Number(item.minDelay)) ? Number(item.minDelay) : 2, maxDelay: Number.isFinite(Number(item.maxDelay)) ? Number(item.maxDelay) : 6, domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'] };
+      draft = { name: str(item.name, 60), stage1: str(item.stage1, 180), stage2: str(item.stage2, 180), warm: str(item.branches?.warm, 160), comedic: str(item.branches?.comedic, 160), suspense: str(item.branches?.suspense, 160), ferment: str(item.branches?.ferment, 160), stalemate: str(item.branches?.stalemate, 160), erupt: str(item.branches?.erupt, 160), minDelay: Number.isFinite(Number(item.minDelay)) ? Number(item.minDelay) : 2, maxDelay: Number.isFinite(Number(item.maxDelay)) ? Number(item.maxDelay) : 6, domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'], polarity: draftPolarity(item.polarity, '*'), audience: draftAudience(item.audience, 'need_duo') };
       break;
     case 'negative':
-      draft = { label: str(item.label, 60), symptomPrompt: str(item.symptomPrompt, 200), constraintText: str(item.constraintText, 220), excludeModules: Array.isArray(item.excludeModules) ? item.excludeModules.slice() : [], domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'] };
+      draft = { label: str(item.label, 60), symptomPrompt: str(item.symptomPrompt, 200), constraintText: str(item.constraintText, 220), excludeModules: Array.isArray(item.excludeModules) ? item.excludeModules.slice() : [], domains: Array.isArray(item.domains) ? item.domains.slice() : ['life'], polarity: draftPolarity(item.polarity, '*'), audience: draftAudience(item.audience, 'need_duo') };
       break;
     case 'dailyVector':
-      draft = { id: item.id || '', name: str(item.name, 60), weight: Number.isFinite(Number(item.weight)) ? Number(item.weight) : 1, guide: str(item.guide, 200) };
+      draft = { id: item.id || '', name: str(item.name, 60), weight: Number.isFinite(Number(item.weight)) ? Number(item.weight) : 1, guide: str(item.guide, 200), polarity: draftPolarity(item.polarity, '*'), audience: draftAudience(item.audience, 'need_duo') };
       break;
     case 'storyTheme': {
       const isCustom = itemSource === 'custom';
@@ -958,7 +1005,10 @@ export function buildDraftPreview(editor, ctx) {
       const stage1 = str(d.stage1, 180);
       const stage2 = str(d.stage2, 180);
       const fmode = d.foreshadowMode === 'recover' ? 'recover' : 'plant';
-      const branchText = [str(d.warm, 160), str(d.comedic, 160), str(d.suspense, 160)].filter(Boolean).join(' / ');
+      const posBranches = [str(d.warm, 160), str(d.comedic, 160), str(d.suspense, 160)];
+      const negBranches = [str(d.ferment, 160), str(d.stalemate, 160), str(d.erupt, 160)];
+      const pickedBranches = d.polarity === 'negative' ? negBranches : d.polarity === '*' ? posBranches.concat(negBranches) : posBranches;
+      const branchText = pickedBranches.filter(Boolean).join(' / ');
       if (stage1 || stage2 || branchText) {
         hasContent = true;
         const name = str(d.name, 60) || '分支伏笔';
@@ -1307,9 +1357,9 @@ export function buildEditorPayload(editor, ctx) {
       if (!domains.length) errors.push('至少选择一个合法域（日常 / 情感 / 关系 / 世界）。');
       if (mode === 'create') {
         const id = uniqueId(`cm_${slugify(name)}`, existing);
-        value = { id, name, icon: str(d.icon, 8) || '🧰', domains, description: str(d.description, 200), safeRandom: d.safeRandom !== false, allowSolo: d.allowSolo === true };
+        value = { id, name, icon: str(d.icon, 8) || '🧰', domains, description: str(d.description, 200), safeRandom: d.safeRandom !== false, allowSolo: d.allowSolo === true, polarity: draftPolarity(d.polarity, 'positive'), audience: draftAudience(d.audience, 'need_duo') };
       } else {
-        const base = { name, icon: str(d.icon, 8) || '🧰', domains, description: str(d.description, 200), safeRandom: d.safeRandom !== false, allowSolo: d.allowSolo === true };
+        const base = { name, icon: str(d.icon, 8) || '🧰', domains, description: str(d.description, 200), safeRandom: d.safeRandom !== false, allowSolo: d.allowSolo === true, polarity: draftPolarity(d.polarity, 'positive'), audience: draftAudience(d.audience, 'need_duo') };
         value = source === 'official' ? base : { id: item?.id, ...base };
       }
       break;
@@ -1319,6 +1369,7 @@ export function buildEditorPayload(editor, ctx) {
       if (!text) errors.push('请填写日常卡正文（text）。');
       const moduleId = str(d.moduleId, 40) || item?.moduleId || '';
       if (!moduleId) errors.push('请选择所属日常大类。');
+      const modDefaults = moduleDefaultsOf(ctx, moduleId);
       const base = {
         title: str(d.title, 80),
         text,
@@ -1327,6 +1378,8 @@ export function buildEditorPayload(editor, ctx) {
         mood: str(d.mood, 40),
         subtags: splitInlineWords(d.subtags),
         motifs: splitInlineWords(d.motifs),
+        polarity: draftPolarity(d.polarity, modDefaults.polarity),
+        audience: draftAudience(d.audience, modDefaults.audience),
       };
       if (mode === 'create') value = { id: uniqueId(`uc_${slugify(text, 'card')}`, existing), moduleId, ...base };
       else if (source === 'official') value = base;
@@ -1339,7 +1392,7 @@ export function buildEditorPayload(editor, ctx) {
       if (!name) errors.push('请填写槽位模板名称。');
       if (!template) errors.push('请填写槽位正文（可用 {{slot:表名}} 引用词表）。');
       const domains = (d.domains || []).filter(Boolean);
-      const base = { name, template, domains, allowSolo: d.allowSolo === true, sentence: str(d.sentence, 40) };
+      const base = { name, template, domains, allowSolo: d.allowSolo === true, sentence: str(d.sentence, 40), polarity: draftPolarity(d.polarity, '*'), audience: draftAudience(d.audience, 'need_duo') };
       if (mode === 'create') value = { id: uniqueId(`sl_${slugify(name)}`, existing), ...base };
       else if (source === 'official') value = base;
       else value = { id: item?.id, ...base };
@@ -1365,7 +1418,7 @@ export function buildEditorPayload(editor, ctx) {
       const { dups } = furnaceDuplicateInfo(d);
       if (dups.length) errors.push(`左右重复词需先处理：${dups.slice(0, 6).join('、')}`);
       const domains = (d.domains || []).filter(Boolean);
-      const base = { name, domains, action, image, actionGroups, imageGroups };
+      const base = { name, domains, action, image, actionGroups, imageGroups, polarity: draftPolarity(d.polarity, '*'), audience: draftAudience(d.audience, 'need_duo') };
       if (mode === 'create') value = { id: uniqueId(`fu_${slugify(name)}`, existing), ...base };
       else if (source === 'official') value = base;
       else value = { id: item?.id, ...base };
@@ -1378,7 +1431,7 @@ export function buildEditorPayload(editor, ctx) {
       if (!container) errors.push('请填写外壳（container）。');
       if (!payload) errors.push('请填写内核（payload）。');
       if (!cue) errors.push('请填写对撞后的触发说明（cue）。');
-      const base = { title: str(d.title, 60) || `${container} × ${payload}`, container, payload, cue, tags: (d.tags || []).filter(Boolean), domains: (d.domains || []).filter(Boolean) };
+      const base = { title: str(d.title, 60) || `${container} × ${payload}`, container, payload, cue, tags: (d.tags || []).filter(Boolean), domains: (d.domains || []).filter(Boolean), polarity: draftPolarity(d.polarity, '*'), audience: draftAudience(d.audience, 'need_duo') };
       if (mode === 'create') value = { id: uniqueId(`dis_${slugify(base.title)}`, existing), ...base };
       else if (source === 'official') value = base;
       else value = { id: item?.id, ...base };
@@ -1391,14 +1444,21 @@ export function buildEditorPayload(editor, ctx) {
       if (!str(d.stage2, 180)) errors.push('请填写正式落地（stage2）。');
       const minDelay = Math.max(0, Math.min(99, Number(d.minDelay) || 0));
       const maxDelay = Math.max(minDelay, Math.min(99, Number(d.maxDelay) || 0));
+      const polarity = draftPolarity(d.polarity, '*');
+      const posBranches = { warm: str(d.warm, 160), comedic: str(d.comedic, 160), suspense: str(d.suspense, 160) };
+      const negBranches = { ferment: str(d.ferment, 160), stalemate: str(d.stalemate, 160), erupt: str(d.erupt, 160) };
+      // 保持数据形状：正向伏笔只写暖向三支，负面伏笔只写负向三支，通用伏笔六支全写。
+      const branches = polarity === 'negative' ? negBranches : polarity === 'positive' ? posBranches : { ...posBranches, ...negBranches };
       const base = {
         name,
         minDelay,
         maxDelay,
         stage1: str(d.stage1, 180),
         stage2: str(d.stage2, 180),
-        branches: { warm: str(d.warm, 160), comedic: str(d.comedic, 160), suspense: str(d.suspense, 160) },
+        branches,
         domains: (d.domains || []).filter(Boolean),
+        polarity,
+        audience: draftAudience(d.audience, 'need_duo'),
       };
       if (mode === 'create') value = { id: uniqueId(`seed_${slugify(name)}`, existing), ...base };
       else if (source === 'official') value = base;
@@ -1410,7 +1470,7 @@ export function buildEditorPayload(editor, ctx) {
       const constraintText = str(d.constraintText, 220);
       if (!label) errors.push('请填写减法条目标签（label）。');
       if (!constraintText) errors.push('请填写硬约束正文（constraintText）。');
-      const base = { label, symptomPrompt: str(d.symptomPrompt, 200), constraintText, excludeModules: (d.excludeModules || []).filter(Boolean), domains: (d.domains || []).filter(Boolean) };
+      const base = { label, symptomPrompt: str(d.symptomPrompt, 200), constraintText, excludeModules: (d.excludeModules || []).filter(Boolean), domains: (d.domains || []).filter(Boolean), polarity: draftPolarity(d.polarity, '*'), audience: draftAudience(d.audience, 'need_duo') };
       if (mode === 'create') value = { id: uniqueId(`sub_${slugify(label)}`, existing), ...base };
       else if (source === 'official') value = base;
       else value = { id: item?.id, ...base };
@@ -1420,7 +1480,7 @@ export function buildEditorPayload(editor, ctx) {
       const name = str(d.name, 60);
       if (!name) errors.push('请填写向量维度名称。');
       const weight = Math.max(0, Math.min(10, Number(d.weight) || 0));
-      const base = { name, weight, guide: str(d.guide, 200) };
+      const base = { name, weight, guide: str(d.guide, 200), polarity: draftPolarity(d.polarity, '*'), audience: draftAudience(d.audience, 'need_duo') };
       if (mode === 'create') value = { id: nextNumericId('F', 19, existing), ...base };
       else if (source === 'official') value = base;
       else value = { id: item?.id, ...base };
@@ -1685,6 +1745,11 @@ function domainChips(selected) {
   return multiChips('适用画风', 'domains', selected, DOMAIN_OPTIONS.map((d) => ({ value: d.id, label: d.label })), { hint: '至少选择 1 个画风；域命中统计与故事链题材锁会据此过滤。' });
 }
 
+/** 极性 + 人数门控两联下拉（日常词库 v7.1）。any=false 时极性仅 positive/negative。 */
+function polarityAudienceRow(draft, { any = true } = {}) {
+  return `<div class="fd-ws-row fd-ws-row-2">${selectField('极性', 'polarity', draft.polarity, any ? POLARITY_ANY_OPTIONS : POLARITY_OPTIONS)}${selectField('人数门控', 'audience', draft.audience, AUDIENCE_OPTIONS)}</div>`;
+}
+
 function moduleCheckOptions(ctx) {
   return allModulesOf(ctx).map((m) => ({ value: m.id, label: `${m.icon || '📇'} ${m.name || m.id}` }));
 }
@@ -1753,6 +1818,7 @@ function renderKindForm(editor, ctx) {
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('大类名称', 'name', d.name, { required: true, maxlength: 40, placeholder: '如：深夜茶室' })}${textField('Emoji 图标', 'icon', d.icon, { maxlength: 8, placeholder: '🧰' })}</div>`,
         domainChips(d.domains),
+        polarityAudienceRow(d, { any: false }),
         areaField('说明（可选）', 'description', d.description, { rows: 3, maxlength: 200, placeholder: '这个大类的底色、常驻场景或使用边界' }),
         checkField('允许进入安全随机池', 'safeRandom', d.safeRandom, { hint: '关闭后安全模式下不会随机抽到该大类的卡。' }),
         checkField('单人独处也可用', 'allowSolo', d.allowSolo, { hint: '开启后，即使当前是纯单人独处场景，该大类也会参与抽取；默认关闭。' }),
@@ -1768,6 +1834,7 @@ function renderKindForm(editor, ctx) {
         textField('卡片标题（可选）', 'title', d.title, { maxlength: 80, placeholder: '主事件短标题，如：故意按字面抬杠' }),
         areaField('正文（必填，建议 15–45 字）', 'text', d.text, { rows: 4, required: true, maxlength: 400, placeholder: '写成一件具体、可演的小事，避免抽象影评空话。' }),
         `<div class="fd-ws-row fd-ws-row-3">${selectField('层级', 'level', d.level, LEVEL_OPTIONS)}${textField('强度 1–3', 'intensity', d.intensity, { type: 'number', num: true, min: 1, max: 3, step: 1 })}${textField('情绪标签（可选）', 'mood', d.mood, { maxlength: 40, placeholder: '如：微酸 / 松弛' })}</div>`,
+        polarityAudienceRow(d, { any: false }),
         `<div class="fd-ws-row fd-ws-row-2">${textField('子标签（顿号/逗号分隔）', 'subtags', d.subtags, { maxlength: 120, placeholder: '如：口是心非、日常斗嘴' })}${textField('母题（顿号/逗号分隔）', 'motifs', d.motifs, { maxlength: 120, placeholder: '如：试探、偏心' })}</div>`,
       ].join('');
     }
@@ -1777,6 +1844,7 @@ function renderKindForm(editor, ctx) {
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('模板名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：三段式茶室暗涌' })}<div>${checkField('单人独处也可用', 'allowSolo', d.allowSolo, { hint: '单人场景下只抽允许独处的模板。' })}</div></div>`,
         domainChips(d.domains),
+        polarityAudienceRow(d),
         areaField('槽位正文（必填）', 'template', d.template, { rows: 4, required: true, maxlength: 500, placeholder: '例如：{{slot:动作}}，随后{{slot:反转}}，最后{{slot:余韵}}。' }),
         `<div class="fd-ws-field"><span class="fd-ws-label">全部可用词表芯片（官方 20 + 自建 + 扩展包）· 点击在光标处插入</span><div class="fd-ws-chips fd-ws-slot-chips" id="fd_ws_slot_chips">${chips || '<span class="fd-ws-hint">暂无可用词表，请在「填空词库」页签新建。</span>'}</div></div>`,
         `<details class="fd-ws-advanced"><summary>高级选项</summary>${textField('句式风格（可选）', 'sentence', d.sentence, { maxlength: 40, placeholder: '如：因果式 / 递进式' })}</details>`,
@@ -1805,6 +1873,7 @@ function renderKindForm(editor, ctx) {
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('熔炉分组名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：茶室微动作' })}<div></div></div>`,
         domainChips(d.domains),
+        polarityAudienceRow(d),
         `<div class="fd-ws-furnace-grid">${rowsHtml}</div>`,
         `<div class="fd-ws-furnace-dups" id="fd_ws_furnace_dups">${furnaceDupHtml(d)}</div>`,
         `<div class="fd-ws-field"><span class="fd-ws-label">词条预览（行动词 / 意象词；重复词实时标红）</span><div class="fd-ws-word-preview"><div class="fd-ws-word-col"><span class="fd-ws-hint">行动词 ${all.action.length} 个</span><div class="fd-ws-chips">${dupChips(all.action) || '<span class="fd-ws-hint">（空）</span>'}</div></div><div class="fd-ws-word-col"><span class="fd-ws-hint">意象词 ${all.image.length} 个</span><div class="fd-ws-chips">${dupChips(all.image) || '<span class="fd-ws-hint">（空）</span>'}</div></div></div></div>`,
@@ -1818,17 +1887,30 @@ function renderKindForm(editor, ctx) {
         areaField('触发说明 cue（必填）', 'cue', d.cue, { rows: 3, required: true, maxlength: 220, placeholder: '让外壳与内核同时成立的具体演法。' }),
         multiChips('适用模块（勾选 = 这些模块可抽中；全不选 = 全部模块）', 'tags', d.tags, moduleCheckOptions(ctx)),
         domainChips(d.domains),
+        polarityAudienceRow(d),
       ].join('');
     case 'foreshadowing':
-      return [
+      {
+        const pol = d.polarity === 'negative' ? 'negative' : d.polarity === 'positive' ? 'positive' : '*';
+        const posBranches = `<div class="fd-ws-row fd-ws-row-2">${areaField('温情顺滑（warm）', 'warm', d.warm, { rows: 2, maxlength: 160, placeholder: '关系升温时如何顺滑回收。' })}${areaField('滑稽乌龙（comedic）', 'comedic', d.comedic, { rows: 2, maxlength: 160, placeholder: '轻松氛围下如何歪打正着。' })}</div>
+        ${areaField('轻悬念暗流（suspense）', 'suspense', d.suspense, { rows: 2, maxlength: 160, placeholder: '紧张氛围下如何把疑点放大。' })}`;
+        const negBranches = `<div class="fd-ws-row fd-ws-row-2">${areaField('暗涌发酵回收（ferment）', 'ferment', d.ferment, { rows: 2, maxlength: 160, placeholder: '负面伏笔在暗处发酵后如何回收。' })}${areaField('露馅僵局回收（stalemate）', 'stalemate', d.stalemate, { rows: 2, maxlength: 160, placeholder: '负面伏笔露馅后如何陷入僵局。' })}</div>
+        ${areaField('正面引爆回收（erupt）', 'erupt', d.erupt, { rows: 2, maxlength: 160, placeholder: '负面伏笔被正面引爆后如何回收。' })}`;
+        const branchBlock = pol === 'negative'
+          ? `<div class="fd-ws-note">⚡ 负面伏笔：三分支标签为「暗涌发酵回收 / 露馅僵局回收 / 正面引爆回收」（键仍为 ferment / stalemate / erupt）。</div>${negBranches}`
+          : pol === 'positive'
+            ? posBranches
+            : `<div class="fd-ws-note">✦ 通用伏笔：可同时填写正/负两套分支；回收时按当前极性选用对应分支。</div>${posBranches}${negBranches}`;
+        return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('伏笔名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：那封没寄出的信' })}<div></div></div>`,
+        polarityAudienceRow(d),
         `<div class="fd-ws-row fd-ws-row-2">${textField('最短延迟（轮）', 'minDelay', d.minDelay, { type: 'number', num: true, min: 0, max: 99, step: 1, hint: '轻埋后至少隔几轮再回收。' })}${textField('最长延迟（轮）', 'maxDelay', d.maxDelay, { type: 'number', num: true, min: 0, max: 99, step: 1, hint: '超过此轮数自动进入回收窗口。' })}</div>`,
         areaField('轻埋前兆（必填）', 'stage1', d.stage1, { rows: 3, required: true, maxlength: 180, placeholder: '埋下时只露出一角的细节或异样。' }),
         areaField('正式落地（必填）', 'stage2', d.stage2, { rows: 3, required: true, maxlength: 180, placeholder: '到期回收时正面兑现的走向。' }),
-        `<div class="fd-ws-row fd-ws-row-2">${areaField('温暖分支 warm', 'warm', d.warm, { rows: 2, maxlength: 160, placeholder: '关系升温时如何回收。' })}${areaField('喜剧分支 comedic', 'comedic', d.comedic, { rows: 2, maxlength: 160, placeholder: '轻松氛围下如何歪打正着。' })}</div>`,
-        areaField('悬疑分支 suspense', 'suspense', d.suspense, { rows: 2, maxlength: 160, placeholder: '紧张氛围下如何把疑点放大。' }),
+        branchBlock,
         domainChips(d.domains),
-      ].join('');
+        ].join('');
+      }
     case 'negative':
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('减法条目标签', 'label', d.label, { required: true, maxlength: 60, placeholder: '如：禁止配角集体降智' })}<div></div></div>`,
@@ -1836,6 +1918,7 @@ function renderKindForm(editor, ctx) {
         areaField('硬约束正文（必填）', 'constraintText', d.constraintText, { rows: 3, required: true, maxlength: 220, placeholder: '写具体、可判定的剧情或行为限制；不要写「不超过 N 字」「禁止玩家…」这类会与抢话开关冲突的措辞。' }),
         multiChips('排除模块（这些模块下不应用该减法）', 'excludeModules', d.excludeModules, moduleCheckOptions(ctx)),
         domainChips(d.domains),
+        polarityAudienceRow(d),
       ].join('');
     case 'dailyVector':
       return [
@@ -1845,6 +1928,7 @@ function renderKindForm(editor, ctx) {
         textField('维度名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：突如其来的旧物' }),
         textField('权重 0–10', 'weight', d.weight, { type: 'number', num: true, min: 0, max: 10, step: 0.5, hint: '权重越高，抽卡与决策评分时越偏向该维度。' }),
         areaField('导向说明 guide', 'guide', d.guide, { rows: 3, maxlength: 200, placeholder: '这个维度希望把剧情往哪个方向带。' }),
+        polarityAudienceRow(d),
       ].join('');
     case 'storyTheme': {
       const isCustom = editor.mode === 'create' || editor.source === 'custom';

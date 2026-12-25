@@ -240,6 +240,78 @@ const FILTERS = [
   { id: 'disabled', label: '已屏蔽' },
 ];
 
+// v7.1 日常词库：极性（正/负/通用）与人数门控（独处/双人/多人）展示与筛选。
+const POLARITY_FILTERS = [
+  { id: 'all', label: '全部' },
+  { id: 'positive', label: '☀️ 正面' },
+  { id: 'negative', label: '⚡ 负面' },
+];
+
+const POLARITY_BADGE_TEXT = Object.freeze({ positive: '☀️ 正面', negative: '⚡ 负面', '*': '✦ 通用' });
+const AUDIENCE_BADGE_TEXT = Object.freeze({ solo_ok: '🕊 独处可', need_duo: '👥 需双人', need_group: '👨‍👩‍👧 需多人' });
+const AUDIENCE_BADGE_TITLE = Object.freeze({ solo_ok: '独处可用（独处 / 双人 / 多人均可）', need_duo: '需双人及以上', need_group: '仅多人同场' });
+const DAILY_BADGE_KINDS = new Set(['dailyCard', 'slot', 'furnace', 'contrast', 'foreshadowing', 'negative', 'dailyVector']);
+
+function normalizePolarity(value, fallback = '*') {
+  return value === 'positive' || value === 'negative' || value === '*' ? value : fallback;
+}
+
+function normalizeAudience(value, fallback = 'need_duo') {
+  return value === 'solo_ok' || value === 'need_duo' || value === 'need_group' ? value : fallback;
+}
+
+function polarityBadge(polarity) {
+  const p = normalizePolarity(polarity, '*');
+  return `<span class="fd-ws-pol-badge fd-ws-pol-${p === '*' ? 'any' : p}" title="极性：${POLARITY_BADGE_TEXT[p]}">${POLARITY_BADGE_TEXT[p]}</span>`;
+}
+
+function audienceBadge(audience) {
+  const a = normalizeAudience(audience, 'need_duo');
+  return `<span class="fd-ws-aud-badge fd-ws-aud-${a}" title="人数门控：${AUDIENCE_BADGE_TITLE[a]}">${AUDIENCE_BADGE_TEXT[a]}</span>`;
+}
+
+function entryPolarity(entry) {
+  const raw = entry?.polarity !== undefined ? entry.polarity : entry?.item?.polarity;
+  return normalizePolarity(raw, '*');
+}
+
+function entryAudience(entry) {
+  const raw = entry?.audience !== undefined ? entry.audience : entry?.item?.audience;
+  return normalizeAudience(raw, 'need_duo');
+}
+
+function entryBadgesHtml(entry) {
+  if (!DAILY_BADGE_KINDS.has(entry?.kind)) return '';
+  return `${polarityBadge(entryPolarity(entry))}${audienceBadge(entryAudience(entry))}`;
+}
+
+function moduleBadgesHtml(m) {
+  return `<span class="fd-ws-nav-badges">${polarityBadge(normalizePolarity(m?.polarity, 'positive'))}${audienceBadge(normalizeAudience(m?.audience, 'need_duo'))}</span>`;
+}
+
+/** 主题模块极性筛选胶囊计数：内置 18/13 固定，自建大类按极性累加（`18+1` 语义）。 */
+function polarityFilterCounts(data) {
+  const builtinIds = new Set(MODULE_ORDER.map((m) => m.id));
+  let customAll = 0;
+  let customPos = 0;
+  let customNeg = 0;
+  for (const m of arr(data?.modules)) {
+    if (builtinIds.has(m.id)) continue;
+    customAll += 1;
+    const p = normalizePolarity(m.polarity, 'positive');
+    if (p !== 'negative') customPos += 1;
+    if (p !== 'positive') customNeg += 1;
+  }
+  const basePos = MODULE_ORDER.filter((m) => m.polarity === 'positive').length;
+  const baseNeg = MODULE_ORDER.filter((m) => m.polarity === 'negative').length;
+  const fmt = (base, extra) => (extra > 0 ? `${base}+${extra}` : String(base));
+  return {
+    all: fmt(MODULE_ORDER.length, customAll),
+    positive: fmt(basePos, customPos),
+    negative: fmt(baseNeg, customNeg),
+  };
+}
+
 // ---------- 基础小工具 ----------
 
 function arr(v) {
@@ -623,6 +695,8 @@ export function collectBoardEntries(data, track, sectionId, state = {}) {
       for (const c of m.cards) {
         push('dailyCard', c, {
           moduleId: m.id, moduleName: m.name || m.id,
+          polarity: normalizePolarity(c.polarity !== undefined ? c.polarity : m.polarity, 'positive'),
+          audience: normalizeAudience(c.audience !== undefined ? c.audience : m.audience, 'need_duo'),
           domains: arr(c._domains).length ? c._domains : (arr(m.domains).length ? m.domains : (m.domain ? [m.domain] : [])),
           title: c.title || firstChars(c.text, 16), icon: m.icon || '🃏',
           searchText: [c.id, c.title, c.text, c.mood, ...(arr(c.subtags)), ...(arr(c.motifs)), m.name, m.id].join(' ').toLowerCase(),
@@ -639,6 +713,8 @@ export function collectBoardEntries(data, track, sectionId, state = {}) {
       }
       push('slot', t, {
         domains: arr(t.domains), title: t.name || t.id, icon: '🧩',
+        polarity: normalizePolarity(t.polarity, '*'),
+        audience: normalizeAudience(t.audience, 'need_duo'),
         searchText: [t.id, t.name, t.template, t.sentence, ...(arr(t.domains))].join(' ').toLowerCase(),
       });
     }
@@ -655,6 +731,8 @@ export function collectBoardEntries(data, track, sectionId, state = {}) {
       if (groupFilter && g.id !== groupFilter) continue;
       push('furnace', g, {
         domains: arr(g.domains), title: g.name || g.id, icon: '🔥',
+        polarity: normalizePolarity(g.polarity, '*'),
+        audience: normalizeAudience(g.audience, 'need_duo'),
         searchText: [g.id, g.name, ...arr(g.action), ...arr(g.image), ...arr(g.domains)].join(' ').toLowerCase(),
       });
     }
@@ -666,11 +744,13 @@ export function collectBoardEntries(data, track, sectionId, state = {}) {
       let search = '';
       let title = '';
       if (sectionId === 'contrast') { title = item.title || `${item.container || ''} × ${item.payload || ''}`; search = [item.id, item.title, item.container, item.payload, item.cue, ...(arr(item.tags)), ...(arr(item.domains))].join(' '); }
-      else if (sectionId === 'foreshadowing') { title = item.name || item.id; search = [item.id, item.name, item.stage1, item.stage2, item.branches?.warm, item.branches?.comedic, item.branches?.suspense, ...(arr(item.domains))].join(' '); }
+      else if (sectionId === 'foreshadowing') { title = item.name || item.id; search = [item.id, item.name, item.stage1, item.stage2, item.branches?.warm, item.branches?.comedic, item.branches?.suspense, item.branches?.ferment, item.branches?.stalemate, item.branches?.erupt, ...(arr(item.domains))].join(' '); }
       else if (sectionId === 'negative') { title = item.label || item.id; search = [item.id, item.label, item.symptomPrompt, item.constraintText, ...(arr(item.domains))].join(' '); }
       else { title = `${item.id} · ${item.name || ''}`; search = [item.id, item.name, item.guide].join(' '); }
       push(kind, item, {
         domains: arr(item.domains), title, icon: sectionId === 'contrast' ? '💥' : sectionId === 'foreshadowing' ? '🧵' : sectionId === 'negative' ? '✂️' : '🎚️',
+        polarity: normalizePolarity(item.polarity, '*'),
+        audience: normalizeAudience(item.audience, 'need_duo'),
         searchText: search.toLowerCase(),
       });
     }
@@ -1442,7 +1522,7 @@ function copyItemToLocal(w, kind, item, context, existing) {
   switch (kind) {
     case 'dailyModule': {
       const id = uniqueId(`cm_${slugify(item.name)}`, existing);
-      const value = { id, name: `${item.name || '自定义大类'}（副本）`, icon: item.icon || '🧰', domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'], description: item.description || '', safeRandom: item.safeRandom !== false, allowSolo: item.allowSolo === true };
+      const value = { id, name: `${item.name || '自定义大类'}（副本）`, icon: item.icon || '🧰', domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'], description: item.description || '', safeRandom: item.safeRandom !== false, allowSolo: item.allowSolo === true, polarity: normalizePolarity(item.polarity, 'positive'), audience: normalizeAudience(item.audience, 'need_duo') };
       pack.daily.customModules.push(value);
       return out(value, '已复制为自建大类');
     }
@@ -1456,37 +1536,37 @@ function copyItemToLocal(w, kind, item, context, existing) {
     }
     case 'slot': {
       const id = uniqueId(`sl_${slugify(item.name)}`, existing);
-      const value = { id, name: `${item.name || '槽位模板'}（副本）`, template: item.template || item.text || '', domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'], allowSolo: item.allowSolo === true, sentence: item.sentence || '' };
+      const value = { id, name: `${item.name || '槽位模板'}（副本）`, template: item.template || item.text || '', domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'], allowSolo: item.allowSolo === true, sentence: item.sentence || '', polarity: normalizePolarity(item.polarity, '*'), audience: normalizeAudience(item.audience, 'need_duo') };
       pack.daily.slots.push(value);
       return out(value, '已复制为自建槽位模板');
     }
     case 'furnace': {
       const id = uniqueId(`fu_${slugify(item.name || item.id)}`, existing);
-      const value = { id, name: `${item.name || '熔炉组'}（副本）`, domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'], action: arr(item.action).slice(), image: arr(item.image).slice(), actionGroups: arr(item.actionGroups).slice(), imageGroups: arr(item.imageGroups).slice() };
+      const value = { id, name: `${item.name || '熔炉组'}（副本）`, domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'], action: arr(item.action).slice(), image: arr(item.image).slice(), actionGroups: arr(item.actionGroups).slice(), imageGroups: arr(item.imageGroups).slice(), polarity: normalizePolarity(item.polarity, '*'), audience: normalizeAudience(item.audience, 'need_duo') };
       pack.daily.furnaces.push(value);
       return out(value, '已复制为自建熔炉组');
     }
     case 'contrast': {
       const id = uniqueId(`dis_${slugify(item.title || item.container)}`, existing);
-      const value = { id, title: `${item.title || '错频对撞'}（副本）`, container: item.container || '', payload: item.payload || '', cue: item.cue || '', tags: arr(item.tags).slice(), domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'] };
+      const value = { id, title: `${item.title || '错频对撞'}（副本）`, container: item.container || '', payload: item.payload || '', cue: item.cue || '', tags: arr(item.tags).slice(), domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'], polarity: normalizePolarity(item.polarity, '*'), audience: normalizeAudience(item.audience, 'need_duo') };
       pack.daily.contrasts.push(value);
       return out(value, '已复制为自建错频对撞');
     }
     case 'foreshadowing': {
       const id = uniqueId(`seed_${slugify(item.name)}`, existing);
-      const value = { id, name: `${item.name || '分支伏笔'}（副本）`, minDelay: Number.isFinite(Number(item.minDelay)) ? Number(item.minDelay) : 2, maxDelay: Number.isFinite(Number(item.maxDelay)) ? Number(item.maxDelay) : 6, stage1: item.stage1 || '', stage2: item.stage2 || '', branches: { warm: item.branches?.warm || '', comedic: item.branches?.comedic || '', suspense: item.branches?.suspense || '' }, domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'] };
+      const value = { id, name: `${item.name || '分支伏笔'}（副本）`, minDelay: Number.isFinite(Number(item.minDelay)) ? Number(item.minDelay) : 2, maxDelay: Number.isFinite(Number(item.maxDelay)) ? Number(item.maxDelay) : 6, stage1: item.stage1 || '', stage2: item.stage2 || '', branches: { warm: item.branches?.warm || '', comedic: item.branches?.comedic || '', suspense: item.branches?.suspense || '', ferment: item.branches?.ferment || '', stalemate: item.branches?.stalemate || '', erupt: item.branches?.erupt || '' }, domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'], polarity: normalizePolarity(item.polarity, '*'), audience: normalizeAudience(item.audience, 'need_duo') };
       pack.daily.foreshadowings.push(value);
       return out(value, '已复制为自建分支伏笔');
     }
     case 'negative': {
       const id = uniqueId(`sub_${slugify(item.label)}`, existing);
-      const value = { id, label: `${item.label || '导演减法'}（副本）`, symptomPrompt: item.symptomPrompt || '', constraintText: item.constraintText || '', excludeModules: arr(item.excludeModules).slice(), domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'] };
+      const value = { id, label: `${item.label || '导演减法'}（副本）`, symptomPrompt: item.symptomPrompt || '', constraintText: item.constraintText || '', excludeModules: arr(item.excludeModules).slice(), domains: arr(item.domains).length ? arr(item.domains).slice() : ['life'], polarity: normalizePolarity(item.polarity, '*'), audience: normalizeAudience(item.audience, 'need_duo') };
       pack.daily.negatives.push(value);
       return out(value, '已复制为自建减法条目');
     }
     case 'dailyVector': {
       const id = nextNumericId('F', 19, existing);
-      const value = { id, name: `${item.name || '向量维度'}（副本）`, weight: Number.isFinite(Number(item.weight)) ? Number(item.weight) : 1, guide: item.guide || '' };
+      const value = { id, name: `${item.name || '向量维度'}（副本）`, weight: Number.isFinite(Number(item.weight)) ? Number(item.weight) : 1, guide: item.guide || '', polarity: normalizePolarity(item.polarity, '*'), audience: normalizeAudience(item.audience, 'need_duo') };
       pack.daily.vectors.push(value);
       return out(value, `已复制为自建向量 ${id}`);
     }
@@ -1846,14 +1926,25 @@ function renderCardBody(entry, ctx, state) {
         <div class="fd-ws-card-foot">${modNames.length ? `<span class="fd-ws-hint">适用模块：${esc(modNames.slice(0, 4).join('、'))}${modNames.length > 4 ? ` 等 ${modNames.length} 个` : ''}</span>` : '<span class="fd-ws-hint">适用模块：全部</span>'}</div>`;
     }
     case 'foreshadowing': {
+      const pol = normalizePolarity(item.polarity, '*');
+      const posChips = [
+        item.branches?.warm ? `<span class="fd-ws-chip fd-ws-chip-warm">☀️ 温暖：${esc(item.branches.warm)}</span>` : '',
+        item.branches?.comedic ? `<span class="fd-ws-chip fd-ws-chip-comedy">😄 喜剧：${esc(item.branches.comedic)}</span>` : '',
+        item.branches?.suspense ? `<span class="fd-ws-chip fd-ws-chip-suspense">🌫️ 悬疑：${esc(item.branches.suspense)}</span>` : '',
+      ].filter(Boolean);
+      const negChips = [
+        item.branches?.ferment ? `<span class="fd-ws-chip fd-ws-chip-ferment">🌊 暗涌发酵回收：${esc(item.branches.ferment)}</span>` : '',
+        item.branches?.stalemate ? `<span class="fd-ws-chip fd-ws-chip-stalemate">🧱 露馅僵局回收：${esc(item.branches.stalemate)}</span>` : '',
+        item.branches?.erupt ? `<span class="fd-ws-chip fd-ws-chip-erupt">💥 正面引爆回收：${esc(item.branches.erupt)}</span>` : '',
+      ].filter(Boolean);
+      // 负面伏笔只展示暗涌/僵局/引爆三支；正面只展示温情/乌龙/轻悬念；通用（*）或旧包缺极性时两套都展示。
+      const branchChips = pol === 'negative' ? negChips : pol === 'positive' ? posChips : [...posChips, ...negChips];
       return `<div class="fd-ws-branch-grid">
           <div class="fd-ws-branch"><span class="fd-ws-branch-tag">🌱 轻埋前兆</span><p>${esc(item.stage1 || '')}</p></div>
           <div class="fd-ws-branch"><span class="fd-ws-branch-tag">🎯 正式落地</span><p>${esc(item.stage2 || '')}</p></div>
         </div>
         <div class="fd-ws-chips fd-ws-branch-chips">
-          ${item.branches?.warm ? `<span class="fd-ws-chip fd-ws-chip-warm">☀️ 温暖：${esc(item.branches.warm)}</span>` : ''}
-          ${item.branches?.comedic ? `<span class="fd-ws-chip fd-ws-chip-comedy">😄 喜剧：${esc(item.branches.comedic)}</span>` : ''}
-          ${item.branches?.suspense ? `<span class="fd-ws-chip fd-ws-chip-suspense">🌫️ 悬疑：${esc(item.branches.suspense)}</span>` : ''}
+          ${branchChips.join('')}
         </div>
         <div class="fd-ws-card-foot"><span class="fd-ws-hint">回收窗口：轻埋后 ${esc(item.minDelay ?? 0)}–${esc(item.maxDelay ?? 0)} 轮</span></div>`;
     }
@@ -1972,7 +2063,7 @@ function renderCard(entry, ctx, state) {
         <span class="fd-ws-card-icon" aria-hidden="true">${esc(entry.icon || '📇')}</span>
         <div class="fd-ws-card-title-wrap">
           <h4 class="fd-ws-card-title">${esc(entry.title || item.name || item.id || '未命名')}</h4>
-          <div class="fd-ws-card-meta">${sourceBadge(entry, data)}${domainsHtml(entry.domains)}</div>
+          <div class="fd-ws-card-meta">${sourceBadge(entry, data)}${entryBadgesHtml(entry)}${domainsHtml(entry.domains)}</div>
         </div>
       </div>
       <div class="fd-ws-card-lamp-wrap">${lamp}</div>
@@ -2078,7 +2169,7 @@ function moduleRow(state, cs, m) {
   const total = arr(m.cards).length;
   const enabled = arr(m.cards).filter((c) => !c._disabled).length;
   const on = state.navFilter && state.navFilter.type === 'module' && String(state.navFilter.value) === String(m.id);
-  return navRow({ act: 'nav-module', fv: m.id, ico: esc(m.icon || '🃏'), name: m.name || m.id, count: `${enabled}/${total}`, on, extra: weightCapsule(cs, m.id) });
+  return navRow({ act: 'nav-module', fv: m.id, ico: esc(m.icon || '🃏'), name: m.name || m.id, count: `${enabled}/${total}`, on, extra: `${moduleBadgesHtml(m)}${weightCapsule(cs, m.id)}` });
 }
 
 function themeRow(state, t) {
@@ -2633,6 +2724,8 @@ function moduleDetailHtml(data, navFilter) {
   if (!mod) return '';
   const domains = arr(mod.domains).length ? arr(mod.domains) : (mod.domain ? [mod.domain] : []);
   const chips = [
+    polarityBadge(normalizePolarity(mod.polarity, 'positive')),
+    audienceBadge(normalizeAudience(mod.audience, 'need_duo')),
     `<span class="fd-ws-chip">域：${esc(domains.map(domainLabel).join(' / ') || '未标注')}</span>`,
     mod.allowSolo === true
       ? '<span class="fd-ws-chip fd-ws-chip-ok" data-fd-ws-allow-solo="1">可独处 · 纯单人场景也可抽取</span>'
@@ -2834,8 +2927,27 @@ function renderBoard(ctx, state) {
     ? (data.dimensions[0]?.id || '')
     : '';
   const entryState = defaultDim ? { ...state, navFilter: { type: 'item', kind: 'storyDimension', value: defaultDim } } : state;
-  const baseEntries = collectBoardEntries(data, state.track, sectionId, entryState)
+  const collected = collectBoardEntries(data, state.track, sectionId, entryState)
     .filter((e) => !(sectionId === 'slots' && e.kind === 'slotTable'));
+  // 极性筛选只作用于「日常 · 主题模块」；通用（*）条目在正/负筛选下都保留。
+  const showPolarity = state.track === 'daily' && sectionId === 'modules';
+  const polKey = showPolarity && (state.polarityFilter === 'positive' || state.polarityFilter === 'negative') ? state.polarityFilter : 'all';
+  const polActive = polKey !== 'all';
+  const polCounts = showPolarity ? polarityFilterCounts(data) : null;
+  const polarityBar = showPolarity
+    ? `<div class="fd-ws-filters fd-ws-polarity-filters" role="group" aria-label="按极性筛选主题模块">
+        ${POLARITY_FILTERS.map((f) => {
+          const on = polKey === f.id;
+          return `<button type="button" class="fd-ws-filter fd-ws-pol-filter-${f.id}${on ? ' fd-on' : ''}" data-fd-ws-act="polarity" data-fd-ws-fv="${f.id}" aria-pressed="${on ? 'true' : 'false'}">${esc(f.label)}<span class="fd-ws-filter-count">${esc(polCounts[f.id])}</span></button>`;
+        }).join('')}
+      </div>`
+    : '';
+  const baseEntries = polActive
+    ? collected.filter((e) => {
+      const p = entryPolarity(e);
+      return p === polKey || p === '*';
+    })
+    : collected;
   const scoped = applyScopeFilter(baseEntries, sectionId, state.subFilter);
   const enabledCount = scoped.filter((e) => !e.item._disabled && !e.item._ghost).length;
   const filterCounts = {
@@ -2854,10 +2966,11 @@ function renderBoard(ctx, state) {
     : state.filter === 'custom' ? '还没有自建条目：可在官方条目上点「✨ 复制到自建」或点右上角新建。'
       : state.filter === 'modified' ? '还没有改写过的官方条目：点官方条目的「✏️ 改写」开始。'
         : state.filter === 'disabled' ? '没有已屏蔽的条目：点条目上的「🚫 屏蔽」可临时停用。'
-          : '这个板块暂时没有条目。';
+          : polActive ? `当前极性筛选（${polKey === 'positive' ? '☀️ 正面' : '⚡ 负面'}）下没有条目。`
+            : '这个板块暂时没有条目。';
   const cardsHtml = page.visible.length
     ? page.visible.map((e) => renderCard(e, ctx, state)).join('')
-    : `<div class="fd-ws-empty"><div class="fd-ws-empty-ico">🗂️</div><p>${emptyText}</p><div class="fd-ws-empty-ops">${state.filter !== 'all' ? '<button type="button" class="fd-btn" data-fd-ws-act="filter" data-fd-ws-fv="all">切到全部</button>' : ''}${state.search ? '<button type="button" class="fd-btn" data-fd-ws-act="clear-search">清除搜索</button>' : ''}${state.navFilter || state.phaseFilter ? '<button type="button" class="fd-btn" data-fd-ws-act="nav-clear">清除筛选</button>' : ''}</div></div>`;
+    : `<div class="fd-ws-empty"><div class="fd-ws-empty-ico">🗂️</div><p>${emptyText}</p><div class="fd-ws-empty-ops">${polActive ? '<button type="button" class="fd-btn" data-fd-ws-act="polarity" data-fd-ws-fv="all">切到全部极性</button>' : ''}${state.filter !== 'all' ? '<button type="button" class="fd-btn" data-fd-ws-act="filter" data-fd-ws-fv="all">切到全部</button>' : ''}${state.search ? '<button type="button" class="fd-btn" data-fd-ws-act="clear-search">清除搜索</button>' : ''}${state.navFilter || state.phaseFilter ? '<button type="button" class="fd-btn" data-fd-ws-act="nav-clear">清除筛选</button>' : ''}</div></div>`;
   const moreHtml = page.hasMore
     ? `<div class="fd-ws-more"><button type="button" class="fd-btn" data-fd-ws-act="more">加载更多（已显示 ${page.visible.length} / ${page.total}，剩余 ${page.remaining} 条）</button><span class="fd-ws-hint">懒渲染：每次只渲染 ${PAGE_SIZE} 条卡片，避免一次生成上千 DOM。</span></div>`
     : (page.total > PAGE_SIZE ? `<div class="fd-ws-more"><span class="fd-ws-hint">已全部显示 ${page.total} 条。</span></div>` : '');
@@ -2875,6 +2988,7 @@ function renderBoard(ctx, state) {
         <div class="fd-ws-board-actions">${boardActions(state, data)}</div>
       </div>
       ${sectionId === 'slots' ? renderSlotTabs(state, data) : ''}
+      ${polarityBar}
       ${buildSectionMappingBar(state.track, sectionId, gs, { open: state.mapOpen?.[sectionId] === true })}
       ${moduleDetailHtml(data, state.navFilter)}
       ${sectionId === 'themes' ? themeDetailHtml(data, state) : ''}
@@ -2892,7 +3006,7 @@ function renderBoard(ctx, state) {
       </div>
       ${scopeFilterBar(state, sectionId, baseEntries)}
       ${renderTrialPanel(state.trial)}
-      <div class="fd-ws-result-line"><span>显示 ${page.visible.length} / ${page.total} 条${state.search ? `（搜索「${esc(state.search)}」）` : ''}</span>${state.search || state.filter !== 'all' || state.navFilter || state.phaseFilter || state.subFilter ? '<button type="button" class="fd-link-btn" data-fd-ws-act="reset-view">重置搜索与筛选</button>' : ''}</div>
+      <div class="fd-ws-result-line"><span>显示 ${page.visible.length} / ${page.total} 条${state.search ? `（搜索「${esc(state.search)}」）` : ''}${polActive ? `（${polKey === 'positive' ? '☀️ 正面' : '⚡ 负面'}）` : ''}</span>${state.search || state.filter !== 'all' || state.navFilter || state.phaseFilter || state.subFilter || polActive ? '<button type="button" class="fd-link-btn" data-fd-ws-act="reset-view">重置搜索与筛选</button>' : ''}</div>
       ${crossSearch ? `<div class="fd-ws-cross-search"><button type="button" class="fd-link-btn" data-fd-ws-act="search-all-categories">当前大类无匹配 · 点此在全部大类中搜索「${esc(state.search)}」</button></div>` : ''}
       <div class="fd-ws-canvas" id="fd_ws_canvas" aria-live="polite">${cardsHtml}</div>
       ${moreHtml}
@@ -2911,6 +3025,7 @@ export function createWorkshopView(options = {}) {
     section: 'modules',
     search: '',
     filter: 'all',
+    polarityFilter: 'all',
     navFilter: null,
     phaseFilter: '',
     guideOpen: false,
@@ -3733,6 +3848,14 @@ export function createWorkshopView(options = {}) {
       }
       case 'mobile-back': state.mobileOpen = false; rerender(); return;
       case 'filter': state.filter = ['all', 'custom', 'modified', 'disabled'].includes(fv) ? fv : 'all'; state.visibleCount = PAGE_SIZE; state.pendingDelete = null; rerender(); return;
+      case 'polarity': {
+        if (state.track !== 'daily' || state.section !== 'modules') return;
+        state.polarityFilter = ['all', 'positive', 'negative'].includes(fv) ? fv : 'all';
+        state.visibleCount = PAGE_SIZE;
+        state.pendingDelete = null;
+        rerender();
+        return;
+      }
       case 'phase': {
         if (state.section !== 'themes') return;
         state.phaseFilter = state.phaseFilter === fv ? '' : fv;
@@ -3853,9 +3976,9 @@ export function createWorkshopView(options = {}) {
       }
       case 'more': state.visibleCount += PAGE_SIZE; rerender(); return;
       case 'clear-search': state.search = ''; state.visibleCount = PAGE_SIZE; rerender(); return;
-      case 'reset-view': state.search = ''; state.filter = 'all'; state.navFilter = null; state.phaseFilter = ''; state.subFilter = ''; state.visibleCount = PAGE_SIZE; rerender(); return;
+      case 'reset-view': state.search = ''; state.filter = 'all'; state.polarityFilter = 'all'; state.navFilter = null; state.phaseFilter = ''; state.subFilter = ''; state.visibleCount = PAGE_SIZE; rerender(); return;
       case 'nav-clear': state.navFilter = null; state.phaseFilter = ''; state.visibleCount = PAGE_SIZE; rerender(); return;
-      case 'nav-module': state.track = 'daily'; state.section = 'modules'; state.navFilter = { type: 'module', value: fv }; state.phaseFilter = ''; state.visibleCount = PAGE_SIZE; state.search = ''; state.filter = 'all'; state.mobileOpen = true; rerender(); return;
+      case 'nav-module': state.track = 'daily'; state.section = 'modules'; state.navFilter = { type: 'module', value: fv }; state.phaseFilter = ''; state.polarityFilter = 'all'; state.visibleCount = PAGE_SIZE; state.search = ''; state.filter = 'all'; state.mobileOpen = true; rerender(); return;
       case 'nav-table': state.track = 'daily'; state.section = 'slots'; state.navFilter = { type: 'slotTable', value: fv }; state.phaseFilter = ''; state.visibleCount = PAGE_SIZE; state.search = ''; state.filter = 'all'; state.mobileOpen = true; rerender(); return;
       case 'nav-furnace': state.track = 'daily'; state.section = 'furnace'; state.navFilter = { type: 'furnace', value: fv }; state.phaseFilter = ''; state.visibleCount = PAGE_SIZE; state.search = ''; state.filter = 'all'; state.mobileOpen = true; rerender(); return;
       case 'nav-theme': state.track = 'story'; state.section = 'themes'; state.navFilter = { type: 'theme', value: fv }; state.phaseFilter = ''; state.visibleCount = PAGE_SIZE; state.search = ''; state.filter = 'all'; state.mobileOpen = true; rerender(); return;

@@ -1145,10 +1145,11 @@ export function planDailyLocal({
       triggered: false,
       reason: 'empty_pool',
       turnPolarity: requestedPolarity,
+      requestedPolarity,
       audienceMode: chatAudienceMode,
     };
   }
-  const turnMeta = { turnPolarity: effectivePolarity, audienceMode: chatAudienceMode };
+  const turnMeta = { turnPolarity: effectivePolarity, requestedPolarity, audienceMode: chatAudienceMode };
 
   const subs = resolveDailySubModules(globalSettings, runtimeData);
   const rates = resolveDailyModuleRates(globalSettings);
@@ -1243,7 +1244,12 @@ export function planDailyLocal({
     if (forced) items.push(forced);
   }
   if (items.length === 0) {
-    return { triggered: false, reason: enabledKeys.length > 0 ? 'empty_pool' : 'daily_all_off' };
+    return {
+      triggered: false,
+      reason: enabledKeys.length > 0 ? 'empty_pool' : 'daily_all_off',
+      requestedPolarity,
+      audienceMode: chatAudienceMode,
+    };
   }
   return { ...buildDailyBundle(items), ...turnMeta, negativeRatio };
 }

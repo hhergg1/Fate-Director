@@ -8,7 +8,11 @@ import {
   MODULE_DOMAIN_GROUPS,
   MODULE_ORDER,
   formatRemindHint,
+  isAudienceAllowed,
   isModuleLocked,
+  normalizeAudienceMode,
+  normalizeItemAudience,
+  normalizePolarity,
 } from '../constants.js';
 import {
   ARC_REMIND_INTERVAL_DEFAULT,
@@ -53,7 +57,7 @@ import {
 } from '../storyArcEngine.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
 import { isDecisionAvailable } from '../decisionGateway.js';
-import { resolveDailyModuleRates } from '../dailyDiversification.js';
+import { normalizeNegativeRatio, resolveDailyModuleRates } from '../dailyDiversification.js';
 import { t } from '../core/i18n.js';
 import { recordDiagnostic, reportError } from '../core/diagnostics.js';
 import { escapeHtml, renderSegmented, renderSettingRow, showToastMessage, withButtonLock } from './dom.js';
@@ -207,6 +211,51 @@ async function copyText(text) {
   }
 }
 
+/** 微面板正/负板块折叠态只存本机，不进入 settings.json。 */
+export const POLARITY_FOLD_STORAGE_KEY = 'fw_mp_polarity_fold_v1';
+
+/** 4 颗一键口味胶囊：值即负面占比。 */
+export const DAILY_RATIO_PRESETS = Object.freeze([
+  { value: 0, label: '纯甜 100/0', title: '纯甜 100/0：正面 100% · 负面 0%' },
+  { value: 20, label: '微辣 80/20', title: '微辣 80/20：正面 80% · 负面 20%' },
+  { value: 40, label: '拉扯 60/40', title: '拉扯 60/40：正面 60% · 负面 40%' },
+  { value: 70, label: '高压 30/70', title: '高压 30/70：正面 30% · 负面 70%' },
+]);
+
+/** 归一化折叠态：缺省全部展开，只有显式 false 才收起。 */
+export function normalizePolarityFoldState(raw) {
+  const state = { positive: true, negative: true };
+  if (raw && typeof raw === 'object') {
+    if (raw.positive === false) state.positive = false;
+    if (raw.negative === false) state.negative = false;
+  }
+  return state;
+}
+
+/** 读取本机折叠态；localStorage 不可用或 JSON 损坏时回退默认展开。 */
+export function readPolarityFoldState(storage) {
+  try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    const raw = store?.getItem?.(POLARITY_FOLD_STORAGE_KEY);
+    if (!raw) return normalizePolarityFoldState(null);
+    return normalizePolarityFoldState(JSON.parse(raw));
+  } catch {
+    return normalizePolarityFoldState(null);
+  }
+}
+
+/** 写入本机折叠态；任何存储异常都静默忽略，绝不影响面板交互。 */
+export function writePolarityFoldState(state, storage) {
+  try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    if (typeof store?.setItem !== 'function') return false;
+    store.setItem(POLARITY_FOLD_STORAGE_KEY, JSON.stringify(normalizePolarityFoldState(state)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createMicroPanel({
   host,
   lifecycle,
@@ -250,6 +299,35 @@ export function createMicroPanel({
       domain: m.domain || 'life',
     }));
   };
+  const modulePolarity = (mod) => normalizePolarity(mod?.polarity, 'positive');
+  const moduleAudience = (mod) => normalizeItemAudience(mod?.audience, 'need_duo');
+
+  function audienceRestrictionLabel(audience, mode) {
+    if (isAudienceAllowed(audience, mode)) return '';
+    return audience === 'need_group' ? '需多人' : '需双人';
+  }
+
+  function polarityMetaHtml(polarity, negativeRatio, modules, blocks, isLocked) {
+    const list = modules.filter((mod) => modulePolarity(mod) === polarity);
+    const onCount = list.filter((mod) => ['x1', 'x2', 'x3'].includes(blocks[mod.id]) && !isLocked(mod.id)).length;
+    const silent = polarity === 'positive' ? negativeRatio >= 100 : negativeRatio <= 0;
+    const pct = polarity === 'positive' ? 100 - negativeRatio : negativeRatio;
+    return `占比 ${pct}% · 已启 ${onCount}/${list.length}${silent ? ' <em class="fd-polarity-silent" data-fd-polarity-silent="1">当前静默</em>' : ''}`;
+  }
+
+  function polarityGroupsFor(polarity, modules) {
+    const list = modules.filter((mod) => modulePolarity(mod) === polarity);
+    const groups = MODULE_DOMAIN_GROUPS.map((group) => ({
+      id: group.domain,
+      title: group.title,
+      ids: list.filter((mod) => mod.category !== 'custom' && mod.domain === group.domain).map((mod) => mod.id),
+    })).filter((group) => group.ids.length > 0);
+    const custom = list.filter((mod) => mod.category === 'custom');
+    if (custom.length > 0) {
+      groups.push({ id: 'custom', title: '✨ 自定义扩展', ids: custom.map((mod) => mod.id) });
+    }
+    return groups.map((group) => ({ ...group, key: `${polarity}:${group.id}` }));
+  }
 
   // ---------- v1.6 题材权重锁：本地防误触，不改变任何抽选/注入语义 ----------
   const weightsLockedNow = () => getGlobalSettings()?.dailyWeightsLocked === true;
@@ -289,6 +367,65 @@ export function createMicroPanel({
   }
 
   /**
+   * 比例尺/口味胶囊/大板块头部局部同步：只写文本与样式，不重建列表 DOM。
+   * ratioOverride 用于拖动中的实时预览；未传时读 globalSettings。
+   */
+  function patchPolarityDom(ratioOverride) {
+    const el = panelEl;
+    if (!el) return;
+    const gs = getGlobalSettings();
+    const cs = getChatState();
+    const blocks = cs.blocks || {};
+    const audienceMode = normalizeAudienceMode(cs.dailyAudienceMode, 'duo');
+    const modules = dailyModuleCatalog();
+    const isLocked = (id) => isModuleLocked(gs, id);
+    const neg = ratioOverride === undefined
+      ? normalizeNegativeRatio(gs.dailyNegativeRatio)
+      : normalizeNegativeRatio(ratioOverride);
+
+    const slider = el.querySelector('#fd_negative_ratio');
+    if (slider) {
+      slider.value = String(neg);
+      slider.style.setProperty('--fd-fill', `${neg}%`);
+      slider.setAttribute('aria-label', `负面比例（${neg}%）`);
+    }
+    const posText = el.querySelector('#fd_ratio_pos_text');
+    if (posText) posText.textContent = `☀️ 正面 ${100 - neg}%`;
+    const negText = el.querySelector('#fd_ratio_neg_text');
+    if (negText) negText.textContent = `⚡ 负面 ${neg}%`;
+    for (const chip of el.querySelectorAll('[data-fd-ratio-preset]')) {
+      const value = Number(chip.getAttribute('data-fd-ratio-preset'));
+      const active = value === neg;
+      chip.classList.toggle('fd-active', active);
+      chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    for (const seg of el.querySelectorAll('[data-fd-split]')) {
+      const width = seg.getAttribute('data-fd-split') === 'pos' ? 100 - neg : neg;
+      seg.style.width = `${width}%`;
+    }
+    for (const section of el.querySelectorAll('[data-fd-polarity-section]')) {
+      const polarity = section.getAttribute('data-fd-polarity-section');
+      const silent = polarity === 'positive' ? neg >= 100 : neg <= 0;
+      section.setAttribute('data-fd-silent', silent ? 'true' : 'false');
+      const meta = section.querySelector('[data-fd-polarity-meta]');
+      if (meta) meta.innerHTML = polarityMetaHtml(polarity, neg, modules, blocks, isLocked);
+    }
+  }
+
+  /** 三态场景门控局部同步：切按钮高亮，再刷新模块静默角标（保留权重与滚动）。 */
+  function patchAudienceDom() {
+    const el = panelEl;
+    if (!el) return;
+    const mode = normalizeAudienceMode(getChatState()?.dailyAudienceMode, 'duo');
+    for (const btn of el.querySelectorAll('[data-fd-audience]')) {
+      const active = normalizeAudienceMode(btn.getAttribute('data-fd-audience'), 'duo') === mode;
+      btn.classList.toggle('fd-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    patchWeightDom();
+  }
+
+  /**
    * 权重变化后的局部同步：只更新 chip 状态/徽标、分组计数、权重池汇总、占比条与预设高亮。
    * 绝不重建整棵 DOM，因此滚动位置、折叠状态、展开分组与焦点全部原地保留。
    */
@@ -300,6 +437,7 @@ export function createMicroPanel({
     const blocks = cs.blocks || {};
     const modules = dailyModuleCatalog();
     const isLocked = (id) => isModuleLocked(gs, id);
+    const audienceMode = normalizeAudienceMode(cs.dailyAudienceMode, 'duo');
     const storedEntries = modules.map((mod) => ({
       mod,
       weight: blocks[mod.id] === 'x3' ? 3 : blocks[mod.id] === 'x2' ? 2 : blocks[mod.id] === 'x1' ? 1 : 0,
@@ -316,9 +454,27 @@ export function createMicroPanel({
       const state = blocks[id] || 'off';
       const weight = state === 'x3' ? 3 : state === 'x2' ? 2 : state === 'x1' ? 1 : 0;
       const locked = isLocked(id);
+      const aud = moduleAudience(mod);
+      const restrictedLabel = audienceRestrictionLabel(aud, audienceMode);
+      const restricted = Boolean(restrictedLabel);
       chip.setAttribute('data-fd-state', state);
       chip.classList.toggle('fd-theme-locked', locked);
-      chip.setAttribute('title', `${mod.name}（左键 关→×1→×2→×3 · 右键/长按屏蔽）${locked ? ' · 题材锁锁定中' : ''}`);
+      chip.classList.toggle('fd-theme-quiet', restricted);
+      chip.setAttribute('title', `${mod.name}（左键 关→×1→×2→×3 · 右键/长按屏蔽）${locked ? ' · 题材锁锁定中' : ''}${restricted ? ` · 当前场景${restrictedLabel}，保留权重但不抽选` : ''}`);
+
+      let audBadge = chip.querySelector('[data-fd-audience-badge]');
+      if (!audBadge) {
+        audBadge = doc.createElement('span');
+        audBadge.className = 'fd-theme-audience';
+        audBadge.setAttribute('data-fd-audience-badge', id);
+        const x2Badge = chip.querySelector('[data-fd-x2]');
+        const lockEl = chip.querySelector('.fd-theme-lock');
+        if (x2Badge) chip.insertBefore(audBadge, x2Badge);
+        else if (lockEl) chip.insertBefore(audBadge, lockEl);
+        else chip.appendChild(audBadge);
+      }
+      audBadge.textContent = restrictedLabel;
+      audBadge.hidden = !restricted;
 
       let badge = chip.querySelector('[data-fd-x2]');
       if (weight >= 2) {
@@ -355,13 +511,19 @@ export function createMicroPanel({
     titleByGroup.set('custom', '✨ 自定义扩展');
     for (const groupEl of el.querySelectorAll('.fd-theme-group[data-fd-group]')) {
       const groupId = groupEl.getAttribute('data-fd-group');
-      const groupModules = modules.filter((mod) => (groupId === 'custom'
-        ? mod.category === 'custom'
-        : mod.category !== 'custom' && mod.domain === groupId));
+      const sep = groupId.indexOf(':');
+      const polarityKey = sep >= 0 ? groupId.slice(0, sep) : '';
+      const domainKey = sep >= 0 ? groupId.slice(sep + 1) : groupId;
+      const groupModules = modules.filter((mod) => {
+        if (polarityKey && modulePolarity(mod) !== polarityKey) return false;
+        return domainKey === 'custom'
+          ? mod.category === 'custom'
+          : mod.category !== 'custom' && mod.domain === domainKey;
+      });
       const onCount = groupModules.filter((mod) => ['x1', 'x2', 'x3'].includes(blocks[mod.id]) && !isLocked(mod.id)).length;
       const lockedCount = groupModules.filter((mod) => isLocked(mod.id)).length;
       const titleEl = groupEl.querySelector('.fd-theme-group-title');
-      if (titleEl) titleEl.textContent = `${titleByGroup.get(groupId) || groupId} · ${onCount}/${groupModules.length}${lockedCount ? ` · 🔒${lockedCount}` : ''}`;
+      if (titleEl) titleEl.textContent = `${titleByGroup.get(domainKey) || domainKey} · ${onCount}/${groupModules.length}${lockedCount ? ` · 🔒${lockedCount}` : ''}`;
     }
 
     const summaryText = activeEntries.length === 0
@@ -386,6 +548,7 @@ export function createMicroPanel({
       const active = Boolean(preset && ((preset.id && cs.activePresetId === preset.id) || (preset.isFullRandom && isRandomMode)));
       chip.classList.toggle('fd-active', active);
     }
+    patchPolarityDom();
   }
 
   function afterWeightMutation() {
@@ -969,6 +1132,15 @@ export function createMicroPanel({
   }
 
   function buildArmedPreviewHtml({ armedDaily, armedInfo, armedEventInfo, inFlight }) {
+    const armedPolarityHtml = (cue) => {
+      let polarity = normalizePolarity(cue?.turnPolarity, '*');
+      if (polarity === '*') {
+        const mod = dailyModuleCatalog().find((item) => item.id === cue?.moduleId);
+        polarity = mod ? modulePolarity(mod) : '*';
+      }
+      if (polarity !== 'positive' && polarity !== 'negative') return '';
+      return `<span class="fd-armed-preview-polarity fd-pol-${polarity}" data-fd-armed-polarity="${polarity}">${polarity === 'positive' ? '☀️ 正面' : '⚡ 负面'}</span>`;
+    };
     const historyCount = typeof lifecycle.getDailyPreviewHistory === 'function'
       ? lifecycle.getDailyPreviewHistory().length
       : 0;
@@ -995,7 +1167,7 @@ export function createMicroPanel({
               <span class="fd-armed-preview-title">🎴 下轮日常 · <strong>${escapeHtml(armedDaily.title || '已挂起')}${Array.isArray(armedDaily.items) && armedDaily.items.length > 1 ? ` +${armedDaily.items.length - 1}` : ''}</strong></span>
               <span class="fd-armed-preview-tag">${escapeHtml(armedDaily.moduleIcon || '🃏')} ${escapeHtml(armedDaily.moduleName || '')}${armedDaily.intensity ? ` · ${escapeHtml(armedDaily.intensity)}` : ''}</span>
             </div>
-            <div class="fd-armed-preview-cue">${escapeHtml(armedDaily.cue || '')}</div>
+            <div class="fd-armed-preview-cue">${armedPolarityHtml(armedDaily)}${escapeHtml(armedDaily.cue || '')}</div>
             ${dailyItemsListHtml(armedDaily.items)}
             ${armedDailyExtraHtml(armedDaily)}
             ${armedDaily.lens?.name ? `<div class="fd-armed-preview-lens">🎯 副透镜 · ${escapeHtml(armedDaily.lens.name)}${armedDaily.lens.guide ? `：${escapeHtml(armedDaily.lens.guide)}` : ''}</div>` : ''}
@@ -1086,6 +1258,21 @@ export function createMicroPanel({
     const lockOn = globalSettings.moduleLockEnabled !== false;
     const lockedCount = Array.isArray(globalSettings.lockedModuleIds) ? globalSettings.lockedModuleIds.length : 0;
     const weightsLocked = globalSettings.dailyWeightsLocked === true;
+    const negativeRatio = normalizeNegativeRatio(globalSettings.dailyNegativeRatio);
+    const audienceMode = normalizeAudienceMode(chatState.dailyAudienceMode, 'duo');
+    const audienceOptions = [
+      { value: 'solo', label: '🌙 独处', title: '独处：仅放行独处可用的模块，其余模块保留权重但静默' },
+      { value: 'duo', label: '👥 双人', title: '双人：放行独处可用与需双人的模块，屏蔽群像多角色卡' },
+      { value: 'group', label: '🎭 群像', title: '群像：全部放行' },
+    ];
+    const audienceSegHtml = `<div class="fd-segmented fd-segmented-sm fd-audience-seg" data-fd-audience-seg="1" role="group" aria-label="场景人数门控">${audienceOptions.map((option) => {
+      const active = audienceMode === option.value;
+      return `<button type="button" class="fd-segmented-item${active ? ' fd-active' : ''}" data-fd-audience="${option.value}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(option.title)}">${escapeHtml(option.label)}</button>`;
+    }).join('')}</div>`;
+    const ratioPresetsHtml = DAILY_RATIO_PRESETS.map((preset) => {
+      const active = negativeRatio === preset.value;
+      return `<button type="button" class="fd-ratio-preset${active ? ' fd-active' : ''}" data-fd-ratio-preset="${preset.value}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(preset.title)}">${escapeHtml(preset.label)}</button>`;
+    }).join('');
     const strengthSeg = renderSegmented({
       name: 'strength',
       value: globalSettings.directiveStrength || 'standard',
@@ -1151,11 +1338,29 @@ export function createMicroPanel({
         <div class="fd-tab-title-row fd-daily-title-row">
           <span class="fd-tab-title">🎭 日常微导演</span>
           <div class="fd-daily-head-actions">
-            <button type="button" class="fd-weight-lock-pill${weightsLocked ? ' fd-locked' : ''}" id="fd_daily_weights_lock" aria-pressed="${weightsLocked ? 'true' : 'false'}" title="${weightsLocked ? '权重已锁定，点击解锁后修改' : '锁定后拦截单格、长按、分组与题材池的误触'}">${weightsLocked ? '🔒 权重已锁' : '🔓 可调权'}</button>
             <button type="button" class="fd-lock-pill${lockOn ? ' fd-on' : ''}" data-fd-lock-toggle="1" title="题材安全锁：锁住的题材在运行时权重视为 0，但绝不改动你设的 ×1/×2/×3">${lockOn ? `🔒 题材锁 (${lockedCount})` : '🔓 题材锁'}</button>
             <button type="button" class="fd-lock-gear" data-fd-lock-config="1" title="自定义锁单" aria-label="自定义锁单">⚙</button>
             <button type="button" class="fd-btn fd-mini-chip${chatState.skipNextTurn ? ' fd-btn-warn' : ''}" id="fd_btn_skip_next">⏭️ ${chatState.skipNextTurn ? '已跳过' : '跳过下轮'}</button>
             <button type="button" class="fd-btn fd-mini-chip fd-daily-toggle-pill${dailyOn ? ' fd-btn-primary fd-on' : ''}" id="fd_btn_daily_toggle" aria-pressed="${dailyOn ? 'true' : 'false'}" title="日常微导演独立开关（与骰点、故事链互不误伤）"><span class="fd-daily-toggle-dot"></span>${dailyOn ? '开' : '关'}</button>
+          </div>
+        </div>
+        <div class="fd-daily-control-row fd-daily-gate-row" id="fd_daily_gate_row">
+          <div class="fd-daily-gate-left">
+            <span class="fd-daily-control-label">场景门控</span>
+            ${audienceSegHtml}
+          </div>
+          <button type="button" class="fd-weight-lock-pill${weightsLocked ? ' fd-locked' : ''}" id="fd_daily_weights_lock" aria-pressed="${weightsLocked ? 'true' : 'false'}" title="${weightsLocked ? '权重已锁定，点击解锁后修改' : '锁定后拦截单格、长按、分组、题材池与正负配比的误触'}">${weightsLocked ? '🔒 权重已锁' : '🔓 可调权'}</button>
+        </div>
+        <div class="fd-daily-control-row fd-daily-ratio-row" id="fd_daily_ratio_row">
+          <div class="fd-ratio-presets" role="group" aria-label="口味快捷配比">${ratioPresetsHtml}</div>
+          <div class="fd-ratio-slider-row">
+            <span class="fd-ratio-side fd-ratio-side-pos" id="fd_ratio_pos_text">☀️ 正面 ${100 - negativeRatio}%</span>
+            <input type="range" class="fd-slider fd-ratio-slider" id="fd_negative_ratio" data-fd-ratio-slider="1" min="0" max="100" step="5" value="${negativeRatio}" style="--fd-fill:${negativeRatio}%" aria-label="负面比例（${negativeRatio}%）">
+            <span class="fd-ratio-side fd-ratio-side-neg" id="fd_ratio_neg_text">⚡ 负面 ${negativeRatio}%</span>
+          </div>
+          <div class="fd-polarity-split" aria-hidden="true">
+            <span class="fd-polarity-split-pos" data-fd-split="pos" style="width:${100 - negativeRatio}%"></span>
+            <span class="fd-polarity-split-neg" data-fd-split="neg" style="width:${negativeRatio}%"></span>
           </div>
         </div>
         ${lockOn && lockedCount ? `<div class="fd-muted-note" id="fd_lock_note">🔒 题材锁已开启（${lockedCount} 个题材）：被锁题材灰显，运行时权重视为 0，原权重保留。</div>` : ''}
@@ -1755,12 +1960,12 @@ export function createMicroPanel({
         ].filter(Boolean).join(' ｜ '))
       : '';
     const handStrip = hand
-      ? `<button type="button" class="fd-hand-strip${fog ? ' fd-hand-strip-fog' : ''}" data-fd-hand-strip="1" title="点开手牌浮层：换一招 / 加戏 / 锁牌 / 收起本轮" aria-label="打开本轮手牌浮层">
+      ? `<button type="button" class="fd-hand-strip fw-compact-fixed-ui${fog ? ' fd-hand-strip-fog' : ''}" data-fd-hand-strip="1" title="点开手牌浮层：换一招 / 加戏 / 锁牌 / 收起本轮" aria-label="打开本轮手牌浮层">
           <span class="fd-hand-strip-state">${escapeHtml(`${stateIcon} ${handLabel}`)}${hand.locked ? ' · 🔒 已锁' : ''}${hand.twistAction ? ' · 🃏 暗牌' : ''}</span>
           <span class="fd-hand-strip-text">${escapeHtml(handSummary)}</span>
           <span class="fd-hand-strip-arrow" aria-hidden="true">▸</span>
         </button>`
-      : `<div class="fd-hand-strip fd-hand-strip-rest">
+      : `<div class="fd-hand-strip fd-hand-strip-rest fw-compact-fixed-ui">
           <span class="fd-hand-strip-state">${subState === 'finale_afterglow' ? '🌙 无限余韵（日常6轨全开）' : '🫧 本轮呼吸（日常6轨全开）'}</span>
           <span class="fd-hand-strip-text">${escapeHtml(beat.beatFocusNote || '把整轮让给日常七轨，由主线压舱石轻轻牵引。')}</span>
           <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_draw_one" ${disabledAttr} title="立即为这一节摸一张牌">＋ 摸一招</button>
@@ -2170,20 +2375,10 @@ export function createMicroPanel({
       }).join('')
       : `<div class="fd-ratio-seg" style="width:100%;background:var(--fd-border);opacity:0.45;" title="尚无启用题材：点任一题材标签即刻开始"></div>`;
 
-    // 官方 24 题材：4 大语义分组；启用中的自定义大类单独归入第 5 组「✨ 自定义扩展」。
-    const customModules = modules.filter((m) => m.category === 'custom');
-    const themeGroups = MODULE_DOMAIN_GROUPS.map((group) => ({
-      id: group.domain,
-      title: group.title,
-      ids: modules.filter((m) => m.category !== 'custom' && m.domain === group.domain).map((m) => m.id),
-    }));
-    if (customModules.length > 0) {
-      themeGroups.push({
-        id: 'custom',
-        title: '✨ 自定义扩展',
-        ids: customModules.map((m) => m.id),
-      });
-    }
+    // v7.1：31 模块按 polarity 拆成 ☀️ 正面 / ⚡ 负面双大板块；自定义模块按 polarity 自动归队。
+    const negativeRatio = normalizeNegativeRatio(globalSettings.dailyNegativeRatio);
+    const audienceMode = normalizeAudienceMode(chatState.dailyAudienceMode, 'duo');
+    const foldState = readPolarityFoldState();
     const modById = Object.fromEntries(modules.map((m) => [m.id, m]));
     const chipFor = (id) => {
       const m = modById[id];
@@ -2191,27 +2386,45 @@ export function createMicroPanel({
       const state = blocks[id] || 'off';
       const weight = state === 'x3' ? 3 : state === 'x2' ? 2 : state === 'x1' ? 1 : 0;
       const locked = isLocked(id);
-      return `<button type="button" class="fd-theme-chip${locked ? ' fd-theme-locked' : ''}" data-fd-mod="${id}" data-fd-state="${state}" style="--fd-block-color:${m.color};" title="${escapeHtml(m.name)}（左键 关→×1→×2→×3 · 右键/长按屏蔽）${locked ? ' · 题材锁锁定中' : ''}">
+      const aud = moduleAudience(m);
+      const restrictedLabel = audienceRestrictionLabel(aud, audienceMode);
+      const restricted = Boolean(restrictedLabel);
+      return `<button type="button" class="fd-theme-chip${locked ? ' fd-theme-locked' : ''}${restricted ? ' fd-theme-quiet' : ''}" data-fd-mod="${id}" data-fd-state="${state}" data-fd-audience-state="${aud}" style="--fd-block-color:${m.color};" title="${escapeHtml(m.name)}（左键 关→×1→×2→×3 · 右键/长按屏蔽）${locked ? ' · 题材锁锁定中' : ''}${restricted ? ` · 当前场景${restrictedLabel}，保留权重但不抽选` : ''}">
         <span class="fd-theme-chip-name">${escapeHtml(`${m.icon}${m.short}`)}</span>
+        <span class="fd-theme-audience" data-fd-audience-badge="${id}"${restricted ? '' : ' hidden'}>${restrictedLabel}</span>
         ${weight >= 2 ? `<span class="fd-theme-badge" data-fd-x2="${id}" title="点击降权">×${weight}</span>` : ''}
         ${locked ? '<span class="fd-theme-lock">🔒</span>' : ''}
       </button>`;
     };
-    const themeGroupsHtml = themeGroups.map((group) => {
+    const themeGroupsHtmlFor = (polarity) => polarityGroupsFor(polarity, modules).map((group) => {
       // 分组计数 = 真实生效数（被锁题材不计入），另附锁单命中数。
       const onCount = group.ids.filter((id) => ['x1', 'x2', 'x3'].includes(blocks[id]) && !isLocked(id)).length;
       const lockedCount = group.ids.filter((id) => isLocked(id)).length;
       return `
-      <div class="fd-theme-group" data-fd-group="${group.id}">
+      <div class="fd-theme-group" data-fd-group="${group.key}">
         <div class="fd-theme-group-head">
           <span class="fd-theme-group-title">${group.title} · ${onCount}/${group.ids.length}${lockedCount ? ` · 🔒${lockedCount}` : ''}</span>
           <span class="fd-theme-group-actions">
-            <button type="button" class="fd-theme-mini" data-fd-group-fill="${group.id}" title="只把这一组模块设为 ×1（跳过题材锁锁住的）">全开</button>
-            <button type="button" class="fd-theme-mini" data-fd-group-clear="${group.id}" title="只把这一组模块清零">全关</button>
+            <button type="button" class="fd-theme-mini" data-fd-group-fill="${group.key}" title="只把这一组模块设为 ×1（跳过题材锁锁住的）">全开</button>
+            <button type="button" class="fd-theme-mini" data-fd-group-clear="${group.key}" title="只把这一组模块清零">全关</button>
           </span>
         </div>
         <div class="fd-theme-chips">${group.ids.map(chipFor).join('')}</div>
       </div>`;
+    }).join('');
+    const polaritySectionsHtml = ['positive', 'negative'].map((polarity) => {
+      const title = polarity === 'positive' ? '☀️ 正面板块' : '⚡ 负面板块';
+      const expanded = foldState[polarity] !== false;
+      const bodyHtml = themeGroupsHtmlFor(polarity);
+      return `
+      <section class="fd-polarity-section${expanded ? '' : ' fd-polarity-collapsed'}" data-fd-polarity-section="${polarity}" data-fd-silent="${(polarity === 'positive' ? negativeRatio >= 100 : negativeRatio <= 0) ? 'true' : 'false'}">
+        <button type="button" class="fd-polarity-head" data-fd-polarity-toggle="${polarity}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? `收起${title}` : `展开${title}`}">
+          <span class="fd-polarity-title">${title}</span>
+          <span class="fd-polarity-meta" data-fd-polarity-meta="${polarity}">${polarityMetaHtml(polarity, negativeRatio, modules, blocks, isLocked)}</span>
+          <span class="fd-polarity-chevron" aria-hidden="true">▾</span>
+        </button>
+        <div class="fd-polarity-body">${bodyHtml || '<div class="fd-muted-note">此板块暂无可用模块</div>'}</div>
+      </section>`;
     }).join('');
     const summaryText = activeEntries.length === 0
       ? `生效 0/${modules.length}${storedEntries.length ? ` · 已设 ${storedEntries.length}（被锁 ${storedEntries.length}）` : ' · 点题材标签开始'}`
@@ -2228,7 +2441,7 @@ export function createMicroPanel({
             <span class="fd-theme-pool-hint">${poolOpen ? '收起 ▴' : '展开微调 ▾'}</span>
           </span>
         </summary>
-        <div class="fd-theme-groups">${themeGroupsHtml}</div>
+        <div class="fd-polarity-sections">${polaritySectionsHtml}</div>
         <div class="fd-ratio-bar">${ratioHtml}</div>
         <div class="fd-muted-note">左键 关→×1→×2→×3 · 右键/长按 屏蔽</div>
       </details>`;
@@ -2725,6 +2938,82 @@ export function createMicroPanel({
       if (hint) hint.textContent = themePoolOpen ? '收起 ▴' : '展开微调 ▾';
     });
 
+    // ---------- v7.1 场景门控 / 正负配比 / 双板块折叠 ----------
+    for (const btn of el.querySelectorAll('[data-fd-audience]')) {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        const next = normalizeAudienceMode(btn.getAttribute('data-fd-audience'), 'duo');
+        const cs = getChatState();
+        if (normalizeAudienceMode(cs.dailyAudienceMode, 'duo') === next) return;
+        // 三态门控是场景语义，不受权重锁限制；只改门控，不动任何权重。
+        cs.dailyAudienceMode = next;
+        clearPromptSlots();
+        saveChatState(host);
+        patchAudienceDom();
+        onStateChanged?.({ skipMicroPanel: true });
+      });
+    }
+
+    for (const chip of el.querySelectorAll('[data-fd-ratio-preset]')) {
+      chip.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        if (!ensureWeightsEditable()) {
+          patchPolarityDom();
+          return;
+        }
+        const value = normalizeNegativeRatio(Number(chip.getAttribute('data-fd-ratio-preset')));
+        const gs = getGlobalSettings();
+        if (normalizeNegativeRatio(gs.dailyNegativeRatio) === value) {
+          patchPolarityDom();
+          return;
+        }
+        gs.dailyNegativeRatio = value;
+        clearPromptSlots();
+        saveGlobalSettings(host);
+        patchPolarityDom();
+        onStateChanged?.({ skipMicroPanel: true });
+      });
+    }
+
+    const ratioSlider = el.querySelector('#fd_negative_ratio');
+    ratioSlider?.addEventListener('input', () => {
+      if (!ensureWeightsEditable()) {
+        patchPolarityDom();
+        return;
+      }
+      // 拖动中仅做本地预览，绝不写 settings / 不重绘。
+      patchPolarityDom(Number(ratioSlider.value));
+    });
+    ratioSlider?.addEventListener('change', () => {
+      if (!ensureWeightsEditable()) {
+        patchPolarityDom();
+        return;
+      }
+      const value = normalizeNegativeRatio(Number(ratioSlider.value));
+      const gs = getGlobalSettings();
+      gs.dailyNegativeRatio = value;
+      clearPromptSlots();
+      saveGlobalSettings(host);
+      patchPolarityDom();
+      onStateChanged?.({ skipMicroPanel: true });
+    });
+
+    for (const btn of el.querySelectorAll('[data-fd-polarity-toggle]')) {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        const polarity = btn.getAttribute('data-fd-polarity-toggle') === 'negative' ? 'negative' : 'positive';
+        const section = btn.closest?.('[data-fd-polarity-section]');
+        const next = btn.getAttribute('aria-expanded') !== 'true';
+        btn.setAttribute('aria-expanded', next ? 'true' : 'false');
+        section?.classList?.toggle('fd-polarity-collapsed', !next);
+        const state = readPolarityFoldState();
+        state[polarity] = next;
+        writePolarityFoldState(state);
+        // 折叠只改本机展示态，不重建 DOM、不触发任何保存或抽选。
+      });
+    }
+
     el.querySelector('#fd_daily_weights_lock')?.addEventListener('click', (e) => {
       e.preventDefault?.();
       e.stopPropagation?.();
@@ -2768,11 +3057,16 @@ export function createMicroPanel({
       if (!ensureWeightsEditable()) return;
       const cs = getChatState();
       const gs = getGlobalSettings();
-      const groupModules = dailyModuleCatalog().filter((mod) => (
-        groupId === 'custom'
+      const rawGroupId = String(groupId || '');
+      const splitAt = rawGroupId.indexOf(':');
+      const polarity = splitAt >= 0 ? rawGroupId.slice(0, splitAt) : '';
+      const domain = splitAt >= 0 ? rawGroupId.slice(splitAt + 1) : rawGroupId;
+      const groupModules = dailyModuleCatalog().filter((mod) => {
+        if (polarity && modulePolarity(mod) !== polarity) return false;
+        return domain === 'custom'
           ? mod.category === 'custom'
-          : mod.category !== 'custom' && mod.domain === groupId
-      ));
+          : mod.category !== 'custom' && mod.domain === domain;
+      });
       for (const m of groupModules) {
         if (cs.blocks[m.id] === 'blocked') continue;
         if (!fill) {
