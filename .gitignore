@@ -9,6 +9,8 @@ dist/
 build/
 
 # Logs and temp files
+.tmp/
+font/.tmp/
 *.log
 *.tmp
 *.bak

@@ -8,6 +8,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 import { clearDataCache, getMergedRuntimeData, loadBaseData } from '../src/dataLoader.js';
 import { createLifecycleController } from '../src/lifecycle.js';
@@ -53,7 +56,7 @@ test('A1 全仓文案静态扫描：UI / 生命周期 / 事务层不得出现下
     'src/engines/pipeline/decisionPipeline.js',
   ];
   for (const file of files) {
-    const text = fs.readFileSync(path.join(process.cwd(), file), 'utf8');
+    const text = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     assert.ok(!SPOILER_WORDS.test(text), `${file} 仍含下一轮剧透措辞`);
     // 待命项只允许展示存在性与非剧透标签，绝不允许读取牌面/点数/正文。
     assert.ok(!/stagedCue\??\.(title|rawCue|cueText|roll|cardTitle)/.test(text), `${file} 泄露了待命卡内容`);

@@ -1,4 +1,8 @@
 {
   "type": "frontend",
-  "targetDirName": "Fate-Director"
+  "targetDirName": "Fate-Director",
+  "exclude": [
+    ".tmp",
+    "font/.tmp"
+  ]
 }

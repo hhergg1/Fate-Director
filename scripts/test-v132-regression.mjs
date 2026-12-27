@@ -9,6 +9,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const repoFile = (rel) => path.join(REPO_ROOT, rel);
 
 import { clearDataCache, getMergedRuntimeData, loadBaseData } from '../src/dataLoader.js';
 import { getChatState, getGlobalSettings } from '../src/storage.js';
@@ -220,7 +224,7 @@ function composeAll({ gs, cs, arcDecision, singleDecision = DAILY, diceDecision 
 test('P0-1 全仓唯一 Prompt Key 为 fate_director_live_cue，清槽只清本插件槽', () => {
   assert.equal(PROMPT_TAG, 'fate_director_live_cue');
 
-  const files = ['index.js'];
+  const files = [repoFile('index.js')];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
@@ -228,7 +232,7 @@ test('P0-1 全仓唯一 Prompt Key 为 fate_director_live_cue，清槽只清本�
       else if (entry.name.endsWith('.js') || entry.name.endsWith('.mjs')) files.push(full);
     }
   };
-  walk('src');
+  walk(repoFile('src'));
 
   let callSites = 0;
   for (const file of files) {
@@ -241,7 +245,7 @@ test('P0-1 全仓唯一 Prompt Key 为 fate_director_live_cue，清槽只清本�
       assert.ok(/PROMPT_TAG/.test(args), `${file}: setExtensionPrompt 未使用唯一 PROMPT_TAG -> ${match[0]}`);
       assert.ok(!/['"`][^'"`]*fate_director/.test(args), `${file}: 出现硬编码 Prompt Key`);
     }
-    if (file !== path.join('src', 'constants.js')) {
+    if (path.relative(REPO_ROOT, file) !== path.join('src', 'constants.js')) {
       assert.ok(!/['"`]fate_director_live_cue['"`]/.test(text), `${file}: 不得重复硬编码 Prompt Key`);
     }
   }
@@ -567,7 +571,7 @@ test('P0-3 四轨任一关闭即不泄露对应段；全关时 compose 空串且
   assert.equal(masterPreview.gates.masterEnabled, false);
 
   // 「总体注入」检视器源码确实消费 disabledReason 并展示同一文案。
-  const modalSource = fs.readFileSync('src/ui/promptInspectorModal.js', 'utf8');
+  const modalSource = fs.readFileSync(repoFile('src/ui/promptInspectorModal.js'), 'utf8');
   assert.ok(/state\.preview\.disabled/.test(modalSource));
   assert.ok(/state\.preview\.disabledReason\s*\|\|\s*PROMPT_DISABLED_TEXT|state\.preview\.disabledReason\s*\|\|\s*'当前插件总开关或所有功能模块均已关闭，下一轮不会注入任何提示词'/.test(modalSource));
   assert.ok(/🚫\s*\$\{escapeHtml\(state\.preview\.disabledReason/.test(modalSource));
@@ -683,7 +687,7 @@ test('P0-5 generation_started 清槽但不中止在途事务；stopped 仍清槽
 });
 
 test('P0-6 GENERATION_STARTED 处理器只收起浮层，且 PENDING_CLEAR_REASONS 不含 generation_started', () => {
-  const indexSource = fs.readFileSync('index.js', 'utf8');
+  const indexSource = fs.readFileSync(repoFile('index.js'), 'utf8');
   const startBlock = indexSource.match(/if \(event_types\.GENERATION_STARTED\) \{[\s\S]*?\n      \}\);\n    \}/);
   assert.ok(startBlock, 'index.js 缺少 GENERATION_STARTED 事件处理');
   const handler = startBlock[0];
@@ -692,7 +696,7 @@ test('P0-6 GENERATION_STARTED 处理器只收起浮层，且 PENDING_CLEAR_REASO
   assert.ok(!/clearLiveCue|clearAllExtensionPrompts|turn\.abort|lifecycle\./.test(codeOnly), 'GENERATION_STARTED 处理器不得清槽/中止事务');
   assert.ok(!/nextRemindTurn|turnsInBeat|totalTurnsSpent|advance|commit|stagedRoll|stagedCue/.test(codeOnly), 'GENERATION_STARTED 处理器不得推进轮数或消费挂起');
 
-  const lifecycleSource = fs.readFileSync('src/lifecycle.js', 'utf8');
+  const lifecycleSource = fs.readFileSync(repoFile('src/lifecycle.js'), 'utf8');
   const reasons = lifecycleSource.match(/const PENDING_CLEAR_REASONS = new Set\(\[([^\]]*)\]\)/);
   assert.ok(reasons, 'src/lifecycle.js 缺少 PENDING_CLEAR_REASONS 定义');
   assert.ok(!/['"]generation_started['"]/.test(reasons[1]), '缺陷：PENDING_CLEAR_REASONS 含 generation_started，会误 abort 正常在途事务');
@@ -700,12 +704,12 @@ test('P0-6 GENERATION_STARTED 处理器只收起浮层，且 PENDING_CLEAR_REASO
 });
 
 test('P0-7 抽屉总开关与 CHAT_CREATED 必须经生命周期清槽（不绕开失效/中止语义）', () => {
-  const drawerSource = fs.readFileSync('src/st/drawerSettings.js', 'utf8');
+  const drawerSource = fs.readFileSync(repoFile('src/st/drawerSettings.js'), 'utf8');
   assert.ok(/clearPrompts,/.test(drawerSource), 'createSettingsDrawer 必须接受 clearPrompts 回调');
   assert.match(drawerSource, /if \(typeof clearPrompts === 'function'\) clearPrompts\(\);\s*else clearAllExtensionPrompts\(host\);/,
     '抽屉总开关优先通过生命周期清槽，独立调用时保留 raw 回退');
 
-  const indexSource = fs.readFileSync('index.js', 'utf8');
+  const indexSource = fs.readFileSync(repoFile('index.js'), 'utf8');
   const drawerBlock = indexSource.match(/settingsDrawer = createSettingsDrawer\(\{[\s\S]*?\n  \}\);/);
   assert.ok(drawerBlock, 'index.js 缺少 settingsDrawer 创建块');
   assert.ok(/clearPrompts:\s*\(\)\s*=>\s*lifecycle\.clearAllExtensionPrompts\(\)/.test(drawerBlock[0]),
@@ -752,7 +756,7 @@ test('P1-1 长线远景框架：P1/P2 含长线远景/逻辑优先/阶段天花�
 
   // 全仓源码也不存在旧的催命口径。
   for (const file of ['src/promptComposer.js', 'src/engines/arc/arcWeave.js', 'src/engines/arc/arcPlanner.js']) {
-    const src = fs.readFileSync(file, 'utf8');
+    const src = fs.readFileSync(repoFile(file), 'utf8');
     assert.ok(!/禁另起无关事件/.test(src), `${file} 仍含旧催命措辞`);
   }
 });
