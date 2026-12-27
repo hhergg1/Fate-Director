@@ -68,6 +68,7 @@ import {
   enhanceRangeWithDefaultTick,
   preserveScrollPositions,
 } from './domUtils.js';
+import { createDebouncedDraftSaver, loadDraft, clearDraft } from './draftStorage.js';
 
 /**
  * 移动端 L1 面板几何：钳位 top 并收敛 maxHeight，保证
@@ -361,11 +362,11 @@ export function createMicroPanel({
     const btn = panelEl?.querySelector?.('#fd_daily_weights_lock');
     if (btn) {
       btn.classList.toggle('fd-locked', locked);
-      btn.textContent = locked ? '🔒 权重已锁' : '🔓 可调权';
+      btn.textContent = locked ? '🛡️ 权重已锁' : '🛡️ 权重未锁';
       btn.setAttribute('aria-pressed', locked ? 'true' : 'false');
       btn.setAttribute('title', locked
-        ? '权重已锁定，点击解锁后修改'
-        : '锁定后拦截单格、长按、分组与题材池的误触');
+        ? '🛡️ 权重已锁：锁住比例尺与权重格防误触，点击解锁'
+        : '🛡️ 权重未锁：点击锁定比例尺与权重格，防误触（不影响题材锁）');
     }
     const pane = panelEl?.querySelector?.('[data-fd-pane="vibe"]');
     if (pane) pane.classList.toggle('fd-weights-locked', locked);
@@ -397,18 +398,16 @@ export function createMicroPanel({
       slider.setAttribute('aria-label', `负面比例（${neg}%）`);
     }
     const posText = el.querySelector('#fd_ratio_pos_text');
-    if (posText) posText.textContent = `☀️ 正面 ${100 - neg}%`;
+    if (posText) posText.textContent = `☀️ 正 ${100 - neg}%`;
     const negText = el.querySelector('#fd_ratio_neg_text');
-    if (negText) negText.textContent = `⚡ 负面 ${neg}%`;
+    if (negText) negText.textContent = `⚡ 负 ${neg}%`;
+    const readout = el.querySelector('#fd_ratio_readout');
+    if (readout) readout.textContent = `☀️ 正 ${100 - neg}% · ⚡ 负 ${neg}%`;
     for (const chip of el.querySelectorAll('[data-fd-ratio-preset]')) {
       const value = Number(chip.getAttribute('data-fd-ratio-preset'));
       const active = value === neg;
       chip.classList.toggle('fd-active', active);
       chip.setAttribute('aria-pressed', active ? 'true' : 'false');
-    }
-    for (const seg of el.querySelectorAll('[data-fd-split]')) {
-      const width = seg.getAttribute('data-fd-split') === 'pos' ? 100 - neg : neg;
-      seg.style.width = `${width}%`;
     }
     for (const section of el.querySelectorAll('[data-fd-polarity-section]')) {
       const polarity = section.getAttribute('data-fd-polarity-section');
@@ -604,6 +603,11 @@ export function createMicroPanel({
   const debouncedArcThemeSearch = debounce(() => {
     if (isOpen && panelEl) render();
   }, 180);
+  const getChatId = () => {
+    try { return host?.getContext?.()?.chatId || 'default'; } catch { return 'default'; }
+  };
+  const gravityDraftSaver = createDebouncedDraftSaver(getChatId, 'arc_launcher_gravity', 200);
+  let borrowModulePickerOpen = false;
   // 同会话记忆：关闭再打开时回到上次停留的 Tab；openLauncher 会强制切到「故事链」。
   let rememberedTab = 'vibe';
   let activeTab = 'vibe';
@@ -830,6 +834,7 @@ export function createMicroPanel({
           debouncedArcThemeSearch();
         } else if (ev?.target?.id === 'fd_arc_gravity') {
           launcherGravity = ev.target.value;
+          gravityDraftSaver.schedule(launcherGravity);
           updateLauncherGate(panelEl);
         }
       },
@@ -1014,6 +1019,7 @@ export function createMicroPanel({
         dailyIsPureSolo: domainContext?.isPureSolo === true,
       });
       resetLauncherDraft();
+      gravityDraftSaver.clear();
       rememberedTab = 'arc';
       saveChatState(host);
       saveGlobalSettings(host);
@@ -1208,6 +1214,12 @@ export function createMicroPanel({
       ? `<div class="fd-daily-undo-prompt" id="fd_daily_undo_prompt" role="status">已取消预览 · <button type="button" class="fd-daily-undo-inline" id="fd_preview_daily_undo_inline">↩️ 撤回</button></div>`
       : '';
 
+    const borrowScope = typeof lifecycle.getDailyBorrowScope === 'function'
+      ? lifecycle.getDailyBorrowScope()
+      : 'selected';
+    const borrowPickerHtml = borrowModulePickerOpen
+      ? `<div class="fd-borrow-mod-picker" id="fd_borrow_mod_picker">${dailyModuleCatalog().filter((m) => !isModuleLocked(globalSettings, m.id)).map((m) => `<button type="button" class="fd-btn fd-mini-chip fd-borrow-mod-item" data-fd-borrow-mod="${escapeHtml(m.id)}">${escapeHtml(`${m.icon || '🃏'} ${m.short || m.name}`)}</button>`).join('')}</div>`
+      : '';
     const dailyCard = armedDaily
       ? `
         <div class="fd-armed-preview fd-armed-preview-daily" data-fd-armed-kind="daily">
@@ -1218,6 +1230,14 @@ export function createMicroPanel({
             <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost fd-preview-close" id="fd_preview_daily_cancel" title="取消当前挂起" aria-label="取消当前挂起">✕</button>
           </div>
           <div class="fd-armed-preview-body">
+            <div class="fd-borrow-bar" id="fd_daily_borrow_bar">
+              <div class="fd-borrow-scope" role="group" aria-label="借抽作用域">
+                <button type="button" class="fd-borrow-chip${borrowScope === 'selected' ? ' fd-active' : ''}" data-fd-borrow-scope="selected" aria-pressed="${borrowScope === 'selected' ? 'true' : 'false'}" title="只在当前已开启权重模块中抽取">🎯 已选池</button>
+                <button type="button" class="fd-borrow-chip${borrowScope === 'all' ? ' fd-active' : ''}" data-fd-borrow-scope="all" aria-pressed="${borrowScope === 'all' ? 'true' : 'false'}" title="跨全库借抽（仅影响手动重抽，不改写模块权重）">🌐 全库借抽</button>
+              </div>
+              <button type="button" class="fd-borrow-chip" id="fd_borrow_mod_toggle" aria-expanded="${borrowModulePickerOpen ? 'true' : 'false'}" title="临时挑任意模块单抽 1 条（不改权重）">📂 挑模块</button>
+            </div>
+            ${borrowPickerHtml}
             <div class="fd-armed-preview-head">
               <span class="fd-armed-preview-title">🎴 下轮日常 · <strong>${escapeHtml(armedDaily.title || '已挂起')}${Array.isArray(armedDaily.items) && armedDaily.items.length > 1 ? ` +${armedDaily.items.length - 1}` : ''}</strong></span>
               <span class="fd-armed-preview-tag">${escapeHtml(armedDaily.moduleIcon || '🃏')} ${escapeHtml(armedDaily.moduleName || '')}${armedDaily.intensity ? ` · ${escapeHtml(armedDaily.intensity)}` : ''}</span>
@@ -1324,7 +1344,12 @@ export function createMicroPanel({
       const active = audienceMode === option.value;
       return `<button type="button" class="fd-segmented-item${active ? ' fd-active' : ''}" data-fd-audience="${option.value}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(option.title)}">${escapeHtml(option.label)}</button>`;
     }).join('')}</div>`;
-    const ratioPresetsHtml = DAILY_RATIO_PRESETS.map((preset) => {
+    const ratioPresetsHtml = [
+      { value: 0, label: '纯甜 0%', title: '纯甜：100% 正面，绝不抽负面' },
+      { value: 20, label: '微辣 20%', title: '微辣（默认）：正面 80% / 负面 20%' },
+      { value: 40, label: '拉扯 40%', title: '拉扯：正面 60% / 负面 40%' },
+      { value: 70, label: '高压 70%', title: '高压：正面 30% / 负面 70%' },
+    ].map((preset) => {
       const active = negativeRatio === preset.value;
       return `<button type="button" class="fd-ratio-preset${active ? ' fd-active' : ''}" data-fd-ratio-preset="${preset.value}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(preset.title)}">${escapeHtml(preset.label)}</button>`;
     }).join('');
@@ -1399,23 +1424,28 @@ export function createMicroPanel({
             <button type="button" class="fd-btn fd-mini-chip fd-daily-toggle-pill${dailyOn ? ' fd-btn-primary fd-on' : ''}" id="fd_btn_daily_toggle" aria-pressed="${dailyOn ? 'true' : 'false'}" title="日常微导演独立开关（与骰点、故事链互不误伤）"><span class="fd-daily-toggle-dot"></span>${dailyOn ? '开' : '关'}</button>
           </div>
         </div>
-        <div class="fd-daily-control-row fd-daily-gate-row" id="fd_daily_gate_row">
-          <div class="fd-daily-gate-left">
-            <span class="fd-daily-control-label">场景门控</span>
-            ${audienceSegHtml}
+        <div class="fd-daily-control-card" id="fd_daily_control_card">
+          <div class="fd-daily-gate-row" id="fd_daily_gate_row">
+            <div class="fd-daily-gate-left">
+              <span class="fd-daily-control-label">场景门控</span>
+              ${audienceSegHtml}
+            </div>
+            <button type="button" class="fd-weight-lock-pill${weightsLocked ? ' fd-locked' : ''}" id="fd_daily_weights_lock" aria-pressed="${weightsLocked ? 'true' : 'false'}" title="${weightsLocked ? '🛡️ 权重已锁：锁住比例尺与权重格防误触，点击解锁' : '🛡️ 权重未锁：点击锁定比例尺与权重格，防误触（不影响题材锁）'}">${weightsLocked ? '🛡️ 权重已锁' : '🛡️ 权重未锁'}</button>
           </div>
-          <button type="button" class="fd-weight-lock-pill${weightsLocked ? ' fd-locked' : ''}" id="fd_daily_weights_lock" aria-pressed="${weightsLocked ? 'true' : 'false'}" title="${weightsLocked ? '权重已锁定，点击解锁后修改' : '锁定后拦截单格、长按、分组、题材池与正负配比的误触'}">${weightsLocked ? '🔒 权重已锁' : '🔓 可调权'}</button>
-        </div>
-        <div class="fd-daily-control-row fd-daily-ratio-row" id="fd_daily_ratio_row">
-          <div class="fd-ratio-presets" role="group" aria-label="口味快捷配比">${ratioPresetsHtml}</div>
-          <div class="fd-ratio-slider-row">
-            <span class="fd-ratio-side fd-ratio-side-pos" id="fd_ratio_pos_text">☀️ 正面 ${100 - negativeRatio}%</span>
-            <input type="range" class="fd-slider fd-ratio-slider" id="fd_negative_ratio" data-fd-ratio-slider="1" min="0" max="100" step="5" value="${negativeRatio}" style="--fd-fill:${negativeRatio}%" aria-label="负面比例（${negativeRatio}%）">
-            <span class="fd-ratio-side fd-ratio-side-neg" id="fd_ratio_neg_text">⚡ 负面 ${negativeRatio}%</span>
-          </div>
-          <div class="fd-polarity-split" aria-hidden="true">
-            <span class="fd-polarity-split-pos" data-fd-split="pos" style="width:${100 - negativeRatio}%"></span>
-            <span class="fd-polarity-split-neg" data-fd-split="neg" style="width:${negativeRatio}%"></span>
+          <div class="fd-daily-divider" aria-hidden="true"></div>
+          <div class="fd-daily-ratio-row" id="fd_daily_ratio_row">
+            <div class="fd-ratio-head-row">
+              <div class="fd-ratio-meta">
+                <span class="fd-daily-control-label">基调配比</span>
+                <span class="fd-ratio-readout" id="fd_ratio_readout">☀️ 正 ${100 - negativeRatio}% · ⚡ 负 ${negativeRatio}%</span>
+              </div>
+              <div class="fd-ratio-presets" role="group" aria-label="口味快捷配比">${ratioPresetsHtml}</div>
+            </div>
+            <div class="fd-ratio-slider-row">
+              <span class="fd-ratio-side fd-ratio-side-pos" id="fd_ratio_pos_text">纯甜 0%</span>
+              <input type="range" class="fd-slider fd-ratio-slider" id="fd_negative_ratio" data-fd-ratio-slider="1" min="0" max="100" step="5" value="${negativeRatio}" style="--fd-fill:${negativeRatio}%" aria-label="负面浓度（${negativeRatio}%）">
+              <span class="fd-ratio-side fd-ratio-side-neg" id="fd_ratio_neg_text">全负 100%</span>
+            </div>
           </div>
         </div>
         ${lockOn && lockedCount ? `<div class="fd-muted-note" id="fd_lock_note">🔒 题材锁已开启（${lockedCount} 个题材）：被锁题材灰显，运行时权重视为 0，原权重保留。</div>` : ''}
@@ -1633,8 +1663,7 @@ export function createMicroPanel({
   function missingLauncherFields(globalSettings) {
     const missing = [];
     if (!String(launcherGravity || '').trim()) missing.push('核心主题');
-    if (launcherThemes.length === 0) missing.push('题材（1–5 个）');
-    if (launcherThemes.length > 5) missing.push('题材最多 5 个');
+    if (launcherThemes.length === 0) missing.push('题材（至少 1 个）');
     if (launcherThemes.length > 0 && !launcherThemes.some((theme) => theme.primary === true)) missing.push('主核题材');
     if (launcherThemes.filter((theme) => theme.primary === true).length > 2) missing.push('主核题材最多 2 个');
     if (!launcherSkeletonId) missing.push('结构骨架');
@@ -1746,7 +1775,7 @@ export function createMicroPanel({
     return `
       <div class="fd-arc-picker-sheet" id="fd_arc_theme_picker" role="dialog" aria-label="选择题材模块">
         <div class="fd-arc-picker-head">
-          <strong>🎭 多选题材（1–5 个 · 必选）</strong>
+          <strong>🎭 多选题材（至少 1 个，不限上限）</strong>
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-arc-picker-close="theme" aria-label="关闭题材选择">✕</button>
         </div>
         <input type="search" class="fd-input" id="fd_arc_theme_search" value="${escapeHtml(arcThemeSearch)}" placeholder="搜索题材（编号 / 名称 / 语义域）" autocomplete="off">
@@ -1770,7 +1799,7 @@ export function createMicroPanel({
           }).join('') : '<div class="fd-muted-note">没有匹配的题材，换个关键词或家族试试。</div>'}
         </div>
         <div class="fd-arc-picker-foot">
-          <span class="fd-muted-note">已选 ${launcherThemes.length}/5 · 可回主表单用 ★/☆ 切换主核</span>
+          <span class="fd-muted-note">已选 ${launcherThemes.length} 个 · 可回主表单用 ★/☆ 切换 1–2 个主核</span>
           <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="theme">完成</button>
         </div>
       </div>`;
@@ -1909,14 +1938,14 @@ export function createMicroPanel({
 
           <div class="fd-arc-field">
             <label class="fd-launch-label" for="fd_arc_gravity">1. 核心主题 <span class="fd-required">必填</span></label>
-            <input type="text" class="fd-input" id="fd_arc_gravity" maxlength="160" value="${escapeHtml(launcherGravity)}" placeholder="一句话写下这一幕的长线远景：谁、想要什么、卡在哪里" autocomplete="off">
+            <input type="text" class="fd-input" id="fd_arc_gravity" maxlength="160" value="${escapeHtml(launcherGravity || loadDraft(getChatId(), 'arc_launcher_gravity'))}" placeholder="一句话写下这一幕的长线远景：谁、想要什么、卡在哪里" autocomplete="off">
             ${buildGravityRefsHtml(lexicon)}
           </div>
 
           <div class="fd-arc-field">
             <div class="fd-arc-field-head">
-              <span class="fd-launch-label">2. 多选题材（1–5 个 · 必选）</span>
-              <button type="button" class="fd-btn fd-mini-chip" data-fd-arc-picker-toggle="theme" id="fd_arc_theme_picker_open">${launcherThemes.length > 0 ? '修改题材' : '＋ 选择题材'} · ${launcherThemes.length}/5</button>
+              <span class="fd-launch-label">2. 多选题材（至少 1 个，不限上限）</span>
+              <button type="button" class="fd-btn fd-mini-chip" data-fd-arc-picker-toggle="theme" id="fd_arc_theme_picker_open">${launcherThemes.length > 0 ? '修改题材' : '＋ 选择题材'} · 已选 ${launcherThemes.length} 个</button>
             </div>
             <div class="fd-arc-theme-chips">${themeChips}</div>
             <div class="fd-muted-note">第 1 个自动为 ★ 主核；点芯片上的 ★/☆ 可在 1–2 个主核间切换。</div>
@@ -2023,7 +2052,7 @@ export function createMicroPanel({
       : `<div class="fd-hand-strip fd-hand-strip-rest fw-compact-fixed-ui">
           <span class="fd-hand-strip-state">${subState === 'finale_afterglow' ? '🌙 无限余韵（日常6轨全开）' : '🫧 本轮呼吸（日常6轨全开）'}</span>
           <span class="fd-hand-strip-text">${escapeHtml(beat.beatFocusNote || '把整轮让给日常七轨，由主线压舱石轻轻牵引。')}</span>
-          <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_draw_one" ${disabledAttr} title="立即为这一节摸一张牌">＋ 摸一招</button>
+          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_arc_draw_one" ${disabledAttr} title="立即为这一节摸一张牌并打开手牌">🃏 织招 · 摸一招</button>
         </div>`;
     const beatSegments = beats.map((item, index) => {
       const state = index < stage ? 'done' : index === stage ? 'current' : 'upcoming';
@@ -3271,6 +3300,28 @@ export function createMicroPanel({
       onStateChanged?.();
       render();
     }));
+    for (const scopeBtn of el.querySelectorAll('[data-fd-borrow-scope]')) {
+      scopeBtn.addEventListener('click', () => {
+        const next = scopeBtn.getAttribute('data-fd-borrow-scope') === 'all' ? 'all' : 'selected';
+        lifecycle.setDailyBorrowScope?.(next);
+        render();
+      });
+    }
+    el.querySelector('#fd_borrow_mod_toggle')?.addEventListener('click', () => {
+      borrowModulePickerOpen = !borrowModulePickerOpen;
+      render();
+    });
+    for (const modBtn of el.querySelectorAll('[data-fd-borrow-mod]')) {
+      modBtn.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
+        const modId = modBtn.getAttribute('data-fd-borrow-mod');
+        if (!modId) return;
+        borrowModulePickerOpen = false;
+        await lifecycle.armDailyFromModule?.(modId);
+        clearDailyUndoPrompt();
+        onStateChanged?.();
+        render();
+      }));
+    }
     el.querySelector('#fd_preview_daily_undo')?.addEventListener('click', () => {
       undoDailyPreviewFromUi();
     });
@@ -3420,10 +3471,6 @@ export function createMicroPanel({
             launcherThemes = launcherThemes.filter((theme) => theme.id !== id);
             if (launcherThemes.length > 0 && !launcherThemes.some((theme) => theme.primary)) launcherThemes[0].primary = true;
           } else {
-            if (launcherThemes.length >= 5) {
-              showToastMessage('最多选择 5 个题材');
-              return;
-            }
             launcherThemes = [...launcherThemes, { id, primary: launcherThemes.length === 0 }];
           }
           launcherError = '';
@@ -3739,6 +3786,7 @@ export function createMicroPanel({
       }
       if (e.target?.id === 'fd_arc_gravity') {
         launcherGravity = e.target.value;
+        gravityDraftSaver.schedule(launcherGravity);
         updateLauncherGate(el);
         return;
       }

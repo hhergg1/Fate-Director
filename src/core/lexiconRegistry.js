@@ -640,6 +640,7 @@ function buildStoryMerged(baseStory, gs, activeOnly) {
   const twists = mergeAssets(base.twists, 'twists', ['twist', 'twists']);
   const endingTones = mergeAssets(base.endingTones, 'endingTones', ['endingTone', 'endingTones', 'tone', 'tones']);
   const gravityReferences = mergeAssets(base.gravityReferences, 'gravityRefs', ['gravityRef', 'gravityRefs', 'gravityReference']);
+  const customSubplots = mergeAssets([], 'customSubplots', ['subplot', 'subplots', 'customSubplot', 'customSubplots']);
 
   const themes = [...themeMap.values()].map((theme) => {
     if (!activeOnly) return theme;
@@ -667,6 +668,7 @@ function buildStoryMerged(baseStory, gs, activeOnly) {
     twists: filterActive(twists, activeOnly),
     endingTones: filterActive(endingTones, activeOnly),
     gravityReferences: filterActive(gravityReferences, activeOnly),
+    customSubplots: filterActive(customSubplots, activeOnly),
     customThemes: activeThemes.filter((m) => m._source === 'custom'),
     _meta: {
       activeOnly,

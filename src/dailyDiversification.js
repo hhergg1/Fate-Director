@@ -222,26 +222,85 @@ function moduleRoutingMultiplier(mod, probe) {
   return mult;
 }
 
+/**
+ * Wave B 会话级洗牌袋写入器：记录模块已见/刷走卡 ID，池未轮完一圈绝不复读。
+ * 只写轻 ID 数组（上限 200），不影响旧档兼容。
+ */
+export function recordShuffleBagCard(chatState, moduleId, cardId, { maxEntries = 200 } = {}) {
+  if (!chatState || typeof chatState !== 'object' || !moduleId || !cardId) return [];
+  if (!chatState.shuffleBags || typeof chatState.shuffleBags !== 'object') chatState.shuffleBags = {};
+  const list = Array.isArray(chatState.shuffleBags[moduleId]) ? chatState.shuffleBags[moduleId].slice() : [];
+  const id = String(cardId);
+  const existingIdx = list.indexOf(id);
+  if (existingIdx >= 0) list.splice(existingIdx, 1);
+  list.push(id);
+  while (list.length > maxEntries) list.shift();
+  chatState.shuffleBags[moduleId] = list;
+  return list;
+}
+
+export function resetShuffleBag(chatState, moduleId, keepTail = 0) {
+  if (!chatState?.shuffleBags || typeof chatState.shuffleBags !== 'object' || !moduleId) return [];
+  const prev = Array.isArray(chatState.shuffleBags[moduleId]) ? chatState.shuffleBags[moduleId] : [];
+  const next = keepTail > 0 ? prev.slice(-keepTail) : [];
+  chatState.shuffleBags[moduleId] = next;
+  return next;
+}
+
+export function recordRecentDailyVector(chatState, vectorId, maxRecent = 4) {
+  if (!chatState || typeof chatState !== 'object' || !vectorId) return [];
+  const prev = Array.isArray(chatState.recentDailyVectorIds) ? chatState.recentDailyVectorIds.slice() : [];
+  const id = String(vectorId);
+  const filtered = prev.filter((x) => x !== id);
+  filtered.push(id);
+  while (filtered.length > maxRecent) filtered.shift();
+  chatState.recentDailyVectorIds = filtered;
+  return filtered;
+}
+
+export function recordRecentSlotTemplate(chatState, slotId, maxRecent = 6) {
+  if (!chatState || typeof chatState !== 'object' || !slotId) return [];
+  const prev = Array.isArray(chatState.recentSlotTemplateIds) ? chatState.recentSlotTemplateIds.slice() : [];
+  const id = String(slotId);
+  const filtered = prev.filter((x) => x !== id);
+  filtered.push(id);
+  while (filtered.length > maxRecent) filtered.shift();
+  chatState.recentSlotTemplateIds = filtered;
+  return filtered;
+}
+
 export function getEffectiveModuleWeights(chatState, globalSettings, runtimeData, probe, {
   audienceMode = 'duo',
   turnPolarity = '*',
+  crossPoolBorrow = false,
+  onlyModuleId = '',
 } = {}) {
   const blocks = chatState?.blocks || {};
   const modules = runtimeData?.singleTurnPool?.modules || [];
   const explicitActive = [];
 
+  if (onlyModuleId) {
+    const target = modules.find((m) => m && m.id === onlyModuleId);
+    if (!target || isModuleLocked(globalSettings, target.id)) return [];
+    if (!checkItemEligibility(target, probe, globalSettings, audienceMode)) return [];
+    return [{ mod: target, weight: 1 }];
+  }
+
   for (const mod of modules) {
     // 题材安全锁：只在这里拦截，绝不改写 chatState.blocks 里玩家设的原始权重。
     if (isModuleLocked(globalSettings, mod.id)) continue;
     const st = blocks[mod.id] || 'off';
-    if (st === 'x1' || st === 'x2' || st === 'x3') {
+    const enabled = crossPoolBorrow === true
+      ? (st !== 'blocked' && Array.isArray(mod.cards) && mod.cards.length > 0)
+      : (st === 'x1' || st === 'x2' || st === 'x3');
+    if (enabled) {
       if (!isItemEligibleForTurn(mod, { turnPolarity, audienceMode, fallbackPolarity: 'positive' })) continue;
       if (!checkItemEligibility(mod, probe, globalSettings, audienceMode)) continue;
-      explicitActive.push({ mod, weight: (st === 'x3' ? 3 : st === 'x2' ? 2 : 1) * moduleRoutingMultiplier(mod, probe) });
+      const baseWeight = crossPoolBorrow === true ? 1 : (st === 'x3' ? 3 : st === 'x2' ? 2 : 1);
+      explicitActive.push({ mod, weight: baseWeight * moduleRoutingMultiplier(mod, probe) });
     }
   }
-  // 透明原则：用户权重是唯一事实来源。全部关闭就是全部关闭，
-  // 绝不再偷偷换成「安全随机池」黑盒继续抽卡。
+  // 透明原则：未开启跨池借抽时，用户权重是唯一事实来源。全部关闭就是全部关闭。
   return explicitActive;
 }
 
@@ -278,9 +337,17 @@ export function drawFromShuffleBag(mod, chatState, globalSettings, probe, forceL
 
   if (candidates.length === 0) {
     bagReset = true;
-    candidates = mod.cards.filter((c) => isCardAllowed(c) && !excludeSet?.has(c.id));
-    if (candidates.length === 0) candidates = mod.cards.filter(isCardAllowed);
-    if (candidates.length === 0) return null;
+    const allowedAll = mod.cards.filter(isCardAllowed);
+    if (allowedAll.length === 0) return null;
+    // 洗牌袋整圈重置：池子大于 2 张时排除刚抽过的最近 2 张，彻底防止首尾紧挨复读。
+    const rawBag = Array.isArray(chatState?.shuffleBags?.[mod.id]) ? chatState.shuffleBags[mod.id] : [];
+    const tailExclude = allowedAll.length > 2 ? new Set(rawBag.slice(-2)) : new Set();
+    if (excludeSet) for (const id of excludeSet) tailExclude.add(id);
+    candidates = allowedAll.filter((c) => !tailExclude.has(c.id));
+    if (candidates.length === 0) {
+      candidates = allowedAll.filter((c) => !excludeSet?.has(c.id));
+    }
+    if (candidates.length === 0) candidates = allowedAll;
   }
 
   const chosen = pickWeighted(
@@ -305,6 +372,7 @@ export function pickGravityFocus(runtimeData, probe, rng = Math.random) {
 export function fillSlotTemplate(mod, runtimeData, rng = Math.random, domainContext = null, {
   audienceMode = 'duo',
   turnPolarity = '*',
+  chatState = null,
 } = {}) {
   const allTemplates = runtimeData?.furnaceAndSlots?.slotTemplates || [];
   const banks = runtimeData?.furnaceAndSlots?.slotBanks || {};
@@ -336,7 +404,10 @@ export function fillSlotTemplate(mod, runtimeData, rng = Math.random, domainCont
   if (pool.length === 0) pool = templates.filter((t) => t.tier === 'general');
   if (pool.length === 0) pool = templates;
 
-  const tpl = pool[Math.floor(rng() * pool.length)];
+  const recentSlots = new Set(Array.isArray(chatState?.recentSlotTemplateIds) ? chatState.recentSlotTemplateIds : []);
+  const freshPool = recentSlots.size > 0 ? pool.filter((t) => !recentSlots.has(t.id)) : pool;
+  const pickPool = freshPool.length > 0 ? freshPool : pool;
+  const tpl = pickPool[Math.floor(rng() * pickPool.length)];
   const soloSafe = audienceMode === 'solo' || domainContext?.isPureSolo === true;
   const filled = tpl.template.replace(/\{\{slot:([^}]+)\}\}/g, (_, bankName) => {
     const bank = banks[bankName];
@@ -839,7 +910,10 @@ const TRACK_ATTEMPTS = {
   slots(ctx) {
     const mod = pickModuleForTrack(ctx);
     if (!mod) return null;
-    const slot = fillSlotTemplate(mod, ctx.runtimeData, ctx.rng, ctx.domainContext, ctx.filters);
+    const slot = fillSlotTemplate(mod, ctx.runtimeData, ctx.rng, ctx.domainContext, {
+      ...ctx.filters,
+      chatState: ctx.chatState,
+    });
     return slot ? toItem('slots', buildSlotDecision({ mod, slot, focus: ctx.focus })) : null;
   },
   furnace(ctx) {
@@ -1121,6 +1195,8 @@ export function planDailyLocal({
   dailyAudienceMode = null,
   audienceMode = null,
   turnPolarity = null,
+  crossPoolBorrow = false,
+  onlyModuleId = '',
 } = {}) {
   const excludeSet = excludeCardIds ? new Set(excludeCardIds) : null;
   if (chatState?.snoozeTurns > 0) return { triggered: false, reason: 'snoozed' };
@@ -1196,7 +1272,7 @@ export function planDailyLocal({
     turnPolarity: effectivePolarity,
     audienceMode: chatAudienceMode,
     negativeRatio,
-    filters: { ...turnMeta },
+    filters: { ...turnMeta, crossPoolBorrow: crossPoolBorrow === true, onlyModuleId: String(onlyModuleId || '') },
     rates,
     subs,
     noSeeds,
@@ -1240,8 +1316,15 @@ export function planDailyLocal({
   }
 
   if (items.length === 0 && guarantee && enabledKeys.length > 0) {
-    const forced = guaranteeOneTrack(ctx, enabledKeys);
-    if (forced) items.push(forced);
+    // 跨池挑模块单抽时优先从目标模块的 cards 轨兜底，保证点哪抽哪。
+    if (onlyModuleId && enabledKeys.includes('cards')) {
+      const forcedCard = TRACK_ATTEMPTS.cards(ctx);
+      if (forcedCard) items.push(forcedCard);
+    }
+    if (items.length === 0) {
+      const forced = guaranteeOneTrack(ctx, enabledKeys);
+      if (forced) items.push(forced);
+    }
   }
   if (items.length === 0) {
     return {

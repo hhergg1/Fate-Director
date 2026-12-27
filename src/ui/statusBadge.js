@@ -294,10 +294,11 @@ export function createStatusBadge({
     latestBar.warnDot.className = `fd-mes-warn-dot${heat === 'nsfw' ? ' fd-mes-warn-nsfw' : heat === 'edge' ? ' fd-mes-warn-edge' : ''}`;
     const arc = chatState.activeArc;
     const hand = arc?.pendingHand;
+    const hasHand = Boolean(hand?.primaryCard);
+    // Wave B：故事链激活且未暂停时，织招入口常驻显性（无手牌时显示「🃏 织招 · 摸一招」）。
     const showHand = Boolean(
       arc
       && arc.paused !== true
-      && hand?.primaryCard
       && typeof onToggleHandPopover === 'function',
     );
     if (latestBar.handBubble) {
@@ -305,8 +306,17 @@ export function createStatusBadge({
       if (showHand) {
         const subState = resolveArcSubState(arc);
         const label = HAND_STATE_LABELS[subState] || '手牌';
-        latestBar.handBubble.title = `查看本轮故事链手牌（${label}）`;
-        latestBar.handBubble.setAttribute('aria-label', `查看本轮故事链手牌（${label}）`);
+        if (hasHand) {
+          latestBar.handBubble.textContent = '🃏';
+          latestBar.handBubble.title = `查看本轮故事链手牌（${label}）`;
+          latestBar.handBubble.setAttribute('aria-label', `查看本轮故事链手牌（${label}）`);
+          latestBar.handBubble.classList?.remove?.('fd-hand-bubble-empty');
+        } else {
+          latestBar.handBubble.textContent = '🃏 摸一招';
+          latestBar.handBubble.title = '织招 · 点此立刻摸一招并打开手牌浮层';
+          latestBar.handBubble.setAttribute('aria-label', '织招：点此摸一招并打开手牌浮层');
+          latestBar.handBubble.classList?.add?.('fd-hand-bubble-empty');
+        }
         latestBar.handBubble.setAttribute('data-fd-hand-state', subState || '');
       }
     }

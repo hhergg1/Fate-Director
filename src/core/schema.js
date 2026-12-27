@@ -377,9 +377,11 @@ export const ARC_CARD_SUB_STATES = Object.freeze([
 export const ARC_ENDINGS = Object.freeze(['return_normal', 'open_hook', 'with_cost', 'aftershock']);
 export const ARC_PACES = Object.freeze(['natural', 'compact']);
 export const ARC_REMIND_INTERVAL_DEFAULT = 3;
-/** 手动暗线与伏笔备忘：最多 3 条，单条 30 字，只存文本、不触发网络。 */
+/** 手动暗线与伏笔备忘：最多 3 条，Wave B 取消 30 字硬上限（仅软提示，报告摘要仍受 4096B 约束）。 */
 export const MAX_FORESHADOW_NOTES = 3;
-export const MAX_FORESHADOW_NOTE_CHARS = 30;
+export const MAX_FORESHADOW_NOTE_CHARS = Infinity;
+export const FORESHADOW_NOTE_SOFT_HINT_CHARS = 80;
+const FORESHADOW_NOTE_SAFETY_CAP = 20000;
 export const FLOOR_CAPSULE_POSITIONS = Object.freeze(['name_row', 'below_text']);
 export const FLOATING_BAR_MODES = Object.freeze(['floating', 'docked_input']);
 
@@ -390,7 +392,7 @@ export function normalizeForeshadowNotes(value) {
   for (let i = 0; i < value.length && out.length < MAX_FORESHADOW_NOTES; i += 1) {
     const raw = asObjectOrNull(value[i]);
     if (!raw) continue;
-    const text = normalizeString(raw.text, 200).replace(/\s+/g, ' ').trim().slice(0, MAX_FORESHADOW_NOTE_CHARS);
+    const text = normalizeString(raw.text, FORESHADOW_NOTE_SAFETY_CAP).replace(/\r\n?/g, '\n').trim();
     if (!text) continue;
     let id = normalizeString(raw.id, 32).trim() || `fs_${i + 1}`;
     if (usedIds.has(id)) {
@@ -404,11 +406,11 @@ export function normalizeForeshadowNotes(value) {
   return out;
 }
 
-/** 追加一条手动暗线备忘：严格最多 3 条，空文本忽略。 */
+/** 追加一条手动暗线备忘：不设字数硬上限，空文本忽略。 */
 export function appendForeshadowNote(value, text, options = {}) {
   const notes = normalizeForeshadowNotes(value);
   if (notes.length >= MAX_FORESHADOW_NOTES) return notes;
-  const noteText = normalizeString(text, 200).replace(/\s+/g, ' ').trim().slice(0, MAX_FORESHADOW_NOTE_CHARS);
+  const noteText = normalizeString(text, FORESHADOW_NOTE_SAFETY_CAP).replace(/\r\n?/g, '\n').trim();
   if (!noteText) return notes;
   const used = new Set(notes.map((note) => note.id));
   let id = normalizeString(options.id, 32).trim() || `fs_${notes.length + 1}`;
@@ -418,6 +420,15 @@ export function appendForeshadowNote(value, text, options = {}) {
     suffix += 1;
   }
   return normalizeForeshadowNotes([...notes, { id, text: noteText, resolved: options.resolved === true }]);
+}
+
+/** Wave B：原位更新一条暗线备忘正文（空文本忽略，不改变回收状态与顺序）。 */
+export function updateForeshadowNote(value, id, nextText) {
+  const cleaned = normalizeString(nextText, FORESHADOW_NOTE_SAFETY_CAP).replace(/\r\n?/g, '\n').trim();
+  if (!cleaned) return normalizeForeshadowNotes(value);
+  return normalizeForeshadowNotes(value).map((note) => (
+    note.id === id ? { ...note, text: cleaned } : note
+  ));
 }
 
 /** 勾选 / 取消一条暗线备忘的「已回收」状态。 */

@@ -914,7 +914,8 @@ test('UI-V2-5 运行态与手牌浮层：顶栏小气泡、锁牌、换一招、
     assert.equal(ui.cs.activeArc.pendingHand, null, '收起本轮后应隐藏手牌');
     assert.match(panel.querySelector('.fd-hand-strip').textContent, /本轮呼吸（日常6轨全开）/);
     const bubbleAfterRest = ui.dom.body.querySelector('.fd-hand-bubble');
-    assert.equal(bubbleAfterRest.style.display, 'none', '无牌时顶栏小气泡必须隐藏');
+    assert.equal(bubbleAfterRest.style.display, '', 'Wave B：无牌时顶栏织招入口必须常驻显示');
+    assert.match(bubbleAfterRest.textContent, /摸一招/, '无牌时应提示「摸一招」');
     // + 摸一招
     click(panel, '#fd_arc_draw_one');
     assert.ok(ui.cs.activeArc.pendingHand, '+摸一招应立即补牌');
@@ -1675,7 +1676,7 @@ test('UI-V2-17 日常权重锁：局部更新不重建列表且保持滚动，�
     click(lockBtn);
     assert.equal(ui.gs.dailyWeightsLocked, true);
     assert.equal(ui.host.extensionSettings.fate_director.dailyWeightsLocked, true, '权重锁必须持久化到扩展设置');
-    assert.equal(lockBtn.textContent, '🔒 权重已锁');
+    assert.equal(lockBtn.textContent, '🛡️ 权重已锁');
     assert.equal(lockBtn.getAttribute('aria-pressed'), 'true');
     assert.equal(lockBtn.classList.contains('fd-locked'), true);
     assert.equal(pane.classList.contains('fd-weights-locked'), true);
@@ -1710,7 +1711,7 @@ test('UI-V2-17 日常权重锁：局部更新不重建列表且保持滚动，�
     panel = panelRoot(ui);
     body = panel.querySelector('.fd-l1-body');
     const reopenedLock = panel.querySelector('#fd_daily_weights_lock');
-    assert.equal(reopenedLock.textContent, '🔒 权重已锁');
+    assert.equal(reopenedLock.textContent, '🛡️ 权重已锁');
     assert.equal(reopenedLock.getAttribute('aria-pressed'), 'true');
     assert.equal(panel.querySelector('#fd_weight_lock_note').getAttribute('hidden'), null);
 
@@ -1726,7 +1727,7 @@ test('UI-V2-17 日常权重锁：局部更新不重建列表且保持滚动，�
     click(reopenedLock);
     assert.equal(ui.gs.dailyWeightsLocked, false);
     assert.equal(ui.host.extensionSettings.fate_director.dailyWeightsLocked, false, '解锁必须写回持久化');
-    assert.equal(reopenedLock.textContent, '🔓 可调权');
+    assert.equal(reopenedLock.textContent, '🛡️ 权重未锁');
     assert.equal(reopenedLock.getAttribute('aria-pressed'), 'false');
     assert.equal(panel.querySelector('#fd_weight_lock_note').hidden, true);
     const unlockedChip = panel.querySelector('[data-fd-mod="ensemble_banter"]');
@@ -1835,18 +1836,19 @@ test('UI-V2-19 手牌拆招换镜、10 步历史、焦点摘要与隐藏撤回',
     let hand = ui.dom.body.querySelector('.fd-hand-popover');
     assert.ok(hand && hand.style.display !== 'none', '手牌浮层必须可打开');
 
-    // 顶部固定动作行：换招 / 换镜 / 全换 / 上一条。
+    // 顶部固定动作行：换招 / 换镜 / 自选 / 全换 / 上一条。
     const toolButtons = [...hand.querySelector('.fd-hand-tools').children];
     assert.deepEqual(
       toolButtons.map((b) => b.getAttribute('data-fd-hand-action')),
-      ['reroll-move', 'reroll-lens', 'reroll', 'hand-undo'],
-      '顶部动作行顺序应为 换招/换镜/全换/上一条',
+      ['reroll-move', 'reroll-lens', 'manual-toggle', 'reroll', 'hand-undo'],
+      '顶部动作行顺序应为 换招/换镜/自选/全换/上一条',
     );
     assert.equal(toolButtons[0].textContent, '🔄 换招');
     assert.equal(toolButtons[1].textContent, '🎯 换镜');
-    assert.equal(toolButtons[2].textContent, '🎲 全换');
-    assert.equal(toolButtons[3].textContent, '↩️ 上一条');
-    assert.notEqual(toolButtons[3].getAttribute('disabled'), null, '无历史时上一条禁用');
+    assert.equal(toolButtons[2].textContent, '📋 自选');
+    assert.equal(toolButtons[3].textContent, '🎲 全换');
+    assert.equal(toolButtons[4].textContent, '↩️ 上一条');
+    assert.notEqual(toolButtons[4].getAttribute('disabled'), null, '无历史时上一条禁用');
 
     const arc = ui.cs.activeArc;
     const initial = JSON.parse(JSON.stringify(arc.pendingHand));

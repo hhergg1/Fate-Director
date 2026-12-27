@@ -805,11 +805,11 @@ test('P1-3 play_rest 不泄露 <arcGravity> 原文，保留静默/同频收束',
   assert.ok(full.includes('【暗流静默】') === false || true);
 });
 
-test('P1-4 伏笔备忘：schema 上限 3 条/单条 30 字；P1/P2 暗线存根、P3/P4 待回收、resolved 后零注入', () => {
+test('P1-4 伏笔备忘：schema 上限 3 条/Wave B 取消 30 字上限；P1/P2 暗线存根、P3/P4 待回收、resolved 后零注入', () => {
   assert.equal(MAX_FORESHADOW_NOTES, 3);
-  assert.equal(MAX_FORESHADOW_NOTE_CHARS, 30);
+  assert.equal(MAX_FORESHADOW_NOTE_CHARS, Infinity);
 
-  // normalize：过滤空文本/非对象、截断 30 字、最多 3 条、id 去重、resolved 保留。
+  // normalize：过滤空文本/非对象、Wave B 不截断长暗线、最多 3 条、id 去重、resolved 保留。
   const longText = '一二三四五六七八九十'.repeat(5); // 50 字
   const norm = normalizeForeshadowNotes([
     { id: 'dup', text: '甲' },
@@ -824,8 +824,8 @@ test('P1-4 伏笔备忘：schema 上限 3 条/单条 30 字；P1/P2 暗线存根
   assert.equal(norm[0].id, 'dup');
   assert.equal(norm[1].id, 'dup_2');
   assert.equal(norm[1].text, '乙');
-  assert.equal(norm[2].text.length, 30);
-  assert.equal(norm[2].text, longText.slice(0, 30));
+  assert.equal(norm[2].text.length, 50);
+  assert.equal(norm[2].text, longText);
   assert.equal(norm[2].resolved, true);
   assert.ok(!norm.some((note) => note.text.includes('第四条')));
 
@@ -838,7 +838,7 @@ test('P1-4 伏笔备忘：schema 上限 3 条/单条 30 字；P1/P2 暗线存根
   assert.equal(capped.length, 3);
   assert.ok(!capped.some((note) => note.text.includes('第四条')));
   assert.deepEqual(appendForeshadowNote(notes, '   '), notes, '空文本追加应原样返回');
-  assert.equal(appendForeshadowNote([], `  ${longText}  `)[0].text.length, 30, '追加同样截断 30 字');
+  assert.equal(appendForeshadowNote([], `  ${longText}  `)[0].text.length, 50, 'Wave B 追加不截断长暗线');
 
   const resolvedOne = setForeshadowNoteResolved(notes, notes[1].id, true);
   assert.equal(resolvedOne[1].resolved, true);
@@ -896,16 +896,15 @@ test('P1-4 伏笔备忘：schema 上限 3 条/单条 30 字；P1/P2 暗线存根
     assert.ok(!full.includes('待回收伏笔'), `${phase} 全回收后不得出现待回收伏笔`);
   }
 
-  // 超过 30 字的备注在提示词里也只保留 30 字。
+  // Wave B：超过 30 字的长暗线在提示词里完整保留，不再硬截断。
   const longNoteArc = makePhaseArc('P2', { notes: [{ id: 'long', text: longText }] });
   const longD = buildArcTurnDecision(longNoteArc, LEX, { valveMode: 'open' });
-  assert.equal(longD.foreshadowNotes[0].text.length, 30);
+  assert.equal(longD.foreshadowNotes[0].text.length, 50);
   const longFull = composeAll({
     gs, cs: { activeArc: longNoteArc, dailyEnabled: true }, arcDecision: longD,
     singleDecision: null, diceDecision: null, eventDiceDecision: null,
   }).fullText;
-  assert.ok(longFull.includes(longText.slice(0, 30)));
-  assert.ok(!longFull.includes(longText), '超过 30 字的备注不得整段注入');
+  assert.ok(longFull.includes(longText), 'Wave B 长暗线必须完整注入 Prompt');
 });
 
 test('P1-5 旧档迁移补齐伏笔/焦点/提醒字段，且 Swipe 回滚不覆盖玩家新增 foreshadowNotes 与 beatFocusNote', () => {

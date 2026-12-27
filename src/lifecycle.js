@@ -12,6 +12,11 @@ import {
 } from './storyArcEngine.js';
 import { runDecisionPipeline } from './engines/pipeline/decisionPipeline.js';
 import { createTurnTransactionManager, clearAllExtensionPrompts } from './engines/pipeline/turnTransaction.js';
+import {
+  recordRecentDailyVector,
+  recordRecentSlotTemplate,
+  recordShuffleBagCard,
+} from './dailyDiversification.js';
 import { getMergedDailyLexicon, getMergedStoryLexicon } from './core/lexiconRegistry.js';
 import {
   buildDailyTrialCue,
@@ -33,6 +38,33 @@ export function createLifecycleController({
   // 日常快捷预览/重抽的 10 步内存回溯栈（不落盘；切聊/重置瞬时态时清空）。
   const DAILY_PREVIEW_HISTORY_LIMIT = 10;
   let dailyPreviewHistory = [];
+  // Wave B：跨池借抽作用域（'selected' | 'all'），仅会话态，绝不改写 chatState.blocks / moduleWeights。
+  let dailyBorrowScope = 'selected';
+
+  function getDailyBorrowScope() {
+    return dailyBorrowScope === 'all' ? 'all' : 'selected';
+  }
+
+  function setDailyBorrowScope(scope) {
+    dailyBorrowScope = scope === 'all' ? 'all' : 'selected';
+    return dailyBorrowScope;
+  }
+
+  function recordCueIntoShuffleBags(chatState, cue) {
+    if (!chatState || !cue) return;
+    const items = Array.isArray(cue.items) && cue.items.length > 0 ? cue.items : [cue];
+    for (const item of items) {
+      if (!item) continue;
+      if ((item.track === 'cards' || item.kind === 'card') && item.moduleId && (item.cardId || item.id)) {
+        recordShuffleBagCard(chatState, item.moduleId, item.cardId || item.id);
+      } else if (item.track === 'slots' || item.kind === 'slot') {
+        if (item.cardId || item.id) recordRecentSlotTemplate(chatState, item.cardId || item.id);
+      } else if (item.track === 'vectors' || item.kind === 'vector') {
+        if (item.cardId || item.id) recordRecentDailyVector(chatState, item.cardId || item.id);
+      }
+      if (item.lens?.id) recordRecentDailyVector(chatState, item.lens.id);
+    }
+  }
   function snapshotCueForHistory(cue) {
     if (!cue || typeof cue !== 'object') return null;
     try {
@@ -136,32 +168,54 @@ export function createLifecycleController({
    * 手抽 / 重抽下一轮日常卡：纯预览（零副作用）后写入内存挂起槽。
    * 传入 excludeCardId 保证连续点击每次必换新卡。
    */
-  async function armNextDailyCue({ excludeCardId = null } = {}) {
+  async function armNextDailyCue({ excludeCardId = null, crossPoolBorrow = undefined, onlyModuleId = '' } = {}) {
     const runtimeData = await getRuntimeData();
     const chatState = getChatState(host);
     const globalSettings = getGlobalSettings(host);
     const previousCue = turn.getArmedDailyCue();
+    // 刷走旧卡时先写入洗牌袋，保证小池子/NSFW 一轮未走完绝不重复吐同一张。
+    if (previousCue) recordCueIntoShuffleBags(chatState, previousCue);
     // 单一事实来源：手抽一旦成功，旧的持久化待命卡立即让位，避免两颗「下轮卡」胶囊并存。
     const hadStagedCue = Boolean(chatState.stagedCue);
     if (hadStagedCue) chatState.stagedCue = null;
+    const useCrossPool = crossPoolBorrow !== undefined
+      ? crossPoolBorrow === true
+      : (dailyBorrowScope === 'all');
     const cue = previewNextDailyCue(chatState, globalSettings, runtimeData, {
       excludeCardId,
       excludeContrastId: turn.getArmedDailyCue()?.contrast?.id || null,
       probe: probeContext(host),
       arcActive: Boolean(chatState.activeArc && !chatState.activeArc.paused),
+      crossPoolBorrow: useCrossPool,
+      onlyModuleId: String(onlyModuleId || ''),
     });
     if (!cue) {
       if (hadStagedCue) saveChatState(host);
       return null;
     }
+    recordCueIntoShuffleBags(chatState, cue);
+    cue.borrowScope = onlyModuleId ? `module:${onlyModuleId}` : (useCrossPool ? 'all' : 'selected');
     if (previousCue) pushDailyPreviewHistory(previousCue);
     if (hadStagedCue) saveChatState(host);
     return turn.setArmedDailyCue(cue);
   }
 
-  function rerollArmedDailyCue() {
+  function rerollArmedDailyCue(opts = {}) {
     const current = turn.getArmedDailyCue();
-    return armNextDailyCue({ excludeCardId: current?.cardId || null });
+    return armNextDailyCue({
+      excludeCardId: current?.cardId || null,
+      crossPoolBorrow: opts.crossPoolBorrow,
+      onlyModuleId: opts.onlyModuleId || '',
+    });
+  }
+
+  function armDailyFromModule(moduleId) {
+    const current = turn.getArmedDailyCue();
+    return armNextDailyCue({
+      excludeCardId: current?.cardId || null,
+      crossPoolBorrow: true,
+      onlyModuleId: String(moduleId || ''),
+    });
   }
   const toggleDiceAutoEveryTurn = async () => {
     const result = await turn.toggleDiceAutoEveryTurn();
@@ -794,6 +848,7 @@ export function createLifecycleController({
     getArmedEventRoll, clearArmedEventRoll, stageEventRoll, rerollTopbarEventDice, toggleArmedEventRoll,
     setPlayerDiceEnabled, togglePlayerDiceEnabled, setEventDiceEnabled, toggleEventDiceEnabled,
     getArmedDailyCue, clearArmedDailyCue, cancelArmedDaily, cancelArmedRoll, armNextDailyCue, rerollArmedDailyCue,
+    getDailyBorrowScope, setDailyBorrowScope, armDailyFromModule,
     undoDailyPreview, getDailyPreviewHistory, clearDailyPreviewHistory,
     getStagedRoll, clearStagedRoll, stageDiceRoll, rerollStagedRoll,
     setDiceVisibility, rerollLastDiceForSwipe, getDiceState,

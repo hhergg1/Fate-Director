@@ -232,7 +232,7 @@ const WRITE_MAP = {
 };
 
 const DAILY_PACK_KEYS = ['customModules', 'cards', 'slots', 'furnaces', 'contrasts', 'foreshadowings', 'negatives', 'vectors'];
-const STORY_PACK_KEYS = ['customThemes', 'themeCards', 'vectors', 'skeletons', 'blueprints', 'twists', 'endingTones', 'gravityRefs'];
+const STORY_PACK_KEYS = ['customThemes', 'themeCards', 'vectors', 'skeletons', 'blueprints', 'twists', 'endingTones', 'gravityRefs', 'customSubplots'];
 
 const FILTERS = [
   { id: 'all', label: '全部' },
@@ -2468,7 +2468,7 @@ function packSectionRows(pack) {
   const daily = obj(pack?.daily);
   const story = obj(pack?.storyArc);
   const dailyLabels = { customModules: '自定义大类', cards: '日常卡', slotTables: '隔离词表', slots: '槽位模板', furnaces: '灵感熔炉', contrasts: '错频对撞', foreshadowings: '分支伏笔', negatives: '导演减法', vectors: '日常叙事镜头' };
-  const storyLabels = { customThemes: '故事链题材', themeCards: '题材卡', vectors: '镜头维度/词条', skeletons: '结构骨架', blueprints: '一键蓝图', twists: '分阶段暗牌', endingTones: '尾声风味', gravityRefs: '主轴参考' };
+  const storyLabels = { customThemes: '故事链题材', themeCards: '题材卡', vectors: '镜头维度/词条', skeletons: '结构骨架', blueprints: '一键蓝图', twists: '分阶段暗牌', endingTones: '尾声风味', gravityRefs: '主轴参考', customSubplots: '自定义暗线卡' };
   for (const k of DAILY_PACK_KEYS) {
     const n = k === 'slotTables' ? Object.keys(obj(daily[k])).length : arr(daily[k]).length;
     if (n) rows.push({ key: `daily.${k}`, label: dailyLabels[k] || k, count: n });

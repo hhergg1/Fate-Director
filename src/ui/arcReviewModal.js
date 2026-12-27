@@ -4,22 +4,26 @@
  * 只做纯本地编辑：主线、题材增删 / 主辅切换、每节临时焦点、暗牌窥视 / 移除。
  * 零 AI 生成、零单节重写、零网络请求。所有修改即时落盘并重算派生字段。
  */
-import { saveChatState } from '../storage.js';
+import { saveChatState, saveGlobalSettings } from '../storage.js';
+import { invalidateLexiconCache } from '../core/lexiconRegistry.js';
+import { createDefaultLocalPack, normalizeCustomSubplot } from '../core/workshopModel.js';
 import {
   APP_DISPLAY_NAME,
   ARC_PACE_COPY,
   ARC_REMIND_QUICK_VALUES,
+  LOCAL_USER_PACK_ID,
   formatRemindHint,
 } from '../constants.js';
 import {
   ARC_REMIND_INTERVAL_DEFAULT,
+  FORESHADOW_NOTE_SOFT_HINT_CHARS,
   MAX_FORESHADOW_NOTES,
-  MAX_FORESHADOW_NOTE_CHARS,
   appendForeshadowNote,
   normalizeArcRemindInterval,
   normalizeForeshadowNotes,
   removeForeshadowNote,
   setForeshadowNoteResolved,
+  updateForeshadowNote,
 } from '../core/schema.js';
 import {
   SUB_STATE_ICONS,
@@ -34,12 +38,14 @@ import {
 import { VALVE_LABELS, resolveDailyValveMode } from '../engines/arc/arcOrchestration.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
 import { attachDesktopWindow } from './windowManager.js';
-import { escapeHtml, bindEscapeToClose } from './dom.js';
+import { escapeHtml, bindEscapeToClose, showToastMessage } from './dom.js';
 import {
   attachSafeTextDelegation,
   bindMobileKeyboardGuard,
+  bindSafeTextInput,
   preserveScrollPositions,
 } from './domUtils.js';
+import { createDebouncedDraftSaver, loadDraft, clearDraft } from './draftStorage.js';
 
 const ENDING_LABELS = {
   return_normal: '🌿 落定归常',
@@ -84,9 +90,94 @@ export function createArcReviewModal({
   let outsideUnsubscribe = null;
   let keyboardGuard = null;
   let safeTextGuard = null;
+  let memoInputGuard = null;
+  let memoEditGuard = null;
+  let editingMemoId = '';
+  let subplotLibOpen = false;
   let twistRevealed = false;
   let escapeUnsubscribe = null;
   let busy = false;
+  const getChatId = () => {
+    try { return host?.getContext?.()?.chatId || 'default'; } catch { return 'default'; }
+  };
+  const memoDraftSaver = createDebouncedDraftSaver(getChatId, 'arc_review_memo', 200);
+
+  function ensureLocalSubplotList(gs) {
+    if (!gs || typeof gs !== 'object') return [];
+    if (!gs.workshop || typeof gs.workshop !== 'object') {
+      gs.workshop = { packs: [createDefaultLocalPack()], officialOverrides: { daily: {}, storyArc: {} }, disabledIds: { daily: [], storyArc: [] } };
+    }
+    if (!Array.isArray(gs.workshop.packs)) gs.workshop.packs = [];
+    let local = gs.workshop.packs.find((p) => p && (p.packId === LOCAL_USER_PACK_ID || p.isBuiltinLocal === true));
+    if (!local) {
+      local = createDefaultLocalPack();
+      gs.workshop.packs.unshift(local);
+    }
+    if (!local.storyArc || typeof local.storyArc !== 'object') local.storyArc = {};
+    if (!Array.isArray(local.storyArc.customSubplots)) local.storyArc.customSubplots = [];
+    return local.storyArc.customSubplots;
+  }
+
+  function listCustomSubplots(gs) {
+    const out = [];
+    const seen = new Set();
+    const packs = Array.isArray(gs?.workshop?.packs) ? gs.workshop.packs : [];
+    for (const p of packs) {
+      if (!p || p.enabled === false) continue;
+      for (const raw of Array.isArray(p?.storyArc?.customSubplots) ? p.storyArc.customSubplots : []) {
+        const sp = normalizeCustomSubplot(raw);
+        if (sp && !seen.has(sp.id)) {
+          seen.add(sp.id);
+          out.push(sp);
+        }
+      }
+    }
+    return out;
+  }
+
+  function saveSubplotCard(text) {
+    const content = String(text || '').replace(/\r\n?/g, '\n').trim();
+    if (!content) return false;
+    const { globalSettings } = readState();
+    const list = ensureLocalSubplotList(globalSettings);
+    if (list.some((x) => x && String(x.content || '').trim() === content)) {
+      showToastMessage('暗线库中已有相同内容');
+      return false;
+    }
+    const card = {
+      id: `sp_${Date.now().toString(36)}_${list.length + 1}`,
+      title: content.replace(/\s+/g, ' ').slice(0, 18),
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    list.push(card);
+    saveGlobalSettings(host);
+    invalidateLexiconCache();
+    onStateChanged?.();
+    showToastMessage('⭐ 已存入暗线常用卡库');
+    return true;
+  }
+
+  function deleteSubplotCard(cardId) {
+    const { globalSettings } = readState();
+    const packs = Array.isArray(globalSettings?.workshop?.packs) ? globalSettings.workshop.packs : [];
+    let removed = false;
+    for (const p of packs) {
+      const list = p?.storyArc?.customSubplots;
+      if (!Array.isArray(list)) continue;
+      const idx = list.findIndex((x) => x && x.id === cardId);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+        removed = true;
+      }
+    }
+    if (removed) {
+      saveGlobalSettings(host);
+      invalidateLexiconCache();
+      onStateChanged?.();
+      render();
+    }
+  }
 
   function readState() {
     const globalSettings = typeof getGlobalSettings === 'function' ? getGlobalSettings() || {} : {};
@@ -104,6 +195,13 @@ export function createArcReviewModal({
     keyboardGuard = null;
     safeTextGuard?.destroy?.();
     safeTextGuard = null;
+    memoInputGuard?.destroy?.();
+    memoInputGuard = null;
+    memoEditGuard?.destroy?.();
+    memoEditGuard = null;
+    editingMemoId = '';
+    subplotLibOpen = false;
+    memoDraftSaver.flush();
     busy = false;
     twistRevealed = false;
     reviewWindow?.destroy?.();
@@ -182,6 +280,24 @@ export function createArcReviewModal({
     });
     if (next.length === normalizeForeshadowNotes(arc.foreshadowNotes).length) return;
     mutateArc(arc, (target) => { target.foreshadowNotes = next; });
+    clearDraft(getChatId(), 'arc_review_memo');
+    memoDraftSaver.cancel();
+    saveChatState(host);
+    onStateChanged?.();
+    render();
+  }
+
+  function updateReviewMemo(id, nextText) {
+    if (isLocked()) return;
+    const { chatState } = readState();
+    const arc = chatState.activeArc;
+    if (!arc) return;
+    const cleaned = String(nextText || '').replace(/\r\n?/g, '\n').trim();
+    if (!cleaned) return;
+    mutateArc(arc, (target) => {
+      target.foreshadowNotes = updateForeshadowNote(target.foreshadowNotes, id, cleaned);
+    });
+    editingMemoId = '';
     saveChatState(host);
     onStateChanged?.();
     render();
@@ -376,42 +492,71 @@ export function createArcReviewModal({
           <section class="fd-card fd-review-memo-card" id="fd_review_memo_card">
             <div class="fd-card-title">
               <span>🌊 暗线与伏笔备忘（${notes.length}/${MAX_FORESHADOW_NOTES}）</span>
-              <span class="fd-muted-note">≤${MAX_FORESHADOW_NOTE_CHARS} 字 / 条 · 已回收条目自动停止注入</span>
+              <span class="fd-muted-note">不限字数 · 已回收自动停止注入</span>
             </div>
-            <div class="fd-review-memo-add">
-              <input type="text" class="fd-input" id="fd_review_memo_input" maxlength="${MAX_FORESHADOW_NOTE_CHARS}" placeholder="输入一条暗线或伏笔备忘（≤${MAX_FORESHADOW_NOTE_CHARS} 字）"${locked || notes.length >= MAX_FORESHADOW_NOTES ? ' disabled' : ''}>
-              <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_review_memo_add" ${locked || notes.length >= MAX_FORESHADOW_NOTES ? 'disabled' : ''}>＋ 添加</button>
+            <div class="fd-review-memo-add fd-review-memo-add-multi">
+              <textarea class="fd-input fd-textarea fd-memo-textarea" id="fd_review_memo_input" rows="2" placeholder="自由写下暗线或伏笔备忘（不限字数，支持多行；未提交自动暂存草稿）"${locked || notes.length >= MAX_FORESHADOW_NOTES ? ' disabled' : ''}>${escapeHtml(loadDraft(getChatId(), 'arc_review_memo'))}</textarea>
+              <div class="fd-review-memo-toolbar">
+                <span class="fd-muted-note" id="fd_review_memo_count">已写 ${Array.from(loadDraft(getChatId(), 'arc_review_memo')).length} 字 · 不限字数</span>
+                <div class="fd-review-memo-btns">
+                  <button type="button" class="fd-btn fd-mini-chip" id="fd_review_subplot_lib_toggle" aria-expanded="${subplotLibOpen ? 'true' : 'false'}"${locked ? ' disabled' : ''}>📚 暗线库选用 (${listCustomSubplots(globalSettings).length})</button>
+                  <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_review_memo_add" ${locked || notes.length >= MAX_FORESHADOW_NOTES ? 'disabled' : ''}>＋ 添加暗线</button>
+                </div>
+              </div>
+              ${subplotLibOpen ? `
+              <div class="fd-subplot-lib" id="fd_review_subplot_lib">
+                ${(() => {
+                  const cards = listCustomSubplots(globalSettings);
+                  if (!cards.length) return '<div class="fd-muted-note">暂无常用暗线卡。在下方已建暗线点「⭐ 存为暗线卡」即可跨聊天复用。</div>';
+                  return cards.map((sp) => `
+                    <div class="fd-subplot-lib-item" data-fd-subplot-id="${escapeHtml(sp.id)}">
+                      <button type="button" class="fd-subplot-lib-pick" data-fd-subplot-pick="${escapeHtml(sp.id)}" title="点击填入或追加至当前聊天">${escapeHtml(sp.title)}：${escapeHtml(sp.content.slice(0, 60))}${sp.content.length > 60 ? '…' : ''}</button>
+                      <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-subplot-del="${escapeHtml(sp.id)}" title="从暗线库删除" aria-label="删除暗线卡">✕</button>
+                    </div>`).join('');
+                })()}
+              </div>` : ''}
             </div>
             <div class="fd-review-memo-list">
               ${notes.length === 0
                 ? '<div class="fd-muted-note">暂无备忘。前期记下想埋的暗线，后期自然会提醒 AI 顺势回收。</div>'
-                : notes.map((note) => `
+                : notes.map((note) => editingMemoId === note.id ? `
+                  <div class="fd-review-memo-item fd-editing" data-fd-review-memo-item="${escapeHtml(note.id)}">
+                    <textarea class="fd-input fd-textarea fd-memo-edit-area" id="fd_review_memo_edit_${escapeHtml(note.id)}" data-fd-review-memo-edit-input="${escapeHtml(note.id)}" rows="3">${escapeHtml(note.text)}</textarea>
+                    <div class="fd-review-memo-edit-actions">
+                      <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-review-memo-edit-cancel="${escapeHtml(note.id)}">取消</button>
+                      <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-review-memo-edit-save="${escapeHtml(note.id)}">保存修改</button>
+                    </div>
+                  </div>` : `
                   <div class="fd-review-memo-item${note.resolved ? ' fd-resolved' : ''}" data-fd-review-memo-item="${escapeHtml(note.id)}">
                     <label class="fd-review-memo-check">
                       <input type="checkbox" data-fd-review-memo-resolve="${escapeHtml(note.id)}"${note.resolved ? ' checked' : ''}${locked ? ' disabled' : ''}>
-                      <span>${escapeHtml(note.text)}</span>
+                      <span class="fd-review-memo-text">${escapeHtml(note.text)}</span>
                     </label>
-                    <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-review-memo-remove="${escapeHtml(note.id)}" aria-label="删除备忘"${locked ? ' disabled' : ''}>✕</button>
+                    <div class="fd-review-memo-item-ops">
+                      <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-review-memo-edit="${escapeHtml(note.id)}" title="原位编辑暗线"${locked ? ' disabled' : ''}>✏️ 编辑</button>
+                      <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-review-memo-star="${escapeHtml(note.id)}" title="存为跨聊天常用暗线卡"${locked ? ' disabled' : ''}>⭐ 存卡</button>
+                      <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-review-memo-remove="${escapeHtml(note.id)}" aria-label="删除备忘"${locked ? ' disabled' : ''}>✕</button>
+                    </div>
                   </div>`).join('')}
             </div>
-            <div class="fd-muted-note">前期作为存根防忘，高潮与尾声自动提醒 AI 顺势回收。</div>
+            <div class="fd-muted-note">提示：单条超 ${FORESHADOW_NOTE_SOFT_HINT_CHARS} 字时仅截断报告摘要，注入主 Prompt 仍保持完整文本。</div>
           </section>
 
           <section class="fd-card">
             <div class="fd-card-title">
-              <span>🎭 题材模块（1–5 个 · ${themeCount} 个已选 · ${primaryCount} 个主核）</span>
-              <span class="fd-muted-note">★ 主核用于切入与落子主干；☆ 风味负责反饥饿轮转与质感副卡</span>
+              <span>🎭 题材模块（至少 1 个，不限上限 · 已选 ${themeCount} 个 · ${primaryCount} 个主核）</span>
+              <span class="fd-muted-note">★ 主核用于切入与落子主干（1–2 个）；☆ 风味负责反饥饿轮转与质感副卡</span>
             </div>
             <div class="fd-review-theme-list">
               ${(arc.selectedThemes || []).map((theme, index) => themeChipHtml(theme, index, themeCount, lexicon, arc, locked)).join('')}
             </div>
             <div class="fd-row" style="justify-content:flex-start;gap:4px;">
-              <select class="fd-input" id="fd_review_add_theme" style="flex:1;min-width:0;" ${themeCount >= 5 || addableModules.length === 0 || locked ? 'disabled' : ''}>
-                ${themeCount >= 5
-                  ? '<option value="">已选满 5 个题材</option>'
+              <select class="fd-input" id="fd_review_add_theme" style="flex:1;min-width:0;" ${addableModules.length === 0 || locked ? 'disabled' : ''}>
+                ${addableModules.length === 0
+                  ? '<option value="">已全部添加</option>'
                   : addableModules.map((mod) => `<option value="${escapeHtml(mod.id)}">${escapeHtml(mod.id)} ${escapeHtml(mod.name || mod.id)}</option>`).join('')}
               </select>
-              <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_review_add_theme_btn" ${themeCount >= 5 || addableModules.length === 0 || locked ? 'disabled' : ''}>＋ 添加题材</button>
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" id="fd_review_add_theme_btn" ${addableModules.length === 0 || locked ? 'disabled' : ''}>＋ 添加题材</button>
             </div>
             <div class="fd-muted-note">运行中增删题材会即时重算语义域、烈度与饥饿轮转，并在必要时为当前节重新预抽手牌。</div>
           </section>
@@ -478,7 +623,7 @@ export function createArcReviewModal({
 
   function applyThemes(arc, nextThemes) {
     mutateArc(arc, (target) => {
-      target.selectedThemes = nextThemes.slice(0, 5).map((theme) => ({ id: theme.id, primary: theme.primary === true }));
+      target.selectedThemes = nextThemes.map((theme) => ({ id: theme.id, primary: theme.primary === true }));
       let primaries = 0;
       for (const theme of target.selectedThemes) {
         if (theme.primary) {
@@ -576,7 +721,7 @@ export function createArcReviewModal({
         if (!id) return;
         const { chatState, lexicon } = readState();
         const arc = chatState.activeArc;
-        if (!arc || (arc.selectedThemes || []).length >= 5) return;
+        if (!arc) return;
         const next = [...(arc.selectedThemes || []).map((theme) => ({ ...theme })), { id, primary: false }];
         if (!next.some((theme) => theme.primary)) next[next.length - 1].primary = true;
         applyThemes(arc, next);
@@ -622,19 +767,77 @@ export function createArcReviewModal({
       if (root.querySelector('#fd_review_memo_card')) root.querySelector('#fd_review_memo_input')?.focus?.();
     };
     root.querySelector('#fd_review_memo_add')?.addEventListener('click', addMemo);
-    root.querySelector('#fd_review_memo_input')?.addEventListener('keydown', (e) => {
-      if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) {
-        e.stopPropagation?.();
-        return;
-      }
-      e.stopPropagation?.();
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      addMemo();
+    root.querySelector('#fd_review_subplot_lib_toggle')?.addEventListener('click', () => {
+      subplotLibOpen = !subplotLibOpen;
+      render();
     });
+    for (const pickBtn of root.querySelectorAll('[data-fd-subplot-pick]')) {
+      pickBtn.addEventListener('click', () => {
+        const spId = pickBtn.getAttribute('data-fd-subplot-pick');
+        const card = listCustomSubplots(readState().globalSettings).find((x) => x.id === spId);
+        if (!card) return;
+        const notes = normalizeForeshadowNotes(readState().chatState?.activeArc?.foreshadowNotes);
+        if (notes.length < MAX_FORESHADOW_NOTES) {
+          addReviewMemo(card.content);
+        } else {
+          const input = root.querySelector('#fd_review_memo_input');
+          if (input) input.value = card.content;
+          memoDraftSaver.schedule(card.content);
+          showToastMessage('已达当前暗线条数上限，已填入输入框');
+        }
+      });
+    }
+    for (const delBtn of root.querySelectorAll('[data-fd-subplot-del]')) {
+      delBtn.addEventListener('click', () => deleteSubplotCard(delBtn.getAttribute('data-fd-subplot-del')));
+    }
+    memoInputGuard?.destroy?.();
+    memoInputGuard = null;
+    const memoInputEl = root.querySelector('#fd_review_memo_input');
+    if (memoInputEl) {
+      memoInputGuard = bindSafeTextInput(memoInputEl, {
+        onValue: (val) => {
+          const countEl = root.querySelector('#fd_review_memo_count');
+          if (countEl) countEl.textContent = `已写 ${Array.from(val).length} 字 · 不限字数`;
+          memoDraftSaver.schedule(val);
+        },
+        allowEscape: true,
+      });
+    }
+    memoEditGuard?.destroy?.();
+    memoEditGuard = null;
+    const memoEditEl = editingMemoId ? root.querySelector(`[data-fd-review-memo-edit-input="${editingMemoId}"]`) : null;
+    if (memoEditEl) {
+      memoEditGuard = bindSafeTextInput(memoEditEl, { allowEscape: true });
+    }
     for (const checkbox of root.querySelectorAll('[data-fd-review-memo-resolve]')) {
       checkbox.addEventListener('change', (e) => {
         setReviewMemoResolved(checkbox.getAttribute('data-fd-review-memo-resolve'), e.target.checked === true);
+      });
+    }
+    for (const button of root.querySelectorAll('[data-fd-review-memo-edit]')) {
+      button.addEventListener('click', () => {
+        editingMemoId = button.getAttribute('data-fd-review-memo-edit') || '';
+        render();
+      });
+    }
+    for (const button of root.querySelectorAll('[data-fd-review-memo-edit-cancel]')) {
+      button.addEventListener('click', () => {
+        editingMemoId = '';
+        render();
+      });
+    }
+    for (const button of root.querySelectorAll('[data-fd-review-memo-edit-save]')) {
+      button.addEventListener('click', () => {
+        const id = button.getAttribute('data-fd-review-memo-edit-save');
+        const area = root.querySelector(`[data-fd-review-memo-edit-input="${id}"]`);
+        if (area) updateReviewMemo(id, area.value);
+      });
+    }
+    for (const button of root.querySelectorAll('[data-fd-review-memo-star]')) {
+      button.addEventListener('click', () => {
+        const id = button.getAttribute('data-fd-review-memo-star');
+        const note = normalizeForeshadowNotes(readState().chatState?.activeArc?.foreshadowNotes).find((n) => n.id === id);
+        if (note && saveSubplotCard(note.text)) render();
       });
     }
     for (const button of root.querySelectorAll('[data-fd-review-memo-remove]')) {

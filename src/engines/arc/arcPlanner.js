@@ -71,13 +71,13 @@ function normalizeThemes(raw, lexicon) {
     const item = list[i];
     const id = typeof item === 'string' ? item : (item && typeof item === 'object' ? item.id : '');
     if (typeof id !== 'string' || !isAnyStoryThemeId(id) || !idx.moduleById.has(id)) {
-      throw new ArcSetupError('themes', '题材必须来自当前词库（1–5 个）。');
+      throw new ArcSetupError('themes', '题材必须来自当前词库（至少 1 个）。');
     }
     if (out.some((theme) => theme.id === id)) throw new ArcSetupError('themes', '同一题材不能重复选择。');
     const primary = typeof item === 'string' ? i === 0 : item.primary === true;
     out.push({ id, primary });
   }
-  if (out.length < 1 || out.length > 5) throw new ArcSetupError('themes', '必须选择 1–5 个题材。');
+  if (out.length < 1) throw new ArcSetupError('themes', '至少需要选择 1 个题材。');
   const primaryCount = out.filter((theme) => theme.primary).length;
   if (primaryCount < 1 || primaryCount > 2) throw new ArcSetupError('themes', '必须指定 1–2 个主核题材。');
   return out;

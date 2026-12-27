@@ -135,7 +135,20 @@ export function enforceReportByteBudget(report, maxBytes = REPORT_BYTE_BUDGET) {
   stepCompress(out);
   if (reportByteLength(out) <= budget) return out;
 
-  // 2) 先舍低价值字段，再舍 X-Ray；总令与段摘要保留。
+  // 2) 长暗线 / 摘要安全截断：确保落盘 report 永不因无上限暗线突破 4096B。
+  if (Array.isArray(out.foreshadowNotes)) {
+    out.foreshadowNotes = out.foreshadowNotes.map((note) => {
+      if (!note || typeof note !== 'object') return note;
+      const raw = String(note.text || '');
+      return { ...note, text: raw.length > 80 ? `${truncateChars(raw, 80)}…` : raw };
+    });
+  }
+  if (typeof out.foreshadowSummary === 'string' && out.foreshadowSummary.length > 80) {
+    out.foreshadowSummary = `${truncateChars(out.foreshadowSummary, 80)}…`;
+  }
+  if (reportByteLength(out) <= budget) return out;
+
+  // 3) 先舍低价值字段，再舍 X-Ray；总令与段摘要保留。
   delete out.dailyItems;
   delete out.dailyDecisionMeta;
   if (out.deliveryCheck) {

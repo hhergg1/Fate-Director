@@ -113,8 +113,10 @@ export function previewNextDailyCue(chatState, globalSettings, runtimeData, opti
     forceTrigger: true,
     noSeeds: true,
     valveMode: options.valveMode || 'open',
-    excludeCardIds: options.excludeCardId ? [options.excludeCardId] : null,
+    excludeCardIds: options.excludeCardId ? [options.excludeCardId] : (Array.isArray(options.excludeCardIds) ? options.excludeCardIds : null),
     excludeContrastId: options.excludeContrastId || null,
+    crossPoolBorrow: options.crossPoolBorrow === true,
+    onlyModuleId: options.onlyModuleId || '',
     // 手抽永远要有可见结果：6 轨全未中时按概率加权保底抽中 1 轨。
     guarantee: true,
   });
@@ -158,6 +160,8 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
     rng: options.rng || Math.random,
     forceTrigger: Boolean(options.forceTrigger),
     excludeCardIds: options.excludeCardIds || null,
+    crossPoolBorrow: options.crossPoolBorrow === true,
+    onlyModuleId: options.onlyModuleId || '',
     noSeeds: Boolean(options.noSeeds),
     excludeContrastId: options.excludeContrastId || null,
     guarantee: Boolean(options.guarantee),

@@ -2995,10 +2995,22 @@
 }
 
 @media (max-width: 768px) {
-  /* 手机端：不渲染桌面窗口把手、缩放手柄和标题栏缩放控件；沿用原有全屏/抽屉布局。 */
-  .fw-scale-quick,
+  /* 手机端：不渲染桌面窗口把手与缩放手柄；保留紧凑可触达的 A- / % / A+ 字号调节。 */
   .fw-win-reset,
   .fw-win-resize-handle { display: none !important; }
+  .fw-scale-quick {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+  .fw-scale-quick .fw-scale-btn {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
   .fw-win.fw-win-attached { position: static !important; }
   .fd-modal-backdrop.fw-win-backdrop-docked,
   .fd-prompt-inspector-backdrop.fw-win-backdrop-docked {
@@ -4424,4 +4436,304 @@ mark.fd-ws-trial-word { background: rgba(250, 204, 21, .3); color: inherit; bord
   border-color: var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff)) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff)) 45%, transparent);
   transition: box-shadow 260ms ease, border-color 260ms ease;
+}
+
+/* ---------- Wave B：日常微导演直观单卡控制区 & 同向单条浓度滑块 ---------- */
+.fd-daily-control-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 8px 6px;
+  border: 1px solid var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  border-radius: 8px;
+  background: var(--fd-surface, rgba(255, 255, 255, 0.04));
+  color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
+  min-width: 0;
+}
+.fd-daily-divider {
+  height: 1px;
+  width: 100%;
+  background: var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  opacity: 0.65;
+}
+.fd-daily-gate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.fd-daily-ratio-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.fd-ratio-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.fd-ratio-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.fd-ratio-readout {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  background: var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
+  color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
+  font-size: calc(10px * var(--fw-font-scale, 1));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fd-ratio-slider-row .fd-ratio-slider::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff)) 0%,
+    var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff)) var(--fd-fill, 20%),
+    color-mix(in srgb, var(--SmartThemeBorderColor, var(--fd-border, #3b4252)) 65%, transparent) var(--fd-fill, 20%),
+    color-mix(in srgb, var(--SmartThemeBorderColor, var(--fd-border, #3b4252)) 65%, transparent) 100%
+  );
+}
+/* 20% 默认刻度标：双沿微凸 + 高对比，避免被滑块圆点遮盖 */
+.fd-ratio-slider-row .fw-range-tick {
+  z-index: 3;
+  height: 18px;
+  min-height: 18px;
+  width: 4px;
+  min-width: 4px;
+  background-color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
+  border: 1px solid var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
+  pointer-events: auto;
+}
+.fd-ratio-slider-row .fw-range-tick::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translateX(-50%) rotate(45deg);
+  background-color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
+  border: 1px solid var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
+  border-radius: 1px;
+}
+
+/* ---------- Wave B：悬浮条跨池借抽条（不挤动第 1 行按钮） ---------- */
+.fd-borrow-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+  min-width: 0;
+}
+.fd-borrow-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.fd-borrow-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  background: var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
+  color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
+  border-radius: 999px;
+  padding: 2px 7px;
+  min-height: 22px;
+  font: inherit;
+  font-size: calc(10px * var(--fw-font-scale, 1));
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fd-borrow-chip.fd-active {
+  border-color: var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff));
+  background: var(--fd-accent-soft, rgba(124, 156, 255, 0.2));
+  font-weight: 700;
+}
+.fd-borrow-mod-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px 6px;
+  margin-bottom: 4px;
+  border: 1px dashed var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  border-radius: 6px;
+  background: var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
+}
+
+/* ---------- Wave B：暗线无上限编辑 & 常用暗线库 ---------- */
+.fd-review-memo-add-multi {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fd-memo-textarea,
+.fd-memo-edit-area {
+  width: 100%;
+  min-height: 54px;
+  resize: vertical;
+  line-height: 1.45;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+.fd-review-memo-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fd-review-memo-btns,
+.fd-review-memo-item-ops,
+.fd-review-memo-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.fd-review-memo-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.fd-review-memo-item.fd-editing {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+.fd-subplot-lib {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px dashed var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  border-radius: 6px;
+  background: var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
+  touch-action: pan-y;
+}
+.fd-subplot-lib-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.fd-subplot-lib-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  border: 1px solid var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  border-radius: 6px;
+  background: var(--fd-surface, rgba(255, 255, 255, 0.04));
+  color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
+  padding: 4px 7px;
+  font: inherit;
+  font-size: calc(11px * var(--fw-font-scale, 1));
+  line-height: 1.35;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Wave B：常驻织招入口 / 副招独立控牌 / 手动自选面板 ---------- */
+.fd-hand-bubble-empty {
+  width: auto !important;
+  padding: 0 7px !important;
+  border-radius: 999px !important;
+  font-size: 11px !important;
+  white-space: nowrap;
+}
+.fd-hand-secondary-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+.fd-hand-secondary-ops .fd-btn {
+  min-height: 22px;
+  padding: 1px 6px;
+  font-size: calc(10px * var(--fw-font-scale, 1));
+}
+.fd-manual-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 7px;
+  margin-bottom: 6px;
+  border: 1px solid var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  border-radius: 7px;
+  background: var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
+  color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
+}
+.fd-manual-picker-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.fd-manual-search {
+  flex: 1 1 100px;
+  min-width: 80px;
+  padding: 2px 6px;
+  min-height: 26px;
+  font-size: calc(11px * var(--fw-font-scale, 1));
+}
+.fd-manual-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+.fd-manual-pick-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  border-radius: 6px;
+  background: var(--fd-surface, rgba(255, 255, 255, 0.04));
+  font-size: calc(11px * var(--fw-font-scale, 1));
+  line-height: 1.35;
+}
+.fd-manual-pick-text { flex: 1 1 auto; min-width: 0; word-break: break-word; }
+.fd-manual-pick-ops { display: inline-flex; gap: 3px; flex: 0 0 auto; }
+.fd-manual-compat {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 1px solid var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff));
+  color: var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff));
+  font-size: calc(9.5px * var(--fw-font-scale, 1));
+  margin-left: 3px;
+}
+.fd-manual-custom-move {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
 }

@@ -500,7 +500,7 @@ test('v71-UI-4 权重锁：拦截比例尺/口味胶囊/模块权重，但放行
     click(lockBtn);
     assert.equal(ui.gs.dailyWeightsLocked, true);
     assert.equal(ui.host.extensionSettings.fate_director.dailyWeightsLocked, true, '锁态应持久化到扩展设置');
-    assert.equal(lockBtn.textContent, '🔒 权重已锁');
+    assert.equal(lockBtn.textContent, '🛡️ 权重已锁');
     assert.equal(lockBtn.getAttribute('aria-pressed'), 'true');
 
     // 口味胶囊被拦截。

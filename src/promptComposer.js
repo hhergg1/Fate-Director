@@ -93,7 +93,7 @@ function unresolvedForeshadowTexts(arcDecision) {
   const notes = Array.isArray(arcDecision?.foreshadowNotes) ? arcDecision.foreshadowNotes : [];
   return notes
     .filter((note) => note && note.resolved !== true && String(note.text || '').trim())
-    .map((note) => oneLine(note.text, 30));
+    .map((note) => oneLine(note.text, 20000));
 }
 
 const ONION_EVENT_ARBITRATION = '⚖️ 层级裁决：事件骰与暗牌只决定阶段盈亏与烈度，不得提前清零尚未到尾声的主线悬念；高潮可亮出局部筹码或揭开更深一层。';

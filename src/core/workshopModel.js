@@ -29,7 +29,7 @@ export const DAILY_PACK_KEYS = Object.freeze([
 ]);
 export const STORY_PACK_KEYS = Object.freeze([
   'customThemes', 'themeCards', 'vectors', 'skeletons',
-  'blueprints', 'twists', 'endingTones', 'gravityRefs',
+  'blueprints', 'twists', 'endingTones', 'gravityRefs', 'customSubplots',
 ]);
 
 const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -477,6 +477,18 @@ export function normalizeStoryGravityRef(raw, index = 0) {
   return { id, group, groupName: str(raw.groupName, 40) || '自定义参考', text: str(raw.text, 200) };
 }
 
+export function normalizeCustomSubplot(raw, index = 0) {
+  if (!isObj(raw)) return null;
+  const content = typeof raw.content === 'string'
+    ? raw.content.replace(/\r\n?/g, '\n').trim().slice(0, 20000)
+    : (typeof raw.text === 'string' ? raw.text.replace(/\r\n?/g, '\n').trim().slice(0, 20000) : '');
+  if (!content) return null;
+  const id = str(raw.id, 48).trim() || `sp_${index + 1}_${Date.now().toString(36)}`;
+  const title = str(raw.title, 80).trim() || content.replace(/\s+/g, ' ').slice(0, 18);
+  const createdAt = typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt.slice(0, 40) : '';
+  return { id, title, content, createdAt };
+}
+
 export function normalizeStoryPackSection(rawValue) {
   const raw = isObj(rawValue) ? rawValue : {};
   const customThemes = [];
@@ -527,7 +539,13 @@ export function normalizeStoryPackSection(rawValue) {
     const g = normalizeStoryGravityRef(x, i);
     if (g) gravityRefs.push(g);
   });
-  return { customThemes, themeCards, vectors, skeletons, blueprints, twists, endingTones, gravityRefs };
+  const customSubplots = [];
+  asArr(raw.customSubplots).forEach((x, i) => {
+    if (customSubplots.length >= 200) return;
+    const sp = normalizeCustomSubplot(x, i);
+    if (sp && !customSubplots.some((y) => y.id === sp.id)) customSubplots.push(sp);
+  });
+  return { customThemes, themeCards, vectors, skeletons, blueprints, twists, endingTones, gravityRefs, customSubplots };
 }
 
 // ---------- Pack / Workshop ----------

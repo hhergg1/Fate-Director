@@ -554,6 +554,9 @@ export function getArcHandCardIds(hand) {
 
 function handModulesCompatible(activeArc, hand, lexicon) {
   if (!hand) return false;
+  if (hand.manualOverride === true && (hand.primaryCard?.text || hand.primaryCard?.id)) {
+    return true;
+  }
   const idx = getLexiconIndex(lexicon);
   const allowed = new Set((activeArc.selectedThemes || []).map((theme) => theme.id));
   const modules = [hand.primaryCard?.moduleId, hand.secondaryCard?.moduleId].filter(Boolean);
@@ -719,6 +722,140 @@ export function rerollHandLensOnly(activeArc, lexicon, options = {}) {
     vectorCard,
     twistAction: old.twistAction || null,
     locked: old.locked === true,
+    manualOverride: old.manualOverride === true,
+  };
+  activeArc.pendingHand = hand;
+  return hand;
+}
+
+/**
+ * Wave B：只重抽「双材副招（secondaryCard）」，保留主招、镜头、暗牌动作与锁牌态。
+ * 优先排除当前副招与主招 ID；不改变已选主题、相位与节拍。
+ */
+export function rerollHandSecondaryMoveOnly(activeArc, lexicon, options = {}) {
+  if (!activeArc) return null;
+  const opts = options && typeof options === 'object' ? options : {};
+  const state = resolveArcSubState(activeArc);
+  const old = activeArc.pendingHand;
+  if (!old || !old.primaryCard) return null;
+  const stage = clampInt(activeArc.stageIndex, 0, Math.max(0, (activeArc.beats?.length || 1) - 1), 0);
+  const beat = activeArc.beats?.[stage] || activeArc.beats?.[0];
+  if (!beat) return null;
+  const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+  const idx = getLexiconIndex(lexicon);
+  const usedWordIds = uniqueIds(activeArc.usedWordIds || []);
+  const excludeIds = [
+    ...(old.primaryCard?.id ? [old.primaryCard.id] : []),
+    ...(old.secondaryCard?.id ? [old.secondaryCard.id] : []),
+    ...(Array.isArray(opts.excludeCardIds) ? opts.excludeCardIds : []),
+  ];
+  const selectedIds = (activeArc.selectedThemes || []).map((t) => t.id).filter((id) => idx.moduleById.has(id));
+  const poolModuleIds = selectedIds.length > 0 ? selectedIds : idx.modules.map((m) => m.id);
+  const otherModules = poolModuleIds.filter((id) => id !== old.primaryCard?.moduleId);
+  const pickPool = otherModules.length > 0 ? otherModules : poolModuleIds;
+  let secondaryCard = null;
+  const shuffled = pickPool.slice();
+  if (shuffled.length > 1) {
+    const startIdx = Math.floor(rng() * shuffled.length) % shuffled.length;
+    shuffled.push(...shuffled.splice(0, startIdx));
+  }
+  for (const modId of shuffled) {
+    const mod = idx.moduleById.get(modId);
+    if (!mod) continue;
+    secondaryCard = pickCardForModule(mod, beat.phase, usedWordIds, excludeIds, rng);
+    if (secondaryCard) break;
+  }
+  if (!secondaryCard) {
+    for (const modId of shuffled) {
+      const mod = idx.moduleById.get(modId);
+      if (!mod) continue;
+      secondaryCard = pickCardForModule(mod, beat.phase, [], old.secondaryCard?.id ? [old.secondaryCard.id] : [], rng);
+      if (secondaryCard) break;
+    }
+  }
+  if (!secondaryCard) return null;
+  const hand = {
+    handId: makeHandId(activeArc, old.subState || state, old.primaryCard, secondaryCard, old.vectorCard, old.twistAction),
+    subState: old.subState || state,
+    primaryCard: old.primaryCard,
+    secondaryCard,
+    vectorCard: old.vectorCard || null,
+    twistAction: old.twistAction || null,
+    locked: old.locked === true,
+    manualOverride: old.manualOverride === true,
+  };
+  activeArc.pendingHand = hand;
+  return hand;
+}
+
+/**
+ * Wave B：仅清除双材副招（secondaryCard），保留主招、镜头、暗牌与锁牌态。
+ */
+export function removeHandSecondaryMove(activeArc) {
+  const old = activeArc?.pendingHand;
+  if (!old) return null;
+  const hand = {
+    handId: makeHandId(activeArc, old.subState || resolveArcSubState(activeArc), old.primaryCard, null, old.vectorCard, old.twistAction),
+    subState: old.subState || resolveArcSubState(activeArc),
+    primaryCard: old.primaryCard,
+    secondaryCard: null,
+    vectorCard: old.vectorCard || null,
+    twistAction: old.twistAction || null,
+    locked: old.locked === true,
+    manualOverride: old.manualOverride === true,
+  };
+  activeArc.pendingHand = hand;
+  return hand;
+}
+
+/**
+ * Wave B：手动自选 / 自定义本轮手牌（可跨出已选题材池与自定义招式文案）。
+ * 自动标记 manualOverride=true 并保持/启用 locked 态，防止 Swipe 误洗。
+ */
+export function applyManualHandSelection(activeArc, lexicon, {
+  primaryCard = undefined,
+  secondaryCard = undefined,
+  vectorCard = undefined,
+  customMoveText = undefined,
+  keepLocked = true,
+} = {}) {
+  if (!activeArc) return null;
+  const state = resolveArcSubState(activeArc);
+  const effectiveSubState = isCardSubState(state) ? state : 'play_weave';
+  const old = activeArc.pendingHand || {
+    subState: effectiveSubState,
+    primaryCard: null,
+    secondaryCard: null,
+    vectorCard: null,
+    twistAction: null,
+    locked: false,
+  };
+  let nextPrimary = old.primaryCard;
+  if (typeof customMoveText === 'string' && customMoveText.trim()) {
+    const text = customMoveText.replace(/\r\n?/g, '\n').trim();
+    nextPrimary = {
+      id: `manual_move_${Date.now().toString(36)}`,
+      moduleId: 'custom_manual',
+      moduleName: '自定义招式',
+      text,
+      phase: old.primaryCard?.phase || 'P2',
+      manual: true,
+    };
+  } else if (primaryCard !== undefined) {
+    nextPrimary = primaryCard ? { ...primaryCard } : null;
+  }
+  const nextSecondary = secondaryCard !== undefined ? (secondaryCard ? { ...secondaryCard } : null) : old.secondaryCard;
+  const nextVector = vectorCard !== undefined ? (vectorCard ? { ...vectorCard } : null) : old.vectorCard;
+  if (!nextPrimary) return null;
+  const hand = {
+    handId: makeHandId(activeArc, old.subState || effectiveSubState, nextPrimary, nextSecondary, nextVector, old.twistAction),
+    subState: old.subState || effectiveSubState,
+    primaryCard: nextPrimary,
+    secondaryCard: nextSecondary || null,
+    vectorCard: nextVector || null,
+    twistAction: old.twistAction || null,
+    locked: keepLocked === true ? true : old.locked === true,
+    manualOverride: true,
   };
   activeArc.pendingHand = hand;
   return hand;
@@ -835,7 +972,6 @@ export function hydrateArcState(chatState, lexicon, options = {}) {
       if (theme && idx.moduleById.has(theme.id) && !valid.some((t) => t.id === theme.id)) {
         valid.push({ id: theme.id, primary: theme.primary === true });
       }
-      if (valid.length >= 5) break;
     }
     if (valid.length === 0) valid.push({ id: idx.moduleById.has('M01') ? 'M01' : idx.modules[0].id, primary: true });
     let primaryCount = 0;
@@ -965,7 +1101,7 @@ export function buildArcTurnDecision(activeArc, lexicon, options = {}) {
     foreshadowNotes: Array.isArray(activeArc.foreshadowNotes)
       ? activeArc.foreshadowNotes
         .filter((note) => note && typeof note.text === 'string' && note.text.trim())
-        .map((note) => ({ id: note.id, text: asText(note.text, 30), resolved: note.resolved === true }))
+        .map((note) => ({ id: note.id, text: note.text.replace(/\r\n?/g, '\n').trim(), resolved: note.resolved === true }))
       : [],
   };
 }

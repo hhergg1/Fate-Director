@@ -17,8 +17,8 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
-- `node --test scripts/test-*.mjs` → **393 / 393 全部通过（31 个测试文件）**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **60 个运行时模块全部通过**
+- `node --test scripts/test-*.mjs` → **396 / 396 全部通过（32 个测试文件）**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **61 个运行时模块全部通过**
 - 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言（第 13 节）；v1.4.3 新增字号/窗口/三浮窗共存/375 兼容三套 E2E 全部通过（详见第 14 节）；v1.4.1.1 热修新增 31 项 E2E 断言（底边/对角线缩放、重开记忆、字号白名单隔离、375 移动端兼容，详见第 15 节；历史验证见第 9–12 节）。v7.1 词库重构以 Node 单测与构建/导入/镜像校验为准（第 16 节）；Wave 2 新增 375×667 / 375×812 / 1280×800（暗/浅）/ 1920×1080 五组视口共 603 项无头 Chrome E2E 断言（第 17 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
@@ -816,3 +816,35 @@ node scripts/build-daily-readable.mjs --check
 - 真实无头 Chrome（CDP）四视口 E2E 探针（测完即删）：`375×667`、`375×812`、`1280×800`（暗/浅）、`1920×1080` 共 **9 / 9 项全部通过**（移动端满屏安全高度与零溢出、软键盘避让与回弹复原、IME 九宫格序列与自建镜头 `18+1`/`14+1`、零回顶 `scrollTop=240`、默认卡点对比度暗 `15.8:1` / 浅 `16.96:1` 与权重锁拦截、桌面三向缩放手柄与字号隔离 `1.35` vs `1`、零 `fixed bottom:0/inset:0`、流式 50 次追加零抖动）。
 - `git diff --check` 干净。
 - 提交信息：`fix(mobile-ime-perf): resolve mobile half-screen lock, IME composition breakage, custom lens persistence, scroll jumps, add slider default ticks, and optimize runtime performance`。
+
+---
+
+## 19. 2026-12-27 Wave B 产品体验与控牌深度升级（直观滑块 / 暗线全套 / 洗牌袋借抽 / 自由织招与副卡控牌）
+
+### 19.1 核心功能交付
+- **微面板日常顶栏直观化重构（`microPanel.js` + `style.css`）**：
+  - 删除冗余且方向反直觉的第二条比例进度条（`.fd-polarity-split`）；
+  - 合并场景门控与基调配比至单张紧凑浅边框卡片（`#fd_daily_control_card` + 1px `.fd-daily-divider`），顶部读数徽标 **`☀️ 正 X% · ⚡ 负 Y%`** 置顶，4 档胶囊同向递增 **`纯甜 0%` · `微辣 20%` · `拉扯 40%` · `高压 70%`**；
+  - 单条顺直觉浓度滑块（左 `纯甜 0%` ◄━━●━━━━━━► 右 `全负 100%`），轨道左段填充 width 与 `neg%` 严格一致，20% 默认刻度标改用双沿微凸 + 小菱形（不被圆点遮死，深色对比度 **15.8:1**）；
+  - 防误触锁更名为护盾语义 **`🛡️ 权重未锁`** ↔ **`🛡️ 权重已锁`**，与顶栏 `题材锁` 视觉与语义彻底拉开；
+  - 移动端复核：`.fw-scale-quick`（`A- / % / A+`）在窄屏保持紧凑可见且不挤压标题栏。
+- **暗线体验四连升级（`schema.js` / `reportBudget.js` / `arcWeave.js` / `promptComposer.js` / `draftStorage.js` / `workshopModel.js` / `lexiconRegistry.js` / `arcReviewModal.js`）**：
+  - 彻底取消 30 字硬上限（`MAX_FORESHADOW_NOTE_CHARS = Infinity`），支持多行 `<textarea>` 与实时字数软提示，完整注入主 Prompt（同步清除 `arcWeave.js` L968 与 `promptComposer.js` L96 两处隐藏 `30` 字截断）；`reportBudget.js` 落盘截断摘要严守 `lastTurnReport < 4096B`；
+  - 新增原位 **`✏️ 编辑`**（复用 `bindSafeTextInput` 防 IME 断字）与 **`updateForeshadowNote`**；
+  - 新建 [draftStorage.js](file:///d:/tttavern/TavernDev/Fate%20Director/src/ui/draftStorage.js)（`sessionStorage` + 内存回退），按 `chatId + fieldKey` 自动暂存暗线输入框、开局核心主题与织招加戏框草稿，切窗/关闭重开零丢失；
+  - 新增 `customSubplots` 自定义暗线常用卡库（接入 `workshopModel.js` / `lexiconRegistry.js` / `workshopView.js` 与 `FateWeavePack v1` 导入导出），大纲弹窗提供 **`⭐ 存卡`** 与 **`📚 暗线库选用`**。
+- **日常重 Roll 洗牌袋防重 + 悬浮条跨池借抽（`dailyDiversification.js` / `singleTurnEngine.js` / `lifecycle.js` / `microPanel.js`）**：
+  - 新增 `recordShuffleBagCard` / `resetShuffleBag` / `recordRecentDailyVector` / `recordRecentSlotTemplate`，整池轮完重置时保留最近 2 张防首尾紧挨复读；
+  - 悬浮条 `.fd-armed-preview-body` 顶边新增 **`🎯 已选池`** ↔ **`🌐 全库借抽`** 与 **`📂 挑模块`**（不动第 1 行固定控制栏坐标，0px 漂移；绝不改写已保存的 `moduleWeights`）。
+- **故事链题材不限 + 织招常驻 + 副招独立换/撤 + 自选招镜（`arcPlanner.js` / `arcMigration.js` / `arcWeave.js` / `statusBadge.js` / `handPopover.js`）**：
+  - 取消开局与大纲 5 题材硬上限（至少 1 个、上不封顶，`★ 主核` 保持 1–2 个）；
+  - 故事链激活且无待发手牌时，顶栏与微面板常驻显示 **`🃏 摸一招` / `🃏 织招 · 摸一招`**，点击立刻补摸并展开浮层；
+  - 新增并导出纯函数 `rerollHandSecondaryMoveOnly`、`removeHandSecondaryMove`、`applyManualHandSelection`；手牌气泡清晰标注 **`🔗 双材副招（来源题材）`** 并配独立 **`🎲 换副招`** / **`✕ 撤掉`**（全部入 10 步 `↩️` 撤回栈且保持锁牌态）；
+  - 新增 **`📋 自选`** 轻量面板（Tab 1 跨全题材挑主/副招或手写自定义招式；Tab 2 挑全部 `14+N` 维镜头并标相位兼容）。
+
+### 19.2 验证结果
+- `node scripts/check-imports.mjs` → **61 / 61 模块通过**
+- `node --test scripts/test-*.mjs` → **396 / 396 全部通过（32 个测试文件，新增 `test-wave-b-controls.mjs`）**
+- 真实无头 Chrome（CDP）E2E 探针（测完即删）：**4 / 4 套件全部通过**（`E2E-B1` 单卡配比栏/单向滑块/护盾锁/手机字号可达/跨池借抽 0px 漂移与权重零改写，`E2E-B2` 8 题材/180 字暗线 IME/草稿持久化/原位编辑/暗线库，`E2E-B3` 常驻织招自动补摸/副招换撤与撤回/自选面板，`E2E-B4` 浅色主题与零 `fixed bottom:0/inset:0`）。
+- `git diff --check` 干净。
+- 提交信息：`feat(ux-wave-b): streamline polarity slider UI, remove subplot/genre limits with draft and library support, add shuffle-bag cross-pool reroll, and split arc secondary move controls`。

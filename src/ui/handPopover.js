@@ -12,15 +12,19 @@ import { saveChatState } from '../storage.js';
 import { escapeHtml } from './dom.js';
 import { computeHandPopoverGeometry } from './popoverGeometry.js';
 import { attachSafeTextDelegation, bindMobileKeyboardGuard } from './domUtils.js';
+import { createDebouncedDraftSaver, loadDraft, clearDraft } from './draftStorage.js';
 import {
   HAND_STATE_LABELS,
   SUB_STATE_ICONS,
+  applyManualHandSelection,
   armPivotNextTurn,
   concludeArc,
   ensurePendingHand,
+  removeHandSecondaryMove,
   rerollPendingHand,
   rerollHandLensOnly,
   rerollHandMoveOnly,
+  rerollHandSecondaryMoveOnly,
   resolveArcSubState,
   setCurrentBeatFocus,
   skipToNextBeat,
@@ -82,6 +86,14 @@ export function createHandPopover({
   let handHistory = [];
   let handHidden = false;
   let lastKnownHandId = '';
+  let manualPickerOpen = false;
+  let manualPickerTab = 'move';
+  let manualPickerQuery = '';
+  let manualCustomMove = '';
+  const getChatId = () => {
+    try { return host?.getContext?.()?.chatId || 'default'; } catch { return 'default'; }
+  };
+  const focusDraftSaver = createDebouncedDraftSaver(getChatId, 'hand_focus_note', 200);
 
   function currentArc() {
     return getChatState?.()?.activeArc || null;
@@ -160,6 +172,10 @@ export function createHandPopover({
     focusDraft = '';
     memoExpanded = false;
     memoDraft = '';
+    manualPickerOpen = false;
+    manualPickerQuery = '';
+    manualCustomMove = '';
+    focusDraftSaver.flush();
     if (rootEl) {
       rootEl.style.display = 'none';
       rootEl.innerHTML = '';
@@ -222,8 +238,12 @@ export function createHandPopover({
       safeTextGuard = attachSafeTextDelegation(rootEl, {
         allowEscape: true,
         onCompositionEnd: (ev) => {
-          if (ev?.target?.id === 'fd_hand_focus_input') focusDraft = ev.target.value;
+          if (ev?.target?.id === 'fd_hand_focus_input') {
+            focusDraft = ev.target.value;
+            focusDraftSaver.schedule(focusDraft);
+          }
           if (ev?.target?.id === 'fd_hand_memo_input') memoDraft = ev.target.value;
+          if (ev?.target?.id === 'fd_hand_custom_move_input') manualCustomMove = ev.target.value;
         },
       });
     }
@@ -437,11 +457,91 @@ export function createHandPopover({
     const cardsHtml = `
       <div class="fd-hand-cards${fogHidden ? ' fd-hand-blurred' : ''}" aria-hidden="${fogHidden ? 'true' : 'false'}">
         ${cardHtml({ label: '🎴 招式：题材招式（主卡）', text: primary?.text || '', meta: lookupMeta(runtimeData, primary, 'module'), kind: 'move' })}
-        ${secondary ? cardHtml({ label: '🎴 招式：质感副卡', text: secondary.text || '', meta: lookupMeta(runtimeData, secondary, 'module'), kind: 'move' }) : ''}
-        ${vector ? cardHtml({ label: '🎯 镜头：故事链镜头（14维）', text: vector.text || '', meta: lookupMeta(runtimeData, vector, 'vector'), kind: 'lens' }) : ''}
+        ${secondary ? `
+        <div class="fd-hand-card fd-hand-move-card fd-hand-secondary-card">
+          <div class="fd-hand-card-label">
+            <span>🔗 双材副招（${escapeHtml(lookupMeta(runtimeData, secondary, 'module') || secondary.moduleId || '副题材')}）</span>
+            <span class="fd-hand-secondary-ops">
+              <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-secondary"${disabledAttr} title="只换副招，保留主招、镜头与锁牌态">🎲 换副招</button>
+              <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-hand-action="remove-secondary"${disabledAttr} title="撤掉副招，回归干净单招">✕ 撤掉</button>
+            </span>
+          </div>
+          <div class="fd-hand-card-text">${escapeHtml(secondary.text || '')}</div>
+        </div>` : ''}
+        ${vector ? cardHtml({ label: '🎯 镜头：故事链镜头', text: vector.text || '', meta: lookupMeta(runtimeData, vector, 'vector'), kind: 'lens' }) : ''}
         ${focusNote ? `<div class="fd-hand-focus"><span class="fd-hand-focus-label">✏️ 加戏：</span><span>${escapeHtml(focusNote)}</span></div>` : ''}
         ${twistBlock}
       </div>`;
+
+    const buildManualPickerHtml = () => {
+      if (!manualPickerOpen) return '';
+      const storyLex = runtimeData?.storyLexicon || {};
+      const modules = Array.isArray(storyLex.modules) ? storyLex.modules : [];
+      const dims = Array.isArray(storyLex.dimensions) ? storyLex.dimensions : [];
+      const curPhase = beat?.phase || 'P2';
+      const q = manualPickerQuery.trim().toLowerCase();
+      let listHtml = '';
+      if (manualPickerTab === 'move') {
+        const rows = [];
+        for (const mod of modules) {
+          const phases = mod?.phases || {};
+          for (const ph of ['P1', 'P2', 'P3', 'P4']) {
+            for (const c of Array.isArray(phases[ph]) ? phases[ph] : []) {
+              const hay = `${mod.id} ${mod.name || ''} ${c.text || ''}`.toLowerCase();
+              if (q && !hay.includes(q)) continue;
+              rows.push({ mod, ph, card: c });
+              if (rows.length >= 60) break;
+            }
+            if (rows.length >= 60) break;
+          }
+          if (rows.length >= 60) break;
+        }
+        listHtml = rows.length === 0
+          ? '<div class="fd-muted-note">未找到匹配招式</div>'
+          : rows.map(({ mod, ph, card }) => `
+            <div class="fd-manual-pick-row">
+              <div class="fd-manual-pick-text"><strong>${escapeHtml(mod.name || mod.id)} · ${escapeHtml(ph)}</strong> ${escapeHtml(card.text || '')}</div>
+              <div class="fd-manual-pick-ops">
+                <button type="button" class="fd-btn fd-mini-chip" data-fd-manual-set="primary" data-fd-manual-mod="${escapeHtml(mod.id)}" data-fd-manual-ph="${escapeHtml(ph)}" data-fd-manual-id="${escapeHtml(card.id)}">主招</button>
+                <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-manual-set="secondary" data-fd-manual-mod="${escapeHtml(mod.id)}" data-fd-manual-ph="${escapeHtml(ph)}" data-fd-manual-id="${escapeHtml(card.id)}">副招</button>
+              </div>
+            </div>`).join('');
+        listHtml += `
+          <div class="fd-manual-custom-move">
+            <textarea class="fd-input fd-textarea" id="fd_hand_custom_move_input" rows="2" placeholder="或手写本轮自定义招式（不限题材，自动锁牌防误洗）">${escapeHtml(manualCustomMove)}</textarea>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-hand-action="manual-custom-apply"${disabledAttr}>使用自定义招式</button>
+          </div>`;
+      } else {
+        const rows = [];
+        for (const d of dims) {
+          const compat = !Array.isArray(d.phaseAffinity) || d.phaseAffinity.length === 0 || d.phaseAffinity.includes(curPhase);
+          for (const v of Array.isArray(d.vectors) ? d.vectors : []) {
+            const hay = `${d.id} ${d.name || ''} ${v.text || ''}`.toLowerCase();
+            if (q && !hay.includes(q)) continue;
+            rows.push({ dim: d, vec: v, compat });
+            if (rows.length >= 60) break;
+          }
+          if (rows.length >= 60) break;
+        }
+        listHtml = rows.length === 0
+          ? '<div class="fd-muted-note">未找到匹配镜头</div>'
+          : rows.map(({ dim, vec, compat }) => `
+            <div class="fd-manual-pick-row">
+              <div class="fd-manual-pick-text"><strong>${escapeHtml(dim.id)} ${escapeHtml(dim.name || '')}</strong>${compat ? ' <span class="fd-manual-compat">适相位</span>' : ''} ${escapeHtml(vec.text || '')}</div>
+              <button type="button" class="fd-btn fd-mini-chip" data-fd-manual-set="lens" data-fd-manual-dim="${escapeHtml(dim.id)}" data-fd-manual-id="${escapeHtml(vec.id)}">选用</button>
+            </div>`).join('');
+      }
+      return `
+        <div class="fd-manual-picker" id="fd_hand_manual_picker">
+          <div class="fd-manual-picker-tabs">
+            <button type="button" class="fd-btn fd-mini-chip${manualPickerTab === 'move' ? ' fd-btn-primary' : ''}" data-fd-hand-action="manual-tab-move">挑招式</button>
+            <button type="button" class="fd-btn fd-mini-chip${manualPickerTab === 'lens' ? ' fd-btn-primary' : ''}" data-fd-hand-action="manual-tab-lens">挑镜头 (${dims.length}维)</button>
+            <input type="search" class="fd-input fd-manual-search" id="fd_hand_manual_search" value="${escapeHtml(manualPickerQuery)}" placeholder="搜索全库…" autocomplete="off">
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-hand-action="manual-close">收起</button>
+          </div>
+          <div class="fd-manual-picker-list">${listHtml}</div>
+        </div>`;
+    };
 
     const fogOverlay = fogHidden
       ? `<div class="fd-hand-fog" role="group" aria-label="全局迷雾遮罩">
@@ -459,12 +559,12 @@ export function createHandPopover({
           <div class="fd-hand-memo-head">
             <span class="fd-hand-memo-label">🌊 暗线备忘（${unresolvedNotes.length}条）</span>
             ${allNotes.length < MAX_FORESHADOW_NOTES
-              ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="memo-expand"${inFlight ? ' disabled aria-disabled="true"' : ''} title="记下一条想埋或想收的暗线（≤25 字）">＋ 记一条</button>`
+              ? `<button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="memo-expand"${inFlight ? ' disabled aria-disabled="true"' : ''} title="记下一条想埋或想收的暗线（不限字数）">＋ 记一条</button>`
               : `<span class="fd-muted-note">已达 ${MAX_FORESHADOW_NOTES} 条上限</span>`}
           </div>
           ${memoExpanded && allNotes.length < MAX_FORESHADOW_NOTES
             ? `<div class="fd-hand-memo-editor">
-                <input type="text" class="fd-input" id="fd_hand_memo_input" maxlength="25" value="${escapeHtml(memoDraft)}" placeholder="新增一条暗线备忘（≤25 字）"${disabledAttr}>
+                <input type="text" class="fd-input" id="fd_hand_memo_input" value="${escapeHtml(memoDraft)}" placeholder="新增一条暗线备忘（不限字数）"${disabledAttr}>
                 <div class="fd-hand-memo-actions">
                   <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-hand-action="memo-add"${disabledAttr}>保存</button>
                   <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-hand-action="memo-cancel">取消</button>
@@ -504,12 +604,14 @@ export function createHandPopover({
       </div>
       <div class="fd-hand-tools" role="group" aria-label="手牌调整">
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-move" ${disabledAttr} title="${escapeHtml(actionTitle || '只换主干招式，保留镜头、暗牌与锁牌态')}">🔄 换招</button>
-        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-lens" ${disabledAttr} title="${escapeHtml(actionTitle || '只换故事链 14 维镜头，保留招式、暗牌与锁牌态')}">🎯 换镜</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-lens" ${disabledAttr} title="${escapeHtml(actionTitle || '只换故事链镜头，保留招式、暗牌与锁牌态')}">🎯 换镜</button>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="manual-toggle" ${disabledAttr} title="跨全题材自选招式、镜头或手写自定义招式">📋 自选</button>
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll" ${disabledAttr} title="${escapeHtml(actionTitle || '整套重抽：招式与镜头一起换，解开锁牌')}">🎲 全换</button>
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="hand-undo"${undoAttr} title="${canUndo ? '回退到上一份手牌' : '没有可撤回的手牌记录'}">↩️ 上一条</button>
       </div>
       <div class="fd-hand-body">
         ${focusEditor}
+        ${buildManualPickerHtml()}
         ${cardsHtml}
         ${fogOverlay}
         ${memoHtml}
@@ -629,6 +731,60 @@ export function createHandPopover({
         commit();
         return;
       }
+      case 'reroll-secondary': {
+        pushHistory(arc);
+        const next = rerollHandSecondaryMoveOnly(arc, lexicon, { dailyIsPureSolo });
+        if (!next) {
+          handHistory.pop();
+          render();
+          return;
+        }
+        lastKnownHandId = next.handId || '';
+        commit();
+        return;
+      }
+      case 'remove-secondary': {
+        if (!arc.pendingHand?.secondaryCard) return;
+        pushHistory(arc);
+        const next = removeHandSecondaryMove(arc);
+        if (!next) {
+          handHistory.pop();
+          render();
+          return;
+        }
+        lastKnownHandId = next.handId || '';
+        commit();
+        return;
+      }
+      case 'manual-toggle':
+        manualPickerOpen = !manualPickerOpen;
+        render();
+        return;
+      case 'manual-close':
+        manualPickerOpen = false;
+        render();
+        return;
+      case 'manual-tab-move':
+        manualPickerTab = 'move';
+        render();
+        return;
+      case 'manual-tab-lens':
+        manualPickerTab = 'lens';
+        render();
+        return;
+      case 'manual-custom-apply': {
+        const area = typeof document !== 'undefined' ? rootEl?.querySelector('#fd_hand_custom_move_input') : null;
+        const text = String(area ? area.value : manualCustomMove || '').trim();
+        if (!text) return;
+        pushHistory(arc);
+        const next = applyManualHandSelection(arc, lexicon, { customMoveText: text, keepLocked: true });
+        if (!next) { handHistory.pop(); return; }
+        manualCustomMove = '';
+        manualPickerOpen = false;
+        lastKnownHandId = next.handId || '';
+        commit();
+        return;
+      }
       case 'hand-undo': {
         if (handHistory.length === 0) {
           render();
@@ -649,7 +805,9 @@ export function createHandPopover({
       }
       case 'focus':
         editingFocus = true;
-        focusDraft = arc.beats?.[Math.min(arc.stageIndex || 0, Math.max(0, (arc.beats?.length || 1) - 1))]?.beatFocusNote || '';
+        focusDraft = loadDraft(getChatId(), 'hand_focus_note')
+          || arc.beats?.[Math.min(arc.stageIndex || 0, Math.max(0, (arc.beats?.length || 1) - 1))]?.beatFocusNote
+          || '';
         render();
         position();
         if (typeof document !== 'undefined') {
@@ -662,6 +820,7 @@ export function createHandPopover({
       case 'focus-cancel':
         editingFocus = false;
         focusDraft = '';
+        focusDraftSaver.clear();
         render();
         return;
       case 'focus-save': {
@@ -673,13 +832,14 @@ export function createHandPopover({
         setCurrentBeatFocus(arc, value);
         editingFocus = false;
         focusDraft = '';
+        focusDraftSaver.clear();
         lastKnownHandId = arc.pendingHand?.handId || '';
         commit();
         return;
       }
       case 'memo-add': {
         const input = typeof document !== 'undefined' ? rootEl?.querySelector('#fd_hand_memo_input') : null;
-        const value = String(input ? input.value : memoDraft || '').replace(/\s+/g, ' ').trim().slice(0, 25);
+        const value = String(input ? input.value : memoDraft || '').replace(/\r\n?/g, '\n').trim();
         const notes = normalizeForeshadowNotes(arc.foreshadowNotes);
         if (!value || notes.length >= MAX_FORESHADOW_NOTES) {
           render();
@@ -728,6 +888,38 @@ export function createHandPopover({
     if (!rootEl || rootEl.__fdBound) return;
     rootEl.__fdBound = true;
     rootEl.addEventListener('click', (e) => {
+      const manualBtn = e.target?.closest?.('[data-fd-manual-set]');
+      if (manualBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (getInFlight?.()) return;
+        const arc = currentArc();
+        const lexicon = getRuntimeData?.()?.storyLexicon || null;
+        if (!arc || !lexicon) return;
+        const mode = manualBtn.getAttribute('data-fd-manual-set');
+        const id = manualBtn.getAttribute('data-fd-manual-id');
+        if (mode === 'lens') {
+          const dimId = manualBtn.getAttribute('data-fd-manual-dim');
+          const dim = (lexicon.dimensions || []).find((d) => d.id === dimId);
+          const vec = (dim?.vectors || []).find((v) => v.id === id);
+          if (!dim || !vec) return;
+          pushHistory(arc);
+          applyManualHandSelection(arc, lexicon, { vectorCard: { ...vec, dimId: dim.id, dimName: dim.name || dim.id }, keepLocked: true });
+        } else {
+          const modId = manualBtn.getAttribute('data-fd-manual-mod');
+          const ph = manualBtn.getAttribute('data-fd-manual-ph');
+          const mod = (lexicon.modules || []).find((m) => m.id === modId);
+          const card = (mod?.phases?.[ph] || []).find((c) => c.id === id);
+          if (!mod || !card) return;
+          pushHistory(arc);
+          const picked = { ...card, moduleId: mod.id, moduleName: mod.name || mod.id, phase: ph };
+          applyManualHandSelection(arc, lexicon, mode === 'secondary' ? { secondaryCard: picked, keepLocked: true } : { primaryCard: picked, keepLocked: true });
+        }
+        manualPickerOpen = false;
+        lastKnownHandId = arc.pendingHand?.handId || '';
+        commit();
+        return;
+      }
       const btn = e.target?.closest?.('[data-fd-hand-action]');
       if (!btn) return;
       e.preventDefault();
@@ -736,8 +928,20 @@ export function createHandPopover({
     });
     rootEl.addEventListener('input', (e) => {
       if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) return;
-      if (e.target?.id === 'fd_hand_focus_input') focusDraft = e.target.value;
+      if (e.target?.id === 'fd_hand_focus_input') {
+        focusDraft = e.target.value;
+        focusDraftSaver.schedule(focusDraft);
+      }
       if (e.target?.id === 'fd_hand_memo_input') memoDraft = e.target.value;
+      if (e.target?.id === 'fd_hand_custom_move_input') manualCustomMove = e.target.value;
+      if (e.target?.id === 'fd_hand_manual_search') {
+        manualPickerQuery = e.target.value;
+        const pos = typeof e.target.selectionStart === 'number' ? e.target.selectionStart : manualPickerQuery.length;
+        render();
+        const nextInput = rootEl?.querySelector('#fd_hand_manual_search');
+        nextInput?.focus?.();
+        try { nextInput?.setSelectionRange?.(pos, pos); } catch { /* noop */ }
+      }
     });
     rootEl.addEventListener('keydown', (e) => {
       if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) {
@@ -793,7 +997,18 @@ export function createHandPopover({
   function open(anchor) {
     if (anchor !== undefined) anchorEl = anchor;
     const arc = currentArc();
-    if (!arc || arc.paused === true || !arc.pendingHand) return false;
+    if (!arc || arc.paused === true) return false;
+    // Wave B：点击常驻「🃏 摸一招」入口时若尚无手牌，立即补摸一手牌再打开浮层。
+    if (!arc.pendingHand) {
+      const lexicon = getRuntimeData?.()?.storyLexicon || null;
+      const gs = getGlobalSettings?.() || {};
+      const cs = getChatState?.() || {};
+      const dailyIsPureSolo = isSoloContext(gs, cs, getRuntimeData?.());
+      const drawn = ensurePendingHand(arc, lexicon, { subState: 'play_weave', dailyIsPureSolo, force: true });
+      if (!drawn) return false;
+      saveChatState(host);
+      onStateChanged?.();
+    }
     isOpen = true;
     editingFocus = false;
     focusDraft = '';

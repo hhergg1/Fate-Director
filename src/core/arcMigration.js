@@ -136,7 +136,6 @@ function buildLegacyThemes(arc) {
       }
       return;
     }
-    if (picked.length >= 5) return;
     picked.push({ id, primary: Boolean(primary) });
   };
   const explicitPrimary = asArray(arc.primaryModuleIds).filter((id) => typeof id === 'string').slice(0, 2);
