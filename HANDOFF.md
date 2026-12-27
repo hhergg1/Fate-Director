@@ -1,6 +1,6 @@
 # Fate & Weave 项目交接文档
 
-> 最后更新：2026-12-25
+> 最后更新：2026-12-27
 > 公开发布版本：**v1.4.1.1**（`manifest.json` `version: 1.4.1.1`；此前 `v1.4.1` / `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
 > 本发布内容：**v1.4.3 桌面端护眼缩放与窗口自由化升级** + 累计 **v1.4.2 移动端手感精修** + **v1.4.1.1 桌面窗口缩放与字号隔离热修**（详见第 14、15 节与第 13 节；已于 2026-12-23 升版 v1.4.1.1 并推送）
 > 当前工作树：在发布版 1.4.1.1 之上包含 **v7.1 日常词库重构**（`002f16a`，31 模块 / 660 卡正负两级 + 三档受众门控）与 **Wave 2 v7.1 日常 UI 闭环**（微面板双向比例尺 / 折叠正负板块 / 三态场景门控、悬浮条极性微标、工坊极性编辑与检视器摘要；仅本地提交，**未升版、未推送**；详见第 16–17 节）
@@ -17,8 +17,8 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
-- `node --test scripts/test-*.mjs` → **386 / 386 全部通过（30 个测试文件）**
-  - 动态导入检查 `node scripts/check-imports.mjs` → **59 个运行时模块全部通过**
+- `node --test scripts/test-*.mjs` → **393 / 393 全部通过（31 个测试文件）**
+  - 动态导入检查 `node scripts/check-imports.mjs` → **60 个运行时模块全部通过**
 - 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言（第 13 节）；v1.4.3 新增字号/窗口/三浮窗共存/375 兼容三套 E2E 全部通过（详见第 14 节）；v1.4.1.1 热修新增 31 项 E2E 断言（底边/对角线缩放、重开记忆、字号白名单隔离、375 移动端兼容，详见第 15 节；历史验证见第 9–12 节）。v7.1 词库重构以 Node 单测与构建/导入/镜像校验为准（第 16 节）；Wave 2 新增 375×667 / 375×812 / 1280×800（暗/浅）/ 1920×1080 五组视口共 603 项无头 Chrome E2E 断言（第 17 节）。
 - **待用户实机最终确认的事项**：
   - 用户需将最新的工作区内容 **覆盖复制**到 SillyTavern 第三方扩展目录（目录名可自定义，如 `public/scripts/extensions/third-party/Fate-Weave/`）并刷新浏览器后，实测起幕表单、手牌浮层、总体注入检视器、剧本大纲、结案补演与模型通道字段保留。若使用 AI 日常选卡，再在模型通道点「测试连通」。
@@ -793,3 +793,26 @@ node scripts/build-daily-readable.mjs --check
 - `node scripts/check-imports.mjs` → **59 个运行时模块 OK**；`node scripts/build-lexicons.mjs` 成功；`node scripts/build-daily-readable.mjs --check` → `READABLE MIRROR OK`；`git diff --check` 干净。
 - 已知边界：E2E 仍使用伪造 SillyTavern 上下文与无头 Chrome，真实宿主主题、触屏、软键盘与旧扩展包实机导入仍需发版前人工复核；Wave 2 未改故事链引擎、模型通道 API / Key / URL / Model 与拉取测试、双轨骰、单层快照与 manifest 品牌 / `homePage` / `auto_update`。
 - 提交信息：`feat(daily-v7-ui): add polarity ratio slider, dual-section collapsible micro-panel, 3-tier audience toggle, and workshop/inspector polarity support`（只 commit，不 push、不升版本）。
+
+---
+
+## 18. 2026-12-27 Wave A 体验止血与性能专项优化（P0-1~P0-4 + 全站滑块卡点 + 5 项性能优化）
+
+### 18.1 六大核心修复与新增
+- **通用工具层（`src/ui/domUtils.js`）**：新增零依赖纯 JS 工具模块，收敛 `bindMobileKeyboardGuard`（`visualViewport` 软键盘避让严格状态机）、`bindSafeTextInput` / `attachSafeTextDelegation`（中文 IME 组合态守卫 + 防酒馆抢键）、`preserveScrollPositions`（递归多层滚动位置保活）、`enhanceRangeWithDefaultTick` / `computeRangeTickPercent` / `snapRangeValueToDefault`（全站滑块默认刻度卡点与吸附）、`debounce` 与 `getActiveGuardCounts`。
+- **P0-1 手机端半屏死锁根治**：
+  - `src/ui/windowManager.js`：窄屏（`<= 768px`）启动、`refresh` 及跨断点切换时彻底清除 `position/left/top/width/height/max-height/max-width/transform/margin/z-index` 与 `.fw-desktop-win` / `.fw-win` 类；
+  - `style.css`：补齐 `@media (max-width: 768px)` 全套满屏安全高度规则（修复 681–768px 断点真空），严禁任何 `position: fixed` 使用 `bottom: 0` / `inset: 0`；
+  - `microPanel` / `workbenchModal` / `arcReviewModal` / `promptInspectorModal` / `handPopover` 统一接入 `bindMobileKeyboardGuard`：仅在 `innerWidth <= 768` + 焦点位于弹窗内输入框 + `visualViewport.height < innerHeight * 0.85` 时挂 `.fw-kb-open` 与 `--fw-vv-*`，失焦 120ms / 视口回弹 ≥ 88% / 关窗即刻恢复满屏安全高度并解绑监听。
+- **P0-2 中文 IME 断字/吞字与防抢键根治**：全站输入框（`workshopView`、`microPanel`、`workbenchModal`、`handPopover`、`arcReviewModal`）接入 `compositionstart/compositionend` + `e.isComposing` 守卫；搜索输入改为 180ms 防抖且打字期不改写 `.value`、不重建父容器；`INPUT/TEXTAREA` 阻断 `keydown/keyup/keypress` 冒泡防酒馆快捷键抢键。
+- **P0-3 创意工坊自建镜头闭环**：放宽 `workshopModel.js` 对日常镜头（支持 `F100+` 与自定义 ID）与故事链维度（支持 `V100+` / 自定义 `V` 前缀 ID）的校验，补齐默认 `polarity: '*'` / `audience: 'need_duo'` / `weight: 1` / `phaseAffinity`；移除 `workshopView.js` L505 `/^F\d{2}$/` 硬过滤；修复 `workshopEditorModal.js` 的 `existingIdSet('dailyVector' / 'storyDimension')` 防撞车；标题栏/胶囊/包装行动态显示实时总数（`18+N` / `14+N`）；新建保存后自动切换至可见视图并平滑滚动高亮 1.2s（`.fw-just-created`）。
+- **P0-4 全站滚动位置保活**：`microPanel`、`workbenchModal`、`arcReviewModal`、`promptInspectorModal` 全部接入 `preserveScrollPositions`，消除嵌套可滚容器与大纲弹窗操作回顶。
+- **全站滑块默认刻度卡点**：微面板正/负配比滑块（默认 `20%` 即 `80/20`，严格受 `🔒 权重已锁` 保护）、日常总阀滑块（默认 `70%`）、七轨概率滑块（默认各轨基准 / 镜头 `50%`）、工作台字号滑块（默认 `100%`）与概率滑块均挂载 `.fw-range-tick` 默认刻度点（吸附高亮 + 点击/双击一键归位），深浅双主题显式绑定 `--SmartTheme*` 变量与安全静态回退色。
+- **5 项性能专项优化**：① 全仓静态核验零 `characterData: true` `MutationObserver`（流式 50 次追加零抖动）；② `lexiconRegistry.js` 升级 `registryVersion` 版本号 + FNV-1a 轻量哈希缓存（O(1) 引用命中，告别全量 `JSON.stringify`）；③ 字号滑块拖动 `persist: false` 预览 + `change` 落盘、搜索输入 180ms 防抖；④ 保持懒渲染与父容器委托；⑤ `promptInspectorModal`、`nudgePopover`、`microPanel`、`workbenchModal`、`arcReviewModal`、`handPopover`、`workshopView` 关窗/销毁时 100% 释放监听与定时器。
+
+### 18.2 验证结果
+- `node scripts/check-imports.mjs` → **60 / 60 模块通过**
+- `node --test scripts/test-*.mjs` → **393 / 393 全部通过（31 个测试文件，新增 `test-wave-a-stability-perf.mjs`）**
+- 真实无头 Chrome（CDP）四视口 E2E 探针（测完即删）：`375×667`、`375×812`、`1280×800`（暗/浅）、`1920×1080` 共 **9 / 9 项全部通过**（移动端满屏安全高度与零溢出、软键盘避让与回弹复原、IME 九宫格序列与自建镜头 `18+1`/`14+1`、零回顶 `scrollTop=240`、默认卡点对比度暗 `15.8:1` / 浅 `16.96:1` 与权重锁拦截、桌面三向缩放手柄与字号隔离 `1.35` vs `1`、零 `fixed bottom:0/inset:0`、流式 50 次追加零抖动）。
+- `git diff --check` 干净。
+- 提交信息：`fix(mobile-ime-perf): resolve mobile half-screen lock, IME composition breakage, custom lens persistence, scroll jumps, add slider default ticks, and optimize runtime performance`。

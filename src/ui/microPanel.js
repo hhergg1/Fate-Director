@@ -61,6 +61,13 @@ import { normalizeNegativeRatio, resolveDailyModuleRates } from '../dailyDiversi
 import { t } from '../core/i18n.js';
 import { recordDiagnostic, reportError } from '../core/diagnostics.js';
 import { escapeHtml, renderSegmented, renderSettingRow, showToastMessage, withButtonLock } from './dom.js';
+import {
+  attachSafeTextDelegation,
+  bindMobileKeyboardGuard,
+  debounce,
+  enhanceRangeWithDefaultTick,
+  preserveScrollPositions,
+} from './domUtils.js';
 
 /**
  * 移动端 L1 面板几何：钳位 top 并收敛 maxHeight，保证
@@ -591,11 +598,24 @@ export function createMicroPanel({
   let panelResizeObserver = null;
   let windowResizeHandler = null;
   let visualViewportHandler = null;
+  let keyboardGuard = null;
+  let safeTextGuard = null;
+  let rangeTickCleanups = [];
+  const debouncedArcThemeSearch = debounce(() => {
+    if (isOpen && panelEl) render();
+  }, 180);
   // 同会话记忆：关闭再打开时回到上次停留的 Tab；openLauncher 会强制切到「故事链」。
   let rememberedTab = 'vibe';
   let activeTab = 'vibe';
   // 上一次真正绘制的 Tab：用于区分「同 Tab 重渲染保留滚动位置」与「切 Tab 归零」。
   let lastRenderedTab = null;
+
+  function clearRangeTicks() {
+    for (const cleanup of rangeTickCleanups) {
+      try { cleanup?.(); } catch { /* noop */ }
+    }
+    rangeTickCleanups = [];
+  }
 
   function detachPositionObservers() {
     if (panelResizeObserver) {
@@ -610,6 +630,10 @@ export function createMicroPanel({
       window.visualViewport?.removeEventListener?.('resize', visualViewportHandler);
       visualViewportHandler = null;
     }
+    if (keyboardGuard) {
+      keyboardGuard.destroy();
+      keyboardGuard = null;
+    }
   }
 
   function close() {
@@ -617,6 +641,8 @@ export function createMicroPanel({
     snoozeMenuOpen = false;
     cancelArcConfirm = false;
     earlyFinaleConfirm = false;
+    debouncedArcThemeSearch.cancel();
+    clearRangeTicks();
     detachPositionObservers();
     microWindow?.destroy?.();
     microWindow = null;
@@ -687,6 +713,9 @@ export function createMicroPanel({
       visualViewportHandler = () => requestReposition();
       window.visualViewport.addEventListener('resize', visualViewportHandler);
     }
+    if (panelEl && !keyboardGuard) {
+      keyboardGuard = bindMobileKeyboardGuard(panelEl);
+    }
   }
 
   /**
@@ -729,6 +758,25 @@ export function createMicroPanel({
 
     let top;
     let maxH;
+    const isNarrowMobile = vw <= 768;
+    if (isNarrowMobile) {
+      // 移动端绝不因中段锚点将面板锁死在半屏：默认享有完整安全可用高度，
+      // 软键盘避让由 bindMobileKeyboardGuard 的 .fw-kb-open 状态机独立控制。
+      top = margin;
+      maxH = Math.max(240, vh - margin * 2);
+      panelEl.style.left = '0px';
+      panelEl.style.width = '100vw';
+      panelEl.style.maxWidth = '100vw';
+      panelEl.style.top = `${margin}px`;
+      panelEl.style.bottom = 'auto';
+      panelEl.style.maxHeight = `${Math.round(maxH)}px`;
+      panelEl.style.removeProperty?.('height');
+      panelEl.style.visibility = 'visible';
+      keyboardGuard?.update?.();
+      return;
+    }
+    panelEl.style.removeProperty?.('width');
+    panelEl.style.removeProperty?.('max-width');
     if (!anchorUsable) {
       // 无锚点（悬浮窗 / 小魔棒打开）：水平居中，贴顶部安全区展开。
       // 只算 top 与 maxHeight，绝不写 bottom / inset。
@@ -749,13 +797,7 @@ export function createMicroPanel({
 
     const effH = Math.min(measuredH || maxH, maxH);
     top = Math.max(margin, Math.min(top, vh - effH - margin));
-    let appliedMaxHeight = Math.min(maxH, vh - 16);
-    if (vw <= 640) {
-      // 窄屏：top 与 max-height 同时收敛，绝不让面板底边滑出可视视口。
-      const geometry = computePanelGeometry({ viewportHeight: vh, targetTop: top, margin });
-      top = geometry.top;
-      appliedMaxHeight = geometry.maxHeight;
-    }
+    const appliedMaxHeight = Math.min(maxH, vh - 16);
     panelEl.style.top = `${Math.round(top)}px`;
     panelEl.style.bottom = 'auto';
     panelEl.style.maxHeight = `${Math.round(appliedMaxHeight)}px`;
@@ -778,6 +820,19 @@ export function createMicroPanel({
     document.body.appendChild(panelEl);
     panelEl.addEventListener('click', (e) => {
       if (handleFontScaleQuickClick(e, fontScale)) e.stopPropagation?.();
+    });
+    safeTextGuard?.destroy?.();
+    safeTextGuard = attachSafeTextDelegation(panelEl, {
+      allowEscape: true,
+      onCompositionEnd: (ev) => {
+        if (ev?.target?.id === 'fd_arc_theme_search') {
+          arcThemeSearch = ev.target.value;
+          debouncedArcThemeSearch();
+        } else if (ev?.target?.id === 'fd_arc_gravity') {
+          launcherGravity = ev.target.value;
+          updateLauncherGate(panelEl);
+        }
+      },
     });
 
     // 延迟到下一轮事件循环再挂载外部点击监听：打开面板的那一次 click 不会再把它同帧关掉。
@@ -2512,8 +2567,10 @@ export function createMicroPanel({
           armedDaily,
         });
 
-    el.innerHTML = `
-      <div class="fd-l1-top">
+    const doRender = () => {
+      clearRangeTicks();
+      el.innerHTML = `
+      <div class="fd-l1-top" data-scroll-key="l1-top">
         ${buildHeaderHtml({ globalSettings, chatState })}
         ${buildMobileFloatTipHtml(globalSettings)}
         ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedEventInfo, armedDaily })}
@@ -2521,18 +2578,22 @@ export function createMicroPanel({
         ${buildNoticesHtml({ globalSettings })}
       </div>
       ${buildTabsHtml(engineActivity)}
-      <div class="fd-l1-body">${bodyHtml}</div>
-      <div class="fd-l1-bottom">
+      <div class="fd-l1-body" data-scroll-key="l1-body">${bodyHtml}</div>
+      <div class="fd-l1-bottom" data-scroll-key="l1-bottom">
         ${buildFooterHtml({ report, lastDiceHtml, lastEventDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight })}
         ${buildGlobalSummaryBar({ chatState })}
       </div>
     `;
-
-    bindEvents(el);
+      bindEvents(el);
+    };
+    if (keepScroll) preserveScrollPositions(el, doRender);
+    else doRender();
     mountMicroWindow();
     restoreFocusState(focusState);
-    const bodyAfter = el.querySelector('.fd-l1-body');
-    if (bodyAfter) bodyAfter.scrollTop = keepScroll ? scrollBefore : 0;
+    if (!keepScroll) {
+      const bodyAfter = el.querySelector('.fd-l1-body');
+      if (bodyAfter) bodyAfter.scrollTop = 0;
+    }
     lastRenderedTab = activeTab;
     requestReposition();
   }
@@ -2843,6 +2904,22 @@ export function createMicroPanel({
         paint();
       });
       range.addEventListener('change', () => commitTrackValue(key, Math.max(0, Math.min(100, Number(range.value) || 0))));
+      const defaultTrackPct = key === 'vectors'
+        ? 50
+        : Math.round((Number(DEFAULT_DAILY_MODULE_RATES[key]) || 0) * 100);
+      const tickCtrl = enhanceRangeWithDefaultTick(range, {
+        min: 0,
+        max: 100,
+        step: 1,
+        defaultValue: defaultTrackPct,
+        unit: '%',
+        onReset: (val) => {
+          if (num) num.value = String(val);
+          paint();
+          commitTrackValue(key, val);
+        },
+      });
+      rangeTickCleanups.push(() => tickCtrl.destroy());
     }
     for (const num of el.querySelectorAll('[data-fd-engine-num]')) {
       const key = num.getAttribute('data-fd-engine-num');
@@ -2915,6 +2992,21 @@ export function createMicroPanel({
         paint(value);
         saveGlobalSettings(host);
       });
+      if (range) {
+        const tickCtrl = enhanceRangeWithDefaultTick(range, {
+          min: 0,
+          max: 100,
+          step: 1,
+          defaultValue: 70,
+          unit: '%',
+          onReset: (val) => {
+            getGlobalSettings().triggerRate = val;
+            paint(val);
+            saveGlobalSettings(host);
+          },
+        });
+        rangeTickCleanups.push(() => tickCtrl.destroy());
+      }
     }
 
     el.querySelector('#fd_daily_restore_recommended')?.addEventListener('click', () => {
@@ -2997,6 +3089,34 @@ export function createMicroPanel({
       patchPolarityDom();
       onStateChanged?.({ skipMicroPanel: true });
     });
+    if (ratioSlider) {
+      const ratioTick = enhanceRangeWithDefaultTick(ratioSlider, {
+        min: 0,
+        max: 100,
+        step: 5,
+        defaultValue: 20,
+        unit: '%',
+        label: '默认配比 80/20（负面 20%），点此或双击滑块归位',
+        canEdit: () => !weightsLockedNow(),
+        onBlocked: () => {
+          ensureWeightsEditable();
+          patchPolarityDom();
+        },
+        onReset: (val) => {
+          if (!ensureWeightsEditable()) {
+            patchPolarityDom();
+            return;
+          }
+          const gs = getGlobalSettings();
+          gs.dailyNegativeRatio = normalizeNegativeRatio(val);
+          clearPromptSlots();
+          saveGlobalSettings(host);
+          patchPolarityDom();
+          onStateChanged?.({ skipMicroPanel: true });
+        },
+      });
+      rangeTickCleanups.push(() => ratioTick.destroy());
+    }
 
     for (const btn of el.querySelectorAll('[data-fd-polarity-toggle]')) {
       btn.addEventListener('click', (e) => {
@@ -3609,6 +3729,7 @@ export function createMicroPanel({
     }
 
     arcPane?.addEventListener('input', (e) => {
+      if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) return;
       if (e.target?.id === 'fd_arc_remind_interval') {
         const raw = String(e.target.value ?? '').trim();
         if (raw === '') return;
@@ -3623,8 +3744,8 @@ export function createMicroPanel({
       }
       if (e.target?.id === 'fd_arc_theme_search') {
         arcThemeSearch = e.target.value;
-        // 输入搜索词时重绘，但 captureFocusState 会保留值与光标。
-        render();
+        // 防抖重绘，杜绝打字期打断中文 IME 组合态。
+        debouncedArcThemeSearch();
       }
     });
     arcPane?.addEventListener('change', (e) => {

@@ -30,10 +30,11 @@ import {
 import { buildAiExpansionPrompt, extractPackJson, AI_PROMPT_SECTIONS, AI_PROMPT_DEFAULT_SELECTIONS } from './workshopPrompt.js';
 import { createDefaultLocalPack } from '../core/workshopModel.js';
 import { validatePack, buildPackExport } from '../core/workshopValidator.js';
-import { inspectItemTriggerStatus } from '../core/lexiconRegistry.js';
+import { inspectItemTriggerStatus, invalidateLexiconCache } from '../core/lexiconRegistry.js';
 import { runWorkshopTrial } from '../core/trialEngine.js';
 import { MODULE_ORDER, MODULE_DOMAIN_GROUPS, DAILY_SECTION_META, DAILY_SECTION_META_BY_TRACK, DEFAULT_DAILY_MODULE_RATES } from '../constants.js';
 import { computeAnchoredPopoverGeometry } from './popoverGeometry.js';
+import { attachSafeTextDelegation, debounce } from './domUtils.js';
 
 export const LOCAL_USER_PACK_ID = 'local_user_pack';
 export const PAGE_SIZE = 24;
@@ -61,7 +62,7 @@ export const SECTIONS = Object.freeze({
   ],
   story: [
     { id: 'themes', icon: '📖', label: '题材模块', sub: '37 官方题材 + 自建', kind: 'storyTheme' },
-    { id: 'dimensions', icon: '🎥', label: '14维镜头', sub: '镜头维度 × 词条', kind: 'storyDimension' },
+    { id: 'dimensions', icon: '🎥', label: '镜头维度', sub: '镜头维度 × 词条', kind: 'storyDimension' },
     { id: 'skeletons', icon: '🦴', label: '纯结构骨架', sub: '节拍积木', kind: 'skeleton' },
     { id: 'blueprints', icon: '🗺️', label: '一键蓝图', sub: '骨架 × 题材', kind: 'blueprint' },
     { id: 'twists', icon: '🎴', label: '分阶段暗牌', sub: '埋线 → 揭示', kind: 'twist' },
@@ -501,8 +502,9 @@ export function prepareData(rawLex, gs) {
   const contrastFormulas = listWithPack(d0.contrastFormulas, (p) => p.daily && p.daily.contrasts, 'contrast');
   const foreshadowings = listWithPack(d0.foreshadowings, (p) => p.daily && p.daily.foreshadowings, 'foreshadowing');
   const negativeConstraints = listWithPack(d0.negativeConstraints, (p) => p.daily && p.daily.negatives, 'negative');
-  // full 合并视图（getWorkshopLexicon）把 18 维向量放在 gravityDimensions / vectors 下；旧 runtimeData 兜底用 dailyVectors。
-  const dailyVectors = listWithPack(d0.dailyVectors || d0.gravityDimensions || d0.vectors, (p) => p.daily && p.daily.vectors, 'dailyVector').filter((v) => /^F\d{2}$/.test(String(v.id || '')));
+  // full 合并视图（getWorkshopLexicon）把日常镜头向量放在 gravityDimensions / vectors 下；旧 runtimeData 兜底用 dailyVectors。
+  // 不再用 /^F\d{2}$/ 硬过滤，避免 F100+ 或自定义 ID 自建镜头在列表与计数中消失。
+  const dailyVectors = listWithPack(d0.dailyVectors || d0.gravityDimensions || d0.vectors, (p) => p.daily && p.daily.vectors, 'dailyVector');
 
   // ---- 熔炉 ----
   const furnaceObj = {};
@@ -2057,7 +2059,8 @@ function renderCard(entry, ctx, state) {
   const reasonPanel = showReason
     ? `<div class="fd-ws-reason ${st.active ? 'fd-ws-reason-on' : 'fd-ws-reason-off'}">${st.active ? '🟢 当前可触发：取决于本轮抽选结果与可用池；试演可查看真实合成效果。' : `⚪ 未激活原因：${esc(st.reason)}`}</div>`
     : '';
-  return `<article class="fd-ws-card${disabled ? ' fd-ws-card-off' : ''}${entry.overridden ? ' fd-ws-card-overridden' : ''}" data-fd-ws-card="${esc(entry.key)}">
+  const justCreated = Boolean(state.lastCreatedId && String(item.id || '') === String(state.lastCreatedId));
+  return `<article class="fd-ws-card${disabled ? ' fd-ws-card-off' : ''}${entry.overridden ? ' fd-ws-card-overridden' : ''}${justCreated ? ' fw-just-created' : ''}" data-fd-ws-card="${esc(entry.key)}" data-fd-ws-item-id="${esc(item.id || '')}">
     <div class="fd-ws-card-head">
       <div class="fd-ws-card-heading">
         <span class="fd-ws-card-icon" aria-hidden="true">${esc(entry.icon || '📇')}</span>
@@ -2090,9 +2093,19 @@ function capsuleCount(data, sectionId) {
     case 'contrast': return `${data.contrastFormulas.length}条`;
     case 'foreshadowing': return `${data.foreshadowings.length}条`;
     case 'negative': return `${data.negativeConstraints.length}条`;
-    case 'vector': return `${data.dailyVectors.length}维`;
+    case 'vector': {
+      const total = data.dailyVectors.length;
+      const custom = data.dailyVectors.filter((v) => isCustom(v)).length;
+      const builtin = Math.max(0, total - custom);
+      return custom > 0 ? `${builtin}+${custom}维` : `${total}维`;
+    }
     case 'themes': return `${data.themes.length}大类`;
-    case 'dimensions': return `${data.dimensions.length}维`;
+    case 'dimensions': {
+      const total = data.dimensions.length;
+      const custom = data.dimensions.filter((d) => isCustom(d)).length;
+      const builtin = Math.max(0, total - custom);
+      return custom > 0 ? `${builtin}+${custom}维` : `${total}维`;
+    }
     case 'skeletons': return String(data.skeletons.length);
     case 'blueprints': return String(data.blueprints.length);
     case 'twists': return String(data.twists.length);
@@ -2454,7 +2467,7 @@ function packSectionRows(pack) {
   const rows = [];
   const daily = obj(pack?.daily);
   const story = obj(pack?.storyArc);
-  const dailyLabels = { customModules: '自定义大类', cards: '日常卡', slotTables: '隔离词表', slots: '槽位模板', furnaces: '灵感熔炉', contrasts: '错频对撞', foreshadowings: '分支伏笔', negatives: '导演减法', vectors: '18维向量' };
+  const dailyLabels = { customModules: '自定义大类', cards: '日常卡', slotTables: '隔离词表', slots: '槽位模板', furnaces: '灵感熔炉', contrasts: '错频对撞', foreshadowings: '分支伏笔', negatives: '导演减法', vectors: '日常叙事镜头' };
   const storyLabels = { customThemes: '故事链题材', themeCards: '题材卡', vectors: '镜头维度/词条', skeletons: '结构骨架', blueprints: '一键蓝图', twists: '分阶段暗牌', endingTones: '尾声风味', gravityRefs: '主轴参考' };
   for (const k of DAILY_PACK_KEYS) {
     const n = k === 'slotTables' ? Object.keys(obj(daily[k])).length : arr(daily[k]).length;
@@ -2656,9 +2669,29 @@ function renderPackCenter(state, ctx) {
 
 // ---------- 渲染：画布布局 ----------
 
-function boardTitle(sectionId, state) {
+function boardTitle(sectionId, state, data) {
   const sec = SECTION_MAP[sectionId];
   if (!sec) return { icon: '📇', label: '条目', sub: '' };
+  if (sectionId === 'vector' && data) {
+    const total = arr(data.dailyVectors).length;
+    const custom = arr(data.dailyVectors).filter((v) => isCustom(v)).length;
+    const builtin = Math.max(0, total - custom);
+    return {
+      icon: sec.icon,
+      label: custom > 0 ? `${sec.label} (${builtin}+${custom})` : `${sec.label} (${total})`,
+      sub: `日常镜头维度与权重（内置 ${builtin} + 自建 ${custom}）`,
+    };
+  }
+  if (sectionId === 'dimensions' && data) {
+    const total = arr(data.dimensions).length;
+    const custom = arr(data.dimensions).filter((d) => isCustom(d)).length;
+    const builtin = Math.max(0, total - custom);
+    return {
+      icon: sec.icon,
+      label: custom > 0 ? `故事链 ${builtin}+${custom} 维镜头` : `故事链 ${total} 维镜头`,
+      sub: `镜头维度 × 词条（内置 ${builtin} + 自建 ${custom}，共 ${total}）`,
+    };
+  }
   return { icon: sec.icon, label: sec.label, sub: sec.sub };
 }
 
@@ -2922,7 +2955,7 @@ function renderBoard(ctx, state) {
     </main></div>`;
   }
 
-  const sec = boardTitle(sectionId, state);
+  const sec = boardTitle(sectionId, state, data);
   const defaultDim = sectionId === 'dimensions' && (!state.navFilter || state.navFilter.type !== 'item')
     ? (data.dimensions[0]?.id || '')
     : '';
@@ -3049,6 +3082,7 @@ export function createWorkshopView(options = {}) {
     pendingDelete: null,
     pendingUninstall: null,
     expandVectors: {},
+    lastCreatedId: '',
     pack: {
       ai: { selections: AI_PROMPT_DEFAULT_SELECTIONS.slice(), direction: '', output: '' },
       import: { raw: '', fileName: '', result: null, error: '' },
@@ -3057,6 +3091,12 @@ export function createWorkshopView(options = {}) {
 
   let boundRoot = null;
   let liveTimer = null;
+  let highlightTimer = null;
+  let safeTextGuard = null;
+  const debouncedSearchRerender = debounce(() => {
+    state.visibleCount = PAGE_SIZE;
+    rerender();
+  }, 180);
 
   const getGs = () => (typeof options.getGlobalSettings === 'function' ? options.getGlobalSettings() : {}) || {};
   const getCs = () => (typeof options.getChatState === 'function' ? options.getChatState() : {}) || {};
@@ -3616,12 +3656,65 @@ export function createWorkshopView(options = {}) {
       return;
     }
     ensureWeightsForAction(action, res);
+    const createdId = action.type === 'create' ? String(value?.id || '') : '';
     const afterSave = typeof state.editor.afterClose === 'function' ? state.editor.afterClose : null;
     state.editor = null;
+    // 防御性双保险：确保词库注册表版本号立刻递增、下一次读取立即可见新条目。
+    invalidateLexiconCache();
+    // 保存即见：新建条目时切回包含该条目的视图，并自动定位高亮 1.2s。
+    if (createdId) {
+      state.filter = 'all';
+      state.search = '';
+      state.lastCreatedId = createdId;
+      if (kind === 'dailyVector') {
+        state.track = 'daily';
+        state.section = 'vector';
+        state.navFilter = null;
+      } else if (kind === 'storyDimension') {
+        state.track = 'story';
+        state.section = 'dimensions';
+        state.navFilter = null;
+        state.expandVectors[createdId] = true;
+      } else if (kind === 'storyVector' && value?.dimensionId) {
+        state.track = 'story';
+        state.section = 'dimensions';
+        state.navFilter = { type: 'item', kind: 'storyDimension', id: value.dimensionId };
+        state.expandVectors[value.dimensionId] = true;
+      } else if (state.navFilter?.type === 'item') {
+        state.navFilter = null;
+      }
+      if (kind !== 'storyVector') {
+        // 如果新建卡片位于分页之外，自动放开足够页数确保立即可见。
+        state.visibleCount = Math.max(state.visibleCount || PAGE_SIZE, 200);
+      }
+    }
     commit({ render: false });
     rerender();
     toast(res.message || '已保存并生效');
-    scrollTop(0);
+    if (createdId) {
+      const targetId = kind === 'storyVector' && value?.dimensionId ? String(value.dimensionId) : createdId;
+      const locate = () => {
+        if (!boundRoot || typeof boundRoot.querySelector !== 'function') return;
+        const card = boundRoot.querySelector(`[data-fd-ws-item-id="${targetId}"]`);
+        if (card) {
+          card.classList?.add?.('fw-just-created');
+          try { card.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); } catch {
+            try { card.scrollIntoView?.(); } catch { /* noop */ }
+          }
+          if (highlightTimer) clearTimeout(highlightTimer);
+          highlightTimer = setTimeout(() => {
+            highlightTimer = null;
+            state.lastCreatedId = '';
+            card.classList?.remove?.('fw-just-created');
+          }, 1200);
+          highlightTimer?.unref?.();
+        }
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(locate);
+      else locate();
+    } else {
+      scrollTop(0);
+    }
     if (afterSave) {
       try { afterSave(); } catch { /* 工作台关闭回调失败不影响保存 */ }
     }
@@ -4204,13 +4297,14 @@ export function createWorkshopView(options = {}) {
   function onInput(e) {
     const target = e?.target || e?.srcElement || null;
     if (!target) return;
+    // 中文 IME 组合态守卫：组合期间严禁同步状态、截断或重绘，彻底根治断字/吞字。
+    if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) return;
     const ctx = resolveCtx();
-    // 搜索框
+    // 搜索框：防抖刷新，避免打字期全量重建 DOM 打断焦点与输入法。
     const searchEl = target.getAttribute && target.getAttribute('data-fd-ws-search') !== null ? target : null;
     if (searchEl) {
       state.search = String(target.value ?? '');
-      state.visibleCount = PAGE_SIZE;
-      rerender();
+      debouncedSearchRerender();
       return;
     }
     // 词表详情内联输入框：只写状态、不重绘（保持焦点与光标）；保存/回车时再读 state。
@@ -4329,6 +4423,16 @@ export function createWorkshopView(options = {}) {
 
   function onKeydown(e) {
     const target = e?.target || null;
+    const tag = String(target?.tagName || '').toUpperCase();
+    const isInput = tag === 'INPUT' || tag === 'TEXTAREA';
+    // IME 组合期间不拦截任何回车/快捷键，且输入框内阻止冒泡防酒馆快捷键抢键。
+    if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) {
+      if (isInput) e.stopPropagation?.();
+      return;
+    }
+    if (isInput && e?.key !== 'Escape') {
+      e.stopPropagation?.();
+    }
     // Ctrl/Cmd+Enter：在任何编辑弹窗内直接保存。
     if (state.editor?.open && e?.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault?.();
@@ -4358,7 +4462,15 @@ export function createWorkshopView(options = {}) {
   function bind(root) {
     if (!root || typeof root.addEventListener !== 'function') return;
     if (boundRoot === root) return;
+    safeTextGuard?.destroy?.();
     boundRoot = root;
+    safeTextGuard = attachSafeTextDelegation(root, {
+      allowEscape: true,
+      onCompositionEnd: (ev) => {
+        // 组合结束瞬间补派一次安全输入同步。
+        onInput(ev);
+      },
+    });
     root.addEventListener('click', onClick);
     root.addEventListener('input', onInput);
     root.addEventListener('change', onChange);
@@ -4396,9 +4508,31 @@ export function createWorkshopView(options = {}) {
     return state;
   }
 
+  function destroy() {
+    debouncedSearchRerender.cancel();
+    if (highlightTimer) {
+      try { clearTimeout(highlightTimer); } catch { /* noop */ }
+      highlightTimer = null;
+    }
+    if (liveTimer) {
+      try { clearTimeout(liveTimer); } catch { /* noop */ }
+      liveTimer = null;
+    }
+    safeTextGuard?.destroy?.();
+    safeTextGuard = null;
+    if (boundRoot && typeof boundRoot.removeEventListener === 'function') {
+      boundRoot.removeEventListener('click', onClick);
+      boundRoot.removeEventListener('input', onInput);
+      boundRoot.removeEventListener('change', onChange);
+      boundRoot.removeEventListener('keydown', onKeydown);
+    }
+    boundRoot = null;
+  }
+
   return {
     render,
     bind,
+    destroy,
     getState,
     runTrial,
     openEditor,

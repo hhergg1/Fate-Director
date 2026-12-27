@@ -90,7 +90,10 @@ function normalizeStringGroups(value) {
 
 function normalizeStoryVectorId(value) {
   if (typeof value !== 'string') return '';
-  return /^V(?:0[1-9]|[1-9]\d)$/.test(value) ? value : '';
+  const trimmed = value.trim();
+  if (/^V(?:0[1-9]|[1-9]\d{1,2})$/.test(trimmed)) return trimmed;
+  if (/^V[A-Za-z0-9_-]{1,30}$/.test(trimmed)) return trimmed;
+  return '';
 }
 
 // ---------- 日常 Overlay ----------
@@ -273,8 +276,8 @@ export function normalizeDailyPackSection(rawValue) {
   }).filter(Boolean);
   const vectors = asArr(raw.vectors).slice(0, 200).map((x, i) => {
     if (!isObj(x)) return null;
-    const id = str(x.id, 16).trim();
-    if (!/^F\d{2}$/.test(id)) return null;
+    const id = str(x.id, 32).trim();
+    if (!id || !/^[A-Za-z0-9_-]{1,32}$/.test(id)) return null;
     return {
       id,
       name: str(x.name, 60) || `自定义维度 ${i + 1}`,
@@ -354,28 +357,29 @@ export function normalizeStoryThemeCard(raw) {
 
 export function normalizeStoryVectorEntry(raw) {
   if (!isObj(raw)) return null;
-  const id = str(raw.id, 16).trim();
+  const rawId = str(raw.id, 32).trim();
   if (raw.dimensionId || raw.dimId) {
-    const did = normalizeStoryVectorId(str(raw.dimensionId ?? raw.dimId, 4));
+    const did = normalizeStoryVectorId(str(raw.dimensionId ?? raw.dimId, 32));
     const text = str(raw.text, 220);
     if (!did || !text) return null;
-    const itemId = /^V\d{2}_\d{3}$/.test(id) ? id : `${did}_${String(asInt(raw.index, 1, 1, 9999)).padStart(3, '0')}`;
+    const itemId = /^[A-Za-z0-9_-]+_\d{3,}$/.test(rawId) ? rawId : `${did}_${String(asInt(raw.index, 1, 1, 9999)).padStart(3, '0')}`;
     return { id: itemId, dimensionId: did, text };
   }
-  const dimId = normalizeStoryVectorId(id);
+  const dimId = normalizeStoryVectorId(rawId);
   if (!dimId) return null;
   const vectors = [];
   asArr(raw.vectors).slice(0, 160).forEach((v, i) => {
     if (!isObj(v)) return;
     const text = str(v.text, 220);
     if (!text) return;
-    const vid = str(v.id, 12) || `${dimId}_${String(i + 1).padStart(3, '0')}`;
+    const vid = str(v.id, 32) || `${dimId}_${String(i + 1).padStart(3, '0')}`;
     if (!vectors.some((x) => x.id === vid)) vectors.push({ id: vid, text });
   });
+  const validPhases = asStrArr(raw.phaseAffinity, 4, 2).filter((p) => ['P1', 'P2', 'P3', 'P4'].includes(p));
   return {
     id: dimId,
     name: str(raw.name, 60) || `自定义镜头维度 ${dimId}`,
-    phaseAffinity: asStrArr(raw.phaseAffinity, 4, 2).filter((p) => ['P1', 'P2', 'P3', 'P4'].includes(p)),
+    phaseAffinity: validPhases.length ? validPhases : ['P1', 'P2', 'P3', 'P4'],
     conflictTags: asStrArr(raw.conflictTags, 12, 32),
     count: vectors.length,
     vectors,

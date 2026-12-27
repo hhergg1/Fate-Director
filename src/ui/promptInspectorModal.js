@@ -9,6 +9,7 @@ import { escapeHtml, bindEscapeToClose } from './dom.js';
 import { buildLastPromptView, buildInspectorPreview, formatDailyEngineSummary, VALVE_SHORT } from './promptPreview.js';
 import { EVENT_TARGET_SHORT } from '../promptComposer.js';
 import { attachDesktopWindow } from './windowManager.js';
+import { bindMobileKeyboardGuard, preserveScrollPositions } from './domUtils.js';
 
 const TRACK_META = Object.freeze([
   { key: 'playerDice', icon: '🎲', label: '玩家行动骰' },
@@ -159,6 +160,7 @@ export function createPromptInspectorModal({
   let inspectorWindow = null;
   let inspectorWindowEl = null;
   let outsideUnsubscribe = null;
+  let keyboardGuard = null;
 
   function safeCall(fn, fallback = null) {
     try {
@@ -206,6 +208,14 @@ export function createPromptInspectorModal({
     window.addEventListener('resize', onGeometryChange);
     window.visualViewport?.addEventListener?.('resize', onGeometryChange);
     window.visualViewport?.addEventListener?.('scroll', onGeometryChange);
+  }
+
+  function unbindWindowListeners() {
+    if (!resizeBound || typeof window === 'undefined') return;
+    resizeBound = false;
+    window.removeEventListener('resize', onGeometryChange);
+    window.visualViewport?.removeEventListener?.('resize', onGeometryChange);
+    window.visualViewport?.removeEventListener?.('scroll', onGeometryChange);
   }
 
   function ensureEl() {
@@ -366,10 +376,7 @@ export function createPromptInspectorModal({
 
   function renderWithScroll() {
     if (!panelEl || !isOpen) return;
-    const before = panelEl.querySelector('.fd-inspector-body')?.scrollTop || 0;
-    render();
-    const after = panelEl.querySelector('.fd-inspector-body');
-    if (after) after.scrollTop = before;
+    preserveScrollPositions(panelEl, () => render());
     position();
   }
 
@@ -446,6 +453,8 @@ export function createPromptInspectorModal({
       activeTab = state.lastView.available && state.lastView.status !== 'never' ? 'last' : 'preview';
     }
     ensureEl();
+    bindWindowListeners();
+    if (panelEl && !keyboardGuard) keyboardGuard = bindMobileKeyboardGuard(panelEl);
     isOpen = true;
     backdropEl.style.display = 'block';
     panelEl.style.display = 'flex';
@@ -481,6 +490,9 @@ export function createPromptInspectorModal({
     escapeUnsubscribe = null;
     outsideUnsubscribe?.();
     outsideUnsubscribe = null;
+    unbindWindowListeners();
+    keyboardGuard?.destroy?.();
+    keyboardGuard = null;
     inspectorWindow?.destroy?.();
     inspectorWindow = null;
     inspectorWindowEl = null;

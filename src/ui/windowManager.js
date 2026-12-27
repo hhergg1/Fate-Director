@@ -472,6 +472,30 @@ export function attachDesktopWindow(options = {}) {
     updateCompact();
   }
 
+  function clearMobileInlineGeometry() {
+    if (winEl.classList) {
+      winEl.classList.remove('fw-win', 'fw-desktop-win', 'fw-win-attached', 'fw-win-compact', 'fw-win-wide', 'fw-win-maximized', 'fw-win-dragging', 'fw-win-resizing');
+    }
+    try {
+      if (winEl.style) {
+        winEl.style.removeProperty('position');
+        winEl.style.removeProperty('left');
+        winEl.style.removeProperty('top');
+        winEl.style.removeProperty('width');
+        winEl.style.removeProperty('height');
+        winEl.style.removeProperty('max-height');
+        winEl.style.removeProperty('max-width');
+        winEl.style.removeProperty('transform');
+        winEl.style.removeProperty('margin');
+        winEl.style.removeProperty('z-index');
+      }
+    } catch { /* ignore */ }
+    removeBackdropMode();
+    try {
+      if (backdropEl && backdropEl !== winEl && backdropEl.style) backdropEl.style.removeProperty('z-index');
+    } catch { /* ignore */ }
+  }
+
   function cleanupActive() {
     unregisterLayerEntry(layerEntry);
     removeControls();
@@ -487,24 +511,7 @@ export function attachDesktopWindow(options = {}) {
     win.removeEventListener('pointercancel', onPointerEnd);
     try { resizeObserver?.disconnect?.(); } catch { /* ignore */ }
     resizeObserver = null;
-    if (winEl.classList) {
-      winEl.classList.remove('fw-win-attached', 'fw-win-compact', 'fw-win-wide', 'fw-win-maximized', 'fw-win-dragging', 'fw-win-resizing');
-    }
-    try {
-      if (winEl.style) {
-        winEl.style.removeProperty('position');
-        winEl.style.removeProperty('left');
-        winEl.style.removeProperty('top');
-        winEl.style.removeProperty('width');
-        winEl.style.removeProperty('height');
-        winEl.style.removeProperty('margin');
-        winEl.style.removeProperty('z-index');
-      }
-    } catch { /* ignore */ }
-    removeBackdropMode();
-    try {
-      if (backdropEl && backdropEl !== winEl && backdropEl.style) backdropEl.style.removeProperty('z-index');
-    } catch { /* ignore */ }
+    clearMobileInlineGeometry();
     active = false;
     currentRect = null;
     previousRect = null;
@@ -714,6 +721,7 @@ export function attachDesktopWindow(options = {}) {
     if (destroyed) return;
     if (!isDesktopViewport()) {
       if (active) cleanupActive();
+      else clearMobileInlineGeometry();
       return;
     }
     if (!active) {
@@ -731,9 +739,10 @@ export function attachDesktopWindow(options = {}) {
     onResetClick(null);
   }
 
-  // 初始状态：移动端不挂任何桌面坐标；桌面才启用。
+  // 初始状态：移动端不挂任何桌面坐标，并主动清掉可能残留的内联尺寸；桌面才启用。
   win.addEventListener('resize', onViewportResize);
   if (isDesktopViewport()) activate();
+  else clearMobileInlineGeometry();
 
   function destroy() {
     if (destroyed) return;

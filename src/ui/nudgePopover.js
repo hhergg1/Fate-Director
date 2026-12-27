@@ -71,6 +71,11 @@ export function createNudgePopover({
     return null;
   }
 
+  let docClickHandler = null;
+  let docKeyHandler = null;
+  let docScrollHandler = null;
+  let geoChangeHandler = null;
+
   function close() {
     isOpen = false;
     if (rootEl) {
@@ -78,6 +83,7 @@ export function createNudgePopover({
       rootEl.innerHTML = '';
     }
     anchorEl = null;
+    unbindDocumentListeners();
     onOverlayVisibilityChanged?.();
   }
 
@@ -136,28 +142,48 @@ export function createNudgePopover({
   function bindDocumentListeners() {
     if (docListenersBound || typeof document === 'undefined') return;
     docListenersBound = true;
-    document.addEventListener('click', (e) => {
+    docClickHandler = (e) => {
       if (!isOpen || !rootEl) return;
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
       if (path.includes(rootEl)) return;
       if (anchorEl && path.includes(anchorEl)) return;
       close();
-    });
-    document.addEventListener('keydown', (e) => {
+    };
+    docKeyHandler = (e) => {
       if (!isOpen || e.key !== 'Escape') return;
       close();
-    });
-    const onGeometryChange = () => { if (isOpen) position(); };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('resize', onGeometryChange);
-      window.visualViewport?.addEventListener?.('resize', onGeometryChange);
-      window.visualViewport?.addEventListener?.('scroll', onGeometryChange);
-    }
-    document.addEventListener('scroll', (e) => {
+    };
+    geoChangeHandler = () => { if (isOpen) position(); };
+    docScrollHandler = (e) => {
       if (!isOpen) return;
       if (rootEl && e.target && rootEl.contains(e.target)) return;
       position();
-    }, true);
+    };
+    document.addEventListener('click', docClickHandler);
+    document.addEventListener('keydown', docKeyHandler);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', geoChangeHandler);
+      window.visualViewport?.addEventListener?.('resize', geoChangeHandler);
+      window.visualViewport?.addEventListener?.('scroll', geoChangeHandler);
+    }
+    document.addEventListener('scroll', docScrollHandler, true);
+  }
+
+  function unbindDocumentListeners() {
+    if (!docListenersBound || typeof document === 'undefined') return;
+    docListenersBound = false;
+    if (docClickHandler) document.removeEventListener('click', docClickHandler);
+    if (docKeyHandler) document.removeEventListener('keydown', docKeyHandler);
+    if (docScrollHandler) document.removeEventListener('scroll', docScrollHandler, true);
+    if (geoChangeHandler && typeof window !== 'undefined') {
+      window.removeEventListener?.('resize', geoChangeHandler);
+      window.visualViewport?.removeEventListener?.('resize', geoChangeHandler);
+      window.visualViewport?.removeEventListener?.('scroll', geoChangeHandler);
+    }
+    docClickHandler = null;
+    docKeyHandler = null;
+    docScrollHandler = null;
+    geoChangeHandler = null;
   }
 
   function actionButtonsHtml({ final, interval }) {
@@ -215,6 +241,7 @@ export function createNudgePopover({
     if (!resolveAnchor()) return false;
     onBeforeOpen?.();
     ensureEl();
+    bindDocumentListeners();
     isOpen = true;
     render();
     if (!isOpen) return false;

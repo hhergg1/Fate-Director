@@ -11,6 +11,7 @@
 import { saveChatState } from '../storage.js';
 import { escapeHtml } from './dom.js';
 import { computeHandPopoverGeometry } from './popoverGeometry.js';
+import { attachSafeTextDelegation, bindMobileKeyboardGuard } from './domUtils.js';
 import {
   HAND_STATE_LABELS,
   SUB_STATE_ICONS,
@@ -69,6 +70,8 @@ export function createHandPopover({
   let docKeyHandler = null;
   let docScrollHandler = null;
   let geoChangeHandler = null;
+  let keyboardGuard = null;
+  let safeTextGuard = null;
   let handKey = '';
   let fogPeeked = false;
   let twistRevealed = false;
@@ -163,18 +166,16 @@ export function createHandPopover({
     }
     anchorEl = null;
     unbindDocumentListeners();
+    keyboardGuard?.destroy?.();
+    keyboardGuard = null;
+    safeTextGuard?.destroy?.();
+    safeTextGuard = null;
     onOverlayVisibilityChanged?.();
   }
 
   function position() {
     if (!rootEl || !isOpen) return;
     const { vw, vh } = viewportSize();
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    const vvTop = Math.max(0, Number(vv?.offsetTop) || 0);
-    rootEl.style.setProperty('--fw-vv-height', `${Math.round(vh)}px`);
-    rootEl.style.setProperty('--fw-vv-top', `${Math.round(vvTop)}px`);
-    const mobile = vw <= 768 || (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches === true);
-    rootEl.classList.toggle('fd-hand-keyboard-open', mobile && editingFocus);
     const anchor = resolveAnchor();
     const width = computeHandPopoverGeometry({ vw, vh }).width;
     rootEl.style.visibility = 'hidden';
@@ -203,6 +204,7 @@ export function createHandPopover({
     rootEl.style.width = `${geo.width}px`;
     rootEl.style.maxHeight = `${geo.maxHeight}px`;
     rootEl.style.visibility = 'visible';
+    keyboardGuard?.update?.();
   }
 
   function ensureEl() {
@@ -215,6 +217,16 @@ export function createHandPopover({
     rootEl.style.display = 'none';
     document.body.appendChild(rootEl);
     bindDocumentListeners();
+    if (!keyboardGuard) keyboardGuard = bindMobileKeyboardGuard(rootEl);
+    if (!safeTextGuard) {
+      safeTextGuard = attachSafeTextDelegation(rootEl, {
+        allowEscape: true,
+        onCompositionEnd: (ev) => {
+          if (ev?.target?.id === 'fd_hand_focus_input') focusDraft = ev.target.value;
+          if (ev?.target?.id === 'fd_hand_memo_input') memoDraft = ev.target.value;
+        },
+      });
+    }
     return rootEl;
   }
 
@@ -723,30 +735,33 @@ export function createHandPopover({
       handleAction(btn.getAttribute('data-fd-hand-action'));
     });
     rootEl.addEventListener('input', (e) => {
+      if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) return;
       if (e.target?.id === 'fd_hand_focus_input') focusDraft = e.target.value;
       if (e.target?.id === 'fd_hand_memo_input') memoDraft = e.target.value;
     });
     rootEl.addEventListener('keydown', (e) => {
+      if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) {
+        if (e.target?.id === 'fd_hand_memo_input' || e.target?.id === 'fd_hand_focus_input') e.stopPropagation?.();
+        return;
+      }
       if (e.target?.id === 'fd_hand_memo_input') {
+        e.stopPropagation?.();
         if (e.key === 'Enter') {
           e.preventDefault();
-          e.stopPropagation();
           handleAction('memo-add');
         } else if (e.key === 'Escape') {
           e.preventDefault();
-          e.stopPropagation();
           handleAction('memo-cancel');
         }
         return;
       }
       if (e.target?.id !== 'fd_hand_focus_input') return;
+      e.stopPropagation?.();
       if (e.key === 'Enter') {
         e.preventDefault();
-        e.stopPropagation();
         handleAction('focus-save');
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        e.stopPropagation();
         handleAction('focus-cancel');
       }
     });

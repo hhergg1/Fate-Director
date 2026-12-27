@@ -771,10 +771,12 @@ test('UI-V2-3 起幕表单：缺失闸门、主轴参考点选、题材多选、
     click(panel, '#fd_arc_theme_picker_open');
     assert.ok(panel.querySelector('#fd_arc_theme_picker'), '题材选择弹层必须打开');
     setValue(panel, '#fd_arc_theme_search', 'M01');
-    assert.equal(panel.querySelectorAll('[data-fd-pick-theme]').length, 1, '搜索应即时过滤题材');
+    await new Promise((resolve) => setTimeout(resolve, 240));
+    assert.equal(panel.querySelectorAll('[data-fd-pick-theme]').length, 1, '搜索应防抖后准确过滤题材');
     click(panel, '[data-fd-pick-theme="M01"]');
     // 清空搜索后连续选 2 个
     setValue(panel, '#fd_arc_theme_search', '');
+    await new Promise((resolve) => setTimeout(resolve, 240));
     const pickable = panel.querySelectorAll('[data-fd-pick-theme]');
     const second = pickable.find((el) => el.getAttribute('data-fd-pick-theme') !== 'M01');
     click(panel, second);
@@ -1969,33 +1971,46 @@ test('UI-V2-20 移动端键盘视口、触控尺寸与主题按钮对比度样�
     ui.refresh();
     click(ui.dom.body.querySelector('.fd-hand-bubble'));
     let hand = ui.dom.body.querySelector('.fd-hand-popover');
-    assert.equal(hand.style.getPropertyValue('--fw-vv-height'), '667px', '浮层应暴露当前可见视口高度');
-    assert.equal(hand.style.getPropertyValue('--fw-vv-top'), '0px', '浮层应暴露当前可见视口顶部');
+    // Wave A：未聚焦输入框且软键盘未弹出时，不得写入 --fw-vv-* 或挂键盘态类（防止误锁半屏）。
+    assert.equal(hand.style.getPropertyValue('--fw-vv-height'), '', '未弹键盘时不得预设 --fw-vv-height');
+    assert.equal(hand.style.getPropertyValue('--fw-vv-top'), '', '未弹键盘时不得预设 --fw-vv-top');
+    assert.equal(hand.classList.contains('fw-kb-open'), false, '未弹键盘时不得进入键盘贴顶态');
     assert.equal(hand.classList.contains('fd-hand-keyboard-open'), false, '未编辑加戏时不进入键盘贴顶态');
-    assert.equal(vvListeners.resize.length, 1, '打开浮层应绑定 visualViewport resize');
-    assert.equal(vvListeners.scroll.length, 1, '打开浮层应绑定 visualViewport scroll');
+    assert.ok(vvListeners.resize.length >= 1, '打开浮层应绑定 visualViewport resize');
+    assert.ok(vvListeners.scroll.length >= 1, '打开浮层应绑定 visualViewport scroll');
 
-    // 聚焦加戏输入：移动端加键盘贴顶态，编辑区与保存键进入可见视口。
+    // 聚焦加戏输入：模拟真实焦点落在输入框内且键盘未弹时仍保持满屏安全态。
     click(hand, '[data-fd-hand-action="focus"]');
     hand = ui.dom.body.querySelector('.fd-hand-popover');
-    assert.equal(hand.classList.contains('fd-hand-keyboard-open'), true, '移动端聚焦加戏应进入键盘贴顶态');
+    const focusInput = hand.querySelector('#fd_hand_focus_input');
+    assert.ok(focusInput, '加戏输入框必须存在');
+    ui.dom.activeElement = focusInput;
+    assert.equal(hand.classList.contains('fw-kb-open'), false, '键盘未弹出（高度=667）时不激活 fw-kb-open');
     assert.equal(hand.querySelector('.fd-hand-body').children[0].classList.contains('fd-hand-focus-editor'), true);
     assert.ok(hand.querySelector('[data-fd-hand-action="focus-save"]'), '保存加戏按钮必须留在可见编辑区内');
     assert.equal(hand.style.bottom, undefined, '浮层严禁使用 bottom 定位');
     assert.equal(hand.style.inset, undefined, '浮层严禁使用 inset 定位');
     assert.equal(hand.style.right, undefined, '浮层严禁右贴定位');
 
-    // 模拟软键盘把可视高度压到 330px、offsetTop=40px。
+    // 模拟软键盘把可视高度压到 330px、offsetTop=40px：严格满足“移动端 + 焦点在输入框 + vv < 0.85*innerH”。
     vv.height = 330;
     vv.offsetTop = 40;
     for (const fn of [...vvListeners.resize]) fn({ type: 'resize' });
+    assert.equal(hand.classList.contains('fw-kb-open'), true, '聚焦且软键盘弹出时应激活 fw-kb-open');
     assert.equal(hand.style.getPropertyValue('--fw-vv-height'), '330px', '键盘弹出后应实时更新可见高度变量');
     assert.equal(hand.style.getPropertyValue('--fw-vv-top'), '40px', '键盘弹出后应实时更新偏移变量');
-    assert.equal(hand.classList.contains('fd-hand-keyboard-open'), true);
     assert.ok(Number.isFinite(Number.parseFloat(hand.style.top)) && Number.parseFloat(hand.style.top) >= 8, '应始终给出动态 top');
     assert.ok(Number.isFinite(Number.parseFloat(hand.style.maxHeight)) && Number.parseFloat(hand.style.maxHeight) <= 330, 'max-height 必须约束在可见视口内');
     for (const fn of [...vvListeners.scroll]) fn({ type: 'scroll' });
     assert.equal(hand.querySelector('#fd_hand_focus_input') !== null, true, '视口变化后仍保留加戏输入');
+
+    // 软键盘收起回弹至 667px：立即清除 fw-kb-open 与 --fw-vv-*。
+    vv.height = 667;
+    vv.offsetTop = 0;
+    for (const fn of [...vvListeners.resize]) fn({ type: 'resize' });
+    assert.equal(hand.classList.contains('fw-kb-open'), false, '键盘收起后应立即移除 fw-kb-open');
+    assert.equal(hand.style.getPropertyValue('--fw-vv-height'), '', '键盘收起后应立即清除 --fw-vv-height');
+    assert.equal(hand.style.getPropertyValue('--fw-vv-top'), '', '键盘收起后应立即清除 --fw-vv-top');
 
     // 关闭浮层必须解绑 visualViewport 监听（避免会话结束/切聊后残留）。
     ui.handPopover.close();

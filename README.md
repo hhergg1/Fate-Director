@@ -139,7 +139,7 @@
 要求 Node.js v24+（仅开发期需要，运行时零依赖）。
 
 ```bash
-# 全量单元测试（当前 386 条 / 30 个测试文件）
+# 全量单元测试（当前 393 条 / 31 个测试文件）
 node --test scripts/test-*.mjs
 
 # 动态导入自检
@@ -171,3 +171,4 @@ node scripts/build-daily-readable.mjs --check
 - `test-daily-lexicon-v7.mjs`：v7.1 词库完整性硬校验（31 模块 / 660 卡正负极性、18 维、36 伏笔、36 模板与 28 隔离词表、8 轨熔炉、46 减法 ≤18 字、21 错频，零 `friction_repair` 与多人词泄漏）
 - `test-daily-polarity-engine.mjs`：两级极性抽选与比例精度、空池回退与双空、三档受众与 F07 / solo 模板、负面伏笔三支与纯甜清理、决策候选 ≤60 锁定极性、报告字段、旧档与旧包迁移
 - `test-daily-v7-ui-state.mjs`：Wave 2 微面板正/负板块折叠本机持久化与坏 JSON 容错、权重锁对比例尺/口味/模块权重/三态门控的精准边界、`FateWeavePack v1` 极性/受众/负面三支往返与旧包兼容、检视器摘要格式化与无上轮报告默认预览
+- `test-wave-a-stability-perf.mjs`：Wave A 体验止血与性能专项（窄屏清理桌面内联尺寸与 `bindMobileKeyboardGuard` 状态机、IME 组合态守卫与防酒馆抢键、自建日常/故事链镜头闭环与版本号缓存引用命中、多层 `preserveScrollPositions` 滚动保活、全站滑块默认卡点吸附/归位/权重锁拦截、零 `characterData` 观察器与零 `fixed bottom:0/inset:0` 红线）

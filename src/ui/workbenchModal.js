@@ -58,6 +58,13 @@ import {
 import { fetchModelList } from '../core/modelFetcher.js';
 import { attachDesktopWindow } from './windowManager.js';
 import {
+  attachSafeTextDelegation,
+  bindMobileKeyboardGuard,
+  debounce,
+  enhanceRangeWithDefaultTick,
+  preserveScrollPositions,
+} from './domUtils.js';
+import {
   fontScaleQuickHtml,
   fontScaleSettingsCardHtml,
   getAppliedFontScale,
@@ -398,8 +405,25 @@ const CARD_RENDER_ALL_LIMIT = 600;
   let decisionTestInFlight = false;
   let dryRunInFlight = false;
   let escapeUnsubscribe = null;
+  let keyboardGuard = null;
+  let safeTextGuard = null;
+  let rangeTickCleanups = [];
   let pendingImport = null;
   let diagNotice = { type: '', msg: '' };
+  const debouncedCardSearch = debounce(() => {
+    cardRenderLimit = CARD_RENDER_ALL_LIMIT;
+    render();
+  }, 180);
+  const debouncedModelSearch = debounce(() => {
+    render();
+  }, 180);
+
+  function clearRangeTicks() {
+    for (const cleanup of rangeTickCleanups) {
+      try { cleanup?.(); } catch { /* noop */ }
+    }
+    rangeTickCleanups = [];
+  }
 
   // <details> 的 open 状态按元素 id 跨 render 保留，避免调参时面板反复收起。
   const foldOpenState = {};
@@ -500,12 +524,20 @@ const CARD_RENDER_ALL_LIMIT = 600;
     decisionModelState.loading = false;
     escapeUnsubscribe?.();
     escapeUnsubscribe = null;
+    debouncedCardSearch.cancel();
+    debouncedModelSearch.cancel();
+    clearRangeTicks();
+    keyboardGuard?.destroy?.();
+    keyboardGuard = null;
+    safeTextGuard?.destroy?.();
+    safeTextGuard = null;
     workbenchWindow?.destroy?.();
     workbenchWindow = null;
     workbenchWindowEl = null;
     editorWindow?.destroy?.();
     editorWindow = null;
     editorWindowEl = null;
+    try { workshopView?.destroy?.(); } catch { /* noop */ }
     backdrop?.remove();
     backdrop = null;
     // 工作台关闭后不保留编辑/试演/手机二级钻取态：下次打开回到工坊主列表。
@@ -1905,27 +1937,31 @@ const CARD_RENDER_ALL_LIMIT = 600;
     else if (activeHub === 'debug') paneHtml = renderDebugHub(gs, cs);
     else paneHtml = renderRulesHub(gs, cs);
 
-    backdrop.innerHTML = `
+    const doRender = () => {
+      clearRangeTicks();
+      backdrop.innerHTML = `
       <div class="fd-modal fd-workbench-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 深度工作台">
         <div class="fd-modal-head">
           <strong class="fd-modal-title">${APP_DISPLAY_NAME} 工作台 <span class="fd-scope-badge">全局默认</span></strong>
           ${fontScaleQuickHtml()}
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-modal-close" id="fd_wb_close" aria-label="关闭工作台">✕</button>
         </div>
-        <div class="fd-modal-body">
-          <nav class="fd-modal-nav">
+        <div class="fd-modal-body" data-scroll-key="wb-body">
+          <nav class="fd-modal-nav" data-scroll-key="wb-nav">
             ${HUBS.map((hub) => `<button type="button" class="fd-btn fd-nav-item${activeHub === hub.id ? ' fd-active' : ''}" data-fd-tab="${hub.id}">${hubIcon(hub.id)}<span>${escapeHtml(hub.label)}</span></button>`).join('')}
           </nav>
-          <div class="fd-modal-pane">${paneHtml}</div>
+          <div class="fd-modal-pane" data-scroll-key="wb-pane">${paneHtml}</div>
         </div>
       </div>
     `;
-
-    bindEvents();
-    mountWorkshop();
-    mountWorkbenchWindow();
+      bindEvents();
+      mountWorkshop();
+      mountWorkbenchWindow();
+    };
+    if (keepScroll) preserveScrollPositions(backdrop, doRender);
+    else doRender();
     const paneAfter = backdrop.querySelector('.fd-modal-pane');
-    if (paneAfter) paneAfter.scrollTop = keepScroll ? scrollBefore : 0;
+    if (paneAfter && !keepScroll) paneAfter.scrollTop = 0;
     if (activeId) {
       const restored = backdrop.querySelector(`#${activeId}`);
       if (restored) {
@@ -1945,6 +1981,8 @@ const CARD_RENDER_ALL_LIMIT = 600;
   function mountWorkbenchWindow() {
     const modal = backdrop?.querySelector?.('.fd-workbench-modal');
     if (!modal) return;
+    keyboardGuard?.destroy?.();
+    keyboardGuard = bindMobileKeyboardGuard(modal);
     // 同一个窗口节点只 refresh（重挂标题栏/手柄），不要销毁重建：重建会清掉内联宽高。
     if (workbenchWindow?.isActive?.() && workbenchWindowEl === modal) {
       workbenchWindow.refresh?.();
@@ -2028,12 +2066,50 @@ const CARD_RENDER_ALL_LIMIT = 600;
     const runtimeData = getRuntimeData();
 
     backdrop.querySelector('#fd_wb_close')?.addEventListener('click', close);
-    backdrop.querySelector('#fd_font_scale_range')?.addEventListener('input', (e) => {
+    safeTextGuard?.destroy?.();
+    safeTextGuard = attachSafeTextDelegation(backdrop, {
+      allowEscape: true,
+      onCompositionEnd: (ev) => {
+        const id = ev?.target?.id || '';
+        if (id === 'fd_card_search') {
+          cardSearchQuery = ev.target.value;
+          debouncedCardSearch();
+        } else if (id === 'fd_writer_model_search' || id === 'fd_decision_model_search') {
+          const kind = id === 'fd_writer_model_search' ? 'writer' : 'decision';
+          modelStateOf(kind).filter = ev.target.value;
+          debouncedModelSearch();
+        }
+      },
+    });
+    const fontScaleRange = backdrop.querySelector('#fd_font_scale_range');
+    fontScaleRange?.addEventListener('input', (e) => {
       const next = Number(e.target.value) / 100;
       if (!fontScale || !Number.isFinite(next)) return;
-      fontScale.setScale(next);
+      // 拖动期仅预览不落盘，松手（change）再写入 localStorage，避免高频冗余写盘。
+      fontScale.setScale(next, { persist: false });
       syncScaleCard();
     });
+    fontScaleRange?.addEventListener('change', (e) => {
+      const next = Number(e.target.value) / 100;
+      if (!fontScale || !Number.isFinite(next)) return;
+      fontScale.setScale(next, { persist: true });
+      syncScaleCard();
+    });
+    if (fontScaleRange) {
+      const scaleTick = enhanceRangeWithDefaultTick(fontScaleRange, {
+        min: 85,
+        max: 140,
+        step: 5,
+        defaultValue: 100,
+        unit: '%',
+        label: '默认字号：100%，点此或双击滑块归位',
+        onReset: () => {
+          fontScale?.resetScale?.();
+          syncScaleCard();
+        },
+      });
+      rangeTickCleanups.push(() => scaleTick.destroy());
+    }
 
     for (const nav of backdrop.querySelectorAll('[data-fd-tab]')) {
       nav.addEventListener('click', () => {
@@ -2215,9 +2291,9 @@ const CARD_RENDER_ALL_LIMIT = 600;
       render();
     });
     backdrop.querySelector('#fd_card_search')?.addEventListener('input', (e) => {
+      if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) return;
       cardSearchQuery = e.target.value;
-      cardRenderLimit = CARD_RENDER_ALL_LIMIT;
-      render();
+      debouncedCardSearch();
     });
     backdrop.querySelector('#fd_card_filter')?.addEventListener('change', (e) => {
       cardModuleFilter = e.target.value;
@@ -2701,12 +2777,10 @@ const CARD_RENDER_ALL_LIMIT = 600;
 
     for (const kind of ['writer', 'decision']) {
       backdrop.querySelector(`#fd_${kind}_model_search`)?.addEventListener('input', (e) => {
+        if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) return;
         const state = modelStateOf(kind);
         state.filter = e.target.value;
-        render();
-        const input = backdrop.querySelector(`#fd_${kind}_model_search`);
-        input?.focus?.();
-        input?.setSelectionRange?.(state.filter.length, state.filter.length);
+        debouncedModelSearch();
       });
       backdrop.querySelector(`#fd_${kind}_model_collapse`)?.addEventListener('click', () => {
         modelStateOf(kind).open = false;
@@ -3139,6 +3213,22 @@ const CARD_RENDER_ALL_LIMIT = 600;
           range.style.setProperty('--fd-fill', `${range.value}%`);
         });
         range.addEventListener('change', () => commit(key, clampInt(range.value, 0, 100, 0)));
+        const defaultTrackPct = key === 'vectors'
+          ? 50
+          : Math.round((Number(DAILY_TRACKS.find((t) => t.key === key)?.rate) || 0) * 100);
+        const tickCtrl = enhanceRangeWithDefaultTick(range, {
+          min: 0,
+          max: 100,
+          step: 1,
+          defaultValue: defaultTrackPct,
+          unit: '%',
+          onReset: (val) => {
+            if (num) num.value = String(val);
+            range.style.setProperty('--fd-fill', `${val}%`);
+            commit(key, val);
+          },
+        });
+        rangeTickCleanups.push(() => tickCtrl.destroy());
       }
       for (const num of backdrop.querySelectorAll('[data-fd-funnel-num]')) {
         const key = num.getAttribute('data-fd-funnel-num');

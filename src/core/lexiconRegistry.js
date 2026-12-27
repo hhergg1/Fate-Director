@@ -20,11 +20,18 @@ import {
 
 const META_KEYS = ['_source', '_packId', '_disabled'];
 const OFFICIAL_THEME_FAMILIES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+let registryVersion = 1;
 let dailyCache = new WeakMap();
 let storyCache = new WeakMap();
 
+/** 返回当前词库注册表版本号（每次工坊变更递增，用于 O(1) 缓存校验）。 */
+export function getLexiconRegistryVersion() {
+  return registryVersion;
+}
+
 /** 每次工坊增删改、改写、恢复原版、开关/导入/卸载包后调用，下一次读取立即重建合并视图。 */
 export function invalidateLexiconCache() {
+  registryVersion += 1;
   dailyCache = new WeakMap();
   storyCache = new WeakMap();
 }
@@ -96,12 +103,43 @@ function applyOverride(value, override, buckets, map, id) {
   return withMeta({ ...stripMeta(value), ...stripMeta(hit), id: value.id ?? id }, 'override', value?._packId || '', false);
 }
 
+function hashMix(h, str) {
+  let out = h >>> 0;
+  const s = String(str ?? '');
+  for (let i = 0; i < s.length; i += 1) {
+    out = Math.imul(out ^ s.charCodeAt(i), 16777619) >>> 0;
+  }
+  return out;
+}
+
+function hashValue(h, v) {
+  if (v === null || v === undefined) return hashMix(h, '_');
+  const t = typeof v;
+  if (t !== 'object') return hashMix(h, `${t[0]}:${v}`);
+  if (Array.isArray(v)) {
+    let out = hashMix(h, `[${v.length}`);
+    for (let i = 0; i < v.length; i += 1) out = hashValue(out, v[i]);
+    return out;
+  }
+  let out = hashMix(h, '{');
+  for (const key of Object.keys(v)) {
+    out = hashMix(out, key);
+    out = hashValue(out, v[key]);
+  }
+  return out;
+}
+
+/**
+ * 轻量版本号 + 哈希缓存键：避免每次读取对整份 workshop 做 JSON.stringify 分配大字符串，
+ * 同时兼容历史测试原地修改 gs 后未显式调用 invalidateLexiconCache() 的情况。
+ */
 function cacheKey(gs) {
-  return JSON.stringify({
-    w: gs?.workshop || null,
-    c: Array.isArray(gs?.customCards) ? gs.customCards : [],
-    b: Array.isArray(gs?.blockedCardsGlobal) ? gs.blockedCardsGlobal : [],
-  });
+  const ws = gs?.workshop || null;
+  let h = hashMix(2166136261, registryVersion);
+  h = hashValue(h, ws);
+  h = hashValue(h, Array.isArray(gs?.customCards) ? gs.customCards : []);
+  h = hashValue(h, Array.isArray(gs?.blockedCardsGlobal) ? gs.blockedCardsGlobal : []);
+  return `${registryVersion}:${h.toString(36)}`;
 }
 
 function dailyKey(gs) {
@@ -440,6 +478,9 @@ export function getMergedDailyLexicon(baseDaily, globalSettings, options = {}) {
   }
   if (byKey.has(key)) return byKey.get(key);
   const merged = buildDailyMerged(baseDaily, globalSettings, activeOnly);
+  if (merged && typeof merged === 'object' && merged._meta) {
+    merged._meta.registryVersion = registryVersion;
+  }
   byKey.set(key, merged);
   return merged;
 }
@@ -645,6 +686,9 @@ export function getMergedStoryLexicon(baseStory, globalSettings, options = {}) {
   }
   if (byKey.has(key)) return byKey.get(key);
   const merged = buildStoryMerged(baseStory, globalSettings, activeOnly);
+  if (merged && typeof merged === 'object' && merged._meta) {
+    merged._meta.registryVersion = registryVersion;
+  }
   byKey.set(key, merged);
   return merged;
 }

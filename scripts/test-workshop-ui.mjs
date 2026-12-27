@@ -1470,7 +1470,7 @@ test('填空造句纯函数：批量词解析 / 模板预览 / 试拼 / 随机�
   assert.notEqual(seededRng(7)(), seededRng(8)());
 });
 
-test('跨大类搜索：大类内 0 结果时可一键跳转全部大类', () => {
+test('跨大类搜索：大类内 0 结果时可一键跳转全部大类', async () => {
   const h = makeViewHarness();
   h.mount();
   expandAllNavGroups(h);
@@ -1478,6 +1478,7 @@ test('跨大类搜索：大类内 0 结果时可一键跳转全部大类', () =>
   assert.equal(h.view.getState().navFilter?.type, 'module');
   const kw = 'zq-no-such-card-zz';
   setInput(h.hostEl, '#fd_ws_search', kw);
+  await new Promise((resolve) => setTimeout(resolve, 240));
   const btn = q(h.hostEl, '[data-fd-ws-act="search-all-categories"]');
   assert.ok(btn.textContent.includes('当前大类无匹配'), '应提示当前大类无匹配');
   assert.ok(btn.textContent.includes(`全部大类中搜索「${kw}」`), '应带关键词提示');

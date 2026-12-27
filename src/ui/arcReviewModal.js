@@ -35,6 +35,11 @@ import { VALVE_LABELS, resolveDailyValveMode } from '../engines/arc/arcOrchestra
 import { resolveDomainContext } from '../singleTurnEngine.js';
 import { attachDesktopWindow } from './windowManager.js';
 import { escapeHtml, bindEscapeToClose } from './dom.js';
+import {
+  attachSafeTextDelegation,
+  bindMobileKeyboardGuard,
+  preserveScrollPositions,
+} from './domUtils.js';
 
 const ENDING_LABELS = {
   return_normal: '🌿 落定归常',
@@ -77,6 +82,8 @@ export function createArcReviewModal({
   let reviewWindow = null;
   let reviewWindowEl = null;
   let outsideUnsubscribe = null;
+  let keyboardGuard = null;
+  let safeTextGuard = null;
   let twistRevealed = false;
   let escapeUnsubscribe = null;
   let busy = false;
@@ -93,6 +100,10 @@ export function createArcReviewModal({
     escapeUnsubscribe = null;
     outsideUnsubscribe?.();
     outsideUnsubscribe = null;
+    keyboardGuard?.destroy?.();
+    keyboardGuard = null;
+    safeTextGuard?.destroy?.();
+    safeTextGuard = null;
     busy = false;
     twistRevealed = false;
     reviewWindow?.destroy?.();
@@ -305,7 +316,8 @@ export function createArcReviewModal({
     const remind = normalizeArcRemindInterval(arc.remindInterval, ARC_REMIND_INTERVAL_DEFAULT);
     const notes = normalizeForeshadowNotes(arc.foreshadowNotes);
 
-    backdrop.innerHTML = `
+    const doRender = () => {
+      backdrop.innerHTML = `
       <div class="fd-modal fd-arc-review-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 故事链剧本大纲">
         <div class="fd-modal-head">
           <div class="fd-row" style="justify-content:flex-start;gap:6px;min-width:0;">
@@ -428,11 +440,17 @@ export function createArcReviewModal({
       </div>`;
     bindEvents(backdrop, runtimeData);
     mountReviewWindow();
+    };
+    preserveScrollPositions(backdrop, doRender);
   }
 
   function mountReviewWindow() {
     const modal = backdrop?.querySelector?.('.fd-arc-review-modal');
     if (!modal) return;
+    keyboardGuard?.destroy?.();
+    keyboardGuard = bindMobileKeyboardGuard(modal);
+    safeTextGuard?.destroy?.();
+    safeTextGuard = attachSafeTextDelegation(modal, { allowEscape: true });
     // 同一个窗口节点只 refresh（重挂标题栏/手柄），不要销毁重建：重建会清掉内联宽高。
     if (reviewWindow?.isActive?.() && reviewWindowEl === modal) {
       reviewWindow.refresh?.();
@@ -605,6 +623,11 @@ export function createArcReviewModal({
     };
     root.querySelector('#fd_review_memo_add')?.addEventListener('click', addMemo);
     root.querySelector('#fd_review_memo_input')?.addEventListener('keydown', (e) => {
+      if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) {
+        e.stopPropagation?.();
+        return;
+      }
+      e.stopPropagation?.();
       if (e.key !== 'Enter') return;
       e.preventDefault();
       addMemo();

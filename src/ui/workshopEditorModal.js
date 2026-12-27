@@ -99,10 +99,10 @@ export const EDITOR_KIND_LABELS = Object.freeze({
   contrast: '错频对撞',
   foreshadowing: '分支伏笔',
   negative: '导演减法',
-  dailyVector: '18维向量',
+  dailyVector: '日常叙事镜头',
   storyTheme: '故事链题材',
   storyThemeCard: '题材卡',
-  storyDimension: '14维镜头',
+  storyDimension: '故事链镜头维度',
   storyVector: '镜头词条',
   skeleton: '结构骨架',
   blueprint: '一键蓝图',
@@ -397,7 +397,10 @@ function existingIdSet(kind, ctx) {
     case 'negative':
       add(daily?.negativeConstraints || []); add(packList(gs, (p) => p.daily?.negatives)); break;
     case 'dailyVector':
-      add(daily?.dailyVectors || []); add(packList(gs, (p) => p.daily?.vectors)); break;
+      add(daily?.dailyVectors || []);
+      add(daily?.gravityDimensions || []);
+      add(daily?.vectors || []);
+      add(packList(gs, (p) => p.daily?.vectors)); break;
     case 'storyTheme':
       add(lexThemes(story)); add(packList(gs, (p) => p.storyArc?.customThemes)); break;
     case 'storyThemeCard':
@@ -407,7 +410,8 @@ function existingIdSet(kind, ctx) {
       for (const d of lexDimensions(story)) add(d.vectors || []);
       add(packList(gs, (p) => p.storyArc?.vectors)); break;
     case 'storyDimension':
-      add(lexDimensions(story)); break;
+      add(lexDimensions(story));
+      add(packList(gs, (p) => p.storyArc?.vectors).filter((x) => x && !x.dimensionId && !x.dimId)); break;
     case 'skeleton':
       add(lexList(story, 'skeletons')); add(packList(gs, (p) => p.storyArc?.skeletons)); break;
     case 'blueprint':
@@ -1479,7 +1483,8 @@ export function buildEditorPayload(editor, ctx) {
     case 'dailyVector': {
       const name = str(d.name, 60);
       if (!name) errors.push('请填写向量维度名称。');
-      const weight = Math.max(0, Math.min(10, Number(d.weight) || 0));
+      const weightRaw = Number(d.weight);
+      const weight = Number.isFinite(weightRaw) ? Math.max(0, Math.min(10, weightRaw)) : 1;
       const base = { name, weight, guide: str(d.guide, 200), polarity: draftPolarity(d.polarity, '*'), audience: draftAudience(d.audience, 'need_duo') };
       if (mode === 'create') value = { id: nextNumericId('F', 19, existing), ...base };
       else if (source === 'official') value = base;
@@ -1597,7 +1602,7 @@ export function buildEditorPayload(editor, ctx) {
       break;
     }
     case 'storyVector': {
-      const dimId = str(d.dimensionId, 4) || item?.dimensionId || '';
+      const dimId = str(d.dimensionId, 32) || item?.dimensionId || '';
       const text = str(d.text, 220);
       if (!dimId) errors.push('请选择所属镜头维度。');
       if (!text) errors.push('请填写镜头词条正文。');
@@ -1605,7 +1610,7 @@ export function buildEditorPayload(editor, ctx) {
       const used = new Set();
       for (const v of dim?.vectors || []) used.add(v.id);
       for (const x of existing) used.add(x);
-      const m = /^V\d{2}_(\d{3})$/.exec(String(item?.id || ''));
+      const m = /^[A-Za-z0-9_-]+_(\d{3,})$/.exec(String(item?.id || ''));
       const inline = Boolean(m && dim?.vectors?.some((v) => v.id === item.id));
       const newId = uniqueId(`${dimId}_${String((used.size % 999) + 1).padStart(3, '0')}`, used);
       if (mode === 'create') {
