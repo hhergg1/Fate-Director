@@ -1343,6 +1343,14 @@
 .fd-studio-search { flex: 1 1 180px; min-width: 140px; }
 .fd-studio-filter { flex: 0 0 auto; width: auto; max-width: 160px; }
 .fd-studio-new { flex: 0 0 auto; }
+@media (max-width: 430px) {
+  .fd-studio-search { flex: 1 1 100%; min-width: 0; }
+  .fd-studio-filter { flex: 1 1 0; min-width: 0; max-width: 100%; }
+  .fd-modal-pane { padding: 10px; }
+  .fd-modal-nav { padding: 6px; gap: 4px; }
+  .fd-nav-item { padding: 6px 8px; }
+  .fd-l1-panel { max-width: 100vw; }
+}
 .fd-card-list { display: flex; flex-direction: column; gap: 4px; touch-action: pan-y; }
 .fd-card-list-card { gap: 6px; }
 .fd-card-row {
