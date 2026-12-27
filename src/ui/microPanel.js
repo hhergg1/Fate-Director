@@ -395,14 +395,20 @@ export function createMicroPanel({
     if (slider) {
       slider.value = String(neg);
       slider.style.setProperty('--fd-fill', `${neg}%`);
-      slider.setAttribute('aria-label', `负面比例（${neg}%）`);
+      const wrap = slider.closest?.('.fw-range-wrap');
+      if (wrap) {
+        wrap.style?.setProperty?.('--fd-fill', `${neg}%`);
+        const atDefault = neg === 20;
+        wrap.classList?.toggle?.('fw-range-at-default', atDefault);
+        wrap.querySelector?.('.fw-range-tick')?.classList?.toggle?.('fw-range-tick-snap', atDefault);
+        wrap.querySelector?.('.fw-range-default-marker')?.classList?.toggle?.('fw-range-at-default', atDefault);
+      }
+      slider.setAttribute('aria-label', `负面冲突占比（${neg}%）`);
     }
-    const posText = el.querySelector('#fd_ratio_pos_text');
-    if (posText) posText.textContent = `☀️ 正 ${100 - neg}%`;
-    const negText = el.querySelector('#fd_ratio_neg_text');
-    if (negText) negText.textContent = `⚡ 负 ${neg}%`;
     const readout = el.querySelector('#fd_ratio_readout');
-    if (readout) readout.textContent = `☀️ 正 ${100 - neg}% · ⚡ 负 ${neg}%`;
+    if (readout) {
+      readout.innerHTML = `<strong class="fd-ratio-readout-neg">${neg}%</strong><span class="fd-ratio-readout-pos"> · 正面 ${100 - neg}%</span>`;
+    }
     for (const chip of el.querySelectorAll('[data-fd-ratio-preset]')) {
       const value = Number(chip.getAttribute('data-fd-ratio-preset'));
       const active = value === neg;
@@ -1436,15 +1442,15 @@ export function createMicroPanel({
           <div class="fd-daily-ratio-row" id="fd_daily_ratio_row">
             <div class="fd-ratio-head-row">
               <div class="fd-ratio-meta">
-                <span class="fd-daily-control-label">基调配比</span>
-                <span class="fd-ratio-readout" id="fd_ratio_readout">☀️ 正 ${100 - negativeRatio}% · ⚡ 负 ${negativeRatio}%</span>
+                <span class="fd-daily-control-label fd-ratio-title" title="控制日常每轮抽到负面板块的概率，剩余概率归正面板块">⚡ 负面冲突占比</span>
+                <span class="fd-ratio-readout" id="fd_ratio_readout"><strong class="fd-ratio-readout-neg">${negativeRatio}%</strong><span class="fd-ratio-readout-pos"> · 正面 ${100 - negativeRatio}%</span></span>
               </div>
               <div class="fd-ratio-presets" role="group" aria-label="口味快捷配比">${ratioPresetsHtml}</div>
             </div>
             <div class="fd-ratio-slider-row">
-              <span class="fd-ratio-side fd-ratio-side-pos" id="fd_ratio_pos_text">纯甜 0%</span>
-              <input type="range" class="fd-slider fd-ratio-slider" id="fd_negative_ratio" data-fd-ratio-slider="1" min="0" max="100" step="5" value="${negativeRatio}" style="--fd-fill:${negativeRatio}%" aria-label="负面浓度（${negativeRatio}%）">
-              <span class="fd-ratio-side fd-ratio-side-neg" id="fd_ratio_neg_text">全负 100%</span>
+              <span class="fd-ratio-side fd-ratio-side-min" id="fd_ratio_min_text">0%</span>
+              <input type="range" class="fd-slider fd-ratio-slider" id="fd_negative_ratio" data-fd-ratio-slider="1" min="0" max="100" step="5" value="${negativeRatio}" style="--fd-fill:${negativeRatio}%" aria-label="负面冲突占比（${negativeRatio}%）">
+              <span class="fd-ratio-side fd-ratio-side-max" id="fd_ratio_max_text">100%</span>
             </div>
           </div>
         </div>
@@ -2926,7 +2932,10 @@ export function createMicroPanel({
     for (const range of el.querySelectorAll('[data-fd-engine-range]')) {
       const key = range.getAttribute('data-fd-engine-range');
       const num = el.querySelector(`[data-fd-engine-num="${key}"]`);
-      const paint = () => range.style.setProperty('--fd-fill', `${range.value}%`);
+      const paint = () => {
+        range.style.setProperty('--fd-fill', `${range.value}%`);
+        range.closest?.('.fw-range-wrap')?.style?.setProperty?.('--fd-fill', `${range.value}%`);
+      };
       paint();
       range.addEventListener('input', () => {
         if (num) num.value = range.value;
@@ -2965,6 +2974,7 @@ export function createMicroPanel({
         if (range) {
           range.value = String(value);
           range.style.setProperty('--fd-fill', `${value}%`);
+          range.closest?.('.fw-range-wrap')?.style?.setProperty?.('--fd-fill', `${value}%`);
         }
         commitTrackValue(key, value);
       });
@@ -2996,12 +3006,14 @@ export function createMicroPanel({
         if (range) {
           range.value = String(value);
           range.style.setProperty('--fd-fill', `${value}%`);
+          range.closest?.('.fw-range-wrap')?.style?.setProperty?.('--fd-fill', `${value}%`);
         }
         if (num) num.value = String(value);
       };
       range?.addEventListener('input', () => {
         if (num) num.value = range.value;
         range.style.setProperty('--fd-fill', `${range.value}%`);
+        range.closest?.('.fw-range-wrap')?.style?.setProperty?.('--fd-fill', `${range.value}%`);
       });
       range?.addEventListener('change', () => {
         const value = Math.max(0, Math.min(100, Math.round(Number(range.value) || 0)));
@@ -3125,7 +3137,7 @@ export function createMicroPanel({
         step: 5,
         defaultValue: 20,
         unit: '%',
-        label: '默认配比 80/20（负面 20%），点此或双击滑块归位',
+        label: '默认负面冲突占比 20%（正面 80%），点此或双击滑块归位',
         canEdit: () => !weightsLockedNow(),
         onBlocked: () => {
           ensureWeightsEditable();

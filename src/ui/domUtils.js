@@ -513,10 +513,12 @@ export function enhanceRangeWithDefaultTick(rangeEl, options = {}) {
 
   const unit = String(options.unit ?? '');
   const label = options.label || `默认值：${defaultVal}${unit}，点此或双击滑块归位`;
+  const markerText = String(options.markerText ?? `▴ 默认 ${defaultVal}${unit}`);
   const canEdit = typeof options.canEdit === 'function' ? options.canEdit : () => true;
   const onBlocked = typeof options.onBlocked === 'function' ? options.onBlocked : null;
   const onReset = typeof options.onReset === 'function' ? options.onReset : null;
   const pct = computeRangeTickPercent(defaultVal, min, max);
+  const edge = pct <= 12 ? 'left' : (pct >= 88 ? 'right' : 'center');
 
   let wrap = rangeEl.parentElement;
   let createdWrap = false;
@@ -530,6 +532,19 @@ export function enhanceRangeWithDefaultTick(rangeEl, options = {}) {
       createdWrap = true;
     }
   }
+  wrap.classList?.add?.('fw-range-has-marker');
+
+  let trackBg = wrap.querySelector?.('.fw-range-track-bg') || null;
+  if (!trackBg) {
+    trackBg = doc.createElement('span');
+    trackBg.className = 'fw-range-track-bg';
+    trackBg.setAttribute('aria-hidden', 'true');
+    if (typeof wrap.insertBefore === 'function') {
+      wrap.insertBefore(trackBg, rangeEl);
+    } else {
+      wrap.appendChild?.(trackBg);
+    }
+  }
 
   let tick = wrap.querySelector?.('.fw-range-tick') || null;
   if (!tick) {
@@ -537,19 +552,56 @@ export function enhanceRangeWithDefaultTick(rangeEl, options = {}) {
     tick.type = 'button';
     tick.className = 'fw-range-tick';
     tick.setAttribute('data-fw-default-tick', String(defaultVal));
-    wrap.appendChild(tick);
+    if (typeof wrap.insertBefore === 'function') {
+      wrap.insertBefore(tick, rangeEl);
+    } else {
+      wrap.appendChild?.(tick);
+    }
   }
   tick.style.left = `${pct}%`;
   tick.setAttribute('title', label);
-  tick.setAttribute('aria-label', label);
+  tick.setAttribute('aria-hidden', 'true');
+  tick.setAttribute('tabindex', '-1');
+
+  let marker = wrap.querySelector?.('.fw-range-default-marker') || null;
+  if (!marker) {
+    marker = doc.createElement('button');
+    marker.type = 'button';
+    marker.className = 'fw-range-default-marker';
+    marker.setAttribute('data-fw-default-marker', String(defaultVal));
+    wrap.appendChild?.(marker);
+  }
+  marker.textContent = markerText;
+  marker.setAttribute('data-edge', edge);
+  if (edge === 'left') {
+    marker.style.left = '0%';
+    marker.style.right = 'auto';
+  } else if (edge === 'right') {
+    marker.style.left = 'auto';
+    marker.style.right = '0%';
+  } else {
+    marker.style.left = `${pct}%`;
+    marker.style.right = 'auto';
+  }
+  marker.setAttribute('title', label);
+  marker.setAttribute('aria-label', label);
+
+  const syncFill = (curVal) => {
+    const curPct = computeRangeTickPercent(curVal, min, max);
+    wrap.style?.setProperty?.('--fd-fill', `${curPct}%`);
+    rangeEl.style?.setProperty?.('--fd-fill', `${curPct}%`);
+  };
 
   const sync = (currentVal) => {
     const cur = currentVal === undefined ? Number(rangeEl.value) : Number(currentVal);
+    if (Number.isFinite(cur)) syncFill(cur);
     const atDefault = Number.isFinite(cur) && Math.abs(cur - defaultVal) < 0.0001;
     tick.classList?.toggle?.('fw-range-tick-snap', atDefault);
+    marker.classList?.toggle?.('fw-range-at-default', atDefault);
     wrap.classList?.toggle?.('fw-range-at-default', atDefault);
     const disabled = Boolean(rangeEl.disabled);
     tick.disabled = disabled;
+    marker.disabled = disabled;
     wrap.classList?.toggle?.('fw-range-disabled', disabled);
   };
 
@@ -562,7 +614,7 @@ export function enhanceRangeWithDefaultTick(rangeEl, options = {}) {
       return;
     }
     rangeEl.value = String(defaultVal);
-    rangeEl.style?.setProperty?.('--fd-fill', `${pct}%`);
+    syncFill(defaultVal);
     sync(defaultVal);
     if (typeof onReset === 'function') {
       onReset(defaultVal, rangeEl);
@@ -591,6 +643,7 @@ export function enhanceRangeWithDefaultTick(rangeEl, options = {}) {
   rangeEl.addEventListener('input', onInputSnap);
   rangeEl.addEventListener('dblclick', onRangeDblClick);
   tick.addEventListener('click', onTickClick);
+  marker.addEventListener('click', onTickClick);
   ACTIVE_GUARDS.rangeTicks += 1;
   sync();
 
@@ -601,12 +654,18 @@ export function enhanceRangeWithDefaultTick(rangeEl, options = {}) {
     rangeEl.removeEventListener?.('input', onInputSnap);
     rangeEl.removeEventListener?.('dblclick', onRangeDblClick);
     tick.removeEventListener?.('click', onTickClick);
+    marker.removeEventListener?.('click', onTickClick);
     ACTIVE_GUARDS.rangeTicks = Math.max(0, ACTIVE_GUARDS.rangeTicks - 1);
     if (createdWrap && wrap.parentElement) {
       wrap.parentElement.insertBefore(rangeEl, wrap);
       wrap.remove?.();
+    } else {
+      trackBg?.remove?.();
+      tick?.remove?.();
+      marker?.remove?.();
+      wrap.classList?.remove?.('fw-range-has-marker');
     }
   }
 
-  return { destroy, sync, tickEl: tick, wrapEl: wrap, percent: pct, defaultValue: defaultVal };
+  return { destroy, sync, tickEl: tick, markerEl: marker, trackEl: trackBg, wrapEl: wrap, percent: pct, defaultValue: defaultVal };
 }

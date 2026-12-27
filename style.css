@@ -4266,14 +4266,22 @@ mark.fd-ws-trial-word { background: rgba(250, 204, 21, .3); color: inherit; bord
     overflow-y: auto !important;
     touch-action: pan-y !important;
   }
-  /* 移动端不要让全局 .fd-modal button min-height: 40px 撑高刻度点视觉尺寸。 */
+  /* 移动端不要让全局 .fd-modal button min-height: 40px 撑高刻度线与底部默认微标。 */
   .fd-l1-panel .fw-range-tick,
   .fd-modal .fw-range-tick,
   .fw-range-tick {
-    width: 5px;
-    height: 16px;
-    min-width: 5px;
-    min-height: 16px;
+    width: 2px;
+    height: 8px;
+    min-width: 2px;
+    min-height: 8px;
+  }
+  .fd-l1-panel .fw-range-default-marker,
+  .fd-modal .fw-range-default-marker,
+  .fw-range-default-marker {
+    min-height: 14px;
+    min-width: 0;
+    padding: 0 3px;
+    font-size: 10px;
   }
 }
 
@@ -4371,63 +4379,135 @@ mark.fd-ws-trial-word { background: rgba(250, 204, 21, .3); color: inherit; bord
 .fd-theme-chip.fd-theme-quiet { border-style: dashed; background: transparent; }
 .fd-theme-chip.fd-theme-quiet .fd-theme-chip-name { color: var(--fd-text-muted); }
 
-/* ---------- Wave A：全站滑块默认刻度卡点 ---------- */
+/* ---------- 全站滑块默认刻度（轨道细刻线 + 底部独立「▴ 默认」微标） ---------- */
 .fw-range-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
   flex: 1 1 auto;
   min-width: 60px;
-  height: 22px;
+  height: 18px;
   vertical-align: middle;
+  isolation: isolate;
+}
+.fw-range-wrap.fw-range-has-marker {
+  height: 36px;
+  align-items: flex-start;
+  padding-top: 2px;
+  box-sizing: border-box;
+}
+.fw-range-track-bg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 8px;
+  z-index: 0;
+  height: 6px;
+  border-radius: 999px;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    var(--fd-range-fill-color, var(--fd-accent, #7c9cff)) 0%,
+    var(--fd-range-fill-color, var(--fd-accent, #7c9cff)) var(--fd-fill, 0%),
+    color-mix(in srgb, var(--SmartThemeBorderColor, var(--fd-border, #556070)) 72%, transparent) var(--fd-fill, 0%),
+    color-mix(in srgb, var(--SmartThemeBorderColor, var(--fd-border, #556070)) 72%, transparent) 100%
+  );
 }
 .fw-range-wrap > input[type="range"] {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   width: 100%;
+  height: 18px;
   margin: 0;
+  background: transparent;
 }
+.fw-range-wrap > input[type="range"]::-webkit-slider-runnable-track {
+  background: transparent;
+}
+.fw-range-wrap > input[type="range"]::-moz-range-track,
+.fw-range-wrap > input[type="range"]::-moz-range-progress {
+  background: transparent;
+}
+.fw-range-wrap > input[type="range"]::-webkit-slider-thumb {
+  position: relative;
+  z-index: 2;
+  background: var(--SmartThemeBlurTintColor, var(--fd-bg, #181a20));
+}
+.fw-range-wrap > input[type="range"]::-moz-range-thumb {
+  background: var(--SmartThemeBlurTintColor, var(--fd-bg, #181a20));
+}
+/* 轨道细刻线：严格 2px × 8px 且 z-index 低于圆点，停在默认值时被圆点完整覆盖 */
 .fw-range-tick {
   position: absolute;
-  top: 50%;
-  z-index: 2;
-  width: 4px;
-  height: 14px;
-  min-width: 4px;
-  min-height: 14px;
+  top: 11px;
+  z-index: 1;
+  width: 2px;
+  height: 8px;
+  min-width: 2px;
+  min-height: 8px;
   padding: 0;
   margin: 0;
   transform: translate(-50%, -50%);
-  border: 1px solid var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
-  border-radius: 2px;
+  border: 0;
+  border-radius: 1px;
   background-color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
-  cursor: pointer;
-  opacity: 0.9;
-  transition: transform 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
-}
-.fw-range-tick::before {
-  content: "";
-  position: absolute;
-  top: -6px;
-  left: -8px;
-  width: 20px;
-  height: 26px;
-}
-.fw-range-tick:hover,
-.fw-range-tick:focus-visible {
-  opacity: 1;
-  background-color: var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff));
-  transform: translate(-50%, -50%) scale(1.22);
-  outline: none;
-  box-shadow: 0 0 0 2px var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff));
+  box-shadow: 0 0 0 1px var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
+  pointer-events: none;
+  opacity: 0.78;
 }
 .fw-range-tick.fw-range-tick-snap {
-  opacity: 1;
-  background-color: var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff)) 35%, transparent);
+  opacity: 0.95;
+  background-color: var(--fd-range-fill-color, var(--fd-accent, #7c9cff));
 }
-.fw-range-disabled .fw-range-tick {
-  opacity: 0.35;
+/* 轨道正下方独立可点击「▴ 默认」微标：不与轨道和圆点重叠 */
+.fw-range-default-marker {
+  appearance: none;
+  -webkit-appearance: none;
+  position: absolute;
+  top: 20px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 14px;
+  min-width: 0;
+  height: 15px;
+  padding: 0 3px;
+  margin: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.85;
+  transform: translateX(-50%);
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+.fw-range-default-marker[data-edge="left"] {
+  transform: none;
+}
+.fw-range-default-marker[data-edge="right"] {
+  transform: none;
+}
+.fw-range-default-marker:hover,
+.fw-range-default-marker:focus-visible {
+  opacity: 1;
+  background-color: color-mix(in srgb, var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6)) 14%, transparent);
+  outline: 1px solid var(--fd-range-fill-color, var(--fd-accent, #7c9cff));
+  outline-offset: 0;
+}
+.fw-range-default-marker.fw-range-at-default {
+  opacity: 0.92;
+  font-weight: 700;
+}
+.fw-range-disabled .fw-range-tick,
+.fw-range-disabled .fw-range-default-marker {
+  opacity: 0.38;
   cursor: not-allowed;
 }
 
@@ -4493,47 +4573,50 @@ mark.fd-ws-trial-word { background: rgba(250, 204, 21, .3); color: inherit; bord
 .fd-ratio-readout {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
   padding: 1px 6px;
   border-radius: 999px;
   border: 1px solid var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
   background: var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
   color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
-  font-size: calc(10px * var(--fw-font-scale, 1));
-  font-weight: 700;
+  font-size: calc(10.5px * var(--fw-font-scale, 1));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.fd-ratio-slider-row .fd-ratio-slider::-webkit-slider-runnable-track {
-  background: linear-gradient(
-    to right,
-    var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff)) 0%,
-    var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff)) var(--fd-fill, 20%),
-    color-mix(in srgb, var(--SmartThemeBorderColor, var(--fd-border, #3b4252)) 65%, transparent) var(--fd-fill, 20%),
-    color-mix(in srgb, var(--SmartThemeBorderColor, var(--fd-border, #3b4252)) 65%, transparent) 100%
-  );
+.fd-ratio-readout-neg {
+  font-weight: 800;
+  color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
 }
-/* 20% 默认刻度标：双沿微凸 + 高对比，避免被滑块圆点遮盖 */
-.fd-ratio-slider-row .fw-range-tick {
-  z-index: 3;
-  height: 18px;
-  min-height: 18px;
-  width: 4px;
-  min-width: 4px;
-  background-color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
-  border: 1px solid var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
-  pointer-events: auto;
+.fd-ratio-readout-pos {
+  font-weight: 500;
+  opacity: 0.85;
 }
-.fd-ratio-slider-row .fw-range-tick::after {
-  content: "";
-  position: absolute;
-  top: -4px;
-  left: 50%;
-  width: 6px;
-  height: 6px;
-  transform: translateX(-50%) rotate(45deg);
-  background-color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
-  border: 1px solid var(--SmartThemeBlurTintColor, var(--fd-bg-base, #181a20));
-  border-radius: 1px;
+.fd-ratio-title {
+  font-weight: 600;
+  color: var(--SmartThemeBodyColor, var(--fd-text, #f3f4f6));
+}
+.fd-ratio-slider-row {
+  align-items: flex-start;
+  padding-top: 2px;
+}
+.fd-ratio-slider-row .fd-ratio-side {
+  padding-top: 4px;
+  opacity: 0.82;
+}
+.fd-ratio-slider-row .fw-range-wrap {
+  --fd-range-fill-color: #d97706;
+}
+.fd-ratio-slider-row .fd-ratio-slider::-webkit-slider-thumb {
+  border-color: #d97706;
+}
+.fd-ratio-slider-row .fd-ratio-slider::-moz-range-thumb {
+  border-color: #d97706;
+}
+.fd-ratio-slider-row .fd-ratio-slider:focus-visible {
+  outline-color: #d97706;
+}
+.fd-ratio-slider-row .fw-range-wrap > input[type="range"]::-webkit-slider-runnable-track {
+  background: transparent;
 }
 
 /* ---------- Wave B：悬浮条跨池借抽条（不挤动第 1 行按钮） ---------- */

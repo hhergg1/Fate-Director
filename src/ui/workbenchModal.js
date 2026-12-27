@@ -2042,7 +2042,20 @@ const CARD_RENDER_ALL_LIMIT = 600;
     if (!section) return;
     const percent = `${Math.round(scale * 100)}%`;
     const range = section.querySelector?.('#fd_font_scale_range');
-    if (range) range.value = String(Math.round(scale * 100));
+    if (range) {
+      const pctNum = Math.round(scale * 100);
+      range.value = String(pctNum);
+      const fillPct = Math.max(0, Math.min(100, ((pctNum - 85) / (140 - 85)) * 100));
+      range.style?.setProperty?.('--fd-fill', `${fillPct.toFixed(4)}%`);
+      const wrap = range.closest?.('.fw-range-wrap');
+      if (wrap) {
+        wrap.style?.setProperty?.('--fd-fill', `${fillPct.toFixed(4)}%`);
+        const atDefault = Math.abs(pctNum - 100) < 0.001;
+        wrap.classList?.toggle?.('fw-range-at-default', atDefault);
+        wrap.querySelector?.('.fw-range-tick')?.classList?.toggle?.('fw-range-tick-snap', atDefault);
+        wrap.querySelector?.('.fw-range-default-marker')?.classList?.toggle?.('fw-range-at-default', atDefault);
+      }
+    }
     const value = section.querySelector?.('#fd_font_scale_value');
     if (value) value.textContent = percent;
     for (const btn of section.querySelectorAll?.('[data-fw-scale-preset]') || []) {
@@ -3211,6 +3224,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
         range.addEventListener('input', () => {
           if (num) num.value = range.value;
           range.style.setProperty('--fd-fill', `${range.value}%`);
+          range.closest?.('.fw-range-wrap')?.style?.setProperty?.('--fd-fill', `${range.value}%`);
         });
         range.addEventListener('change', () => commit(key, clampInt(range.value, 0, 100, 0)));
         const defaultTrackPct = key === 'vectors'
@@ -3225,6 +3239,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
           onReset: (val) => {
             if (num) num.value = String(val);
             range.style.setProperty('--fd-fill', `${val}%`);
+            range.closest?.('.fw-range-wrap')?.style?.setProperty?.('--fd-fill', `${val}%`);
             commit(key, val);
           },
         });
@@ -3245,6 +3260,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
           if (range) {
             range.value = String(value);
             range.style.setProperty('--fd-fill', `${value}%`);
+            range.closest?.('.fw-range-wrap')?.style?.setProperty?.('--fd-fill', `${value}%`);
           }
           commit(key, value);
         });
