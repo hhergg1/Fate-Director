@@ -571,6 +571,10 @@ async function initFateDirector() {
 
     if (event_types.CHAT_CHANGED) {
       eventSource.on(event_types.CHAT_CHANGED, () => {
+        // P2-13：先落盘原聊天尚未触发的防抖草稿，再清理/关闭任何上下文。
+        try { handPopover?.flushDrafts?.(); } catch (err) { reportError('chat_changed.flushHandDraft', err); }
+        try { arcReviewModal?.flushDrafts?.(); } catch (err) { reportError('chat_changed.flushArcReviewDraft', err); }
+        try { microPanel?.flushDrafts?.(); } catch (err) { reportError('chat_changed.flushMicroPanelDraft', err); }
         lifecycle.clearLiveCue('chat_changed');
         // 新聊天必须重新读取自己的 chatMetadata（含已提交的 lastTurnReport），不能吃上一聊天的缓存。
         invalidateChatStateCache();
@@ -619,6 +623,9 @@ async function initFateDirector() {
 
     if (event_types.CHAT_CREATED) {
       eventSource.on(event_types.CHAT_CREATED, () => {
+        try { handPopover?.flushDrafts?.(); } catch (err) { reportError('chat_created.flushHandDraft', err); }
+        try { arcReviewModal?.flushDrafts?.(); } catch (err) { reportError('chat_created.flushArcReviewDraft', err); }
+        try { microPanel?.flushDrafts?.(); } catch (err) { reportError('chat_created.flushMicroPanelDraft', err); }
         // 新开聊天：即使酒馆没有伴随 CHAT_CHANGED，也必须第一时间清空注入槽并中止旧聊天残留事务。
         lifecycle.clearLiveCue('chat_changed');
       });

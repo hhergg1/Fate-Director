@@ -128,7 +128,7 @@ test('P0-3 stagedRoll 在拦截与中断后保留，仅在 commit 后清除', as
   assert.equal(cs.stagedRoll, null, 'commit 后才允许清除待命骰');
 });
 
-test('P0-4 导出剥离密钥与自定义标头，导入空值时保留本地值', async () => {
+test('P0-4 导出剥离密钥与自定义标头；导入同 origin 保留 writer 本机值，但绝不复用 decision 密钥', async () => {
   const host = createMockHost();
   const gs = getGlobalSettings(host);
   gs.writerApi = { ...gs.writerApi, apiKey: 'writer-secret', customHeaders: 'x-opencode-session: abc', endpoint: 'https://api.test/v1', model: 'm' };
@@ -144,9 +144,10 @@ test('P0-4 导出剥离密钥与自定义标头，导入空值时保留本地值
 
   const imported = validateAndImportConfig(JSON.stringify(exported), gs);
   assert.equal(imported.ok, true);
-  assert.equal(imported.merged.writerApi.apiKey, 'writer-secret', '导入空 Key 必须保留本地值');
+  assert.equal(imported.merged.writerApi.apiKey, 'writer-secret', 'writer 端点同 origin 时保留本地值');
   assert.equal(imported.merged.writerApi.customHeaders, 'x-opencode-session: abc');
-  assert.equal(imported.merged.decision.apiKey, 'decision-secret');
+  assert.equal(imported.merged.decision.apiKey, '', 'P1-1：导入绝不把本机 decision.apiKey 带入导入配置');
+  assert.equal(imported.merged.decision.enabled, false, 'P1-1：导入后必须强制关闭决策模型');
   assert.equal(imported.merged.customCards.length, 1);
   assert.ok(imported.merged.customDiceScales.custom_x);
 });

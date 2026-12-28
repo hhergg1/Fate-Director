@@ -69,6 +69,10 @@ function compactCard(card) {
   return {
     id: card.id,
     ...(card.moduleId ? { moduleId: card.moduleId } : {}),
+    ...(card.moduleName ? { moduleName: card.moduleName } : {}),
+    ...(card.phase ? { phase: card.phase } : {}),
+    ...(card.text ? { text: card.text } : {}),
+    ...(card.manual === true ? { manual: true } : {}),
   };
 }
 
@@ -79,9 +83,15 @@ function compactHandForSnapshot(hand) {
     subState: hand.subState,
     primaryCard: compactCard(hand.primaryCard),
     secondaryCard: compactCard(hand.secondaryCard),
-    vectorCard: hand.vectorCard ? { id: hand.vectorCard.id } : null,
+    vectorCard: hand.vectorCard ? {
+      id: hand.vectorCard.id,
+      ...(hand.vectorCard.dimId ? { dimId: hand.vectorCard.dimId } : {}),
+      ...(hand.vectorCard.dimName ? { dimName: hand.vectorCard.dimName } : {}),
+      ...(hand.vectorCard.text ? { text: hand.vectorCard.text } : {}),
+    } : null,
     twistAction: hand.twistAction ? { ...hand.twistAction } : null,
     locked: hand.locked === true,
+    manualOverride: hand.manualOverride === true,
   };
 }
 
@@ -217,6 +227,13 @@ function rollbackActiveArc(activeArc, snapshot) {
   working.manualRestOverride = ARC_MANUAL_OVERRIDES.includes(snapshot.preManualRestOverride)
     ? snapshot.preManualRestOverride
     : null;
+  // 提交时若改写了节拍焦点，回滚需要恢复提交前文本；但玩家在提交后手动编辑过的
+  // 焦点属于新意图，不能被旧快照覆盖（与 foreshadowNotes 的保留语义一致）。
+  const preBeat = Array.isArray(working.beats) ? working.beats[preStage] : null;
+  if (preBeat && snapshot.postBeatFocusNote !== undefined
+    && asText(preBeat.beatFocusNote, 120) === asText(snapshot.postBeatFocusNote, 120)) {
+    preBeat.beatFocusNote = typeof snapshot.preBeatFocusNote === 'string' ? snapshot.preBeatFocusNote : '';
+  }
   working.totalTurnsSpent = Math.max(0, Math.floor(Number(snapshot.preTotalTurnsSpent) || 0));
   working.recentVectorIds = [...asArray(snapshot.preRecentVectorIds)].slice(0, STORY_RECENT_VECTOR_MAX);
   working.usedVectorCycle = [...asArray(snapshot.preUsedVectorCycle)].slice(0, STORY_VECTOR_CYCLE_MAX);
@@ -258,7 +275,11 @@ export function planArcSwipe(activeArc, {
   let rerolled = false;
 
   if (originalHand && isCardSubState(state)) {
-    if (arcRerollOnSwipe === false || originalHand.locked === true) {
+    const manualHand = originalHand.manualOverride === true
+      || originalHand.primaryCard?.manual === true
+      || originalHand.primaryCard?.moduleId === 'custom_manual'
+      || /^manual_move_/.test(originalHand.primaryCard?.id || '');
+    if (arcRerollOnSwipe === false || originalHand.locked === true || manualHand) {
       hand = originalHand;
     } else {
       working.pendingHand = originalHand;
@@ -301,7 +322,7 @@ function copyArcFields(target, source) {
     'stageIndex', 'turnsInBeat', 'totalTurnsSpent', 'paceMode', 'remindInterval', 'nextRemindTurn',
     'undercurrentMode', 'foreshadowNotes',
     'pivotArmed', 'manualRestOverride',
-    'endingTone', 'arcDomains', 'intensityTier', 'starvation', 'twist', 'recentVectorIds',
+    'endingTone', 'arcDomains', 'intensityTier', 'starvation', 'twist', 'twistDegradation', 'recentVectorIds',
     'usedVectorCycle', 'usedWordIds', 'pendingHand', 'lastFloorSnapshot',
   ]) {
     if (key in source) target[key] = deepClone(source[key]);
@@ -339,6 +360,7 @@ export function commitArcTurn(activeArc, {
   const preState = snapshot.preSubState;
   consumeHand(activeArc, handUsed);
   applyAdvance(activeArc, preState);
+  snapshot.postBeatFocusNote = asText(activeArc.beats?.[snapshot.preStageIndex]?.beatFocusNote, 120);
   ensurePendingHand(activeArc, lexicon, {
     force: true,
     excludeOld: false,

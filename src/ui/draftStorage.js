@@ -81,12 +81,15 @@ export function clearChatDrafts(chatId) {
 }
 
 export function createDebouncedDraftSaver(getChatId, fieldKey, waitMs = 200) {
-  const save = debounce((value) => {
-    const cid = typeof getChatId === 'function' ? getChatId() : getChatId;
+  // P2-13：目标聊天必须在 schedule 的瞬间冻结，不能在延迟回调里再读当前聊天。
+  const save = debounce((value, cid) => {
     saveDraft(cid, fieldKey, value);
   }, waitMs);
   return {
-    schedule(value) { save(value); },
+    schedule(value) {
+      const cid = typeof getChatId === 'function' ? getChatId() : getChatId;
+      save(value, cid);
+    },
     flush() { save.flush(); },
     cancel() { save.cancel(); },
     clear() {

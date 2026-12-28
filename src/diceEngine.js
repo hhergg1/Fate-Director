@@ -244,9 +244,27 @@ export function resolvePlayerFlavor(globalSettings, chatState = null) {
 /** 兼容旧 UI/测试的 dialId：玩家轨保持「当前激活刻度」语义，事件轨固定万象事件。 */
 function resolveLegacyDialId({ track, flavor, chatState, globalSettings, runtimeData }) {
   if (track === 'event') return 'universal_event';
-  if (flavor && flavor !== 'none') return flavor;
+  if (flavor && flavor !== 'none') {
+    const canonical = FLAVOR_DIAL_MAP[flavor] || flavor;
+    const exists = listDiceScales(globalSettings, runtimeData).some((scale) => scale.id === canonical);
+    return exists ? canonical : flavor;
+  }
   const dials = Object.fromEntries(listDiceScales(globalSettings, runtimeData).map((scale) => [scale.id, scale]));
   return resolveActiveDialId(chatState, { dials, presets: runtimeData?.diceAndPresets?.presets || [] });
+}
+
+/** 显式刻度：玩家骰的 rollSpec.scaleId（兼容 dialId）优先于配置风味；支持风味别名与自定义刻度 id。 */
+function resolveExplicitScale(rollSpec, globalSettings, runtimeData) {
+  const raw = rollSpec?.scaleId ?? rollSpec?.dialId;
+  if (!raw || typeof raw !== 'string') return null;
+  const canonical = FLAVOR_DIAL_MAP[raw] || raw;
+  return listDiceScales(globalSettings, runtimeData).find((scale) => scale.id === canonical) || null;
+}
+
+/** 把 scale id 反查成玩家风味 id（内置映射优先，否则保留 scale id 本身）。 */
+function flavorIdForScale(scaleId) {
+  const matched = PLAYER_FLAVOR_OPTIONS.find((f) => f.id === scaleId || FLAVOR_DIAL_MAP[f.id] === scaleId);
+  return matched?.id || scaleId;
 }
 
 function resolveFlavorTier(flavor, tierIndex, roll, globalSettings, runtimeData) {
@@ -254,13 +272,19 @@ function resolveFlavorTier(flavor, tierIndex, roll, globalSettings, runtimeData)
   const dialId = FLAVOR_DIAL_MAP[flavor] || flavor;
   const scale = listDiceScales(globalSettings, runtimeData).find((item) => item.id === dialId);
   if (!scale) return null;
-  const tiers = Array.isArray(scale.tiers) ? scale.tiers : [];
-  if (tiers.length === 11) {
-    const sorted = [...tiers].sort((a, b) => Number(a.min) - Number(b.min));
-    return sorted[tierIndex] || null;
-  }
-  // 旧 DIY 刻度不是 11 档：按它自己的区间解析，100% 兼容。
+  // 任意档位数量（含 11 档与自定义 c11）都只按该刻度自己的 [min,max] 区间命中，绝不按标准难度下标映射。
   return resolveRollAgainstScale(roll, scale);
+}
+
+/** 花色/自定义刻度命中后，同步数值档位索引，避免 tierLabel 是 L9 而 tierIndex 仍是标准难度 L8。 */
+function scaleTierIndex(scale, tier) {
+  if (!scale || !tier) return -1;
+  return normalizeTiers(scale).findIndex((item) => (
+    item.tier === tier.tier
+    && item.label === tier.label
+    && item.min === tier.min
+    && item.max === tier.max
+  ));
 }
 
 /**
@@ -277,7 +301,10 @@ export function rollDiceTrack({
   const isEvent = track === 'event';
   const settings = getDiceSettings(globalSettings);
   const difficulty = isEvent ? settings.eventDiceDifficulty : settings.playerDiceDifficulty;
-  const flavor = isEvent ? 'none' : resolvePlayerFlavor(globalSettings, chatState);
+  const explicitScale = isEvent ? null : resolveExplicitScale(rollSpec, globalSettings, runtimeData);
+  const flavor = isEvent
+    ? 'none'
+    : (explicitScale ? flavorIdForScale(explicitScale.id) : resolvePlayerFlavor(globalSettings, chatState));
   const mode = rollSpec?.mode || 'normal';
   const modifier = Number(rollSpec?.modifier || 0);
   const intent = String(rollSpec?.intent || '').trim();
@@ -289,9 +316,17 @@ export function rollDiceTrack({
   else if (mode === 'dis') baseRoll = Math.min(r1, r2);
   const finalRoll = clamp(baseRoll + modifier, 1, 100);
 
-  const tierIndex = resolveDifficultyTierIndex(finalRoll, difficulty, runtimeData);
+  let tierIndex = resolveDifficultyTierIndex(finalRoll, difficulty, runtimeData);
   const baseTier = resolveTrackTiers(track, runtimeData)[tierIndex] || {};
-  const flavorTier = resolveFlavorTier(flavor, tierIndex, finalRoll, globalSettings, runtimeData);
+  const flavorTier = explicitScale
+    ? resolveRollAgainstScale(finalRoll, explicitScale)
+    : resolveFlavorTier(flavor, tierIndex, finalRoll, globalSettings, runtimeData);
+  if (flavorTier) {
+    const scale = explicitScale
+      || listDiceScales(globalSettings, runtimeData).find((item) => item.id === (FLAVOR_DIAL_MAP[flavor] || flavor));
+    const matchedIndex = scaleTierIndex(scale, flavorTier);
+    if (matchedIndex >= 0) tierIndex = matchedIndex;
+  }
   const tier = flavorTier
     ? { ...baseTier, ...flavorTier, cue: flavorTier.cue || baseTier.cue, color: flavorTier.color || baseTier.color }
     : baseTier;
@@ -314,6 +349,7 @@ export function rollDiceTrack({
   }
 
   const flavorMeta = PLAYER_FLAVOR_OPTIONS.find((f) => f.id === flavor);
+  const legacyDialId = resolveLegacyDialId({ track: isEvent ? 'event' : 'player', flavor, chatState, globalSettings, runtimeData });
   return {
     track: isEvent ? 'event' : 'player',
     difficulty,
@@ -326,11 +362,14 @@ export function rollDiceTrack({
     modifier,
     intent,
     flavor,
-    dialId: resolveLegacyDialId({ track: isEvent ? 'event' : 'player', flavor, chatState, globalSettings, runtimeData }),
-    dialName: flavor !== 'none'
-      ? (flavorMeta?.label || flavor)
-      : (isEvent ? '万象通用·客观事件' : '万象通用·玩家行动'),
-    dialIcon: flavor !== 'none' ? (flavorMeta?.icon || '🎨') : (isEvent ? '🌍' : '🎲'),
+    scaleExplicit: explicitScale !== null,
+    dialId: explicitScale ? explicitScale.id : legacyDialId,
+    dialName: explicitScale
+      ? (explicitScale.name || explicitScale.id)
+      : (flavor !== 'none' ? (flavorMeta?.label || flavor) : (isEvent ? '万象通用·客观事件' : '万象通用·玩家行动')),
+    dialIcon: explicitScale
+      ? (explicitScale.icon || '🎨')
+      : (flavor !== 'none' ? (flavorMeta?.icon || '🎨') : (isEvent ? '🌍' : '🎲')),
     tier: tier.tier,
     tierLabel: tier.label,
     tierShort: shortTierLabel(tier.label),
@@ -358,10 +397,24 @@ export function describeArmedRoll(staged, chatState, runtimeData, globalSettings
   const track = staged.track === 'event' ? 'event' : 'player';
   const settings = getDiceSettings(globalSettings);
   const difficulty = track === 'event' ? settings.eventDiceDifficulty : settings.playerDiceDifficulty;
-  const flavor = track === 'event' ? 'none' : resolvePlayerFlavor(globalSettings, chatState);
-  const tierIndex = roll != null ? resolveDifficultyTierIndex(roll, difficulty, runtimeData) : null;
+  // 显式指定刻度（rollSpec.scaleId）的挂起骰持续锁定该刻度；旧式普通挂起仍跟随当前激活刻度实时联动。
+  const explicitScale = track === 'player' && staged.scaleExplicit === true
+    ? (listDiceScales(globalSettings, runtimeData).find((scale) => scale.id === (FLAVOR_DIAL_MAP[staged.scaleId] || staged.scaleId)) || null)
+    : null;
+  const flavor = track === 'event'
+    ? 'none'
+    : (explicitScale ? flavorIdForScale(explicitScale.id) : resolvePlayerFlavor(globalSettings, chatState));
+  let tierIndex = roll != null ? resolveDifficultyTierIndex(roll, difficulty, runtimeData) : null;
   const baseTier = tierIndex != null ? resolveTrackTiers(track, runtimeData)[tierIndex] : null;
-  const flavorTier = resolveFlavorTier(flavor, tierIndex, roll, globalSettings, runtimeData);
+  const flavorTier = explicitScale
+    ? (roll != null ? resolveRollAgainstScale(roll, explicitScale) : null)
+    : resolveFlavorTier(flavor, tierIndex, roll, globalSettings, runtimeData);
+  if (flavorTier) {
+    const scale = explicitScale
+      || listDiceScales(globalSettings, runtimeData).find((item) => item.id === (FLAVOR_DIAL_MAP[flavor] || flavor));
+    const matchedIndex = scaleTierIndex(scale, flavorTier);
+    if (matchedIndex >= 0) tierIndex = matchedIndex;
+  }
   const tier = flavorTier
     ? { ...baseTier, ...flavorTier, cue: flavorTier.cue || baseTier?.cue, color: flavorTier.color || baseTier?.color }
     : baseTier;
@@ -381,11 +434,14 @@ export function describeArmedRoll(staged, chatState, runtimeData, globalSettings
     mode: staged.mode || 'normal',
     modifier: Number(staged.modifier || 0),
     intent: String(staged.intent || ''),
-    scaleId: legacyDialId,
-    scaleName: flavor !== 'none'
-      ? (flavorMeta?.label || flavor)
-      : (track === 'event' ? '万象通用·客观事件' : '万象通用·玩家行动'),
-    scaleIcon: flavor !== 'none' ? (flavorMeta?.icon || '🎨') : (track === 'event' ? '🌍' : '🎲'),
+    scaleExplicit: explicitScale !== null,
+    scaleId: explicitScale ? explicitScale.id : legacyDialId,
+    scaleName: explicitScale
+      ? (explicitScale.name || explicitScale.id)
+      : (flavor !== 'none' ? (flavorMeta?.label || flavor) : (track === 'event' ? '万象通用·客观事件' : '万象通用·玩家行动')),
+    scaleIcon: explicitScale
+      ? (explicitScale.icon || '🎨')
+      : (flavor !== 'none' ? (flavorMeta?.icon || '🎨') : (track === 'event' ? '🌍' : '🎲')),
     tierId: tier?.tier || '',
     tierLabel: tier?.label || '',
     tierShort: tier ? shortTierLabel(tier.label) : '',
@@ -481,6 +537,7 @@ export function createStagedRoll(rollResult, overrides = {}) {
     difficulty: rollResult?.difficulty || 'standard',
     flavor: rollResult?.flavor || 'none',
     tierIndex: Number.isInteger(rollResult?.tierIndex) ? rollResult.tierIndex : null,
+    scaleExplicit: rollResult?.scaleExplicit === true || overrides.scaleExplicit === true,
     visibility,
     manualStaged: overrides.manualStaged === true,
     ...(overrides.chatId ? { chatId: String(overrides.chatId) } : {}),
@@ -609,7 +666,7 @@ export function rerollDiceWithMeta(meta, chatState, runtimeData, globalSettings,
     mode: meta?.mode || 'normal',
     modifier: Number(meta?.modifier || 0),
     intent: meta?.intent || '',
-    scaleId: meta?.scaleId || null,
+    scaleId: meta?.scaleId || meta?.dialId || null,
   };
   const result = roll1d100(spec, chatState, runtimeData, globalSettings, rng);
   const visibility = getDiceSettings(globalSettings).visibilityMode;

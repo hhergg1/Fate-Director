@@ -25,6 +25,8 @@ import {
   filterDailyDecisionTracks,
 } from '../../promptComposer.js';
 import { isDecisionAvailable } from '../../decisionGateway.js';
+import { ARC_CARD_SUB_STATES } from '../../core/schema.js';
+import { resolveArcSubState } from '../arc/arcWeave.js';
 import { enforceReportByteBudget } from '../../core/reportBudget.js';
 import {
   SUB_STATE_LABELS,
@@ -405,7 +407,16 @@ export async function runDecisionPipeline({
   const arcDecision = arcActive
     ? buildArcTurnDecision(arcForTurn, lexicon, { valveMode, isPureSolo: dailyIsPureSolo })
     : null;
-  const arcRolledHand = arcSwipePlan ? arcSwipePlan.hand : (arcActive ? arcForTurn.pendingHand || null : null);
+  // P1-6：只消费与当前解析状态一致的实牌。休息/尾声遗留的错态牌既不注入，
+  // 也不进入已用历史、饥饿计数或转折标记。
+  const arcTurnState = arcForTurn ? resolveArcSubState(arcForTurn) : null;
+  const candidateArcHand = arcSwipePlan ? arcSwipePlan.hand : (arcForTurn?.pendingHand || null);
+  const arcRolledHand = arcActive
+    && candidateArcHand
+    && ARC_CARD_SUB_STATES.includes(candidateArcHand.subState)
+    && candidateArcHand.subState === arcTurnState
+    ? candidateArcHand
+    : null;
   if (!arcActive || !arcDecision) arcCommitEnabled = false;
 
   const groupDeduped = Boolean(

@@ -149,10 +149,11 @@ function pickTwist(lexicon, { lifecycle = 'mid_ambush', arcIntensity = 'tension'
   const idx = getLexiconIndex(lexicon);
   const all = idx.twists.filter((twist) => twist && twist.id);
   if (all.length === 0) return null;
-  const soloFiltered = allowSoloOnly ? all.filter((twist) => twist.allowSolo === true) : all;
-  const poolSolo = soloFiltered.length > 0 ? soloFiltered : all;
-  let candidates = poolSolo.filter((twist) => twist.lifecycle === lifecycle);
-  if (candidates.length === 0) candidates = poolSolo.filter((twist) => twist.lifecycle === 'mid_ambush');
+  // 纯独处故事链只能使用显式 allowSolo:true 的转折；没有就返回 null，绝不静默回退到非独处转折。
+  const pool = allowSoloOnly ? all.filter((twist) => twist.allowSolo === true) : all;
+  if (pool.length === 0) return null;
+  let candidates = pool.filter((twist) => twist.lifecycle === lifecycle);
+  if (candidates.length === 0) candidates = pool.filter((twist) => twist.lifecycle === 'mid_ambush');
   if (candidates.length === 0) return null;
   const arcRank = INTENSITY_RANK[arcIntensity] ?? 1;
   const near = candidates.filter((twist) => (INTENSITY_RANK[twist.intensity] ?? 1) <= arcRank);
@@ -172,6 +173,26 @@ function attachTwist(arc, lexicon, setup, options) {
     : 'mid_ambush';
   const allowSoloOnly = options.dailyIsPureSolo === true
     || (arc.selectedThemes.length > 0 && arc.selectedThemes.every((theme) => idx.moduleById.get(theme.id)?.soloOnly === true));
+  const noteSoloDegradation = (reason, message) => {
+    arc.twistDegradation = {
+      code: 'solo_twist_unavailable',
+      status: 'degraded',
+      reason,
+      message,
+      allowSoloOnly: true,
+      lifecycle: preferredLifecycle,
+    };
+  };
+  if (allowSoloOnly) {
+    const soloTwists = idx.twists.filter((twist) => twist && twist.id && twist.allowSolo === true);
+    if (soloTwists.length === 0) {
+      noteSoloDegradation(
+        'no_allow_solo_twist',
+        '纯独处故事链未挂暗牌：当前词库没有 allowSolo:true 的转折，已降级为无转折开局（不会回退非独处转折）。',
+      );
+      return null;
+    }
+  }
 
   let chosen = pickTwist(lexicon, {
     lifecycle: preferredLifecycle,
@@ -179,7 +200,15 @@ function attachTwist(arc, lexicon, setup, options) {
     allowSoloOnly,
     rng: options.rng,
   });
-  if (!chosen) return null;
+  if (!chosen) {
+    if (allowSoloOnly) {
+      noteSoloDegradation(
+        'no_eligible_solo_twist',
+        '纯独处故事链未挂暗牌：没有符合当前生命周期/烈度的 allowSolo:true 转折，已降级为无转折开局。',
+      );
+    }
+    return null;
+  }
 
   const targetForMid = anchorIndex >= 0 ? Math.min(anchorIndex, Math.max(0, last - 1)) : Math.max(0, last - 1);
   let target = targetForMid;
@@ -196,7 +225,15 @@ function attachTwist(arc, lexicon, setup, options) {
         allowSoloOnly,
         rng: options.rng,
       });
-      if (!chosen) return null;
+      if (!chosen) {
+        if (allowSoloOnly) {
+          noteSoloDegradation(
+            'no_eligible_solo_twist',
+            '纯独处故事链未挂暗牌：没有符合当前节拍数的 allowSolo:true 转折，已降级为无转折开局。',
+          );
+        }
+        return null;
+      }
       target = targetForMid;
     }
   }
@@ -354,6 +391,7 @@ export function startArc({
     intensityTier: computeIntensityTier(selectedThemes, lexicon),
     starvation: Object.fromEntries(selectedThemes.map((theme) => [theme.id, 0])),
     twist: null,
+    twistDegradation: null,
     recentVectorIds: [],
     usedVectorCycle: [],
     usedWordIds: [],

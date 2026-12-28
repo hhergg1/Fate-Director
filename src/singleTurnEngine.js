@@ -178,6 +178,9 @@ export function planSingleTurn(chatState, globalSettings, runtimeData, probe, op
 
 const S_SKIP_TEXT = SILENCE_CANDIDATE_TEXT;
 const S_NOISE_TEXT = NOISE_CANDIDATE_TEXT;
+// 候选池打分使用显式候选 ID 对齐；哨兵使用固定保留 ID，与卡片/伏笔/线头 ID 隔离。
+const DECISION_SKIP_ID = '__fd_sentinel_skip__';
+const DECISION_NOISE_ID = '__fd_sentinel_noise__';
 
 const DECISION_INSTRUCTIONS = [
   '你是沉浸式 Roleplay 的【日常微事件筛选器】。逐条评估候选发展方向是否适合自然织入下一轮剧情。',
@@ -299,9 +302,13 @@ function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, e
         fallbackAudience: mod.audience ?? 'need_duo',
       })) continue;
       if (!checkItemEligibility(card, probe, globalSettings, audienceMode)) continue;
+      const cardText = typeof card.text === 'string' ? card.text.trim() : '';
+      if (!cardText) continue; // 空文本/非字符串自定义卡不进入候选池，避免打分通道错位
+      const cardId = typeof card.id === 'string' ? card.id.trim() : '';
+      if (!cardId) continue;
       pool.push({
-        id: card.id,
-        text: card.text,
+        id: cardId,
+        text: cardText,
         kind: 'card',
         moduleId: mod.id,
         moduleName: mod.name,
@@ -329,9 +336,11 @@ function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, e
     fallbackAudience: 'need_duo',
   }) ? [] : (() => {
     const branch = pickForeshadowBranch(foreshadowSeed, chatState?.lastMood);
-    const text = foreshadowSeed.branches?.[branch] || foreshadowSeed.stage2 || '';
+    const text = String(foreshadowSeed.branches?.[branch] || foreshadowSeed.stage2 || '').trim();
+    const seedId = foreshadowSeed.id === undefined || foreshadowSeed.id === null ? '' : String(foreshadowSeed.id).trim();
+    if (!text || !seedId) return [];
     return [{
-      id: `foreshadow:${foreshadowSeed.id}`,
+      id: `foreshadow:${seedId}`,
       text,
       kind: 'seed',
       moduleId: 'world_alive',
@@ -347,18 +356,24 @@ function collectDecisionEntries(chatState, globalSettings, runtimeData, probe, e
   const hookEntries = ((chatState?.activeArc?.realHooks) || [])
     .filter((h) => h.enabled !== false && !h.used)
     .slice(0, 5)
-    .map((hook) => ({
-      id: `hook:${hook.id}`,
-      text: `可顺手回收的真实线头：${hook.text}`,
-      kind: 'hook',
-      moduleId: 'arc_hook',
-      moduleName: '故事链伏笔',
-      moduleIcon: '🧵',
-      hook,
-      weight: 1,
-      likeWeight: 1,
-      selectable: false,
-    }));
+    .map((hook) => {
+      const hookText = typeof hook?.text === 'string' ? hook.text.trim() : '';
+      const hookId = hook?.id === undefined || hook?.id === null ? '' : String(hook.id).trim();
+      if (!hookText || !hookId) return null;
+      return {
+        id: `hook:${hookId}`,
+        text: `可顺手回收的真实线头：${hookText}`,
+        kind: 'hook',
+        moduleId: 'arc_hook',
+        moduleName: '故事链伏笔',
+        moduleIcon: '🧵',
+        hook,
+        weight: 1,
+        likeWeight: 1,
+        selectable: false,
+      };
+    })
+    .filter(Boolean);
 
   // 决策题数硬上限：卡片 + 伏笔 + 故事链线头 + 静默/噪音双哨兵 <= 60。
   const cardBudget = Math.max(0, 58 - seedEntries.length - hookEntries.length);
@@ -401,10 +416,14 @@ async function ensureDecisionPool({
   }
 
   const entries = collectDecisionEntries(chatState, globalSettings, runtimeData, probe, excludes, rng, l1Only, { audienceMode, turnPolarity });
+  // 仅发送文本非空且 ID 有效的候选；哨兵使用显式保留 ID，结果一律按 ID 对齐。
+  const entryIds = new Set(entries.map((e) => e.id));
+  const skipId = entryIds.has(DECISION_SKIP_ID) ? `${DECISION_SKIP_ID}_2` : DECISION_SKIP_ID;
+  const noiseId = entryIds.has(DECISION_NOISE_ID) ? `${DECISION_NOISE_ID}_2` : DECISION_NOISE_ID;
   const items = [
-    ...entries.map((e) => ({ text: e.text })),
-    { text: S_SKIP_TEXT },
-    { text: S_NOISE_TEXT },
+    ...entries.map((e) => ({ id: e.id, text: e.text })),
+    { id: skipId, text: S_SKIP_TEXT },
+    { id: noiseId, text: S_NOISE_TEXT },
   ];
   const state = packDecisionContext(host);
   const res = await scoreCandidates({
@@ -416,9 +435,14 @@ async function ensureDecisionPool({
     signal,
   });
 
-  const scored = entries.map((entry, idx) => ({ ...entry, score: Number(res.scores[idx]) || 0 }));
-  const skipScore = Number(res.scores[entries.length]) || 0;
-  const noiseScore = Number(res.scores[entries.length + 1]) || 0;
+  const scoreById = (id) => {
+    const value = res?.scoresById?.[id];
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const scored = entries.map((entry) => ({ ...entry, score: scoreById(entry.id) }));
+  const skipScore = scoreById(skipId);
+  const noiseScore = scoreById(noiseId);
 
   decisionPoolCache = {
     key,

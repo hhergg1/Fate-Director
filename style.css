@@ -569,6 +569,7 @@
 .fd-textarea { width: 100%; min-height: 90px; background: var(--fd-well-bg); border: 1px solid var(--fd-border); border-radius: 6px; color: var(--fd-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(12px * var(--fw-font-scale, 1)); padding: 8px; resize: vertical; }
 .fd-code-box { background: var(--fd-well-bg); border: 1px solid var(--fd-border); border-radius: 6px; padding: 8px; font-size: calc(12px * var(--fw-font-scale, 1)); line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 .fd-error-box { border: 1px solid rgba(239, 68, 68, 0.65); background: rgba(239, 68, 68, 0.14); color: var(--fw-c-danger, #fca5a5); padding: 6px 10px; border-radius: 6px; font-size: calc(12px * var(--fw-font-scale, 1)); }
+.fd-wb-save-alert { margin: 8px 14px 0; flex-shrink: 0; overflow-wrap: anywhere; }
 .fd-success-box { border: 1px solid rgba(52, 211, 153, 0.55); background: rgba(52, 211, 153, 0.12); color: var(--fw-c-ok, #a7f3d0); padding: 6px 10px; border-radius: 6px; font-size: calc(12px * var(--fw-font-scale, 1)); }
 
 @media (max-width: 680px) {
@@ -5076,4 +5077,39 @@ mark.fd-ws-trial-word { background: rgba(250, 204, 21, .3); color: inherit; bord
   gap: 4px;
   padding-top: 4px;
   border-top: 1px dashed var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+}
+
+
+/* Wave 1 / P2-6：空态「🃏 摸一招」必须是完整可点的胶囊。
+   提高特异性并覆盖桌面 20px / 手机 19px 的手牌气泡限宽与动画。 */
+.fd-mes-arc .fd-hand-bubble.fd-hand-bubble-empty {
+  width: auto;
+  max-width: none;
+  min-width: 56px;
+  flex: 0 0 auto;
+  padding: 0 8px;
+  gap: 2px;
+  border: 1px solid var(--SmartThemeBorderColor, var(--fd-border, #3b4252));
+  border-left-width: 1px;
+  border-radius: 999px;
+  font-size: calc(11px * var(--fw-font-scale, 1));
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  animation: none;
+}
+
+/* Wave 1 / P1-6：明确告知本轮已从休息切为强行开演，并提供一键退回。 */
+.fd-hand-force-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--SmartThemeQuoteColor, var(--fd-accent, #7c9cff));
+  border-radius: 8px;
+  background: rgba(124, 156, 255, 0.12);
+  font-size: calc(11px * var(--fw-font-scale, 1));
+  line-height: 1.35;
 }

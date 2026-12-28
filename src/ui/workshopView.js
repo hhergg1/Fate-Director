@@ -3467,7 +3467,7 @@ export function createWorkshopView(options = {}) {
       const entry = findEntry(ctx, fv);
       if (!entry) { toast('未找到该条目'); return; }
       if (entry.item._ghost) { toast('幽灵卡无需复制'); return; }
-      const res = applyWorkshopAction(ctx.gs, { type: 'copy', kind: entry.kind, item: entry.item, context: { moduleId: entry.moduleId || '', themeId: entry.themeId || item.moduleId || '', dimensionId: entry.dimensionId || '' }, existingIds: existingIdsForCopy(ctx, entry.kind) });
+      const res = applyWorkshopAction(ctx.gs, { type: 'copy', kind: entry.kind, item: entry.item, context: { moduleId: entry.moduleId || '', themeId: entry.themeId || entry?.item?.moduleId || '', dimensionId: entry.dimensionId || '' }, existingIds: existingIdsForCopy(ctx, entry.kind) });
       if (!res.ok) { toast(res.message || '复制失败'); return; }
       ensureWeightsForAction({ type: 'copy', kind: entry.kind }, res);
       commit({ render: false });

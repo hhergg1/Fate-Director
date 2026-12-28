@@ -4448,5 +4448,6 @@ export function createMicroPanel({
     getActiveTab: () => activeTab,
     notifyDailyPreviewCancelled: () => armDailyUndoPrompt(),
     clearDailyUndoPrompt,
+    flushDrafts: () => gravityDraftSaver.flush(),
   };
 }

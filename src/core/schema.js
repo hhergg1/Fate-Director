@@ -502,7 +502,6 @@ function normalizeSelectedThemes(value) {
     const id = typeof raw.id === 'string' ? raw.id.slice(0, 40) : '';
     if (!isAnyStoryThemeId(id) || out.some((t) => t.id === id)) continue;
     out.push({ id, primary: raw.primary === true });
-    if (out.length >= 5) break;
   }
   if (out.length === 0) return out;
   let primaryCount = 0;
@@ -591,6 +590,22 @@ function normalizeArcTwistV2(value, beatsLength) {
   };
 }
 
+function normalizeTwistDegradation(value) {
+  const obj = asObjectOrNull(value);
+  if (!obj) return null;
+  const code = normalizeString(obj.code, 64);
+  if (!code) return null;
+  const lifecycle = STORY_LIFECYCLES.includes(obj.lifecycle) ? obj.lifecycle : null;
+  return {
+    code,
+    status: normalizeString(obj.status, 24) || 'degraded',
+    reason: normalizeString(obj.reason, 120) || code,
+    message: normalizeString(obj.message, 240),
+    allowSoloOnly: obj.allowSoloOnly === true,
+    lifecycle,
+  };
+}
+
 function normalizeCard(value, kind = 'module') {
   const obj = asObjectOrNull(value);
   if (!obj) return null;
@@ -600,10 +615,24 @@ function normalizeCard(value, kind = 'module') {
     const moduleId = normalizeString(obj.moduleId, 40)
       || (id.match(/^(M\d{2}|XM_[A-Za-z0-9_]+?)_P[1-4]_\d{3}$/) || [])[1]
       || '';
-    return { id, moduleId, text: normalizeString(obj.text, 220) };
+    const manual = obj.manual === true || moduleId === 'custom_manual' || /^manual_move_/.test(id);
+    // 手写招式不截断（不设 220 字上限），确保自定义文案完整往返。
+    const text = normalizeString(obj.text, manual ? 4000 : 220);
+    const out = { id, moduleId, text };
+    if (manual) {
+      out.manual = true;
+      out.moduleName = normalizeString(obj.moduleName, 60) || '自定义招式';
+      out.phase = normalizeString(obj.phase, 8) || 'P2';
+    } else {
+      if (typeof obj.moduleName === 'string' && obj.moduleName) out.moduleName = normalizeString(obj.moduleName, 60);
+      if (typeof obj.phase === 'string' && obj.phase) out.phase = normalizeString(obj.phase, 8);
+    }
+    return out;
   }
   const dimId = normalizeString(obj.dimId, 4) || (id.match(/^(V\d{2})/) || [])[1] || '';
-  return { id, dimId, text: normalizeString(obj.text, 220) };
+  const vector = { id, dimId, text: normalizeString(obj.text, 400) };
+  if (typeof obj.dimName === 'string' && obj.dimName) vector.dimName = normalizeString(obj.dimName, 40);
+  return vector;
 }
 
 function normalizeTwistAction(value) {
@@ -635,6 +664,7 @@ function normalizePendingHand(value) {
     vectorCard: vectorCard || null,
     twistAction: normalizeTwistAction(obj.twistAction),
     locked: obj.locked === true,
+    manualOverride: obj.manualOverride === true,
   };
 }
 
@@ -646,27 +676,53 @@ function normalizeCompactHand(value) {
   if (!primary) return null;
   const primaryId = normalizeString(primary.id, 64);
   const isStoryCardId = (id) => STORY_CARD_ID_RE.test(id) || /^XM_[A-Za-z0-9_]{1,29}_P[1-4]_\d{3}$/.test(id);
-  if (!isStoryCardId(primaryId)) return null;
+  const isManualCard = (card, id) => card?.manual === true
+    || normalizeString(card?.moduleId, 40) === 'custom_manual'
+    || /^manual_move_/.test(id);
+  if (!isStoryCardId(primaryId) && !isManualCard(primary, primaryId)) return null;
   const compactCard = (card) => {
     const c = asObjectOrNull(card);
     if (!c) return null;
     const id = normalizeString(c.id, 64);
+    if (isManualCard(c, id)) {
+      if (!id) return null;
+      const text = normalizeString(c.text, 4000);
+      if (!text) return null;
+      return {
+        id,
+        moduleId: normalizeString(c.moduleId, 40) || 'custom_manual',
+        moduleName: normalizeString(c.moduleName, 60) || '自定义招式',
+        phase: normalizeString(c.phase, 8) || 'P2',
+        text,
+        manual: true,
+      };
+    }
     if (!isStoryCardId(id)) return null;
-    return { id, moduleId: normalizeString(c.moduleId, 40) || (id.match(/^(M\d{2}|XM_[A-Za-z0-9_]+?)_P[1-4]_\d{3}$/) || [])[1] || id.slice(0, 3) };
+    const out = { id, moduleId: normalizeString(c.moduleId, 40) || (id.match(/^(M\d{2}|XM_[A-Za-z0-9_]+?)_P[1-4]_\d{3}$/) || [])[1] || id.slice(0, 3) };
+    if (typeof c.moduleName === 'string' && c.moduleName) out.moduleName = normalizeString(c.moduleName, 60);
+    if (typeof c.phase === 'string' && c.phase) out.phase = normalizeString(c.phase, 8);
+    if (typeof c.text === 'string' && c.text) out.text = normalizeString(c.text, 220);
+    return out;
   };
   const secondary = compactCard(obj.secondaryCard || obj.secondary);
   const vectorRaw = asObjectOrNull(obj.vectorCard || obj.vector);
   const vectorId = vectorRaw ? normalizeString(vectorRaw.id, 64) : '';
+  let vectorCard = null;
+  if (isAnyStoryVectorId(vectorId.slice(0, 3)) && /^V\d{2}_\d{3}$/.test(vectorId)) {
+    vectorCard = { id: vectorId };
+    if (vectorRaw && typeof vectorRaw.dimId === 'string' && vectorRaw.dimId) vectorCard.dimId = normalizeString(vectorRaw.dimId, 4);
+    if (vectorRaw && typeof vectorRaw.dimName === 'string' && vectorRaw.dimName) vectorCard.dimName = normalizeString(vectorRaw.dimName, 40);
+    if (vectorRaw && typeof vectorRaw.text === 'string' && vectorRaw.text) vectorCard.text = normalizeString(vectorRaw.text, 400);
+  }
   return {
     handId: normalizeString(obj.handId, 64),
     subState: obj.subState,
     primaryCard: compactCard(primary),
     secondaryCard: secondary,
-    vectorCard: isAnyStoryVectorId(vectorId.slice(0, 3)) && /^V\d{2}_\d{3}$/.test(vectorId)
-      ? { id: vectorId }
-      : null,
+    vectorCard,
     twistAction: normalizeTwistAction(obj.twistAction),
     locked: obj.locked === true,
+    manualOverride: obj.manualOverride === true,
   };
 }
 
@@ -693,6 +749,8 @@ function normalizeFloorSnapshot(value) {
     preStarvation: starvation,
     preRecentVectorIds: normalizeStoryVectorIds(obj.preRecentVectorIds, ARC_RECENT_VECTOR_MAX),
     preBeatFocusNote: normalizeString(obj.preBeatFocusNote, 120),
+    // 提交后焦点文本（仅新快照写入）；回滚时用它判断玩家是否在提交后编辑过焦点。
+    ...(typeof obj.postBeatFocusNote === 'string' ? { postBeatFocusNote: normalizeString(obj.postBeatFocusNote, 120) } : {}),
     preTotalTurnsSpent: normalizeInt(obj.preTotalTurnsSpent, 0, 999999, 0),
     preUsedWordIds: normalizeStoryWordIds(obj.preUsedWordIds, ARC_USED_WORD_MAX),
     preUsedVectorCycle: normalizeStoryVectorIds(obj.preUsedVectorCycle, ARC_VECTOR_CYCLE_MAX),
@@ -798,6 +856,7 @@ export function normalizeActiveArc(raw) {
     intensityTier,
     starvation: normalizeStarvation(arc.starvation, themes),
     twist,
+    twistDegradation: normalizeTwistDegradation(arc.twistDegradation),
     recentVectorIds: normalizeStoryVectorIds(arc.recentVectorIds, ARC_RECENT_VECTOR_MAX),
     usedVectorCycle: normalizeStoryVectorIds(arc.usedVectorCycle, ARC_VECTOR_CYCLE_MAX),
     usedWordIds: normalizeStoryWordIds(arc.usedWordIds, ARC_USED_WORD_MAX),

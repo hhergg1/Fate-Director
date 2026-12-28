@@ -155,6 +155,68 @@ export function buildDecisionHeaders(providerConfig = {}, protocol = 'systemone'
   return headers;
 }
 
+/**
+ * 规范化端点 origin（scheme://host[:port]）：host 小写、默认端口归一（https:443 / http:80）。
+ * 任何无法解析为 http/https URL 的值返回 ''，绝不把密钥绑定到空 origin。
+ *
+ * @param {string} endpoint
+ * @returns {string}
+ */
+export function normalizeDecisionOrigin(endpoint) {
+  const raw = String(endpoint ?? '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    if (!url.hostname) return '';
+    return url.origin.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 密钥绑定 ID：`<providerId>@<normalizedOrigin>`。
+ * providerId 允许包含 `-`，origin 里不会出现 `@`，因此用首个 `@` 拆分是安全的。
+ *
+ * @param {string} providerId
+ * @param {string} endpoint 端点 URL 或已规范化的 origin
+ * @returns {string} 无效输入返回 ''
+ */
+export function makeDecisionKeyId(providerId, endpoint) {
+  const pid = getDecisionProvider(providerId).id;
+  const origin = normalizeDecisionOrigin(endpoint);
+  if (!pid || !origin) return '';
+  return `${pid}@${origin}`;
+}
+
+/**
+ * 解析密钥绑定 ID。非绑定格式（例如旧版 plain `subq`）返回 null。
+ *
+ * @param {string} entryKey
+ * @returns {{providerId:string, origin:string}|null}
+ */
+export function parseDecisionKeyBinding(entryKey) {
+  const raw = String(entryKey ?? '');
+  const at = raw.indexOf('@');
+  if (at <= 0 || at === raw.length - 1) return null;
+  const providerId = raw.slice(0, at).trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(providerId)) return null;
+  if (!DECISION_PROVIDERS[providerId]) return null;
+  const origin = normalizeDecisionOrigin(raw.slice(at + 1));
+  if (!origin) return null;
+  return { providerId, origin };
+}
+
+/** 当前渠道的生效端点（不依赖 decisionGateway，避免循环依赖）。 */
+function effectiveEndpointForProvider(cfg, providerId) {
+  const provider = getDecisionProvider(providerId);
+  const override = String(cfg?.customEndpointsByProvider?.[provider.id] ?? '').trim();
+  if (override) return override;
+  if (provider.id === 'custom') return String(cfg?.baseUrl ?? '').trim();
+  return String(provider.endpoint ?? '').trim();
+}
+
 function normalizeQuestionType(question) {
   return ['noul', 'choice', 'score'].includes(question?.type) ? question.type : 'noul';
 }
@@ -659,11 +721,15 @@ export async function fetchDecisionProviderModels(providerConfig = {}, { fetchIm
  * - 旧 apiKey / model 搬进当前渠道的映射表（不覆盖已有值）；
  * - 旧 baseUrl 若不是官方默认端点，则保存为该渠道的自定义端点覆写。
  *
+ * 密钥安全（v3.3.1）：`apiKeysByProvider` 的键必须是 `providerId@normalizedOrigin`
+ * 绑定 ID，值只属于该 origin；旧版 plain `providerId` 键仅在首次迁移时固化到
+ * 当前生效端点的 origin，之后任何端点变化都不会把旧 Key 带去新端点。
+ *
  * @param {object} decisionConfig
  * @returns {object} 同一个对象（就地迁移）
  */
 export function migrateLegacyDecisionConfig(decisionConfig) {
-  if (!decisionConfig || typeof decisionConfig !== 'object') return decisionConfig;
+  if (!decisionConfig || typeof decisionConfig !== 'object' || Array.isArray(decisionConfig)) return decisionConfig;
   const cfg = decisionConfig;
   const asMap = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
   cfg.apiKeysByProvider = asMap(cfg.apiKeysByProvider);
@@ -685,7 +751,6 @@ export function migrateLegacyDecisionConfig(decisionConfig) {
   const providerId = cfg.providerId;
   const provider = getDecisionProvider(providerId);
 
-  if (cfg.apiKey && !cfg.apiKeysByProvider[providerId]) cfg.apiKeysByProvider[providerId] = String(cfg.apiKey);
   if (cfg.model && !cfg.modelsByProvider[providerId]) cfg.modelsByProvider[providerId] = String(cfg.model);
 
   const legacyEndpoint = String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
@@ -697,5 +762,75 @@ export function migrateLegacyDecisionConfig(decisionConfig) {
   if (!['systemone', 'gemini_decisions', 'openai_decisions', 'auto'].includes(cfg.customProtocol)) {
     cfg.customProtocol = 'auto';
   }
+
+  // ---------- 密钥绑定迁移（严格 providerId + normalizedOrigin） ----------
+  const rawKeyMap = cfg.apiKeysByProvider;
+  /** @type {Map<string, {providerId:string, origin:string, key:string}>} */
+  const bindings = new Map();
+  /** 旧版 plain 键（providerId -> key）；只用于首次固化/镜像兼容，绝不跨端点复用。 */
+  const plainKeys = new Map();
+  for (const [entryKey, rawValue] of Object.entries(rawKeyMap)) {
+    if (typeof rawValue !== 'string') continue;
+    const key = rawValue.trim();
+    if (!key) continue;
+    const parsed = parseDecisionKeyBinding(entryKey);
+    if (parsed) {
+      const id = `${parsed.providerId}@${parsed.origin}`;
+      if (!bindings.has(id)) bindings.set(id, { providerId: parsed.providerId, origin: parsed.origin, key });
+      continue;
+    }
+    const plainPid = String(entryKey || '').trim();
+    // 兼容 `providerId` plain 键；其他未知格式（例如旧版本意外写入的对象键）直接忽略。
+    if (plainPid && DECISION_PROVIDERS[plainPid] && !plainKeys.has(plainPid)) {
+      plainKeys.set(plainPid, key);
+    }
+  }
+
+  const bindingsFor = (pid) => [...bindings.values()].filter((b) => b.providerId === pid);
+  const effectiveOrigin = (pid) => normalizeDecisionOrigin(effectiveEndpointForProvider(cfg, pid));
+  const setBinding = (pid, key) => {
+    const origin = effectiveOrigin(pid);
+    if (!origin || !key) return false;
+    bindings.set(`${pid}@${origin}`, { providerId: pid, origin, key });
+    return true;
+  };
+
+  // 1) 旧 plain 键：仅在「没有任何绑定条目」时固化到当前端点 origin（首次迁移）；
+  //    或当该渠道恰好只有一条绑定时视作旧调用方/旧 UI 对同 origin 的 Key 更新（如 D3）。
+  //    已有绑定且端点已变化时，plain 镜像绝不向新 origin 复制 Key。
+  for (const [pid, key] of plainKeys) {
+    const existing = bindingsFor(pid);
+    if (existing.length === 0) {
+      setBinding(pid, key);
+    } else if (existing.length === 1) {
+      existing[0].key = key;
+    }
+  }
+
+  // 2) 旧统一 apiKey：仅当当前渠道尚无任何绑定时才可固化到当前端点 origin；
+  //    若该渠道已有绑定（哪怕指向旧 origin），统一字段只是镜像，不得迁移到新端点。
+  const rawUnified = typeof cfg.apiKey === 'string' ? cfg.apiKey.trim() : '';
+  if (rawUnified && bindingsFor(providerId).length === 0) {
+    setBinding(providerId, rawUnified);
+  }
+
+  // 3) 写回：绑定 ID 为唯一运行时来源；同时保留 plain 镜像键（值为该渠道“当前生效
+  //    origin”的绑定 Key，没有则留空），供旧 UI/测试读取与工作台回显，绝不参与
+  //    运行时取 Key（resolveProviderKey 只认绑定 ID）。
+  const nextKeyMap = {};
+  for (const [id, binding] of bindings) {
+    if (binding.key) nextKeyMap[id] = binding.key;
+  }
+  const mirror = {};
+  const mirrorPids = new Set([...plainKeys.keys(), ...bindingsFor(providerId).map(() => providerId)]);
+  for (const binding of bindings.values()) mirrorPids.add(binding.providerId);
+  for (const pid of mirrorPids) {
+    const origin = effectiveOrigin(pid);
+    const bound = origin ? nextKeyMap[`${pid}@${origin}`] : '';
+    if (bound) mirror[pid] = bound;
+    else if (plainKeys.has(pid) && bindingsFor(pid).length === 0) mirror[pid] = plainKeys.get(pid) || '';
+  }
+  cfg.apiKeysByProvider = { ...nextKeyMap, ...mirror };
+  cfg.apiKey = mirror[providerId] || '';
   return cfg;
 }

@@ -1,6 +1,6 @@
 /** 生命周期控制器（v3）：只负责编排；规划/事务/故事链分别委托 engines/pipeline 与 engines/arc。 */
 import { getGlobalSettings, getChatState, saveChatState, saveGlobalSettings } from './storage.js';
-import { probeContext } from './contextProbe.js';
+import { probeContext, simpleHash } from './contextProbe.js';
 import { stripInlineRoll } from './inlineRollParser.js';
 import { registerDiceRuntimeProvider } from './diceEngine.js';
 import { planSingleTurn, previewNextDailyCue, resolveDomainContext } from './singleTurnEngine.js';
@@ -11,7 +11,15 @@ import {
   setArcPaused as setArcPausedState,
 } from './storyArcEngine.js';
 import { runDecisionPipeline } from './engines/pipeline/decisionPipeline.js';
-import { createTurnTransactionManager, clearAllExtensionPrompts } from './engines/pipeline/turnTransaction.js';
+import {
+  createTurnTransactionManager,
+  clearAllExtensionPrompts,
+  computeChatToken,
+  enforceReportHardLimit,
+  hasUnsettledHostTransaction,
+  reconcileHistoryAfterDelete,
+  REPORT_HARD_MAX_BYTES,
+} from './engines/pipeline/turnTransaction.js';
 import {
   recordRecentDailyVector,
   recordRecentSlotTemplate,
@@ -445,8 +453,11 @@ export function createLifecycleController({
   }
 
   function recordTurnReport(chatState, report) {
-    lastTurnReportMemory = report;
-    if (chatState && typeof chatState === 'object') chatState.lastTurnReport = report;
+    // P1-3：无论来源如何，进入内存与 chat state 的报告都先过 4096 UTF-8 字节硬上限。
+    const bounded = report ? enforceReportHardLimit(report, REPORT_HARD_MAX_BYTES) : report;
+    lastTurnReportMemory = bounded;
+    if (chatState && typeof chatState === 'object') chatState.lastTurnReport = bounded;
+    return bounded;
   }
 
   function clearLiveCue(reason = '') {
@@ -646,7 +657,29 @@ export function createLifecycleController({
 
   // ---------- 决策管线 / 事务机 ----------
   async function handleGenerateInterceptor(chat, _contextSize, abort, type) {
-    clearAllExtensionPrompts(host);
+    // 同一聊天存在未落定事务时绝不打断它：保留已注入的提示与瞬态，直接拒绝重叠请求。
+    // 仅当遗留事务明确属于另一个聊天（跨聊且未收到 CHAT_CHANGED）时才安全终止并清理。
+    const pendingAtStart = turn.getPendingTurn();
+    // 跨管理器兜底：别的管理器在本 host 上落定了活跃事务时同样不得清槽或抢占。
+    const foreignActive = !pendingAtStart && hasUnsettledHostTransaction(host);
+    let holdClear = false;
+    if (pendingAtStart) {
+      const pendingToken = pendingAtStart.requestContext?.chatToken || pendingAtStart.chatToken;
+      const liveToken = computeChatToken(host);
+      // 惰性跳过事务不携带任何注入/决策：允许后续重生成按既有行为清槽并重新落定。
+      if (pendingAtStart.inert && pendingToken === liveToken) {
+        // fall through：走正常 blocked/inert 分支
+      } else if (!pendingToken || !liveToken || pendingToken === liveToken) {
+        // 活跃事务：暂不清槽，先让管线判定是否为 blocked 类型（blocked_type 必须清空残留）；
+        // 只有正常生成类型才会在管线后被重叠门禁拒绝。
+        // 上一代生成已明确结束（endedAt）后的新发送属于顺序回合：允许清槽并 supersede 旧事务。
+        holdClear = !pendingAtStart.endedAt;
+      } else {
+        turn.abort('chat_token_mismatch');
+      }
+    }
+    if (foreignActive) holdClear = true;
+    if (!holdClear) clearAllExtensionPrompts(host);
     const guard = beginIntercept(abort);
     try {
       const chatState = getChatState(host);
@@ -686,22 +719,38 @@ export function createLifecycleController({
       if (guard.isStale()) return;
 
       if (result.blocked) {
-        clearLiveCue('blocked_type');
+        if (!foreignActive) clearLiveCue('blocked_type');
         // 非正常生成类型不产生可展示的回合结果，也不覆盖上一已落地楼层。
         debugLog('interceptor', `blocked | type=${type} | status=${result.report.status}`);
         onStateUpdated?.();
         return;
       }
 
+      // 并发场景下，另一条请求可能已在本请求跑管线期间落定事务。
+      // 此时 prepare 会拒绝；必须保留先到事务的提示与瞬态，且不把被拒决策写入 triedCardIds。
+      const injectionMode = globalSettings.injectionMode || 'user_tail';
+      const pendingNow = turn.getPendingTurn();
+      const pendingNowToken = pendingNow?.requestContext?.chatToken || pendingNow?.chatToken;
+      const sameChatPending = Boolean(pendingNow)
+        && pendingNowToken === computeChatToken(host)
+        && !pendingNow.endedAt
+        && !(pendingNow.inert === true && result.inert === true);
+      let prepared = null;
+      if (!sameChatPending) {
+        if (injectionMode !== 'd0_system') clearLiveCue('user_tail_mode');
+        prepared = turn.prepare(result, {
+          userHash: probe.lastUserHash,
+          isGroup: probe.isGroup,
+          injectionMode,
+          turnHistory,
+        });
+      }
+      if (!prepared) {
+        debugLog('interceptor', `prepare_rejected | type=${type || 'normal'} | pending=${pendingNow?.turnId || pendingAtStart?.turnId || ''}`);
+        onStateUpdated?.();
+        return;
+      }
       if (!result.inert) rememberTurn(probe.lastUserHash, result.decision);
-
-      if ((globalSettings.injectionMode || 'user_tail') !== 'd0_system') clearLiveCue('user_tail_mode');
-      turn.prepare(result, {
-        userHash: probe.lastUserHash,
-        isGroup: probe.isGroup,
-        injectionMode: globalSettings.injectionMode || 'user_tail',
-        turnHistory,
-      });
       if (result.cueText) debugLog('interceptor', `fired | type=${type || 'normal'} | valve=${result.valveMode} | status=${result.status} | chars=${result.cueText.length}`);
       onStateUpdated?.();
     } finally {
@@ -709,7 +758,7 @@ export function createLifecycleController({
     }
   }
 
-  function handleChatCompletionPromptReady(eventData) {
+  function handleChatCompletionPromptReady(eventData, options = {}) {
     const pending = turn.getPendingTurn();
     if (pending && !pending.inert && pending.cueText) {
       const gates = resolvePromptGates({
@@ -734,13 +783,13 @@ export function createLifecycleController({
         return { attached: false, reason: 'disabled' };
       }
     }
-    const res = turn.attachToPromptReady(eventData);
+    const res = turn.attachToPromptReady(eventData, options);
     if (res.attached) onStateUpdated?.();
     return res;
   }
 
-  async function commitReceivedMessage(msgIndex, msgObj = null) {
-    const res = await turn.commit(msgIndex, msgObj);
+  async function commitReceivedMessage(msgIndex, msgObj = null, commitOptions = {}) {
+    const res = await turn.commit(msgIndex, msgObj, commitOptions);
     if (res?.committed) {
       // 只有真正落地的回合才允许更新「本轮结果」主数据源。
       if (res.report) recordTurnReport(getChatState(host), res.report);
@@ -784,7 +833,7 @@ export function createLifecycleController({
 
   /** 从楼层历史快照重建一条可展示的「本轮结果」（用于删楼后回退）。 */
   function reportFromHistoryEntry(entry) {
-    return {
+    return enforceReportHardLimit({
       status: entry.status || 'injected',
       timestamp: entry.ts || 0,
       turnIndex: 0,
@@ -808,34 +857,87 @@ export function createLifecycleController({
       diceVisibility: entry.diceVisibility || '',
       diceAnomaly: entry.anomaly || '',
       restoredFromHistory: true,
-    };
+    }, REPORT_HARD_MAX_BYTES);
   }
 
   /**
-   * 删除楼层后把「本轮结果」回退到仍然存在的最新已提交快照。
-   * 只修正内存与 chatState，不新增落盘时机（等下一次自然保存）。
+   * 按 userHash 找回仍在场的 user 消息索引（用于删楼后重绑锁/去重记忆）。
+   * userHash 绑定了旧楼层索引；删除消息后索引整体前移，因此按 0..maxShift 的旧索引偏移逐一匹配，
+   * 只要该 user 的正文仍在原位置前移若干楼层，就能把 lastTurnLock / turnHistory 迁到新索引。
+   */
+  function findChatUserIndexByHash(chat, userHash, maxShift = 0) {
+    if (!userHash || !Array.isArray(chat)) return -1;
+    const shiftLimit = Math.max(0, Math.min(200, Math.floor(Number(maxShift) || 0)));
+    for (let shift = 0; shift <= shiftLimit; shift++) {
+      for (let i = chat.length - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (!m || m.is_system || !m.is_user) continue;
+        if (simpleHash(`${i + shift}:${String(m.mes || '')}`) === userHash) return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * 删除楼层后：
+   * 1) 历史条目按消息指纹 / 楼层快照重定位，后续楼层 msgIndex 准确平移（旧无指纹历史用快照兜底）；
+   * 2) lastTurnLock / turnHistory 的 userHash 跟随仍在场的最后 user 重绑，目标 user 已删除则失效；
+   * 3) 从重定位后的最新已提交快照重建 lastTurnReport，并同步落盘。
    */
   function reconcileAfterMessageDeleted() {
     const chatState = getChatState(host);
-    const chatLength = Array.isArray(host?.chat) ? host.chat.length : 0;
+    const chat = Array.isArray(host?.chat) ? host.chat : [];
     const history = Array.isArray(chatState.history) ? chatState.history : [];
     const hadHistory = history.length > 0;
-    const valid = history.filter((entry) => {
-      const idx = Number(entry?.msgIndex);
-      return Number.isFinite(idx) && idx >= 0 && idx < chatLength;
-    });
-    if (valid.length !== history.length) chatState.history = valid.slice(-30);
+    const { entries, matches, changed } = reconcileHistoryAfterDelete(history, chat, { maxItems: 30 });
+    chatState.history = entries;
 
-    if (valid.length > 0) {
-      const report = reportFromHistoryEntry(valid[valid.length - 1]);
-      lastTurnReportMemory = report;
-      chatState.lastTurnReport = report;
-      return report;
+    const probe = probeContext(host);
+    const currentHash = probe.lastUserHash || '';
+    const currentUserIndex = probe.lastUserIndex;
+    // 删楼数量上界：旧最大楼层索引相对当前楼层数的溢出 + 已重定位条目的索引前移量。
+    const oldMaxIndex = history.reduce((max, entry) => {
+      const n = Number(entry?.msgIndex);
+      return Number.isFinite(n) ? Math.max(max, Math.floor(n)) : max;
+    }, -1);
+    const shiftFromMatches = (Array.isArray(matches) ? matches : [])
+      .reduce((max, m) => Math.max(max, (Number(m.oldIndex) || 0) - (Number(m.newIndex) || 0)), 0);
+    const maxShift = Math.max(0, oldMaxIndex - (chat.length - 1), shiftFromMatches);
+    if (chatState.lastTurnLock) {
+      const lockHash = chatState.lastTurnLock.userHash || '';
+      if (currentHash && lockHash !== currentHash) {
+        const lockUserIndex = findChatUserIndexByHash(chat, lockHash, maxShift);
+        if (lockUserIndex >= 0 && lockUserIndex === currentUserIndex) {
+          chatState.lastTurnLock = { ...chatState.lastTurnLock, userHash: currentHash };
+        } else {
+          chatState.lastTurnLock = null;
+        }
+      }
+    }
+    if (turnHistory) {
+      const historyHash = turnHistory.userHash || '';
+      if (currentHash && historyHash !== currentHash) {
+        const historyUserIndex = findChatUserIndexByHash(chat, historyHash, maxShift);
+        if (historyUserIndex >= 0 && historyUserIndex === currentUserIndex) {
+          turnHistory = { ...turnHistory, userHash: currentHash };
+        } else {
+          turnHistory = null;
+        }
+      }
     }
 
-    if (hadHistory || chatLength === 0) {
+    if (entries.length > 0) {
+      const latest = entries[entries.length - 1];
+      const report = enforceReportHardLimit(reportFromHistoryEntry(latest), REPORT_HARD_MAX_BYTES);
+      lastTurnReportMemory = report;
+      chatState.lastTurnReport = report;
+    } else if (hadHistory || chat.length === 0) {
       lastTurnReportMemory = null;
       chatState.lastTurnReport = null;
+    }
+    if (changed || entries.length > 0) {
+      // 删楼后立即持久化重映射结果，避免再次打开聊天时仍指向旧楼层。
+      saveChatState(host);
     }
     return getLastTurnReport();
   }

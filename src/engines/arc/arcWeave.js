@@ -678,6 +678,7 @@ export function rerollHandMoveOnly(activeArc, lexicon, options = {}) {
     vectorCard: old.vectorCard || null,
     twistAction: old.twistAction || null,
     locked: old.locked === true,
+    manualOverride: old.manualOverride === true,
   };
   activeArc.pendingHand = hand;
   return hand;
@@ -883,6 +884,28 @@ export function armPivotNextTurn(activeArc, armed, lexicon, options = {}) {
     return null;
   }
   activeArc.pivotArmed = armed === true;
+  if (armed !== true) {
+    // 撤销「下轮收口」：当前已有手牌只要仍可用（含手动/自定义/锁牌）就原样保留，
+    // 仅把子状态对齐回取消后的真实态，绝不 force 重抽。
+    const state = resolveArcSubState(activeArc);
+    const current = activeArc.pendingHand;
+    if (
+      current
+      && isCardSubState(state)
+      && current.primaryCard
+      && (handModulesCompatible(activeArc, current, lexicon) || current.locked === true)
+    ) {
+      if (current.subState !== state) current.subState = state;
+      activeArc.pendingHand = current;
+      return current;
+    }
+    return ensurePendingHand(activeArc, lexicon, {
+      force: false,
+      excludeOld: false,
+      dailyIsPureSolo: options.dailyIsPureSolo === true,
+      rng: options.rng,
+    });
+  }
   return ensurePendingHand(activeArc, lexicon, {
     force: true,
     excludeOld: true,
@@ -931,30 +954,58 @@ export function hydrateHandFromSnapshot(compactHand, lexicon) {
   if (!compactHand || typeof compactHand !== 'object') return null;
   if (!isCardSubState(compactHand.subState)) return null;
   const idx = getLexiconIndex(lexicon);
-  const primary = idx.moduleCardById.get(compactHand.primaryCard?.id);
+  const reviveModuleCard = (raw) => {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    const builtin = id ? idx.moduleCardById.get(id) : null;
+    const manual = raw.manual === true || raw.moduleId === 'custom_manual' || /^manual_move_/.test(id);
+    const text = typeof raw.text === 'string' && raw.text ? raw.text : (builtin?.text || '');
+    if (manual) {
+      if (!id || !text) return null;
+      return {
+        id,
+        moduleId: raw.moduleId || 'custom_manual',
+        moduleName: raw.moduleName || '自定义招式',
+        phase: raw.phase || builtin?.phase || 'P2',
+        text,
+        manual: true,
+      };
+    }
+    if (!builtin && !text) return null;
+    return {
+      id: id || builtin.id,
+      moduleId: raw.moduleId || builtin?.moduleId || '',
+      moduleName: raw.moduleName || builtin?.moduleName || '',
+      phase: raw.phase || builtin?.phase || '',
+      text,
+    };
+  };
+  const reviveVectorCard = (raw) => {
+    if (!raw || typeof raw !== 'object' || !raw.id) return null;
+    const builtin = idx.vectorCardById.get(raw.id);
+    const text = typeof raw.text === 'string' && raw.text ? raw.text : (builtin?.text || '');
+    if (!builtin && !text) return null;
+    return {
+      id: raw.id,
+      dimId: raw.dimId || builtin?.dimId || String(raw.id).slice(0, 3),
+      dimName: raw.dimName || builtin?.dimName || '',
+      text,
+    };
+  };
+  const primary = reviveModuleCard(compactHand.primaryCard);
   if (!primary) return null;
-  const secondary = compactHand.secondaryCard?.id ? idx.moduleCardById.get(compactHand.secondaryCard.id) : null;
-  const vector = compactHand.vectorCard?.id ? idx.vectorCardById.get(compactHand.vectorCard.id) : null;
+  const secondary = reviveModuleCard(compactHand.secondaryCard);
+  const vector = reviveVectorCard(compactHand.vectorCard);
+  const manualOverride = compactHand.manualOverride === true || primary.manual === true;
   return {
     handId: compactHand.handId || '',
     subState: compactHand.subState,
-    primaryCard: {
-      id: primary.id,
-      moduleId: primary.moduleId,
-      text: primary.text,
-    },
-    secondaryCard: secondary ? {
-      id: secondary.id,
-      moduleId: secondary.moduleId,
-      text: secondary.text,
-    } : null,
-    vectorCard: vector ? {
-      id: vector.id,
-      dimId: vector.dimId,
-      text: vector.text,
-    } : null,
+    primaryCard: primary,
+    secondaryCard: secondary,
+    vectorCard: vector,
     twistAction: compactHand.twistAction || null,
     locked: compactHand.locked === true,
+    manualOverride,
   };
 }
 
@@ -1028,7 +1079,7 @@ function cardForDecision(card, idx, kind) {
     return {
       id: card.id,
       dimId: card.dimId || found?.dimId || '',
-      dimName: found?.dimName || '',
+      dimName: card.dimName || found?.dimName || '',
       text: asText(card.text || found?.text, 260),
     };
   }
@@ -1036,9 +1087,9 @@ function cardForDecision(card, idx, kind) {
   return {
     id: card.id,
     moduleId: card.moduleId || found?.moduleId || '',
-    moduleName: found?.moduleName || idx.moduleNameById.get(card.moduleId) || '',
-    phase: found?.phase || '',
-    text: asText(card.text || found?.text, 260),
+    moduleName: card.moduleName || found?.moduleName || idx.moduleNameById.get(card.moduleId) || '',
+    phase: card.phase || found?.phase || '',
+    text: card.manual === true ? asText(card.text || found?.text, 4000) : asText(card.text || found?.text, 260),
   };
 }
 

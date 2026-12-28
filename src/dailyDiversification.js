@@ -1135,6 +1135,32 @@ function pickModuleForTrack(ctx) {
   return pickWeighted(eligibleMods, (e) => e.weight, ctx.rng)?.mod || null;
 }
 
+/**
+ * 解析本轮真实主模块：优先取已经实际产出的模块轨（卡片 / 槽位 / 熔炉）所用的模块；
+ * 护航、混音或重型轨均未中时，按与卡片阶段相同的有效权重补判，避免主模块恒为空串。
+ */
+function resolvePrimaryModuleId(ctx, items = []) {
+  const known = new Set(
+    (ctx.runtimeData?.singleTurnPool?.modules || [])
+      .map((mod) => mod?.id)
+      .filter(Boolean),
+  );
+  for (const item of items) {
+    const id = item?.moduleId;
+    if (id && known.has(id)) return id;
+  }
+  const eligibleMods = getEffectiveModuleWeights(
+    ctx.chatState,
+    ctx.globalSettings,
+    ctx.runtimeData,
+    ctx.probe,
+    ctx.filters,
+  );
+  if (eligibleMods.length === 0) return '';
+  if (eligibleMods.length === 1) return eligibleMods[0].mod?.id || '';
+  return pickWeighted(eligibleMods, (e) => e.weight, ctx.rng)?.mod?.id || '';
+}
+
 /** 该轨此刻是否真的可以参选（词库存在、状态允许）。 */
 function isTrackAvailable(key, ctx) {
   if (key === 'foreshadowing') {
@@ -1162,6 +1188,10 @@ function guaranteeOneTrack(ctx, enabledKeys) {
     const picked = pickWeighted(pool, (key) => ctx.rates[key], ctx.rng) || pool[0];
     const idx = pool.indexOf(picked);
     if (idx >= 0) pool.splice(idx, 1);
+    // 手抽/预览保底直达禁令轨时，也必须先解析真实主模块，防止空主模块放过互斥约束。
+    if (picked === 'negativeConstraints' && !ctx.primaryModuleId) {
+      ctx.primaryModuleId = resolvePrimaryModuleId(ctx, []);
+    }
     const item = TRACK_ATTEMPTS[picked]?.(ctx);
     if (item) return item;
   }
@@ -1263,6 +1293,7 @@ export function planDailyLocal({
   else if ((chatState?.emptyStreak || 0) >= Number(globalSettings?.pityThreshold ?? 2)) rate = 95;
   if (!forceTrigger && !escortMode && rng() * 100 >= rate) return { triggered: false, reason: 'rolled_empty' };
 
+  const sched = buildSchedulingContext(chatState);
   const ctx = {
     chatState,
     globalSettings,
@@ -1280,12 +1311,12 @@ export function planDailyLocal({
     forceL1Only: l1Only || arcSqueeze,
     excludeContrastId,
     domainContext: effectiveDomainContext,
-    sched: buildSchedulingContext(chatState),
+    sched,
     focus: pickGravityFocus(runtimeData, probe, rng),
     primaryModuleId: '',
     gateFor: (mod) => phaseGate({
       moduleId: mod?.id || null,
-      cursor: 0,
+      cursor: sched.phaseCursors?.[mod?.id] || 0,
       contextSignal: detectContextSignal(probe),
     }),
   };
@@ -1311,6 +1342,8 @@ export function planDailyLocal({
     && trackAllowed('negativeConstraints')
     && isTrackAvailable('negativeConstraints', ctx)
     && rollTrackRate(rates.negativeConstraints, rng)) {
+    // 约束过滤必须拿到真实主模块：卡片/槽位/熔炉已产出时用其模块，护航等无重产出时按权重补判。
+    ctx.primaryModuleId = resolvePrimaryModuleId(ctx, items);
     const item = TRACK_ATTEMPTS.negativeConstraints(ctx);
     if (item) items.push(item);
   }

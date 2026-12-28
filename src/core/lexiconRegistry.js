@@ -170,8 +170,15 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
   const disabled = disabledOf(gs, 'daily');
   const catalog = [];
   for (const p of packs) {
+    const packDisabled = p.enabled === false;
     for (const mod of p.daily.customModules) {
-      if (!catalog.some((x) => x.id === mod.id)) catalog.push({ ...mod, _packId: p.packId, _disabled: p.enabled === false });
+      const existingIdx = catalog.findIndex((x) => x.id === mod.id);
+      if (existingIdx >= 0) {
+        if (packDisabled) continue;
+        catalog[existingIdx] = { ...mod, _packId: p.packId, _disabled: disabled.has(mod.id) };
+      } else {
+        catalog.push({ ...mod, _packId: p.packId, _disabled: packDisabled || disabled.has(mod.id) });
+      }
     }
   }
   const baseModules = Array.isArray(poolBase.modules) ? poolBase.modules : [];
@@ -219,18 +226,25 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
     moduleMap.set(mod.id, modOut);
   }
   // 自定义大类（来自所有包；未启用包的条目仍保留在完整视图，但标记 _disabled）。
+  // 与内置/官方大类同 ID 时保留内置模块；自定义包之间按启用顺序后者覆盖前者，禁用包不遮挡。
   for (const p of packs) {
+    const packDisabled = p.enabled === false;
     for (const mod of p.daily.customModules) {
-      if (moduleMap.has(mod.id)) continue;
-      moduleMap.set(mod.id, withMeta({
+      const existing = moduleMap.get(mod.id);
+      if (existing) {
+        if (existing._source === 'official' || existing._source === 'override') continue;
+        if (packDisabled) continue;
+      }
+      const next = withMeta({
         ...mod,
         polarity: normalizePolarity(mod.polarity, 'positive'),
         audience: normalizeItemAudience(mod.audience, 'need_duo'),
         moduleId: mod.id,
-        cards: [],
-        category: 'custom',
+        cards: existing?.cards || [],
+        category: existing?.category || 'custom',
         _packId: p.packId,
-      }, 'custom', p.packId, p.enabled === false || disabled.has(mod.id)));
+      }, 'custom', p.packId, packDisabled || disabled.has(mod.id));
+      moduleMap.set(mod.id, next);
     }
   }
 
@@ -247,6 +261,9 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
       }
       : rawCard;
     const idx = target.cards.findIndex((c) => c.id === rawCard.id);
+    // 禁用包不覆盖、不删除任何已生效条目（官方 / 官方覆盖 / 更早启用的自定义包）；
+    // 只在完整视图中保留同 ID 未被占用的条目供工坊管理查看。
+    if (packEnabled === false && idx >= 0) return;
     const disabledCard = packEnabled === false || disabled.has(rawCard.id)
       || (source === 'custom' && target._disabled === true)
       || (idx >= 0 && target.cards[idx]._disabled === true && source === 'custom' && packEnabled !== true);
@@ -286,29 +303,32 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
 
   const mergeList = (baseList, packLists, buckets, mapper) => {
     const map = new Map();
+    // 优先级：官方内置 < 已启用的官方覆盖 < 按顺序生效的已启用自定义包。
+    // 官方覆盖先落到官方条目上，随后启用包可覆盖它；禁用包不参与任何生效覆盖。
     for (let i = 0; i < (Array.isArray(baseList) ? baseList.length : 0); i += 1) {
       const raw = baseList[i];
       if (!raw || typeof raw !== 'object') continue;
       const id = String(raw.id || `${buckets[0]}_${i + 1}`);
-      map.set(id, withMeta({ ...raw, id }, 'official', '', disabled.has(id)));
+      const baseItem = withMeta({ ...raw, id }, 'official', '', disabled.has(id));
+      const over = lookupOverride(overrides, buckets, id);
+      map.set(id, over
+        ? withMeta({ ...stripMeta(baseItem), ...stripMeta(over), id }, 'override', '', baseItem._disabled === true)
+        : baseItem);
     }
     for (const [list, pack] of packLists) {
+      const packDisabled = pack.enabled === false;
       for (const raw of Array.isArray(list) ? list : []) {
         if (!raw || typeof raw !== 'object') continue;
         const id = String(raw.id || '');
         if (!id) continue;
         const mapped = mapper ? mapper(raw) : raw;
         if (!mapped) continue;
-        map.set(id, withMeta({ ...mapped, id }, 'custom', pack.packId, pack.enabled === false || disabled.has(id)));
+        // 禁用包不遮挡、不删除官方 / 官方覆盖 / 更早启用的自定义包；仅在完整视图保留未占用条目。
+        if (packDisabled && map.has(id)) continue;
+        map.set(id, withMeta({ ...mapped, id }, 'custom', pack.packId, packDisabled || disabled.has(id)));
       }
     }
-    const outList = [];
-    for (const [id, raw] of map) {
-      const over = lookupOverride(overrides, buckets, id);
-      const item = over ? withMeta({ ...stripMeta(raw), ...stripMeta(over), id }, 'override', raw._packId || '', raw._disabled === true || disabled.has(id)) : raw;
-      outList.push(item);
-    }
-    return outList;
+    return [...map.values()];
   };
 
   // v7.1：旧自建包 / 旧版向量缺少极性与人数标签时在合并边界补安全默认值，
@@ -358,6 +378,7 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
   // 伏笔对象里的 content 字段可能沿用旧名；原样保留，不强行重命名。
   const slotBanks = {};
   const disabledSlotBanks = new Set();
+  const disabledBankPlaceholders = new Set();
   const baseBanks = asObj(slotBase.slotBanks);
   for (const [name, lines] of Object.entries(baseBanks)) {
     const key = String(name);
@@ -380,9 +401,17 @@ function buildDailyMerged(baseDaily, gs, activeOnly) {
       if (bankDisabled) {
         if (!activeOnly) {
           disabledSlotBanks.add(key);
-          if (!slotBanks[key]) slotBanks[key] = uniqueStrings(lines);
+          if (!slotBanks[key]) {
+            slotBanks[key] = uniqueStrings(lines);
+            disabledBankPlaceholders.add(key);
+          }
         }
         continue;
+      }
+      // 较早的禁用包只留下完整视图占位；启用包接管同一词表时移除禁用占位再追加，避免禁用词混入生效视图。
+      if (disabledBankPlaceholders.has(key)) {
+        delete slotBanks[key];
+        disabledBankPlaceholders.delete(key);
       }
       const incoming = uniqueStrings(lines);
       const merged = uniqueStrings([...(slotBanks[key] || []), ...incoming]);
@@ -523,13 +552,16 @@ function buildStoryMerged(baseStory, gs, activeOnly) {
 
   // 自定义题材（含内联 phases）
   for (const p of packs) {
+    const packDisabled = p.enabled === false;
     for (const theme of p.storyArc.customThemes) {
+      // 禁用包不得覆盖官方 / 官方覆盖 / 更早启用的自定义题材；未占用时留在完整视图供管理查看。
+      if (packDisabled && themeMap.has(theme.id)) continue;
       const modOut = withMeta({
         ...theme,
         id: theme.id,
         family: 'custom',
         familyName: theme.familyName || '自定义题材',
-      }, 'custom', p.packId, p.enabled === false || disabled.has(theme.id));
+      }, 'custom', p.packId, packDisabled || disabled.has(theme.id));
       const phases = {};
       for (const ph of ['P1', 'P2', 'P3', 'P4']) {
         phases[ph] = (theme.phases?.[ph] || []).map((card) => (
@@ -544,16 +576,20 @@ function buildStoryMerged(baseStory, gs, activeOnly) {
 
   // themeCards：给官方或自定义题材追加/覆盖单卡。
   for (const p of packs) {
+    const packDisabled = p.enabled === false;
     for (const card of p.storyArc.themeCards) {
       const target = themeMap.get(card.moduleId);
       if (!target) continue;
       const phase = ['P1', 'P2', 'P3', 'P4'].includes(card.phase) ? card.phase : 'P1';
-      const marked = withMeta({ ...card, moduleId: target.id, phase }, 'custom', p.packId, p.enabled === false || target._disabled || disabled.has(card.id));
       const found = [];
       for (const ph of ['P1', 'P2', 'P3', 'P4']) {
         const idx = target.phases[ph].findIndex((c) => c.id === card.id);
         if (idx >= 0) found.push([ph, idx]);
       }
+      // 禁用包不得删除、移动、遮挡官方 / 官方覆盖 / 更早启用的题材卡；
+      // 仅当同 ID 不存在时把它作为禁用项保留在完整视图中。
+      if (packDisabled && found.length > 0) continue;
+      const marked = withMeta({ ...card, moduleId: target.id, phase }, 'custom', p.packId, packDisabled || target._disabled || disabled.has(card.id));
       if (found.length > 0) {
         const [oldPh, idx] = found[0];
         target.phases[oldPh].splice(idx, 1);
@@ -580,13 +616,17 @@ function buildStoryMerged(baseStory, gs, activeOnly) {
     dimensionMap.set(raw.id, dim);
   }
   for (const p of packs) {
+    const packDisabled = p.enabled === false;
     for (const raw of p.storyArc.vectors) {
       if (raw.dimensionId) {
         const dim = dimensionMap.get(raw.dimensionId);
         if (!dim) continue;
         const id = raw.id;
-        const marked = withMeta({ id, text: raw.text, dimId: dim.id }, 'custom', p.packId, p.enabled === false || dim._disabled || disabled.has(id));
+        if (!id) continue;
         const idx = dim.vectors.findIndex((v) => v.id === id);
+        // 禁用包不得覆盖官方 / 官方覆盖 / 更早启用包的向量；未占用时留在完整视图供管理查看。
+        if (packDisabled && idx >= 0) continue;
+        const marked = withMeta({ id, text: raw.text, dimId: dim.id }, 'custom', p.packId, packDisabled || dim._disabled || disabled.has(id));
         if (idx >= 0) dim.vectors[idx] = marked;
         else dim.vectors.push(marked);
         continue;
@@ -598,10 +638,15 @@ function buildStoryMerged(baseStory, gs, activeOnly) {
         id: v.id,
         text: v.text,
         dimId: id,
-      }, 'custom', p.packId, p.enabled === false || disabled.has(id) || disabled.has(v.id)));
-      if (existing) {
+      }, 'custom', p.packId, packDisabled || disabled.has(id) || disabled.has(v.id)));
+      if (existing && existing._disabled === true && !packDisabled && !disabled.has(id)) {
+        // 较早禁用包留下的维度占位不应遮挡后续启用包的同 ID 维度。
+        dimensionMap.set(id, withMeta({ ...raw, vectors: incoming }, 'custom', p.packId, false));
+      } else if (existing) {
         for (const v of incoming) {
           const idx = existing.vectors.findIndex((x) => x.id === v.id);
+          // 禁用包不得替换已有维度中的向量；未占用时以禁用项保留在完整视图。
+          if (packDisabled && idx >= 0) continue;
           if (idx >= 0) existing.vectors[idx] = v;
           else existing.vectors.push(v);
         }
@@ -609,7 +654,7 @@ function buildStoryMerged(baseStory, gs, activeOnly) {
         dimensionMap.set(id, withMeta({
           ...raw,
           vectors: incoming,
-        }, 'custom', p.packId, p.enabled === false || disabled.has(id)));
+        }, 'custom', p.packId, packDisabled || disabled.has(id)));
       }
     }
   }
@@ -623,10 +668,12 @@ function buildStoryMerged(baseStory, gs, activeOnly) {
       map.set(raw.id, over ? withMeta({ ...stripMeta(item), ...stripMeta(over), id: raw.id }, 'override', '', item._disabled) : item);
     }
     for (const p of packs) {
+      const packDisabled = p.enabled === false;
       for (const raw of p.storyArc[packKey] || []) {
         if (!raw?.id) continue;
-        const item = withMeta({ ...stripMeta(raw), id: raw.id, ...extra(raw) }, 'custom', p.packId, p.enabled === false || disabled.has(raw.id));
-        if (map.has(raw.id) && map.get(raw.id)._source === 'official') continue;
+        // 禁用包不得遮挡官方 / 官方覆盖 / 更早启用的自定义包；未占用时保留在完整视图供管理查看。
+        if (packDisabled && map.has(raw.id)) continue;
+        const item = withMeta({ ...stripMeta(raw), id: raw.id, ...extra(raw) }, 'custom', p.packId, packDisabled || disabled.has(raw.id));
         map.set(raw.id, item);
       }
     }

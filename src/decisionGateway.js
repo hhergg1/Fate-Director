@@ -5,7 +5,12 @@
  */
 import { postJsonWithProxy } from './core/transport.js';
 import { recordDiagnostic } from './core/diagnostics.js';
-import { callDecisionModel, migrateLegacyDecisionConfig } from './decisionAdapter.js';
+import {
+  callDecisionModel,
+  makeDecisionKeyId,
+  migrateLegacyDecisionConfig,
+  normalizeDecisionOrigin,
+} from './decisionAdapter.js';
 import { DECISION_PROVIDERS, DECISION_PROVIDER_IDS, getDecisionProvider } from './decisionProviders.js';
 
 export { migrateLegacyDecisionConfig };
@@ -71,11 +76,24 @@ function markDecisionFailure(providerId, endpoint) {
   failureCooldowns.set(cooldownKey(providerId, endpoint), Date.now() + FAILURE_COOLDOWN_MS);
 }
 
-/** 当前渠道的 Key：优先每渠道映射，兼容旧 apiKey 单字段。 */
+/**
+ * 当前渠道的 Key：只认 `providerId@normalizedOrigin` 绑定，且必须对应当前生效端点。
+ * - 同一 provider 换了端点（自定义覆写 / baseUrl / 渠道切换）→ 旧绑定不匹配 → 返回 ''；
+ * - 绝不回退旧统一 `cfg.apiKey`，也不回退旧 plain 渠道键（迁移阶段已把旧值固化到
+ *   当前端点 origin 的绑定里）。
+ */
 export function resolveProviderKey(cfg, providerId = cfg?.providerId) {
-  const mapped = cfg?.apiKeysByProvider?.[providerId];
-  if (mapped) return String(mapped).trim();
-  return String(cfg?.apiKey || '').trim();
+  const provider = getDecisionProvider(providerId);
+  const pid = provider.id;
+  const map = cfg?.apiKeysByProvider;
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return '';
+  const endpoint = resolveDecisionEndpoint({ ...(cfg || {}), providerId: pid });
+  const origin = normalizeDecisionOrigin(endpoint);
+  if (!origin) return '';
+  const bindingId = makeDecisionKeyId(pid, origin);
+  if (!bindingId) return '';
+  const bound = map[bindingId];
+  return typeof bound === 'string' ? bound.trim() : '';
 }
 
 /** 当前渠道实际生效的端点（自定义覆写 > 注册表默认；custom 渠道回退旧 baseUrl）。 */
@@ -369,10 +387,12 @@ function budgetTimeoutError() {
  *
  * @param {object} opts
  * @param {string[]} opts.texts 已清洗的候选文本（顺序即最终 scores 顺序）
+ * @param {string[]} [opts.ids] 与 texts 一一对应的调用方候选 ID（缺省用序号字符串）
  * @returns {Promise<{scores:number[], durationMs:number, protocolUsed:string, supportsSilenceGate:boolean}>}
  */
 export async function scoreCandidatesViaAdapter({
   texts = [],
+  ids = [],
   state = '',
   instructions = '',
   cfg,
@@ -383,6 +403,10 @@ export async function scoreCandidatesViaAdapter({
   budget = null,
 }) {
   const startedAt = Date.now();
+  const candidateIds = texts.map((_, i) => {
+    const raw = Array.isArray(ids) ? ids[i] : undefined;
+    return raw === undefined || raw === null || String(raw).trim() === '' ? String(i) : String(raw);
+  });
   const providerConfig = buildProviderRequestConfig(cfg, provider, timeoutMs);
   const batchSize = Math.max(1, Number(provider.maxQuestionsPerBatch) || 50);
   const scores = new Array(texts.length).fill(0);
@@ -422,7 +446,16 @@ export async function scoreCandidatesViaAdapter({
     }
   }
 
-  return { scores, durationMs: Date.now() - startedAt, protocolUsed, supportsSilenceGate: true };
+  const scoresById = {};
+  candidateIds.forEach((id, i) => { scoresById[id] = scores[i]; });
+  return {
+    scores,
+    ids: candidateIds,
+    scoresById,
+    durationMs: Date.now() - startedAt,
+    protocolUsed,
+    supportsSilenceGate: true,
+  };
 }
 
 /**
@@ -488,11 +521,43 @@ export async function scoreCandidates({
   signal = null,
 }) {
   const startedAt = Date.now();
-  const texts = (items || [])
-    .map((item) => (typeof item === 'string' ? item : item?.text))
-    .map((text) => String(text ?? '').trim())
-    .filter(Boolean);
-  if (texts.length === 0) return { scores: [], durationMs: 0, protocolUsed: 'none', supportsSilenceGate: true };
+  const rawItems = Array.isArray(items) ? items : [];
+  // 候选清洗：统一 trim，空文本/非字符串文本视为无效候选（不发送、不参与下标对位）。
+  // 每个候选保留显式 ID；返回 scores 仍与输入 items 等长（无效候选记 0），
+  // 同时提供 scoredIds / scoresById 供调用方按 ID 对齐，杜绝空文本被过滤后整体错位。
+  const normalized = rawItems.map((item, index) => {
+    const rawText = typeof item === 'string' ? item : item?.text;
+    const text = typeof rawText === 'string' ? rawText.trim() : '';
+    const rawId = item && typeof item === 'object' && !Array.isArray(item) ? item.id : undefined;
+    const id = typeof rawId === 'string' && rawId.trim()
+      ? rawId.trim()
+      : (typeof rawId === 'number' && Number.isFinite(rawId) ? String(rawId) : `cand_${index}`);
+    return { id, text, index };
+  });
+  const valid = normalized.filter((c) => c.text.length > 0);
+  const texts = valid.map((c) => c.text);
+  const candidateIds = valid.map((c) => c.id);
+  const buildResult = (validScores, extra = {}) => {
+    const scores = normalized.map(() => 0);
+    valid.forEach((c, i) => {
+      const value = Number(validScores?.[i]);
+      scores[c.index] = Number.isFinite(value) ? value : 0;
+    });
+    const scoresById = {};
+    normalized.forEach((c, i) => { scoresById[c.id] = scores[i]; });
+    return {
+      scores,
+      ids: normalized.map((c) => c.id),
+      scoredIds: candidateIds,
+      scoresById,
+      durationMs: extra.durationMs ?? (Date.now() - startedAt),
+      protocolUsed: extra.protocolUsed || 'none',
+      supportsSilenceGate: extra.supportsSilenceGate !== false,
+    };
+  };
+  if (texts.length === 0) {
+    return buildResult([], { durationMs: 0, protocolUsed: 'none', supportsSilenceGate: true });
+  }
 
   const cfg = getDecisionConfig(globalSettings);
   const provider = getDecisionProvider(cfg.providerId);
@@ -511,6 +576,7 @@ export async function scoreCandidates({
     if (shouldUseDecisionAdapter(cfg)) {
       const result = await scoreCandidatesViaAdapter({
         texts,
+        ids: candidateIds,
         state,
         instructions,
         cfg,
@@ -521,7 +587,11 @@ export async function scoreCandidates({
         budget,
       });
       clearDecisionFailureCooldown(provider.id, endpoint);
-      return result;
+      return buildResult(result.scores, {
+        durationMs: result.durationMs,
+        protocolUsed: result.protocolUsed,
+        supportsSilenceGate: result.supportsSilenceGate,
+      });
     }
 
     let protocol = cfg.protocol;
@@ -537,12 +607,11 @@ export async function scoreCandidates({
       else if (host?.saveSettingsDebounced) host.saveSettingsDebounced();
       // 候选本来就 ≤2 时，探测请求已经拿到了全部分数，不再重复发一次全量包。
       if (texts.length <= 2 && Array.isArray(probeScores)) {
-        return {
-          scores: probeScores.slice(0, texts.length),
+        return buildResult(probeScores.slice(0, texts.length), {
           durationMs: Date.now() - startedAt,
           protocolUsed: protocol,
           supportsSilenceGate: protocol !== 'rerank',
-        };
+        });
       }
     }
 
@@ -559,12 +628,11 @@ export async function scoreCandidates({
     }), budget);
 
     clearDecisionFailureCooldown(provider.id, endpoint);
-    return {
-      scores,
+    return buildResult(scores, {
       durationMs: Date.now() - startedAt,
       protocolUsed: protocol,
       supportsSilenceGate: protocol !== 'rerank',
-    };
+    });
   } catch (err) {
     // 用户主动取消不计入失败冷却；超时/网络/鉴权失败才冷却，避免每轮重复付代价。
     if (!signal?.aborted) markDecisionFailure(provider.id, endpoint);

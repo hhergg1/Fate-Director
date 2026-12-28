@@ -723,7 +723,12 @@ test('UI-V2-2 布局硬红线静态门禁：无 fixed 底栏、手牌气泡 ≤2
   assert.match(inspector, /position:\s*fixed/);
   assert.equal(/\bbottom\s*:/.test(inspector), false, '.fd-prompt-inspector 不得写 bottom');
   assert.equal(/\binset\s*:/.test(inspector), false, '.fd-prompt-inspector 不得写 inset');
-  assert.match(blockOf('.fd-mes-arc .fd-hand-bubble {'), /max-width:\s*20px/);
+  const emptyPill = blockOf('.fd-mes-arc .fd-hand-bubble.fd-hand-bubble-empty {');
+  assert.match(emptyPill, /width:\s*auto/);
+  assert.match(emptyPill, /max-width:\s*none/);
+  assert.match(emptyPill, /flex:\s*0 0 auto/);
+  assert.match(emptyPill, /white-space:\s*nowrap/);
+  assert.match(emptyPill, /overflow:\s*visible/);
   assert.match(blockOf('.fd-hand-body {'), /touch-action:\s*pan-y/);
   assert.match(blockOf('.fd-inspector-body {'), /touch-action:\s*pan-y/);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);

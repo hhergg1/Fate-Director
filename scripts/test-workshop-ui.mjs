@@ -1486,3 +1486,29 @@ test('跨大类搜索：大类内 0 结果时可一键跳转全部大类', async
   assert.equal(h.view.getState().navFilter, null, '点击后应清除大类过滤');
   assert.equal(h.view.getState().search, kw, '点击后应保留关键词');
 });
+
+test('E2E 回归：故事题材卡的 DOM 复制按钮实际复制成功，不因 item 未定义被兜底吞成通用错误', async () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
+  const card = q(h.hostEl, '[data-fd-ws-card="storyTheme:M01"]');
+  const copyBtn = card.querySelector('[data-fd-ws-act="copy"]');
+  assert.ok(copyBtn, '官方题材卡应带复制按钮');
+
+  dispatchClick(copyBtn);
+  await Promise.resolve();
+  await Promise.resolve();
+
+  const local = partsOf(h.gs).local;
+  const copies = local?.storyArc?.customThemes || [];
+  const official = fullLex(h.gs).story.modules.find((t) => t.id === 'M01');
+  assert.equal(copies.length, 1, '点击复制按钮后本地创作包应新增 1 个自建题材');
+  assert.ok(String(copies[0].id).startsWith('XM_'), '复制出的自建题材应有独立的自建 ID');
+  assert.equal(copies[0].family, 'custom', '复制出的自建题材应归类为自定义题材');
+  assert.equal(copies[0].phases.P1.length, official.phases.P1.length, '复制出的自建题材应包含原题材的全部相位卡');
+  assert.ok(String(copies[0].name).includes('副本'), '复制出的自建题材名称应带副本后缀');
+  assert.ok(h.calls.commit >= 1 && h.rebuilds() >= 1, '复制后应提交并重建运行数据');
+  const toastText = h.dom.body.querySelector('.fd-toast')?.textContent || '';
+  assert.ok(toastText.includes('已复制'), `应出现复制成功提示，实际：${toastText}`);
+  assert.ok(!toastText.includes('操作失败'), '复制按钮不应落入通用失败兜底');
+});

@@ -31,6 +31,7 @@ import {
   togglePendingHandLock,
 } from '../storyArcEngine.js';
 import {
+  ARC_CARD_SUB_STATES,
   MAX_FORESHADOW_NOTES,
   appendForeshadowNote,
   normalizeForeshadowNotes,
@@ -606,6 +607,11 @@ export function createHandPopover({
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-hand-action="close" aria-label="收起手牌浮层">✕</button>
         </div>
       </div>
+      ${arc.manualRestOverride === 'force_weave' ? `
+      <div class="fd-hand-force-banner" role="status">
+        <span>⚡ 已切换为本轮强行开演</span>
+        <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="return-rest">退回休息态</button>
+      </div>` : ''}
       <div class="fd-hand-tools" role="group" aria-label="手牌调整">
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-move" ${disabledAttr} title="${escapeHtml(actionTitle || '只换主干招式，保留镜头、暗牌与锁牌态')}">🔄 换招</button>
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll-lens" ${disabledAttr} title="${escapeHtml(actionTitle || '只换故事链镜头，保留招式、暗牌与锁牌态')}">🎯 换镜</button>
@@ -884,6 +890,18 @@ export function createHandPopover({
         refresh();
         return;
       }
+      case 'return-rest': {
+        pushHistory(arc);
+        // 取消手动强行开演后清除强制标记，回到当前节拍的自然状态。
+        arc.manualRestOverride = null;
+        arc.pivotArmed = false;
+        arc.pendingHand = null;
+        handHidden = true;
+        saveChatState(host);
+        onStateChanged?.();
+        close();
+        return;
+      }
       default:
         return;
     }
@@ -1003,14 +1021,31 @@ export function createHandPopover({
     if (anchor !== undefined) anchorEl = anchor;
     const arc = currentArc();
     if (!arc || arc.paused === true) return false;
-    // Wave B：点击常驻「🃏 摸一招」入口时若尚无手牌，立即补摸一手牌再打开浮层。
-    if (!arc.pendingHand) {
+    // P1-6：只在真实解析状态下手牌缺失/错态时补摸；休息/尾声态必须先显式强行开演。
+    const stateBefore = resolveArcSubState(arc);
+    const handMatchesState = Boolean(arc.pendingHand
+      && (!arc.pendingHand.subState || arc.pendingHand.subState === stateBefore));
+    if (!handMatchesState) {
       const lexicon = getRuntimeData?.()?.storyLexicon || null;
       const gs = getGlobalSettings?.() || {};
       const cs = getChatState?.() || {};
       const dailyIsPureSolo = isSoloContext(gs, cs, getRuntimeData?.());
-      const drawn = ensurePendingHand(arc, lexicon, { subState: 'play_weave', dailyIsPureSolo, force: true });
-      if (!drawn) return false;
+      const previousOverride = arc.manualRestOverride;
+      const restLike = stateBefore === 'play_rest' || stateBefore === 'finale_afterglow';
+      if (restLike) arc.manualRestOverride = 'force_weave';
+      const drawState = resolveArcSubState(arc);
+      if (!ARC_CARD_SUB_STATES.includes(drawState)) {
+        if (restLike) arc.manualRestOverride = previousOverride;
+        return false;
+      }
+      const keepExisting = arc.pendingHand && arc.pendingHand.subState === drawState;
+      const drawn = keepExisting
+        ? arc.pendingHand
+        : ensurePendingHand(arc, lexicon, { subState: drawState, dailyIsPureSolo, force: true });
+      if (!drawn) {
+        if (restLike) arc.manualRestOverride = previousOverride;
+        return false;
+      }
       saveChatState(host);
       onStateChanged?.();
     }
@@ -1055,6 +1090,7 @@ export function createHandPopover({
     close,
     refresh,
     clearHistory,
+    flushDrafts() { focusDraftSaver.flush(); },
     isOpen: () => isOpen,
     destroy,
   };

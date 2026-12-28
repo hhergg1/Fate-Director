@@ -895,5 +895,5 @@ export function createArcReviewModal({
     if (backdrop) render();
   }
 
-  return { open, close, refresh, render, isOpen: () => Boolean(backdrop) };
+  return { open, close, refresh, render, isOpen: () => Boolean(backdrop), flushDrafts: () => memoDraftSaver.flush() };
 }

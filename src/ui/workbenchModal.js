@@ -16,16 +16,22 @@ import {
   estimateGlobalSizeBytes,
   exportCustomPack,
   exportEngineConfig,
-  saveChatState,
-  saveGlobalSettings,
+  saveChatState as rawSaveChatState,
+  saveGlobalSettings as rawSaveGlobalSettings,
   validateAndImportConfig,
   validateAndImportPack,
 } from '../storage.js';
 import { listAvailableProfiles, testWriterConnection } from '../core/writerChannel.js';
 import { invalidateLexiconCache } from '../core/lexiconRegistry.js';
-import { callDecisionModel } from '../decisionAdapter.js';
+import { callDecisionModel, makeDecisionKeyId, normalizeDecisionOrigin } from '../decisionAdapter.js';
 import { describeDecisionProvider, getDecisionProvider, listDecisionProviders } from '../decisionProviders.js';
-import { clearDecisionFailureCooldown, getDecisionReadiness } from '../decisionGateway.js';
+import {
+  clearDecisionFailureCooldown,
+  getDecisionConfig,
+  getDecisionReadiness,
+  resolveDecisionEndpoint,
+  resolveProviderKey,
+} from '../decisionGateway.js';
 import { clearAllExtensionPrompts } from '../engines/pipeline/turnTransaction.js';
 import {
   DICE_TIER_COLORS,
@@ -410,6 +416,42 @@ const CARD_RENDER_ALL_LIMIT = 600;
   let rangeTickCleanups = [];
   let pendingImport = null;
   let diagNotice = { type: '', msg: '' };
+  // P2-5：工作台里大量设置/聊天态写入是即点即存；这里统一观察保存结果，
+  // 失败时在弹窗顶部保留可见警报，不让 console.warn 成为唯一的失败信号。
+  const saveAlert = { global: '', chat: '' };
+
+  function applySaveOutcome(key, label, result) {
+    const hadAlert = Boolean(saveAlert[key]);
+    if (result?.ok === false) {
+      const error = result.error || '未知错误';
+      saveAlert[key] = `${label}保存失败：${error}`;
+      dataNotice = { type: 'err', msg: `${saveAlert[key]}。本次更改尚未写入磁盘，仅当前会话有效，请检查宿主存储后重试。` };
+      if (backdrop) setTimeout(() => { if (backdrop) render(); }, 0);
+    } else if (hadAlert) {
+      saveAlert[key] = '';
+      if (backdrop) setTimeout(() => { if (backdrop) render(); }, 0);
+    }
+  }
+
+  function observeSaveResult(key, label, result) {
+    if (result && typeof result.then === 'function') {
+      result.then(
+        (resolved) => applySaveOutcome(key, label, resolved),
+        (err) => applySaveOutcome(key, label, { ok: false, error: err?.message || String(err || '未知错误') }),
+      );
+    } else {
+      applySaveOutcome(key, label, result);
+    }
+    return result;
+  }
+
+  function saveGlobalSettings(host) {
+    return observeSaveResult('global', '全局设置', rawSaveGlobalSettings(host));
+  }
+
+  function saveChatState(host) {
+    return observeSaveResult('chat', '聊天状态', rawSaveChatState(host));
+  }
   const debouncedCardSearch = debounce(() => {
     cardRenderLimit = CARD_RENDER_ALL_LIMIT;
     render();
@@ -445,6 +487,19 @@ const CARD_RENDER_ALL_LIMIT = 600;
     invalidateLexiconCache();
     onStateChanged?.();
     if (shouldRender) render();
+  }
+
+  /**
+   * 设置保存统一入口：await 宿主保存结果；失败时明确落到 dataNotice（不假装成功）。
+   * 返回 { ok, error }，供调用方决定是否还能提示「成功」。
+   */
+  async function persistGlobalSettings() {
+    const result = await saveGlobalSettings(host);
+    if (result?.ok === true) return { ok: true, error: '' };
+    const error = result?.error || '未知错误';
+    dataNotice = { type: 'err', msg: `保存失败：${error}。本次更改尚未写入磁盘，仅当前会话有效，请检查宿主存储后重试。` };
+    render();
+    return { ok: false, error };
   }
 
   /**
@@ -1184,10 +1239,13 @@ const CARD_RENDER_ALL_LIMIT = 600;
 
   /** 渠道表单：选渠道 → 填 Key → 选/填模型。 */
   function renderDecisionChannelForm(d) {
-    const providerId = d.providerId || 'subq';
+    // 先走一次迁移/规范化：旧 plain Key 会固化到当前端点的绑定，回显只认当前
+    // providerId + origin 绑定，切换端点后不会把旧端点的 Key 显示/复用到新端点。
+    const decisionView = getDecisionConfig({ decision: d });
+    const providerId = decisionView.providerId || 'subq';
     const provider = getDecisionProvider(providerId);
-    const keyValue = String(d.apiKeysByProvider?.[providerId] || '');
-    const savedModel = String(d.modelsByProvider?.[providerId] || '');
+    const keyValue = String(resolveProviderKey(decisionView, providerId) || '');
+    const savedModel = String(decisionView.modelsByProvider?.[providerId] || '');
     const modelValue = savedModel || provider.defaultModel || '';
     const providerOptions = listDecisionProviders()
       .map((p) => `<option value="${escapeHtml(p.id)}"${p.id === providerId ? ' selected' : ''}>${escapeHtml(describeDecisionProvider(p))}</option>`)
@@ -1846,7 +1904,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
           <button type="button" class="fd-btn fd-btn-primary" id="fd_imp_config">校验并导入配置</button>
           <button type="button" class="fd-btn fd-btn-primary" id="fd_imp_pack">校验并导入卡包</button>
         </div>
-        <div class="fd-muted-note">导出的配置已自动隐去密钥；导入空密钥时保留本地原值。</div>
+        <div class="fd-muted-note">导出的配置已自动隐去密钥；导入不会复用本机任何 API Key，且会强制关闭决策模型，请核对渠道/端点并手动填写 Key 后自行开启。本地/私网端点导入会被剥离（手动在工作台填写不受影响）。</div>
         ${pendingImport ? `
           <div class="fd-error-box" style="border:1px solid #d9843b;background:rgba(217,132,59,0.16);">
             <div><strong>⚠️ 导入将覆盖外部接口地址</strong>（二次确认后才会写入）</div>
@@ -1857,6 +1915,9 @@ const CARD_RENDER_ALL_LIMIT = 600;
                 →
                 <strong>${escapeHtml(redactSensitiveString(change.newValue) || '(空)')}</strong>
               </div>
+            `).join('')}
+            ${(pendingImport.warnings || []).map((warning) => `
+              <div style="margin-top:3px;">⚠️ ${escapeHtml(warning)}</div>
             `).join('')}
             <div class="fd-btn-row" style="margin-top:6px;">
               <button type="button" class="fd-btn fd-btn-warn" id="fd_imp_config_confirm">确认覆盖外部接口</button>
@@ -1946,6 +2007,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
           ${fontScaleQuickHtml()}
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-modal-close" id="fd_wb_close" aria-label="关闭工作台">✕</button>
         </div>
+        ${saveAlert.global || saveAlert.chat ? `<div class="fd-error-box fd-wb-save-alert" role="alert">${escapeHtml([saveAlert.global, saveAlert.chat].filter(Boolean).join('；'))}。本次更改尚未写入磁盘，仅当前会话有效，请检查宿主存储后重试。</div>` : ''}
         <div class="fd-modal-body" data-scroll-key="wb-body">
           <nav class="fd-modal-nav" data-scroll-key="wb-nav">
             ${HUBS.map((hub) => `<button type="button" class="fd-btn fd-nav-item${activeHub === hub.id ? ' fd-active' : ''}" data-fd-tab="${hub.id}">${hubIcon(hub.id)}<span class="fd-nav-label-full">${escapeHtml(hub.label)}</span><span class="fd-nav-label-short">${escapeHtml(hub.shortLabel || hub.label)}</span></button>`).join('')}
@@ -2467,13 +2529,15 @@ const CARD_RENDER_ALL_LIMIT = 600;
       onStateChanged?.();
       render();
     });
-    backdrop.querySelector('#fd_dice_set_default')?.addEventListener('click', () => {
+    backdrop.querySelector('#fd_dice_set_default')?.addEventListener('click', async () => {
       gs.dice = gs.dice || {};
       gs.dice.defaultScaleId = activeDialId;
       gs.dice.followFlavor = false;
-      saveGlobalSettings(host);
       onStateChanged?.();
-      dataNotice = { type: 'ok', msg: `已设「${getActiveDiceScale()?.name || activeDialId}」为默认刻度。` };
+      const saved = await persistGlobalSettings();
+      if (saved.ok) {
+        dataNotice = { type: 'ok', msg: `已设「${getActiveDiceScale()?.name || activeDialId}」为默认刻度。` };
+      }
       render();
     });
     backdrop.querySelector('#fd_dice_scale_new')?.addEventListener('click', () => {
@@ -2716,15 +2780,17 @@ const CARD_RENDER_ALL_LIMIT = 600;
       return gs.decision[key];
     };
     // 把当前渠道的 Key / 模型 / 端点同步回旧字段，保证 scoreCandidates 旧链路继续可用。
+    // Key 一律取当前 providerId + 生效端点 origin 的绑定值；换端点后旧 Key 不会迁移。
     const syncLegacyDecisionFields = () => {
+      const dcfg = getDecisionConfig(gs);
       const pid = currentProviderId();
       const provider = getDecisionProvider(pid);
-      const endpoint = String(providerMap('customEndpointsByProvider')[pid] || provider.endpoint || '').replace(/\/+$/, '');
-      gs.decision.baseUrl = endpoint;
-      gs.decision.apiKey = String(providerMap('apiKeysByProvider')[pid] || '');
-      gs.decision.model = String(providerMap('modelsByProvider')[pid] || provider.defaultModel || '');
-      gs.decision.detectedProtocol = null;
-      gs.decision.detectedProtocolBaseUrl = '';
+      const endpoint = resolveDecisionEndpoint({ ...dcfg, providerId: pid });
+      dcfg.baseUrl = endpoint;
+      dcfg.apiKey = resolveProviderKey(dcfg, pid);
+      dcfg.model = String(providerMap('modelsByProvider')[pid] || provider.defaultModel || '');
+      dcfg.detectedProtocol = null;
+      dcfg.detectedProtocolBaseUrl = '';
     };
 
     // ---------- 双通道「拉取模型」：编剧 + 决策共用一套交互 ----------
@@ -2752,13 +2818,14 @@ const CARD_RENDER_ALL_LIMIT = 600;
             signal: controller?.signal,
           });
         } else {
+          const dcfg = getDecisionConfig(gs);
           const pid = currentProviderId();
           const provider = getDecisionProvider(pid);
-          const endpoint = String(providerMap('customEndpointsByProvider')[pid] || provider.endpoint || '');
+          const endpoint = resolveDecisionEndpoint({ ...dcfg, providerId: pid });
           res = await fetchModelList({
             rawUrl: provider.modelsEndpoint || endpoint,
             protocolHint: provider.protocol === 'gemini_decisions' ? 'gemini_decisions' : pid === 'ollama' ? 'ollama' : 'openai',
-            apiKey: String(providerMap('apiKeysByProvider')[pid] || ''),
+            apiKey: resolveProviderKey(dcfg, pid),
             providerId: pid,
             kind: 'decision',
             preferredModels: provider.models || [],
@@ -2861,8 +2928,14 @@ const CARD_RENDER_ALL_LIMIT = 600;
     backdrop.querySelector('#fd_decision_key')?.addEventListener('input', (e) => {
       const value = e.target.value;
       const pid = currentProviderId();
-      providerMap('apiKeysByProvider')[pid] = value;
-      gs.decision.apiKey = value;
+      const dcfg = getDecisionConfig(gs);
+      const endpoint = resolveDecisionEndpoint({ ...dcfg, providerId: pid });
+      const bindingId = makeDecisionKeyId(pid, endpoint);
+      const keyMap = providerMap('apiKeysByProvider');
+      // 绑定 ID 是运行时唯一来源；plain 键仅作旧字段镜像（同 origin 时跟随当前绑定）。
+      keyMap[pid] = value;
+      if (bindingId) keyMap[bindingId] = value;
+      gs.decision.apiKey = bindingId ? value : '';
       clearDecisionFailureCooldown(pid);
       syncLegacyDecisionFields();
       saveGlobalSettings(host);
@@ -2919,13 +2992,14 @@ const CARD_RENDER_ALL_LIMIT = 600;
       if (decisionTestInFlight) return;
       decisionTestInFlight = true;
       try {
+        const dcfg = getDecisionConfig(gs);
         const pid = currentProviderId();
         const provider = getDecisionProvider(pid);
         const providerConfig = {
           providerId: pid,
-          apiKey: String(providerMap('apiKeysByProvider')[pid] || ''),
+          apiKey: resolveProviderKey(dcfg, pid),
           model: String(providerMap('modelsByProvider')[pid] || provider.defaultModel || ''),
-          endpoint: String(providerMap('customEndpointsByProvider')[pid] || ''),
+          endpoint: resolveDecisionEndpoint({ ...dcfg, providerId: pid }),
           customProtocol: gs.decision.customProtocol || 'auto',
           minIntervalMs: Number(gs.decision.minIntervalMs) || 0,
         };
@@ -2999,17 +3073,25 @@ const CARD_RENDER_ALL_LIMIT = 600;
       }
       render();
     });
-    const applyImportedConfig = (merged) => {
+    const applyImportedConfig = async (merged, warnings = []) => {
       if (host?.extensionSettings) host.extensionSettings[EXT_KEY] = merged;
       Object.assign(gs, merged);
-      saveGlobalSettings(host);
       applyTheme(gs.theme);
       onStateChanged?.();
       pendingImport = null;
-      dataNotice = { type: 'ok', msg: '引擎配置导入成功并已立即生效。' };
+      const saved = await persistGlobalSettings();
+      if (!saved.ok) {
+        render();
+        return;
+      }
+      const notes = (Array.isArray(warnings) ? warnings : []).filter((w) => typeof w === 'string' && w);
+      dataNotice = {
+        type: 'ok',
+        msg: `引擎配置导入成功并已保存。${notes.length ? ` ${notes.join('；')}` : ''}`,
+      };
       render();
     };
-    backdrop.querySelector('#fd_imp_config')?.addEventListener('click', () => {
+    backdrop.querySelector('#fd_imp_config')?.addEventListener('click', async () => {
       const res = validateAndImportConfig(importText, gs);
       if (!res.ok || !res.merged) {
         pendingImport = null;
@@ -3020,14 +3102,14 @@ const CARD_RENDER_ALL_LIMIT = 600;
       // 外部接口地址变更必须二次确认，避免一键覆盖已调通的端点。
       const changes = detectExternalEndpointChanges(res.merged, gs);
       if (changes.length > 0) {
-        pendingImport = { merged: res.merged, changes, rawText: importText };
+        pendingImport = { merged: res.merged, changes, rawText: importText, warnings: res.warnings || [] };
         dataNotice = { type: 'err', msg: '检测到外部接口地址将被覆盖，请在下方二次确认。' };
         render();
         return;
       }
-      applyImportedConfig(res.merged);
+      await applyImportedConfig(res.merged, res.warnings || []);
     });
-    backdrop.querySelector('#fd_imp_config_confirm')?.addEventListener('click', () => {
+    backdrop.querySelector('#fd_imp_config_confirm')?.addEventListener('click', async () => {
       if (!pendingImport) return;
       if (pendingImport.rawText !== importText) {
         pendingImport = null;
@@ -3035,23 +3117,29 @@ const CARD_RENDER_ALL_LIMIT = 600;
         render();
         return;
       }
-      const { merged } = pendingImport;
-      applyImportedConfig(merged);
+      const { merged, warnings } = pendingImport;
+      await applyImportedConfig(merged, warnings || []);
     });
     backdrop.querySelector('#fd_imp_config_cancel')?.addEventListener('click', () => {
       pendingImport = null;
       dataNotice = { type: 'ok', msg: '已取消导入，未写入任何配置。' };
       render();
     });
-    backdrop.querySelector('#fd_imp_pack')?.addEventListener('click', () => {
+    backdrop.querySelector('#fd_imp_pack')?.addEventListener('click', async () => {
       const res = validateAndImportPack(importText, gs);
       if (res.ok) {
         gs.customCards = res.customCards;
         gs.customDiceScales = res.customDiceScales;
-        saveGlobalSettings(host);
         rebuildRuntimeData?.();
         onStateChanged?.();
-        dataNotice = { type: 'ok', msg: `自定义卡包导入成功（${res.customCards.length} 张卡片）。` };
+        const saved = await persistGlobalSettings();
+        if (saved.ok) {
+          const skipped = Number(res.skippedCards) || 0;
+          dataNotice = {
+            type: 'ok',
+            msg: `自定义卡包导入成功（${res.customCards.length} 张卡片${skipped > 0 ? `，已过滤 ${skipped} 张空文本卡` : ''}）。`,
+          };
+        }
       } else {
         dataNotice = { type: 'err', msg: `第 ${res.line || 1} 行错误：${res.error}` };
       }
@@ -3096,11 +3184,13 @@ const CARD_RENDER_ALL_LIMIT = 600;
     });
 
     // ---------- 重置与恢复（危险操作，二次确认） ----------
-    backdrop.querySelector('#fd_clear_history')?.addEventListener('click', () => {
+    backdrop.querySelector('#fd_clear_history')?.addEventListener('click', async () => {
       cs.history = [];
-      saveChatState(host);
+      const saved = await saveChatState(host);
       onStateChanged?.();
-      dataNotice = { type: 'ok', msg: '本档注入记录已清空（不影响卡片与设置）。' };
+      dataNotice = saved?.ok === false
+        ? { type: 'err', msg: `注入记录已清空，但保存失败：${saved?.error || '未知错误'}。仅当前会话有效。` }
+        : { type: 'ok', msg: '本档注入记录已清空（不影响卡片与设置）。' };
       render();
     });
     backdrop.querySelector('#fd_reset_settings')?.addEventListener('click', () => {
@@ -3115,7 +3205,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
       pendingReset = null;
       render();
     });
-    backdrop.querySelector('#fd_reset_confirm')?.addEventListener('click', () => {
+    backdrop.querySelector('#fd_reset_confirm')?.addEventListener('click', async () => {
       const mode = pendingReset;
       const defaults = createDefaultGlobalSettings();
       // 软恢复：保留 API Key、模型通道配置与用户自定义内容，其余回到默认。
@@ -3131,14 +3221,16 @@ const CARD_RENDER_ALL_LIMIT = 600;
       Object.assign(gs, defaults, preserved);
       pendingReset = null;
       clearDecisionFailureCooldown();
-      saveGlobalSettings(host);
       rebuildRuntimeData?.();
       applyTheme(gs.theme);
       onStateChanged?.();
-      dataNotice = {
-        type: 'ok',
-        msg: mode === 'hard' ? '已彻底清空并恢复默认（含密钥与自定义内容）。' : '已恢复默认设置（API Key 与自定义内容已保留）。',
-      };
+      const saved = await persistGlobalSettings();
+      if (saved.ok) {
+        dataNotice = {
+          type: 'ok',
+          msg: mode === 'hard' ? '已彻底清空并恢复默认（含密钥与自定义内容）。' : '已恢复默认设置（API Key 与自定义内容已保留）。',
+        };
+      }
       render();
     });
 

@@ -316,7 +316,7 @@ test('D5-1 getDecisionConfig：旧 baseUrl/Key 自动迁移，新渠道字段被
   assert.equal(getDecisionConfig({ decision: {} }).providerId, 'subq', '全新配置默认 SubQ');
 });
 
-test('D6-1 导出剥离每渠道 Key，导入时空值保留本地 Key', async () => {
+test('D6-1 导出剥离每渠道 Key；导入清空全部渠道 Key 且强制关闭决策', async () => {
   const { exportEngineConfig, validateAndImportConfig } = await import('../src/storage.js');
   const globalSettings = {
     decision: {
@@ -333,6 +333,10 @@ test('D6-1 导出剥离每渠道 Key，导入时空值保留本地 Key', async (
 
   const imported = validateAndImportConfig(JSON.stringify(exported), globalSettings);
   assert.equal(imported.ok, true);
-  assert.equal(imported.merged.decision.apiKeysByProvider.subq, 'secret-subq', '导入空值必须保留本地 Key');
-  assert.equal(imported.merged.decision.apiKeysByProvider.openai, 'secret-openai', '其他渠道 Key 也不得被清空');
+  assert.equal(imported.merged.decision.apiKeysByProvider.subq, undefined, 'P1-1：导入绝不复用本机 subq Key');
+  assert.equal(imported.merged.decision.apiKeysByProvider.openai, undefined, 'P1-1：导入绝不复用本机其他渠道 Key');
+  assert.equal(imported.merged.decision.apiKey, '', 'P1-1：旧统一 Key 也不得保留');
+  assert.equal(imported.merged.decision.enabled, false, 'P1-1：导入后必须强制关闭决策');
+  assert.equal(imported.requiresManualEnable, true);
+  assert.ok(imported.warnings.some((w) => /手动开启/.test(w)), '必须明确提示需要用户手动开启');
 });
