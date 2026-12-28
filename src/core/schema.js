@@ -922,7 +922,7 @@ export const GLOBAL_SETTINGS_SCHEMA = {
   arcSpiceMix: { default: 'light', normalize: asEnum(['off', 'light', 'bold']) },
   // v7：新节切入 / 尾声收束时日常自动让路（护航态保留分域减法），旧档默认开启。
   arcYieldDaily: { default: true, normalize: asBool },
-  // v2.0：三档分流阀（smart = 护航/混音/全开随子态；unrestricted = 永远 6/6）。
+  // v2.0：三档分流阀（smart = 护航/混音/全开随子态；unrestricted = 永远 7/7）。
   arcDailyValveMode: { default: 'smart', normalize: asEnum(['smart', 'unrestricted']) },
   // v2.0：故事链手牌是否跟随本层 Swipe/Regenerate 重抽。
   arcRerollOnSwipe: { default: true, normalize: asBool },

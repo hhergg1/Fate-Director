@@ -2106,7 +2106,7 @@ export function renderWorkshopEditor(editor, ctx) {
   const randomNotes = preview.randomNotes?.length
     ? `<div class="fd-ws-random-notes">🎲 ${preview.randomNotes.map((n) => escapeHtml(n)).join(' · ')}</div>`
     : '';
-  return `<div class="fd-ws-editor" role="region" aria-label="${escapeHtml(title)}">
+  return `<div class="fd-ws-editor" role="dialog" aria-modal="true" tabindex="-1" aria-label="${escapeHtml(title)}">
     <div class="fd-ws-editor-head">
       <div class="fd-ws-editor-title-wrap">
         <span class="fd-ws-editor-mode">${editor.mode === 'create' ? '＋ 新建' : (editor.source === 'official' ? '✏️ 改写官方' : '✏️ 编辑自建')}</span>

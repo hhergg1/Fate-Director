@@ -9,7 +9,7 @@
  * 绝不使用 bottom: 0 / inset: 0。所有动态文本均先 escapeHtml。
  */
 import { saveChatState } from '../storage.js';
-import { escapeHtml } from './dom.js';
+import { escapeHtml, registerEscapeLayer } from './dom.js';
 import { computeHandPopoverGeometry } from './popoverGeometry.js';
 import { attachSafeTextDelegation, bindMobileKeyboardGuard, preserveScrollPositions } from './domUtils.js';
 import { createDebouncedDraftSaver, loadDraft, clearDraft } from './draftStorage.js';
@@ -72,7 +72,6 @@ export function createHandPopover({
   let isOpen = false;
   let docListenersBound = false;
   let docClickHandler = null;
-  let docKeyHandler = null;
   let docScrollHandler = null;
   let geoChangeHandler = null;
   let keyboardGuard = null;
@@ -91,6 +90,7 @@ export function createHandPopover({
   let manualPickerTab = 'move';
   let manualPickerQuery = '';
   let manualCustomMove = '';
+  let escapeUnsubscribe = null;
   const getChatId = () => {
     try { return host?.getContext?.()?.chatId || 'default'; } catch { return 'default'; }
   };
@@ -187,7 +187,24 @@ export function createHandPopover({
     keyboardGuard = null;
     safeTextGuard?.destroy?.();
     safeTextGuard = null;
+    escapeUnsubscribe?.();
+    escapeUnsubscribe = null;
     onOverlayVisibilityChanged?.();
+  }
+
+  // 全局 LIFO 栈的 Escape 消费：输入框内先取消编辑，其余情况才收起浮层。
+  function closeFromEscape() {
+    if (!isOpen) return;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    if (editingFocus && active?.id === 'fd_hand_focus_input') {
+      handleAction('focus-cancel');
+      return;
+    }
+    if (active?.id === 'fd_hand_memo_input') {
+      handleAction('memo-cancel');
+      return;
+    }
+    close();
   }
 
   function position() {
@@ -262,13 +279,6 @@ export function createHandPopover({
       if (e.target?.closest?.('.fd-hand-bubble') || e.target?.closest?.('.fd-hand-strip')) return;
       close();
     };
-    docKeyHandler = (e) => {
-      if (!isOpen) return;
-      if (e.key !== 'Escape') return;
-      // 输入框内 Esc 仅退出加戏编辑，避免直接丢掉浮层。
-      if (editingFocus && e.target?.id === 'fd_hand_focus_input') return;
-      close();
-    };
     geoChangeHandler = () => {
       if (!isOpen) return;
       position();
@@ -280,7 +290,6 @@ export function createHandPopover({
       position();
     };
     document.addEventListener('click', docClickHandler);
-    document.addEventListener('keydown', docKeyHandler);
     window.addEventListener('resize', geoChangeHandler);
     window.visualViewport?.addEventListener?.('resize', geoChangeHandler);
     window.visualViewport?.addEventListener?.('scroll', geoChangeHandler);
@@ -291,7 +300,6 @@ export function createHandPopover({
     if (!docListenersBound || typeof document === 'undefined') return;
     docListenersBound = false;
     if (docClickHandler) document.removeEventListener('click', docClickHandler);
-    if (docKeyHandler) document.removeEventListener('keydown', docKeyHandler);
     if (docScrollHandler) document.removeEventListener('scroll', docScrollHandler, true);
     if (geoChangeHandler) {
       window.removeEventListener?.('resize', geoChangeHandler);
@@ -299,7 +307,6 @@ export function createHandPopover({
       window.visualViewport?.removeEventListener?.('scroll', geoChangeHandler);
     }
     docClickHandler = null;
-    docKeyHandler = null;
     docScrollHandler = null;
     geoChangeHandler = null;
   }
@@ -1058,6 +1065,8 @@ export function createHandPopover({
     bindDocumentListeners();
     bindRootEvents();
     render();
+    escapeUnsubscribe?.();
+    escapeUnsubscribe = registerEscapeLayer('hand-popover', closeFromEscape);
     onOverlayVisibilityChanged?.();
     return true;
   }

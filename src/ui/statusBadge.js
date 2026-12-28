@@ -11,6 +11,13 @@ import { createCapsuleKernel } from './capsuleKernel.js';
 import { APP_DISPLAY_NAME } from '../constants.js';
 import { HAND_STATE_LABELS, isArcAdvanceRemindDue, resolveArcSubState } from '../storyArcEngine.js';
 
+const EMPTY_ENTRY_ID = 'fd-empty-entry';
+/**
+ * 仅本插件创建的入口带 `.fd-empty-entry`；去重清理只认这个插件标记，
+ * 绝不按 🎨 / 文案匹配，避免误删第三方同类按钮。
+ */
+const EMPTY_ENTRY_MARKER_SELECTOR = '.fd-empty-entry';
+
 export function createStatusBadge({
   onTogglePanel,
   onOpenPanelTab,
@@ -259,24 +266,43 @@ export function createStatusBadge({
       removeEmptyEntry();
       return;
     }
-    if (emptyBtn && emptyBtn.isConnected) return;
-    emptyBtn = document.createElement('button');
-    emptyBtn.type = 'button';
-    emptyBtn.className = 'fd-empty-entry';
-    emptyBtn.title = `${APP_DISPLAY_NAME}（当前为空存档：点这里查看 3 步上手并起链）`;
-    emptyBtn.setAttribute('aria-label', `打开 ${APP_DISPLAY_NAME} 微面板与 3 步上手引导`);
-    emptyBtn.textContent = '🎨 上手';
-    emptyBtn.addEventListener('click', (e) => {
+    // 只有「仍挂在当前锚点里的同一个节点」才复用：不重绑事件，也不接受脱链/被克隆的旧引用。
+    // 入口引用失效或 #nonQRFormItems 被重绘时，走下面重建分支自愈挂回唯一入口。
+    const reusable = Boolean(emptyBtn && emptyBtn.isConnected && emptyBtn.parentNode === anchor);
+    if (emptyBtn && !reusable) {
+      emptyBtn.remove?.();
+      emptyBtn = null;
+    }
+    // 插入前只清理带本插件标记的重复/遗留节点，保留第三方 🎨 按钮。
+    anchor.querySelectorAll?.(EMPTY_ENTRY_MARKER_SELECTOR)?.forEach?.((node) => {
+      if (node !== emptyBtn) node.remove?.();
+    });
+    if (reusable) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = EMPTY_ENTRY_ID;
+    btn.className = 'fd-empty-entry';
+    btn.setAttribute('data-fd-empty-entry', '1');
+    btn.title = `${APP_DISPLAY_NAME}（当前为空存档：点这里查看 3 步上手并起链）`;
+    btn.setAttribute('aria-label', `打开 ${APP_DISPLAY_NAME} 微面板与 3 步上手引导`);
+    btn.textContent = '🎨 上手';
+    // 事件只在新建节点时绑定一次；复用分支已提前返回，不会重复叠加监听。
+    btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      onTogglePanel?.(emptyBtn);
+      onTogglePanel?.(btn);
     });
-    anchor.prepend(emptyBtn);
+    emptyBtn = btn;
+    anchor.prepend(btn);
   }
 
   function removeEmptyEntry() {
-    emptyBtn?.remove();
+    emptyBtn?.remove?.();
     emptyBtn = null;
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll?.(EMPTY_ENTRY_MARKER_SELECTOR)?.forEach?.((node) => node.remove?.());
+    }
   }
 
   function applyLatestChrome() {

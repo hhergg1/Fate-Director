@@ -301,7 +301,7 @@ test('T2 Swipe 生命周期：prepare 不改源、Stop 零污染、同楼连续�
   assert.equal(cs.activeArc.turnsInBeat, 1);
 });
 
-test('T3 护航与开放：1/6 态顺延到期伏笔，开放态到期即回收；正计时按阀位暂停/递减', async () => {
+test('T3 护航与开放：1/7 态顺延到期伏笔，开放态到期即回收；正计时按阀位暂停/递减', async () => {
   // 护航（plant）到期 0：本轮绝不消耗，提交后顺延为 1。
   {
     const { host, cs, lifecycle } = await setupEnv({

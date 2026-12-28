@@ -60,7 +60,7 @@ import { isDecisionAvailable } from '../decisionGateway.js';
 import { normalizeNegativeRatio, resolveDailyModuleRates } from '../dailyDiversification.js';
 import { t } from '../core/i18n.js';
 import { recordDiagnostic, reportError } from '../core/diagnostics.js';
-import { escapeHtml, renderSegmented, renderSettingRow, showToastMessage, withButtonLock } from './dom.js';
+import { escapeHtml, registerEscapeLayer, renderSegmented, renderSettingRow, showToastMessage, withButtonLock } from './dom.js';
 import {
   attachSafeTextDelegation,
   bindMobileKeyboardGuard,
@@ -319,6 +319,7 @@ export function createMicroPanel({
   let panelEl = null;
   let microWindow = null;
   let isOpen = false;
+  let escapeUnsubscribe = null;
   let snoozeMenuOpen = false;
   let mobileToolsOpen = false;
   let arcAdvancedOpen = false;
@@ -685,7 +686,14 @@ export function createMicroPanel({
     }
   }
 
+  function bindMicroPanelEscapeLayer() {
+    escapeUnsubscribe?.();
+    escapeUnsubscribe = registerEscapeLayer('micro-panel', close);
+  }
+
   function close() {
+    escapeUnsubscribe?.();
+    escapeUnsubscribe = null;
     isOpen = false;
     snoozeMenuOpen = false;
     mobileToolsOpen = false;
@@ -701,6 +709,13 @@ export function createMicroPanel({
     microWindow = null;
     if (panelEl) panelEl.style.display = 'none';
     onOverlayVisibilityChanged?.();
+  }
+
+  // 微面板关闭后再开工作台时，按钮已隐藏；先把焦点交给仍可见的胶囊入口，
+  // 工作台即可把它记为 restoreFocusEl，关闭时焦点回到可操作的可见控件。
+  function focusPaletteAfterClose() {
+    const trigger = typeof document !== 'undefined' ? document.querySelector?.('.fd-mes-palette') : null;
+    trigger?.focus?.({ preventScroll: true });
   }
 
   function clearDailyUndoPrompt() {
@@ -914,9 +929,6 @@ export function createMicroPanel({
           close();
         });
 
-        document.addEventListener('keydown', (e) => {
-          if (e.key === 'Escape' && isOpen) close();
-        });
       }, 0);
     }
 
@@ -1192,9 +1204,24 @@ export function createMicroPanel({
     return `<div class="fd-next-preview" title="${t('l1.preview.clickHint')}"><span class="fd-next-preview-label">${t('l1.preview.label')}</span>${chips.join('')}</div>`;
   }
 
+  /** 手机窄屏（<=768px）判定：首开只保留 1 条精简新手引导卡，且引导不放固定头部。 */
+  function isMobileCompactViewport() {
+    return typeof window !== 'undefined' && Number(window.innerWidth) <= 768;
+  }
+
+  /** 3 步上手内容：桌面完整卡与手机精简卡共用，避免两处文案漂移。 */
+  function buildOnboardStepsHtml() {
+    return `<ol class="fd-onboard-steps">
+            <li><strong>直接发消息</strong>：默认随机盲盒触发，回复落地后再揭晓本轮彩蛋。</li>
+            <li><strong>想提前定调</strong>：点顶栏卡片或骰子旁的 <code>🔄</code> 随时手抽下轮，不满意重抽或点 <code>✕</code> 取消。</li>
+            <li><strong>跑长线剧本</strong>：切到「故事链」，填写主题、选至少 1 个题材与结构骨架即可零 API 开拍；手牌小气泡随时看牌、换牌、加戏。</li>
+          </ol>`;
+  }
+
   /**
    * 手机端一次性轻提示：仅在窄屏 + 楼层模式 + 未关闭时出现。
    * 两个按钮都会写入 mobileFloatTipDismissed，保证永不再打扰。
+   * 注：<=768px 时 doRender 走精简引导分支，不再把本提示塞进固定头部。
    */
   function buildMobileFloatTipHtml(globalSettings) {
     const isMobile = typeof window !== 'undefined' && Number(window.innerWidth) <= 640;
@@ -1350,15 +1377,34 @@ export function createMicroPanel({
             <span class="fd-onboard-title">🚀 3 步上手</span>
             <button type="button" class="fd-btn fd-mini-chip fd-onboard-btn" id="fd_onboard_ok">${t('l1.notice.gotIt')}</button>
           </div>
-          <ol class="fd-onboard-steps">
-            <li><strong>直接发消息</strong>：默认随机盲盒触发，回复落地后再揭晓本轮彩蛋。</li>
-            <li><strong>想提前定调</strong>：点顶栏卡片或骰子旁的 <code>🔄</code> 随时手抽下轮，不满意重抽或点 <code>✕</code> 取消。</li>
-            <li><strong>跑长线剧本</strong>：切到「故事链」，填写主题、选至少 1 个题材与结构骨架即可零 API 开拍；手牌小气泡随时看牌、换牌、加戏。</li>
-          </ol>
+          ${buildOnboardStepsHtml()}
           <div class="fd-onboard-foot">${t('l1.notice.firstHint')}</div>
         </div>`);
     }
     return notices.join('');
+  }
+
+  /**
+   * 手机窄屏首开引导：只保留 1 条精简、可收起/可关闭的卡片，由 doRender 放到
+   * 可滚动主体 `.fd-l1-body` 顶部（不进固定头部 `.fd-l1-top`）。
+   * - 3 步详情默认收起（原生 <details>），首屏只占标题行 + 一行摘要；
+   * - 关闭按钮沿用 `#fd_onboard_ok`，继续走既有「写入 firstHintDismissed」逻辑；
+   * - 与 buildNoticesHtml 的桌面完整卡按视口互斥，不会同时出现两个同名 id。
+   */
+  function buildMobileOnboardHtml(globalSettings) {
+    if (!isMobileCompactViewport()) return '';
+    if (globalSettings.firstHintDismissed !== false) return '';
+    return `
+      <div class="fd-notice fd-notice-muted fd-onboard-card fd-mobile-onboard" data-fd-notice="hint" data-fd-onboard-variant="mobile">
+        <div class="fd-onboard-head fd-mobile-onboard-head">
+          <span class="fd-onboard-title">🚀 3 步上手</span>
+          <button type="button" class="fd-btn fd-mini-chip fd-onboard-btn" id="fd_onboard_ok">${t('l1.notice.gotIt')}</button>
+        </div>
+        <details class="fd-mobile-onboard-detail">
+          <summary class="fd-mobile-onboard-summary">直接发消息即盲盒触发；点开看 3 步</summary>
+          ${buildOnboardStepsHtml()}
+        </details>
+      </div>`;
   }
 
   function buildTabsHtml(engineActivity) {
@@ -2722,18 +2768,19 @@ export function createMicroPanel({
           armedDaily,
         });
 
+    const compactOnboard = isMobileCompactViewport();
     const doRender = () => {
       clearRangeTicks();
       el.innerHTML = `
       <div class="fd-l1-top" data-scroll-key="l1-top">
         ${buildHeaderHtml({ globalSettings, chatState })}
-        ${buildMobileFloatTipHtml(globalSettings)}
+        ${compactOnboard ? '' : buildMobileFloatTipHtml(globalSettings)}
         ${buildPreviewHtml({ globalSettings, chatState, inFlight, forceNext, armedRoll, armedInfo, armedEventInfo, armedDaily })}
         ${buildArmedPreviewHtml({ armedDaily, armedInfo, armedEventInfo, inFlight })}
-        ${buildNoticesHtml({ globalSettings })}
+        ${compactOnboard ? '' : buildNoticesHtml({ globalSettings })}
       </div>
       ${buildTabsHtml(engineActivity)}
-      <div class="fd-l1-body" data-scroll-key="l1-body">${bodyHtml}</div>
+      <div class="fd-l1-body" data-scroll-key="l1-body">${compactOnboard ? buildMobileOnboardHtml(globalSettings) : ''}${bodyHtml}</div>
       <div class="fd-l1-bottom" data-scroll-key="l1-bottom">
         ${buildFooterHtml({ report, lastDiceHtml, lastEventDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight })}
         ${buildGlobalSummaryBar({ chatState })}
@@ -2871,6 +2918,7 @@ export function createMicroPanel({
 
     el.querySelector('#fd_btn_workbench')?.addEventListener('click', () => {
       close();
+      focusPaletteAfterClose();
       onOpenWorkbench?.();
     });
 
@@ -3047,6 +3095,7 @@ export function createMicroPanel({
     });
     el.querySelector('[data-fd-lock-config]')?.addEventListener('click', () => {
       close();
+      focusPaletteAfterClose();
       onOpenWorkbench?.('lock');
     });
 
@@ -3395,6 +3444,7 @@ export function createMicroPanel({
 
     el.querySelector('#fd_open_rules')?.addEventListener('click', () => {
       close();
+      focusPaletteAfterClose();
       onOpenWorkbench?.('rules');
     });
 
@@ -4015,6 +4065,7 @@ export function createMicroPanel({
         }
         if (target.id === 'fd_arc_review') {
           close();
+          focusPaletteAfterClose();
           onOpenArcReview?.();
           return;
         }
@@ -4357,6 +4408,7 @@ export function createMicroPanel({
 
     el.querySelector('#fd_dice_diy')?.addEventListener('click', () => {
       close();
+      focusPaletteAfterClose();
       onOpenWorkbench?.('dice');
     });
 
@@ -4414,6 +4466,7 @@ export function createMicroPanel({
     if (normalizeTab(tab)) rememberedTab = normalizeTab(tab);
     hydrateLauncherDraftIfNeeded();
     isOpen = true;
+    bindMicroPanelEscapeLayer();
     ensureEl();
     attachPositionObservers();
     render();
@@ -4426,6 +4479,7 @@ export function createMicroPanel({
     if (normalizeTab(tab)) rememberedTab = normalizeTab(tab);
     hydrateLauncherDraftIfNeeded();
     isOpen = true;
+    bindMicroPanelEscapeLayer();
     ensureEl();
     attachPositionObservers();
     render();

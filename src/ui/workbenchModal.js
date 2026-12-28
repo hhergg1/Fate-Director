@@ -45,8 +45,9 @@ import {
 import { applyTheme } from './themeManager.js';
 import { createWorkshopView } from './workshopView.js';
 import {
-  bindEscapeToClose,
+  createFocusTrap,
   escapeHtml,
+  registerEscapeLayer,
   renderSegmented,
   renderSettingRow,
   renderStatusPill,
@@ -411,6 +412,9 @@ const CARD_RENDER_ALL_LIMIT = 600;
   let decisionTestInFlight = false;
   let dryRunInFlight = false;
   let escapeUnsubscribe = null;
+  let focusTrap = null;
+  // 内嵌编辑器浮在工作台之上：编辑器打开时单独收拢 Tab/焦点，避免穿到底层工坊控件。
+  let editorFocusTrap = null;
   let keyboardGuard = null;
   let safeTextGuard = null;
   let rangeTickCleanups = [];
@@ -577,6 +581,10 @@ const CARD_RENDER_ALL_LIMIT = 600;
     decisionModelAbort = null;
     writerModelState.loading = false;
     decisionModelState.loading = false;
+    editorFocusTrap?.deactivate?.();
+    editorFocusTrap = null;
+    focusTrap?.deactivate?.();
+    focusTrap = null;
     escapeUnsubscribe?.();
     escapeUnsubscribe = null;
     debouncedCardSearch.cancel();
@@ -610,6 +618,21 @@ const CARD_RENDER_ALL_LIMIT = 600;
       } catch { /* 忽略状态清理失败 */ }
     }
     onOverlayVisibilityChanged?.();
+  }
+
+  // 内嵌卡片编辑器也是独立弹层；Escape 先还给它，只有主工作台在最上层时才关窗。
+  function closeFromEscape() {
+    const workshopState = workshopView?.getState?.();
+    if (workshopState?.editor?.open) {
+      // 全局栈已自动出栈，但模块仍持有旧解绑器；先清空，关闭编辑器后重新压回。
+      escapeUnsubscribe = null;
+      workshopView.requestEditorClose?.();
+      // 全局 Escape 栈会在回调前自动出栈；这次只收掉了上层编辑器，工作台仍开着，
+      // 必须把工作台重新压回栈顶，下一次 Escape 才会关闭它而不是穿透到更底层。
+      if (backdrop && !escapeUnsubscribe) escapeUnsubscribe = registerEscapeLayer('workbench-modal', closeFromEscape);
+      return;
+    }
+    close();
   }
 
   // ---------- 状态胶囊：模型通道实时状态 ----------
@@ -2001,7 +2024,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
     const doRender = () => {
       clearRangeTicks();
       backdrop.innerHTML = `
-      <div class="fd-modal fd-workbench-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 深度工作台">
+      <div class="fd-modal fd-workbench-modal" role="dialog" aria-modal="true" aria-label="${APP_DISPLAY_NAME} 深度工作台" tabindex="-1">
         <div class="fd-modal-head">
           <strong class="fd-modal-title">${APP_DISPLAY_NAME} 工作台 <span class="fd-scope-badge">全局默认</span></strong>
           ${fontScaleQuickHtml()}
@@ -2035,6 +2058,16 @@ const CARD_RENDER_ALL_LIMIT = 600;
             // number / select 等输入不支持选区，忽略即可。
           }
         }
+      }
+    }
+    if (focusTrap?.isActive?.() && backdrop) {
+      const focusedNow = typeof document !== 'undefined' ? document.activeElement : null;
+      const editorEl = editorFocusTrap?.isActive?.() ? backdrop.querySelector('.fd-ws-editor') : null;
+      if (editorEl) {
+        if (!editorEl.contains(focusedNow)) editorFocusTrap.refresh?.();
+      } else {
+        const modalEl = backdrop.querySelector('.fd-workbench-modal');
+        if (modalEl && !modalEl.contains(focusedNow)) focusTrap.refresh?.();
       }
     }
     lastRenderedHubKey = hubKey;
@@ -2091,10 +2124,20 @@ const CARD_RENDER_ALL_LIMIT = 600;
           layer: 'editor',
         });
       }
+      if (!editorFocusTrap) {
+        editorFocusTrap = createFocusTrap(editor, {
+          restoreFocusEl: null,
+          container: () => backdrop?.querySelector?.('.fd-ws-editor') || null,
+          label: `${APP_DISPLAY_NAME} 创意工坊编辑器`,
+        });
+      }
+      if (!editorFocusTrap.isActive?.()) editorFocusTrap.activate();
     } else if (editorWindow) {
       editorWindow.destroy?.();
       editorWindow = null;
       editorWindowEl = null;
+      editorFocusTrap?.deactivate?.();
+      editorFocusTrap = null;
     }
   }
 
@@ -3434,6 +3477,8 @@ const CARD_RENDER_ALL_LIMIT = 600;
 
   function open(tab = 'rules') {
     if (typeof document === 'undefined') return;
+    const wasOpen = Boolean(backdrop);
+    const triggerEl = wasOpen ? null : document.activeElement;
     const target = resolveWorkbenchTarget(tab);
     activeHub = target.tab;
     if (target.subTab) activeSubTab = target.subTab;
@@ -3453,9 +3498,16 @@ const CARD_RENDER_ALL_LIMIT = 600;
       // 全新打开：不要继承上次关闭前的滚动位置。
       lastRenderedHubKey = null;
     }
-    // 可重复打开：仅在未绑定时挂一次 Esc，close() 里解绑以便下次重开重新绑定。
-    if (!escapeUnsubscribe) escapeUnsubscribe = bindEscapeToClose(() => Boolean(backdrop), close);
+    if (!escapeUnsubscribe) escapeUnsubscribe = registerEscapeLayer('workbench-modal', closeFromEscape);
     render();
+    if (!wasOpen) {
+      focusTrap = createFocusTrap(backdrop, {
+        restoreFocusEl: triggerEl,
+        container: () => backdrop?.querySelector?.('.fd-workbench-modal') || backdrop,
+        label: `${APP_DISPLAY_NAME} 深度工作台`,
+      });
+      focusTrap.activate();
+    }
     // 旧入口（arc / decision）聚焦到对应模型卡片时，把它滚进可视区（假 DOM 无此方法则跳过）。
     if (focusCard) {
       const focusSelector = focusCard === 'writer'

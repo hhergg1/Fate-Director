@@ -1,7 +1,7 @@
-# Fate & Weave · SillyTavern 扩展 v1.5.1
+# Fate & Weave · SillyTavern 扩展 v1.5.2
 
-> 最新 **v1.5.1**：完成双端 UI/布局全面止血与故事链向导化重构（清零 `B01–B21` 共 21 项缺陷）——修复移动端微面板顶栏挤压裁切与关闭按钮被遮挡、窄屏单行顶栏 + `⋯` 工具与字号抽屉、工作台移动端 4 列 Tab 均分无溢出、故事链置顶 3 步筹备进度条与折叠高级设定、多选题材/骨架/蓝图独立覆盖选择器（零跳动/零抢焦点）、英文 raw key 全量汉化、题材数量统一不限上限、`handPopover` `📋 自选` 滚动保活与换牌复位、桌面→窄屏 resize 安全边距及 `workshopEditorModal` 移动端验证（400/400 单测 + 41/41 无头 Chrome CDP 全视口通过）。
-> 此前基线包含 v1.5.0、v7.1 日常词库重构（`002f16a`）与 Wave 2 日常 UI 闭环；详见 HANDOFF 第 16–17 节。
+> 最新 **v1.5.2**：完成审计收官双波修复——**Wave 1** 安全/事务/数据（导入配置绑定端点与密钥、回合事务绑定、4KB 最终预算、工坊复制、12 题材保活、休息态强行开演、手写/锁牌保活、本地 `phaseCursors` / `primaryModuleId`、禁用词包隔离、草稿冻结 `chatId`、11 档骰盘、`🃏 摸一招` 裁切热修）；**Wave 2** 无障碍/性能/手机首开/Prompt 防转译（中文 IME 回车守卫、模态焦点陷阱、统一 LIFO Escape 栈、全局监听回收与热键门控、移除常驻 blur/infinite 动画与输入全量刷新、7 轨阀位统一、手机首次引导移入滚动主体、空聊天入口防重自愈、注入防复述/防隐喻转译且关闭时零注入）。**457/457** Node 单测（42 个文件）+ **111/111** 无头 Chrome CDP 断言全绿；全仓确认 `<xxs_postscript_cont>` 非本插件代码，未吞掉或改写第三方后记标签。
+> 此前基线包含 v1.5.1 双端 UI 止血与故事链向导化重构、v1.5.0、v7.1 日常词库重构（`002f16a`）与日常 UI 闭环；详见 HANDOFF 第 16–21 节。
 
 **让长篇 RP 告别套路复读。** Fate & Weave 是一个零构建、零外部依赖的 SillyTavern 第三方扩展：它在你写故事时当一层「不抢戏的导演」——不破坏人设和文风，只在合适的时机自然推进事件、骰点与故事线。
 
@@ -25,7 +25,7 @@
 2. 点「安装扩展 / Install extension」。
 3. 粘贴作者提供的仓库 Git 地址（形如 `https://github.com/<你的账号>/<仓库名>.git`），点「安装」。
 4. 装好后刷新页面。
-5. 打开输入框上方的 🎨 入口，或在「扩展设置」抽屉里找到 **Fate & Weave** 卡片。
+5. 打开 🎨 入口：空聊天时它在输入框上方（`#nonQRFormItems`）；已有消息时在最新 AI 消息的顶栏/操作栏（楼层胶囊模式；悬浮窗 / 仅小魔棒形态除外）。也可在「扩展设置」抽屉里找到 **Fate & Weave** 卡片。
 
 ### 方式二：手动放入文件夹
 
@@ -139,7 +139,7 @@
 要求 Node.js v24+（仅开发期需要，运行时零依赖）。
 
 ```bash
-# 全量单元测试（当前 396 条 / 32 个测试文件）
+# 全量单元测试（当前 457 条 / 42 个测试文件）
 node --test scripts/test-*.mjs
 
 # 动态导入自检
@@ -173,3 +173,5 @@ node scripts/build-daily-readable.mjs --check
 - `test-daily-v7-ui-state.mjs`：Wave 2 微面板正/负板块折叠本机持久化与坏 JSON 容错、权重锁对比例尺/口味/模块权重/三态门控的精准边界、`FateWeavePack v1` 极性/受众/负面三支往返与旧包兼容、检视器摘要格式化与无上轮报告默认预览
 - `test-wave-a-stability-perf.mjs`：Wave A 体验止血与性能专项（窄屏清理桌面内联尺寸与 `bindMobileKeyboardGuard` 状态机、IME 组合态守卫与防酒馆抢键、自建日常/故事链镜头闭环与版本号缓存引用命中、多层 `preserveScrollPositions` 滚动保活、全站滑块默认卡点吸附/归位/权重锁拦截、零 `characterData` 观察器与零 `fixed bottom:0/inset:0` 红线）
 - `test-wave-b-controls.mjs`：Wave B 收官波（暗线无上限完整注入与报告 `<4096B` 截断、原位编辑、`customSubplots` 打包往返、会话草稿隔离、洗牌袋 6 卡零重复与跨池借抽不改权重、故事链 12 题材无上限、副招独立换/撤与跨题材自选招镜）
+- `test-wave1-security.mjs` / `test-wave1-transaction.mjs` / `test-wave1-arc.mjs` / `test-wave1-daily-lexicon.mjs` / `test-wave1-drafts.mjs`：Wave 1 收官审计（导入端点与密钥绑定、配置校验、回合事务与 Swipe 历史重定位、4KB 最终预算、手牌/骰盘/题材保活、本地阶段游标与主模块约束、禁用包隔离、草稿 `chatId` 冻结）
+- `test-wave2-ux-perf.mjs` / `test-wave2-perf-css.mjs` / `test-wave2-prompt.mjs` / `test-wave2-ui-entry.mjs`：Wave 2 收官（IME 回车守卫、共享焦点陷阱与 LIFO Escape、全局监听回收与热键门控、输入全量刷新抑制、无实时 blur/常驻呼吸、7 轨阀位统一、手机首开与空聊天入口自愈、防转译 Prompt 与关闭零注入）

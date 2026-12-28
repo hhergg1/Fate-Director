@@ -16,7 +16,7 @@ import {
 } from '../storyArcEngine.js';
 import { ARC_REMIND_INTERVAL_DEFAULT, normalizeArcRemindInterval } from '../core/schema.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
-import { escapeHtml, showToastMessage } from './dom.js';
+import { escapeHtml, registerEscapeLayer, showToastMessage } from './dom.js';
 import { computeNudgeGeometry } from './popoverGeometry.js';
 
 export { computeNudgeGeometry };
@@ -51,6 +51,7 @@ export function createNudgePopover({
   let isOpen = false;
   let anchorEl = null;
   let docListenersBound = false;
+  let escapeUnsubscribe = null;
 
   function currentArc() {
     return getChatState?.()?.activeArc || null;
@@ -72,7 +73,6 @@ export function createNudgePopover({
   }
 
   let docClickHandler = null;
-  let docKeyHandler = null;
   let docScrollHandler = null;
   let geoChangeHandler = null;
 
@@ -83,6 +83,8 @@ export function createNudgePopover({
       rootEl.innerHTML = '';
     }
     anchorEl = null;
+    escapeUnsubscribe?.();
+    escapeUnsubscribe = null;
     unbindDocumentListeners();
     onOverlayVisibilityChanged?.();
   }
@@ -149,10 +151,6 @@ export function createNudgePopover({
       if (anchorEl && path.includes(anchorEl)) return;
       close();
     };
-    docKeyHandler = (e) => {
-      if (!isOpen || e.key !== 'Escape') return;
-      close();
-    };
     geoChangeHandler = () => { if (isOpen) position(); };
     docScrollHandler = (e) => {
       if (!isOpen) return;
@@ -160,7 +158,6 @@ export function createNudgePopover({
       position();
     };
     document.addEventListener('click', docClickHandler);
-    document.addEventListener('keydown', docKeyHandler);
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', geoChangeHandler);
       window.visualViewport?.addEventListener?.('resize', geoChangeHandler);
@@ -173,7 +170,6 @@ export function createNudgePopover({
     if (!docListenersBound || typeof document === 'undefined') return;
     docListenersBound = false;
     if (docClickHandler) document.removeEventListener('click', docClickHandler);
-    if (docKeyHandler) document.removeEventListener('keydown', docKeyHandler);
     if (docScrollHandler) document.removeEventListener('scroll', docScrollHandler, true);
     if (geoChangeHandler && typeof window !== 'undefined') {
       window.removeEventListener?.('resize', geoChangeHandler);
@@ -181,7 +177,6 @@ export function createNudgePopover({
       window.visualViewport?.removeEventListener?.('scroll', geoChangeHandler);
     }
     docClickHandler = null;
-    docKeyHandler = null;
     docScrollHandler = null;
     geoChangeHandler = null;
   }
@@ -245,6 +240,8 @@ export function createNudgePopover({
     isOpen = true;
     render();
     if (!isOpen) return false;
+    escapeUnsubscribe?.();
+    escapeUnsubscribe = registerEscapeLayer('nudge-popover', close);
     onOverlayVisibilityChanged?.();
     return true;
   }

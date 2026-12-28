@@ -5,7 +5,7 @@
  * 直接复用 composeDirectorPrompt 与当前锁定手牌 / 挂起日常 / 挂起骰子。
  * 面板 position: fixed，动态计算 top / left / max-height，绝不写 bottom / inset。
  */
-import { escapeHtml, bindEscapeToClose } from './dom.js';
+import { escapeHtml, createFocusTrap, registerEscapeLayer } from './dom.js';
 import { buildLastPromptView, buildInspectorPreview, formatDailyEngineSummary, VALVE_SHORT } from './promptPreview.js';
 import { EVENT_TARGET_SHORT } from '../promptComposer.js';
 import { attachDesktopWindow } from './windowManager.js';
@@ -156,6 +156,7 @@ export function createPromptInspectorModal({
   let xrayOpen = false;
   let copyMessage = '';
   let escapeUnsubscribe = null;
+  let focusTrap = null;
   let resizeBound = false;
   let inspectorWindow = null;
   let inspectorWindowEl = null;
@@ -236,7 +237,6 @@ export function createPromptInspectorModal({
       if (e.target === backdropEl) close();
     });
     panelEl.addEventListener('click', handleClick);
-    panelEl.addEventListener('keydown', handleKeydown);
     panelEl.addEventListener('toggle', (e) => {
       if (e.target?.classList?.contains?.('fd-inspector-xray')) xrayOpen = Boolean(e.target.open);
     }, true);
@@ -436,15 +436,9 @@ export function createPromptInspectorModal({
     }
   }
 
-  function handleKeydown(e) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
-  }
-
   function open(initialTab) {
+    const wasOpen = isOpen;
+    const triggerEl = wasOpen ? null : document.activeElement;
     if (initialTab === 'preview' || initialTab === 'last') activeTab = initialTab;
     else if (!isOpen) {
       const state = buildState();
@@ -460,7 +454,7 @@ export function createPromptInspectorModal({
     panelEl.style.display = 'flex';
     panelEl.style.visibility = 'hidden';
     copyMessage = '';
-    if (!escapeUnsubscribe) escapeUnsubscribe = bindEscapeToClose(() => isOpen, close);
+    if (!escapeUnsubscribe) escapeUnsubscribe = registerEscapeLayer('prompt-inspector', close);
     if (!outsideUnsubscribe && typeof document.addEventListener === 'function') {
       const onDocClick = (event) => {
         if (!isOpen) return;
@@ -479,13 +473,21 @@ export function createPromptInspectorModal({
     render();
     position();
     onOverlayVisibilityChanged?.();
-    panelEl.querySelector('[data-fd-inspector-action="close"]')?.focus?.({ preventScroll: true });
+    if (!wasOpen) {
+      focusTrap = createFocusTrap(panelEl, {
+        restoreFocusEl: triggerEl,
+        label: '总体注入词（四轨导演总令）',
+      });
+      focusTrap.activate();
+    }
   }
 
   function close() {
     if (!isOpen) return;
     isOpen = false;
     copyMessage = '';
+    focusTrap?.deactivate?.();
+    focusTrap = null;
     escapeUnsubscribe?.();
     escapeUnsubscribe = null;
     outsideUnsubscribe?.();

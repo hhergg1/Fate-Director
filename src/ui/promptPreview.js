@@ -6,7 +6,7 @@
  * - buildLastPromptView：把上轮真实报告解析为可渲染的分段；兼容旧报告的 rawCue。
  */
 import { buildArcTurnDecision, resolveArcSubState } from '../engines/arc/arcWeave.js';
-import { resolveDailyValveMode, resolveEventDieTarget } from '../engines/arc/arcOrchestration.js';
+import { VALVE_LABELS, resolveDailyValveMode, resolveEventDieTarget } from '../engines/arc/arcOrchestration.js';
 import {
   PROMPT_DISABLED_TEXT,
   SEGMENT_COLORS,
@@ -24,7 +24,8 @@ import { resolveDomainContext } from '../singleTurnEngine.js';
 import { normalizeAudienceMode } from '../constants.js';
 import { normalizeNegativeRatio } from '../dailyDiversification.js';
 
-const VALVE_SHORT = Object.freeze({ escort: '护航1/6', blend: '混音3/6', open: '全开6/6' });
+// P2-15：直接复用七轨单一文案源，禁止在预览层私留旧版六轨别名。
+const VALVE_SHORT = VALVE_LABELS;
 
 const HEADING_RULES = Object.freeze([
   { key: 'playerDice', label: '玩家行动裁决', source: '玩家行动骰', re: /^【玩家行动裁决】/ },

@@ -38,7 +38,7 @@ import {
 import { VALVE_LABELS, resolveDailyValveMode } from '../engines/arc/arcOrchestration.js';
 import { resolveDomainContext } from '../singleTurnEngine.js';
 import { attachDesktopWindow } from './windowManager.js';
-import { escapeHtml, bindEscapeToClose, showToastMessage } from './dom.js';
+import { escapeHtml, createFocusTrap, registerEscapeLayer, showToastMessage } from './dom.js';
 import {
   attachSafeTextDelegation,
   bindMobileKeyboardGuard,
@@ -96,6 +96,7 @@ export function createArcReviewModal({
   let subplotLibOpen = false;
   let twistRevealed = false;
   let escapeUnsubscribe = null;
+  let focusTrap = null;
   let busy = false;
   const getChatId = () => {
     try { return host?.getContext?.()?.chatId || 'default'; } catch { return 'default'; }
@@ -189,6 +190,8 @@ export function createArcReviewModal({
   function close() {
     escapeUnsubscribe?.();
     escapeUnsubscribe = null;
+    focusTrap?.deactivate?.();
+    focusTrap = null;
     outsideUnsubscribe?.();
     outsideUnsubscribe = null;
     keyboardGuard?.destroy?.();
@@ -434,7 +437,7 @@ export function createArcReviewModal({
 
     const doRender = () => {
       backdrop.innerHTML = `
-      <div class="fd-modal fd-arc-review-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 故事链剧本大纲">
+      <div class="fd-modal fd-arc-review-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="${APP_DISPLAY_NAME} 故事链剧本大纲">
         <div class="fd-modal-head">
           <strong class="fd-modal-title">📜 ${escapeHtml(APP_DISPLAY_NAME)} 剧本大纲</strong>
           <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-modal-close" id="fd_review_close" aria-label="关闭剧本大纲">✕</button>
@@ -869,11 +872,13 @@ export function createArcReviewModal({
     if (typeof document === 'undefined') return;
     const { chatState } = readState();
     if (!chatState.activeArc) return;
+    const wasOpen = Boolean(backdrop);
+    const triggerEl = wasOpen ? null : document.activeElement;
     if (!backdrop) {
       backdrop = document.createElement('div');
       backdrop.className = 'fd-root fd-modal-backdrop';
       document.body.appendChild(backdrop);
-      escapeUnsubscribe = bindEscapeToClose(() => Boolean(backdrop), close);
+      escapeUnsubscribe = registerEscapeLayer('arc-review-modal', close);
       if (typeof document.addEventListener === 'function') {
         const onDocClick = (event) => {
           if (!backdrop) return;
@@ -888,6 +893,14 @@ export function createArcReviewModal({
     }
     twistRevealed = false;
     render();
+    if (!wasOpen) {
+      focusTrap = createFocusTrap(backdrop, {
+        restoreFocusEl: triggerEl,
+        container: () => backdrop?.querySelector?.('.fd-arc-review-modal') || backdrop,
+        label: `${APP_DISPLAY_NAME} 故事链剧本大纲`,
+      });
+      focusTrap.activate();
+    }
     onOverlayVisibilityChanged?.();
   }
 

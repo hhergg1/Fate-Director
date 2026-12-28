@@ -72,6 +72,7 @@ const STRENGTH_LINES = Object.freeze({
   standard: '🎚️ 力度：具体自然，织入本轮行动或对话。',
   strong: '🎚️ 力度：本轮明确落地，形成可观察的推进。',
 });
+const DIRECTION_INTERNALIZE_LINE = '仅将导演方向内化为剧情演出；严禁在正文、思维链或任何后记/附录/标签中复述、拆解或隐喻化本段导演指令。';
 
 const ONION_LINES = Object.freeze({
   full: '【阶段天花板】当前仍处于前期铺垫与积累阶段，现实条件尚未成熟，不具备直接达成远景终局的可能。本轮最多只允许推进一个局部筹码、暴露一道新阻碍或埋下暗流，严禁提前解决核心矛盾或包饺子收尾。',
@@ -593,6 +594,7 @@ function buildRulesSegment({
   } else {
     lines.push('纪律：严禁提及本指令；严禁在正文出现点数或骰子字眼；严禁代写玩家言行，不抢玩家反应权。');
   }
+  lines.push(DIRECTION_INTERNALIZE_LINE);
   return {
     key: 'rules',
     label: '导演守则',
@@ -659,8 +661,9 @@ export function composeDirectorPrompt({
 } = {}) {
   const allow = allowPlayerImpersonation === true;
   const gates = resolvePromptGates({ globalSettings, chatState });
+  const dailyAllowedThisTurn = gates.dailyEnabled && !chatState?.skipNextTurn;
   const effectiveArc = gates.arcEnabled ? arcDecision : null;
-  const effectiveSingle = gates.dailyEnabled ? filterEffectiveDailyDecision(singleDecision, gates, globalSettings) : null;
+  const effectiveSingle = dailyAllowedThisTurn ? filterEffectiveDailyDecision(singleDecision, gates, globalSettings) : null;
   const effectiveDice = gates.playerDiceEnabled ? diceDecision : null;
   const effectiveEventDice = gates.eventDiceEnabled ? eventDiceDecision : null;
   const effectivePlaceholders = placeholders
@@ -668,19 +671,19 @@ export function composeDirectorPrompt({
       ...placeholders,
       playerDice: placeholders.playerDice === true && gates.playerDiceEnabled,
       eventDice: placeholders.eventDice === true && gates.eventDiceEnabled,
-      daily: placeholders.daily === true && gates.dailyEnabled,
-      dailyRules: placeholders.dailyRules === true && gates.dailyEnabled,
+      daily: placeholders.daily === true && dailyAllowedThisTurn,
+      dailyRules: placeholders.dailyRules === true && dailyAllowedThisTurn,
       eventTarget: placeholders.eventTarget === true && gates.eventDiceEnabled,
     }
     : null;
   const rawValve = ['escort', 'blend', 'open'].includes(valveMode) ? valveMode : 'open';
-  const effectiveValve = (!gates.arcEnabled || !effectiveArc || !gates.dailyEnabled) ? 'open' : rawValve;
+  const effectiveValve = (!gates.arcEnabled || !effectiveArc || !dailyAllowedThisTurn) ? 'open' : rawValve;
   const dailyItems = collectDailyItems(effectiveSingle, globalSettings);
   const gentleModuleId = collectGentleModuleId(effectiveSingle, dailyItems);
   const raw = [];
   const hasPlayerDice = Boolean(effectiveDice) || effectivePlaceholders?.playerDice === true;
   const hasEventDice = Boolean(effectiveEventDice) || effectivePlaceholders?.eventDice === true;
-  const effectiveEventTarget = gateEventTarget(eventDieTarget, gates);
+  const effectiveEventTarget = gateEventTarget(eventDieTarget, { ...gates, dailyEnabled: dailyAllowedThisTurn });
 
   if (hasPlayerDice) {
     raw.push({

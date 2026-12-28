@@ -201,6 +201,7 @@
   color: var(--SmartThemeBodyColor, var(--fd-ctrl-text, #eceef4));
 }
 
+/* 楼层胶囊用高不透明主题底色分层，不再叠加实时 blur，避免整组控件合成开销。 */
 .fd-mes-group {
   display: inline-flex;
   align-items: stretch;
@@ -209,11 +210,9 @@
   border: 1px solid var(--SmartThemeBorderColor, var(--fd-ctrl-border, rgba(255, 255, 255, 0.18)));
   border-radius: var(--fd-radius-pill, 999px);
   background: var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92));
-  background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 72%, transparent);
+  background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 90%, transparent);
   color: var(--SmartThemeBodyColor, var(--fd-ctrl-text, #eceef4));
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   overflow: hidden;
 }
 
@@ -314,7 +313,7 @@
   border: 1px solid var(--SmartThemeBorderColor, var(--fd-ctrl-border, rgba(255, 255, 255, 0.18)));
   border-radius: 7px;
   background: var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92));
-  background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 72%, transparent);
+  background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 90%, transparent);
   color: var(--SmartThemeBodyColor, var(--fd-ctrl-text, #eceef4));
   display: inline-flex;
   align-items: center;
@@ -323,8 +322,6 @@
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 .fd-mes-palette:hover { background: rgba(255, 255, 255, 0.12); background: color-mix(in srgb, var(--SmartThemeBodyColor, #e5e7eb) 14%, transparent); }
 .fd-mes-palette.fd-pulse { animation: fd-single-breath 800ms ease-out 1; }
@@ -339,7 +336,7 @@
   border: 1px solid var(--SmartThemeBorderColor, var(--fd-ctrl-border, rgba(255, 255, 255, 0.18)));
   border-radius: 7px;
   background: var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92));
-  background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 72%, transparent);
+  background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 90%, transparent);
   color: var(--SmartThemeBodyColor, var(--fd-ctrl-text, #eceef4));
   display: inline-flex;
   align-items: center;
@@ -348,8 +345,6 @@
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 .fd-mes-float-entry:hover { background: rgba(255, 255, 255, 0.12); background: color-mix(in srgb, var(--SmartThemeBodyColor, #e5e7eb) 14%, transparent); }
 
@@ -457,9 +452,7 @@
   border: 1px solid var(--SmartThemeBorderColor, var(--fd-border));
   border-radius: 10px;
   background-color: var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92));
-  background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 72%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 90%, transparent);
 }
 
 .fd-l1-panel {
@@ -1076,6 +1069,54 @@
 .fd-onboard-steps code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(10px * var(--fw-font-scale, 1)); background: var(--fd-well-bg); border-radius: 3px; padding: 0 3px; }
 .fd-onboard-foot { font-size: calc(10px * var(--fw-font-scale, 1)); color: var(--fd-text-muted); opacity: .85; }
 
+/* P2-16 手机首开精简引导：位于可滚动主体顶部，默认只占标题行 + 一行摘要。 */
+@media (max-width: 768px) {
+  .fd-l1-body > .fd-mobile-onboard {
+    flex-shrink: 0;
+    padding: 6px 8px;
+    gap: 3px;
+    border-radius: 8px;
+    max-height: none;
+    overflow: visible;
+  }
+  .fd-mobile-onboard-head { gap: 8px; }
+  .fd-mobile-onboard-head .fd-onboard-btn {
+    min-height: 32px;
+    padding: 3px 10px;
+    font-size: calc(11px * var(--fw-font-scale, 1));
+  }
+  .fd-mobile-onboard-detail { min-width: 0; }
+  .fd-mobile-onboard-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 3px 0;
+    cursor: pointer;
+    list-style: none;
+    color: var(--fd-text-muted);
+    font-size: calc(11px * var(--fw-font-scale, 1));
+    line-height: 1.45;
+    touch-action: manipulation;
+  }
+  .fd-mobile-onboard-summary::-webkit-details-marker { display: none; }
+  .fd-mobile-onboard-summary::after {
+    content: '▾';
+    flex-shrink: 0;
+    color: var(--fd-text-muted);
+    transition: transform 120ms ease;
+  }
+  .fd-mobile-onboard-detail[open] .fd-mobile-onboard-summary::after { transform: rotate(180deg); }
+  .fd-mobile-onboard-detail .fd-onboard-steps {
+    margin: 4px 0 2px;
+    padding-left: 17px;
+    gap: 3px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .fd-mobile-onboard-detail .fd-onboard-steps code { overflow-wrap: anywhere; }
+}
+
 /* ---------- 命运骰控制台 ---------- */
 .fd-dice-hero {
   display: flex;
@@ -1215,7 +1256,7 @@
 .fd-link-btn { background: none; border: none; padding: 2px 3px; color: var(--fd-text-muted); cursor: pointer; font-size: calc(10.5px * var(--fw-font-scale, 1)); border-radius: 4px; }
 .fd-link-btn:hover { color: var(--fd-text); background: rgba(148, 163, 184, 0.12); }
 .fd-link-danger { color: var(--fw-c-danger, #fca5a5); }
-.fd-dot-sep { color: var(--fd-border); }
+.fd-dot-sep { color: var(--fd-text-muted); }
 .fd-arc-advanced { margin-top: 2px; }
 .fd-expert-link { font-weight: 500 !important; font-size: calc(10.5px * var(--fw-font-scale, 1)); }
 .fd-mode-badge { flex: 0 0 auto; border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text-muted); border-radius: 999px; padding: 4px 8px; font-size: calc(10.5px * var(--fw-font-scale, 1)); cursor: pointer; white-space: nowrap; }
@@ -1753,7 +1794,7 @@
   border: 1px solid var(--SmartThemeBorderColor, var(--fd-ctrl-border, rgba(255, 255, 255, 0.18)));
   border-radius: 50%;
   background: var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92));
-  background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 78%, transparent);
+  background: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 90%, transparent);
   color: var(--SmartThemeBodyColor, var(--fd-ctrl-text, #eceef4));
   display: inline-flex;
   align-items: center;
@@ -1763,8 +1804,6 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.38);
   opacity: 1;
   transition: opacity 240ms ease, box-shadow 180ms ease, border-color 180ms ease;
@@ -1829,15 +1868,13 @@
   border: 1px solid var(--SmartThemeBorderColor, var(--fd-border));
   border-radius: 10px;
   background-color: var(--fd-ctrl-bg, rgba(24, 25, 34, 0.92));
-  background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 74%, transparent);
+  background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor, #181a20) 90%, transparent);
   color: var(--SmartThemeBodyColor, var(--fd-text));
   font-size: var(--fw-fs-xs);
   line-height: 1;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   box-shadow: var(--fd-shadow, 0 8px 24px rgba(0, 0, 0, 0.42));
   animation: fd-dock-in 140ms ease-out 1;
 }
@@ -1965,7 +2002,19 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  animation: fd-hand-bubble-breathe 2.8s ease-in-out infinite;
+}
+/*
+ * 手牌呼吸仅用于「待抽 / 待确认高亮」：普通手牌、rest/finale 与隐藏态保持静态。
+ * 待抽沿用 statusBadge 写入的 .fd-hand-bubble-empty[data-fd-hand-state]；
+ * 待确认高亮由主线按需加 .fd-hand-bubble-attention 或 data-fd-needs-confirm="true"。
+ * 每次最多 3 次脉冲，不做常驻无限动画。
+ */
+.fd-mes-arc .fd-hand-bubble.fd-hand-bubble-empty[data-fd-hand-state="plant"],
+.fd-mes-arc .fd-hand-bubble.fd-hand-bubble-empty[data-fd-hand-state="play_weave"],
+.fd-mes-arc .fd-hand-bubble.fd-hand-bubble-empty[data-fd-hand-state="pivot"],
+.fd-mes-arc .fd-hand-bubble.fd-hand-bubble-attention,
+.fd-mes-arc .fd-hand-bubble[data-fd-needs-confirm="true"] {
+  animation: fd-hand-bubble-breathe 2.8s ease-in-out 3;
 }
 .fd-mes-arc .fd-hand-bubble:hover { background: rgba(255, 255, 255, 0.12); background: color-mix(in srgb, var(--SmartThemeBodyColor, #e5e7eb) 14%, transparent); }
 .fd-mes-arc .fd-hand-bubble:focus-visible { outline: 1px solid var(--SmartThemeQuoteColor, var(--fd-ctrl-accent, #7cc4fa)); outline-offset: -1px; }
@@ -1993,7 +2042,7 @@
   box-shadow: 0 0 0 2px rgba(24, 26, 32, 0.94), 0 0 7px rgba(255, 180, 84, 0.9);
   pointer-events: none;
   z-index: 2;
-  animation: fd-nudge-breathe 2.2s ease-in-out infinite;
+  animation: fd-nudge-breathe 2.2s ease-in-out 4;
 }
 @keyframes fd-nudge-breathe {
   0%, 100% { opacity: 0.62; transform: scale(0.9); }
@@ -2878,8 +2927,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fd-mes-arc .fd-hand-bubble { animation: none; }
-  .fd-nudge-dot { animation: none; transform: none; }
+  .fd-mes-arc .fd-hand-bubble { animation: none !important; }
+  .fd-nudge-dot { animation: none !important; transform: none; }
   .fd-hand-cards,
   .fd-arc-beat-bar { transition: none; }
 }
@@ -5081,7 +5130,8 @@ mark.fd-ws-trial-word { background: rgba(250, 204, 21, .3); color: inherit; bord
 
 
 /* Wave 1 / P2-6：空态「🃏 摸一招」必须是完整可点的胶囊。
-   提高特异性并覆盖桌面 20px / 手机 19px 的手牌气泡限宽与动画。 */
+   提高特异性并覆盖桌面 20px / 手机 19px 的手牌气泡限宽；默认静态，
+   仅待抽门控规则可在 plant/play_weave/pivot 下播放有限呼吸。 */
 .fd-mes-arc .fd-hand-bubble.fd-hand-bubble-empty {
   width: auto;
   max-width: none;
@@ -5096,7 +5146,6 @@ mark.fd-ws-trial-word { background: rgba(250, 204, 21, .3); color: inherit; bord
   white-space: nowrap;
   overflow: visible;
   text-overflow: clip;
-  animation: none;
 }
 
 /* Wave 1 / P1-6：明确告知本轮已从休息切为强行开演，并提供一键退回。 */

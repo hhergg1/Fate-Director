@@ -1,12 +1,23 @@
 import { readFloorSnapshot, saveChatState, saveGlobalSettings } from '../storage.js';
 import { stageSwipeReroll } from '../diceEngine.js';
-import { escapeHtml, findChatMessageById, findLatestChatMessage } from './dom.js';
+import { escapeHtml, findChatMessageById, findLatestChatMessage, registerEscapeLayer } from './dom.js';
 import { APP_DISPLAY_NAME, DAILY_TRACK_BY_KEY } from '../constants.js';
+
+/**
+ * 把骰点值安全地放进 innerHTML：合法数值统一 Number() 规范化，
+ * 非有限值保留原文案但完整转义，避免字符串被当作 HTML/属性注入。
+ */
+export function formatRollForHtml(value) {
+  if (value === null || value === undefined || value === '') return '';
+  const numeric = Number(value);
+  return escapeHtml(Number.isFinite(numeric) ? numeric : value);
+}
 
 let singletonPopover = null;
 let popoverAnchorEl = null;
 let outsideClickBound = false;
 let undoTimers = new Map();
+let escapeSub = null;
 
 function getHeaderTarget(mesEl, positionMode) {
   if (!mesEl) return null;
@@ -27,6 +38,13 @@ function closePopover() {
     clearAllUndoTimers({ commitPending: true });
     singletonPopover.style.display = 'none';
   }
+  escapeSub?.();
+  escapeSub = null;
+}
+
+function armPopoverEscape() {
+  escapeSub?.();
+  escapeSub = registerEscapeLayer('fate-popover', closePopover);
 }
 
 /**
@@ -115,9 +133,6 @@ function ensureSingletonPopover() {
         if (e.target.closest?.('.fd-empty-entry')) return;
         closePopover();
       });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closePopover();
-      });
     }, 0);
   }
 
@@ -139,6 +154,7 @@ export function openFatePopover({ anchorEl, title, bodyHtml = '', actionsHtml = 
     ${actionsHtml ? `<div class="fd-l2-pop-actions">${actionsHtml}</div>` : ''}
   `;
   pop.style.display = 'flex';
+  armPopoverEscape();
   positionPopover(pop, anchorEl);
   pop.querySelector('[data-fd-pop-close]')?.addEventListener('click', (e) => {
     e.preventDefault();
@@ -163,7 +179,7 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
   const rollInfo = snapshot.roll != null
     ? (diceStealth
       ? `<div><strong>命运判定：</strong>🙈 无感盲掷（点「重roll点数」可重新暗掷）</div>`
-      : `<div><strong>命运判定：</strong><span class="fd-num">${snapshot.roll}/100</span> · ${escapeHtml(snapshot.tierShort || snapshot.tier || '')}${diceDetail?.anomaly ? ' ✨异变' : (snapshot.anomaly ? ' ✨异变' : '')}</div>
+      : `<div><strong>命运判定：</strong><span class="fd-num">${formatRollForHtml(snapshot.roll)}/100</span> · ${escapeHtml(snapshot.tierShort || snapshot.tier || '')}${diceDetail?.anomaly ? ' ✨异变' : (snapshot.anomaly ? ' ✨异变' : '')}</div>
         ${snapshot.tier ? `<div class="fd-muted-note">档位：${escapeHtml(snapshot.tier)}</div>` : ''}
         ${diceDetail?.directive ? `<div class="fd-muted-note">档位指令：${escapeHtml(diceDetail.directive)}</div>` : ''}
         ${diceDetail?.anomaly ? `<div class="fd-muted-note">异变词：${escapeHtml(diceDetail.anomaly)}</div>` : ''}`)
@@ -175,7 +191,7 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
   const eventRollInfo = snapshot.eventRoll != null
     ? (eventStealth
       ? '<div><strong>客观局势：</strong>🙈 无感盲掷</div>'
-      : `<div><strong>客观局势：</strong><span class="fd-num">${snapshot.eventRoll}/100</span> · ${escapeHtml(snapshot.eventTierShort || snapshot.eventTier || '')}${eventDiceDetail?.anomaly || snapshot.eventAnomaly ? ' ✨异变' : ''}</div>
+      : `<div><strong>客观局势：</strong><span class="fd-num">${formatRollForHtml(snapshot.eventRoll)}/100</span> · ${escapeHtml(snapshot.eventTierShort || snapshot.eventTier || '')}${eventDiceDetail?.anomaly || snapshot.eventAnomaly ? ' ✨异变' : ''}</div>
         ${snapshot.eventTier ? `<div class="fd-muted-note">档位：${escapeHtml(snapshot.eventTier)}</div>` : ''}
         ${eventDiceDetail?.directive ? `<div class="fd-muted-note">局势指令：${escapeHtml(eventDiceDetail.directive)}</div>` : ''}`)
     : '';
@@ -213,6 +229,7 @@ function openPopoverForSnapshot({ anchorEl, snapshot, host, globalSettings, chat
   `;
 
   pop.style.display = 'flex';
+  armPopoverEscape();
   positionPopover(pop, anchorEl);
 
   pop.querySelector('[data-fd-pop-close]')?.addEventListener('click', () => closePopover());

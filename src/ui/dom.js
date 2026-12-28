@@ -281,32 +281,119 @@ export async function withButtonLock(btnEl, asyncFn, loadingText) {
   }
 }
 
-/** 已被某个 Esc 绑定处理过的事件，避免多次绑定时重复关闭。 */
+/**
+ * 全局弹层 Escape 栈。所有悬浮层/模态共用 document 捕获阶段的**唯一**监听：
+ * 只通知栈顶并消费该事件，避免先注册的底层弹层抢先关闭。
+ */
+const escapeLayers = [];
+let escapeListenerBound = false;
+let escapeListenerDoc = null;
 const handledEscapeEvents = new WeakSet();
 
+function onGlobalEscapeKeyDown(ev) {
+  if (!ev) return;
+  if (ev.isComposing || ev.keyCode === 229) return;
+  const isEscape = ev.key === 'Escape' || ev.keyCode === 27;
+  if (!isEscape || handledEscapeEvents.has(ev)) return;
+  const top = escapeLayers[escapeLayers.length - 1];
+  if (!top) return;
+  handledEscapeEvents.add(ev);
+  // 先出栈再关闭：若关闭回调重入或抛错，下一次 Escape 也不会永久卡死在这一层。
+  escapeLayers.pop();
+  if (typeof ev.preventDefault === 'function') ev.preventDefault();
+  if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+  if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+  try {
+    top.onClose?.();
+  } catch (err) {
+    recordDiagnostic({
+      scope: 'dom.escapeStack.close',
+      level: 'error',
+      code: 'ESCAPE_LAYER_CLOSE_FAILED',
+      message: err?.message || 'Escape 关闭弹层失败',
+    });
+  }
+  syncEscapeGlobalListener();
+}
+
+function syncEscapeGlobalListener() {
+  const doc = getDoc();
+  if (!doc || typeof doc.addEventListener !== 'function') return;
+  const shouldBind = escapeLayers.length > 0;
+  if (shouldBind && !escapeListenerBound) {
+    doc.addEventListener('keydown', onGlobalEscapeKeyDown, true);
+    escapeListenerBound = true;
+    escapeListenerDoc = doc;
+  } else if (!shouldBind && escapeListenerBound) {
+    (escapeListenerDoc || doc).removeEventListener?.('keydown', onGlobalEscapeKeyDown, true);
+    escapeListenerBound = false;
+    escapeListenerDoc = null;
+  }
+}
+
 /**
- * 绑定「Esc 关闭」：仅在 isOpenFn() 为真时拦截 Escape，关闭并还原打开前的焦点。
- * 监听挂载在 document 的捕获阶段；模态关闭期间会顺手记录最近聚焦元素。
- * 返回幂等的解绑函数，可重复调用。
+ * 将一个弹层压入全局 LIFO Escape 栈（同 id 已存在时移到栈顶）。
+ * 返回幂等出栈函数；关闭弹层时调用即可。
+ *
+ * @param {string} id 弹层唯一标识
+ * @param {() => void} onClose 仅当该层位于栈顶时由 Escape 触发
+ * @returns {() => void}
+ */
+export function registerEscapeLayer(id, onClose) {
+  if (typeof id !== 'string' || !id || typeof onClose !== 'function') return () => {};
+  const existing = escapeLayers.findIndex((layer) => layer.id === id);
+  if (existing >= 0) escapeLayers.splice(existing, 1);
+  let active = true;
+  const entry = {
+    id,
+    onClose: () => {
+      if (!active) return;
+      onClose();
+    },
+  };
+  escapeLayers.push(entry);
+  syncEscapeGlobalListener();
+  return function unregisterEscapeLayer() {
+    if (!active) return;
+    active = false;
+    const idx = escapeLayers.indexOf(entry);
+    if (idx >= 0) escapeLayers.splice(idx, 1);
+    syncEscapeGlobalListener();
+  };
+}
+
+/** 将已打开的弹层重新移到栈顶（嵌套选择器再次打开时使用）。 */
+export function moveEscapeLayerToTop(id) {
+  const idx = escapeLayers.findIndex((layer) => layer.id === id);
+  if (idx < 0 || idx === escapeLayers.length - 1) return false;
+  const [entry] = escapeLayers.splice(idx, 1);
+  escapeLayers.push(entry);
+  return true;
+}
+
+/** 当前是否存在任何已压栈的插件弹层（供全局快捷键门控使用）。 */
+export function isAnyEscapeLayerOpen() {
+  return escapeLayers.length > 0;
+}
+
+/** 仅供测试读取当前栈顶 id。 */
+export function getTopEscapeLayerId() {
+  return escapeLayers.length ? escapeLayers[escapeLayers.length - 1].id : null;
+}
+
+/**
+ * 兼容旧调用：绑定「Esc 关闭」。底层实际复用全局 LIFO 栈，不再新增 document
+ * 监听；返回幂等的解绑函数。新代码请直接使用 registerEscapeLayer。
  *
  * @param {() => boolean} isOpenFn 当前是否处于打开状态
  * @param {() => void} closeFn 关闭动作
  * @returns {() => void} 解绑函数
  */
 export function bindEscapeToClose(isOpenFn, closeFn) {
+  if (typeof isOpenFn !== 'function' || typeof closeFn !== 'function') return () => {};
   const doc = getDoc();
-  if (
-    !doc ||
-    typeof doc.addEventListener !== 'function' ||
-    typeof isOpenFn !== 'function' ||
-    typeof closeFn !== 'function'
-  ) {
-    return () => {};
-  }
-
-  let previousFocus = null;
+  let previousFocus = doc?.activeElement || null;
   let disposed = false;
-
   const isOpen = () => {
     try {
       return Boolean(isOpenFn());
@@ -315,52 +402,180 @@ export function bindEscapeToClose(isOpenFn, closeFn) {
       return false;
     }
   };
-
-  // 模态关闭期间的聚焦都记作「打开前的焦点」。
-  const onFocusIn = (ev) => {
-    if (disposed || isOpen()) return;
-    previousFocus = ev?.target || previousFocus;
-  };
-
-  const onKeyDown = (ev) => {
-    if (disposed || !ev) return;
-    const isEscape = ev.key === 'Escape' || ev.keyCode === 27;
-
-    if (!isOpen()) {
-      // 机会式记录：关闭状态下按任意键时，把当前焦点留作下次还原目标。
-      if (isEscape && doc.activeElement) previousFocus = doc.activeElement;
-      return;
-    }
-    if (!isEscape || handledEscapeEvents.has(ev)) return;
-
-    handledEscapeEvents.add(ev);
-    if (typeof ev.preventDefault === 'function') ev.preventDefault();
-    if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-
-    const focusTarget = previousFocus;
-    previousFocus = null;
-    try {
-      closeFn();
-    } finally {
-      if (focusTarget && focusTarget.isConnected && typeof focusTarget.focus === 'function') {
-        try {
-          focusTarget.focus();
-        } catch (err) {
-          // 焦点还原失败不影响关闭流程，但必须留痕而不是静默吞掉。
-          recordDiagnostic({ scope: 'dom.bindEscapeToClose.focusRestore', level: 'debug', code: 'FOCUS_RESTORE_FAILED', message: err?.message || '焦点还原失败' });
-        }
+  const layerId = `legacy-escape-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  let unregister = () => {};
+  if (doc && isOpen()) {
+    unregister = registerEscapeLayer(layerId, () => {
+      if (disposed || !isOpen()) return;
+      const focusTarget = previousFocus;
+      previousFocus = null;
+      try {
+        closeFn();
+      } finally {
+        restoreFocusSafely(focusTarget, 'dom.bindEscapeToClose.focusRestore');
       }
-    }
-  };
-
-  doc.addEventListener('keydown', onKeyDown, true);
-  doc.addEventListener('focusin', onFocusIn, true);
-
+    });
+  }
   return function unsubscribe() {
     if (disposed) return;
     disposed = true;
     previousFocus = null;
-    doc.removeEventListener?.('keydown', onKeyDown, true);
-    doc.removeEventListener?.('focusin', onFocusIn, true);
+    unregister();
+  };
+}
+
+function isElementVisible(el) {
+  if (!el) return false;
+  if (el.hidden === true) return false;
+  if (typeof el.getAttribute === 'function' && el.getAttribute('aria-hidden') === 'true') return false;
+  const cs = globalThis.getComputedStyle?.(el);
+  if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+  if (typeof el.getBoundingClientRect === 'function') {
+    const rect = el.getBoundingClientRect();
+    // 假 DOM（无布局）返回全 0；此时仅依据 hidden/style 判断，便于单测。
+    if (rect && (rect.width > 0 || rect.height > 0)) return true;
+    if (el.ownerDocument?.defaultView && typeof el.offsetParent !== 'undefined') return el.offsetParent !== null;
+  }
+  return true;
+}
+
+function restoreFocusSafely(el, scope) {
+  if (!el || !el.isConnected || typeof el.focus !== 'function') return;
+  if (el.hidden === true) return;
+  const cs = globalThis.getComputedStyle?.(el);
+  if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return;
+  try {
+    el.focus({ preventScroll: true });
+  } catch (err) {
+    try { el.focus(); } catch (err2) {
+      recordDiagnostic({ scope, level: 'debug', code: 'FOCUS_RESTORE_FAILED', message: err2?.message || '焦点还原失败' });
+    }
+  }
+}
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'area[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'iframe',
+  '[tabindex]:not([tabindex="-1"])',
+  '[contenteditable="true"]',
+  '[contenteditable=""]',
+].join(',');
+
+/**
+ * 创建模态焦点陷阱：补齐 dialog 语义、打开时聚焦首控件、Tab/Shift+Tab
+ * 在可见可聚焦控件间闭环，关闭后把监听全部解除并把焦点还给触发元素。
+ *
+ * @param {Element} modalEl 弹窗容器
+ * @param {{ restoreFocusEl?: Element|null, label?: string, container?: () => Element|null }} [options]
+ * @returns {{ activate: () => void, deactivate: () => void, isActive: () => boolean, refresh: () => void }}
+ */
+export function createFocusTrap(modalEl, options = {}) {
+  let active = false;
+  const docRef = modalEl?.ownerDocument || getDoc();
+  const getContainer = () => {
+    if (typeof options.container === 'function') {
+      try {
+        const current = options.container();
+        if (current) return current;
+      } catch (err) {
+        // 容器查询失败时退回初始节点。
+      }
+    }
+    return modalEl;
+  };
+  let restoreFocusEl = options.restoreFocusEl || docRef?.activeElement || null;
+  const getFocusable = () => {
+    const container = getContainer();
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
+      if (el.disabled || el.getAttribute?.('aria-disabled') === 'true') return false;
+      const tabindex = el.getAttribute?.('tabindex');
+      if (tabindex !== null && tabindex !== undefined && Number(tabindex) < 0) return false;
+      return isElementVisible(el);
+    });
+  };
+  const focusFirst = () => {
+    const container = getContainer();
+    if (!container) return;
+    const focusable = getFocusable();
+    const target = focusable[0] || container;
+    try {
+      target.focus?.({ preventScroll: true });
+    } catch (err) {
+      try { target.focus?.(); } catch (err2) { /* 容器不可聚焦时不阻塞打开 */ }
+    }
+  };
+  const onKeyDown = (ev) => {
+    if (!active || !ev) return;
+    if (ev.key !== 'Tab' && ev.keyCode !== 9) return;
+    const container = getContainer();
+    if (!container) return;
+    const focusable = getFocusable();
+    const doc = docRef || getDoc();
+    const focused = doc?.activeElement;
+    if (!focusable.length) {
+      ev.preventDefault?.();
+      try { container.focus?.({ preventScroll: true }); } catch (err) {}
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const inside = focused && container.contains?.(focused);
+    if (!inside) {
+      ev.preventDefault?.();
+      (ev.shiftKey ? last : first).focus?.({ preventScroll: true });
+      return;
+    }
+    if (ev.shiftKey && (focused === first || focused === container)) {
+      ev.preventDefault?.();
+      last.focus?.({ preventScroll: true });
+    } else if (!ev.shiftKey && focused === last) {
+      ev.preventDefault?.();
+      first.focus?.({ preventScroll: true });
+    }
+  };
+  const onFocusIn = (ev) => {
+    if (!active) return;
+    const container = getContainer();
+    const target = ev?.target;
+    if (!container || !target || container === target || container.contains?.(target)) return;
+    focusFirst();
+  };
+  return {
+    activate() {
+      const container = getContainer();
+      if (active || !container) return;
+      active = true;
+      if (!restoreFocusEl) restoreFocusEl = docRef?.activeElement || null;
+      container.setAttribute?.('role', container.getAttribute?.('role') || 'dialog');
+      container.setAttribute?.('aria-modal', 'true');
+      if (!container.getAttribute?.('aria-label') && !container.getAttribute?.('aria-labelledby')) {
+        container.setAttribute?.('aria-label', options.label || 'Fate & Weave 弹窗');
+      }
+      if (container.getAttribute?.('tabindex') === null && !getFocusable().length) {
+        container.setAttribute?.('tabindex', '-1');
+      }
+      (docRef || getDoc())?.addEventListener?.('keydown', onKeyDown, true);
+      (docRef || getDoc())?.addEventListener?.('focusin', onFocusIn, true);
+      focusFirst();
+    },
+    deactivate() {
+      if (!active) return;
+      active = false;
+      (docRef || getDoc())?.removeEventListener?.('keydown', onKeyDown, true);
+      (docRef || getDoc())?.removeEventListener?.('focusin', onFocusIn, true);
+      restoreFocusSafely(restoreFocusEl, 'dom.createFocusTrap.focusRestore');
+    },
+    isActive() {
+      return active;
+    },
+    refresh() {
+      if (active) focusFirst();
+    },
   };
 }

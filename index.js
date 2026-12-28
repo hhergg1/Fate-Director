@@ -11,7 +11,7 @@ import { applyTheme } from './src/ui/themeManager.js';
 import { createStatusBadge } from './src/ui/statusBadge.js';
 import { createFloatingDock } from './src/ui/floatingDock.js';
 import { createWandMenuEntry } from './src/ui/wandMenuEntry.js';
-import { showToastMessage } from './src/ui/dom.js';
+import { isAnyEscapeLayerOpen, showToastMessage } from './src/ui/dom.js';
 import {
   clearAllUndoTimers,
   closeMessageBadgePopover,
@@ -57,6 +57,9 @@ let baseData = null;
 let runtimeData = null;
 let liveInlineRoll = null;
 let inputDebounceTimer = null;
+let globalDomListenersBound = false;
+let globalListenersDoc = null;
+let globalListenersWin = null;
 
 async function ensureRuntimeData() {
   if (!baseData) {
@@ -136,6 +139,7 @@ function buildControlArgs() {
 function isAnyOverlayOpen() {
   if (microPanel?.isOpen?.()) return true;
   if (promptInspector?.isOpen?.()) return true;
+  if (isAnyEscapeLayerOpen()) return true;
   if (typeof document !== 'undefined' && document.querySelector?.('.fd-modal-backdrop')) return true;
   return false;
 }
@@ -202,43 +206,120 @@ function preCaptureInlineRollFromInput() {
   }
 }
 
-function attachDomListeners() {
+/** 行内骰子指令的稳定指纹：用于避免每次普通打字都触发全量 refreshUI。 */
+export function inlineRollFingerprint(spec) {
+  if (!spec) return '';
+  return JSON.stringify([
+    String(spec.raw ?? ''),
+    String(spec.mode ?? ''),
+    Number(spec.modifier) || 0,
+    String(spec.intent ?? ''),
+  ]);
+}
+
+/** 全局热键的可编辑目标门控：输入框、下拉框、textarea 或 contenteditable 一律让行。 */
+export function isEditableEventTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = String(target.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable === true) return true;
+  try {
+    return Boolean(target.closest?.('[contenteditable=""], [contenteditable="true"]'));
+  } catch {
+    return false;
+  }
+}
+
+export function handleGlobalInput(e) {
   if (typeof document === 'undefined') return;
+  const target = e?.target;
+  if (!target || target.id !== 'send_textarea') return;
+  clearTimeout(inputDebounceTimer);
+  inputDebounceTimer = setTimeout(() => {
+    inputDebounceTimer = null;
+    const nextSpec = detectInlineRoll(target.value);
+    // 只在「是否检测到指令 / 具体指令内容」真正变化时才刷新界面。
+    if (inlineRollFingerprint(nextSpec) === inlineRollFingerprint(liveInlineRoll)) return;
+    liveInlineRoll = nextSpec;
+    refreshUI();
+  }, 80);
+}
 
-  document.addEventListener('input', (e) => {
-    const target = e.target;
-    if (!target || target.id !== 'send_textarea') return;
-    clearTimeout(inputDebounceTimer);
-    inputDebounceTimer = setTimeout(() => {
-      liveInlineRoll = detectInlineRoll(target.value);
-      refreshUI();
-    }, 80);
-  });
+export function handleGlobalClick(e) {
+  if (e?.target?.closest?.('#send_but')) {
+    preCaptureInlineRollFromInput();
+  }
+}
 
-  document.addEventListener('click', (e) => {
-    if (e.target?.closest?.('#send_but')) {
-      preCaptureInlineRollFromInput();
-    }
-  }, true);
+export function handleGlobalKeydown(e) {
+  if (!e) return;
+  // P2-7：中文/九宫格输入法的组合态 Enter 只用于选词上屏，不截断文本、不触发备骰。
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.target?.id === 'send_textarea' && e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+    preCaptureInlineRollFromInput();
+    return;
+  }
 
-  document.addEventListener('keydown', (e) => {
-    if (e.target?.id === 'send_textarea' && e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
-      preCaptureInlineRollFromInput();
-      return;
-    }
+  const gs = getGlobalSettings(host);
+  if (gs.hotkeysEnabled === false || !e.altKey) return;
+  // P2-10：任何插件弹层打开，或焦点/事件目标处于可编辑态时，Alt 热键一律让行。
+  if (isAnyOverlayOpen()) return;
+  const doc = typeof document !== 'undefined' ? document : null;
+  if (isEditableEventTarget(e.target) || isEditableEventTarget(doc?.activeElement)) return;
+  const key = String(e.key || '').toLowerCase();
+  if (key === 'd') {
+    e.preventDefault();
+    microPanel?.toggle(statusBadge?.getAnchorElement());
+  } else if (key === 'r') {
+    e.preventDefault();
+    lifecycle.toggleArmedRoll();
+    refreshUI();
+  }
+}
 
-    const gs = getGlobalSettings(host);
-    if (gs.hotkeysEnabled === false || !e.altKey) return;
-    const key = String(e.key || '').toLowerCase();
-    if (key === 'd') {
-      e.preventDefault();
-      microPanel?.toggle(statusBadge?.getAnchorElement());
-    } else if (key === 'r') {
-      e.preventDefault();
-      lifecycle.toggleArmedRoll();
-      refreshUI();
-    }
-  }, true);
+function handlePageUnload() {
+  teardownGlobalListeners();
+}
+
+/** 幂等绑定全局监听：重复初始化时先解绑旧 document/window 监听，避免热重载叠加。 */
+export function attachDomListeners() {
+  if (typeof document === 'undefined') return;
+  if (globalDomListenersBound) teardownGlobalListeners();
+  // 脚本热重载会重新求值本模块：先调用上一份模块留下的清理钩子，杜绝旧监听残留。
+  const previousTeardown = globalThis.__fateDirectorTeardownGlobalListeners;
+  if (typeof previousTeardown === 'function' && previousTeardown !== teardownGlobalListeners) {
+    try { previousTeardown(); } catch { /* 旧实例已清理失败不应阻塞本次重挂 */ }
+  }
+  globalListenersDoc = document;
+  globalListenersWin = typeof window !== 'undefined' ? window : null;
+  document.addEventListener('input', handleGlobalInput);
+  document.addEventListener('click', handleGlobalClick, true);
+  document.addEventListener('keydown', handleGlobalKeydown, true);
+  // 卸载时彻底释放；beforeunload 与 pagehide 都监听，兼容桌面刷新与移动端后台回收。
+  globalListenersWin?.addEventListener?.('beforeunload', handlePageUnload);
+  globalListenersWin?.addEventListener?.('pagehide', handlePageUnload);
+  globalListenersWin?.addEventListener?.('unload', handlePageUnload);
+  globalDomListenersBound = true;
+  globalThis.__fateDirectorTeardownGlobalListeners = teardownGlobalListeners;
+}
+
+/** 卸载/页面离开时释放全部全局监听与待触发的输入防抖定时器。 */
+export function teardownGlobalListeners() {
+  clearTimeout(inputDebounceTimer);
+  inputDebounceTimer = null;
+  if (!globalDomListenersBound) return;
+  globalListenersDoc?.removeEventListener?.('input', handleGlobalInput);
+  globalListenersDoc?.removeEventListener?.('click', handleGlobalClick, true);
+  globalListenersDoc?.removeEventListener?.('keydown', handleGlobalKeydown, true);
+  globalListenersWin?.removeEventListener?.('beforeunload', handlePageUnload);
+  globalListenersWin?.removeEventListener?.('pagehide', handlePageUnload);
+  globalListenersWin?.removeEventListener?.('unload', handlePageUnload);
+  globalDomListenersBound = false;
+  globalListenersDoc = null;
+  globalListenersWin = null;
+  if (globalThis.__fateDirectorTeardownGlobalListeners === teardownGlobalListeners) {
+    globalThis.__fateDirectorTeardownGlobalListeners = null;
+  }
 }
 
 async function initFateDirector() {

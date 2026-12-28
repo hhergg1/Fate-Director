@@ -1600,7 +1600,7 @@ export function createTurnTransactionManager({
     await purgePureSweetNegativeForeshadow(chatState, globalSettings);
 
     // 分支演化伏笔：只在真正落地且非 Swipe/Regen / 非护航时递减（同一楼层重录绝不重复扣减）。
-    // 护航 1/6 期间伏笔轨被暂停：已有倒计时原地停留；已到期（<=0）顺延 1 轮，状态/域绝不丢失。
+    // 护航 1/7 期间伏笔轨被暂停：已有倒计时原地停留；已到期（<=0）顺延 1 轮，状态/域绝不丢失。
     if (
       !tx.isSwipeOrRegen
       && tx.dailyActive !== false

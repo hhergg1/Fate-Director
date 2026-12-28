@@ -1,7 +1,7 @@
 # Fate & Weave 项目交接文档
 
 > 最后更新：2026-12-28
-> 最新状态：**v1.5.1 双端 UI 止血与故事链向导化重构已完成**（清零 `B01–B21` 共 4 P0 + 10 P1 + 7 P2；**400 / 400** Node 单测 + **41 / 41** 无头 Chrome CDP 全视口断言通过，覆盖 `375×667`、`375×667@135%`、`375×812`、`414×896`、`768×1024`、`1280×800` 深/浅双主题、`1920×1080` 与 `workshopEditorModal` 移动端）。
+> 最新状态：**v1.5.2 审计收官双波修复已完成**（Wave 1 安全/事务/数据 + Wave 2 无障碍/性能/手机首开/Prompt 防转译；**457 / 457** Node 单测、**42** 个测试文件 + **111 / 111** 无头 Chrome CDP 断言通过，覆盖 1280×800 深/浅双主题、375×812、375×500 首开与空聊天入口场景）。详见第 20–21 节。
 > 关键变更：移动端微面板四段垂直 Flex（仅 `.fd-l1-body` 收缩滚动）、窄屏顶栏单行 + `⋯` 工具与字号抽屉、工作台移动端 4 列均分 Tab、桌面→窄屏 resize 立即重新钳位 `top`、故事链置顶 3 步进度条 + 折叠高级设定 + 独立覆盖选择器（原位更新 0px 跳动、废除抢焦点回搜索框）、草稿水合同步校验、`intensity`/`recommendedTwistLifecycle`/`dimId` 全量汉化、题材数量统一不限上限、手牌浮层 `📋 自选` 滚动保活与换牌复位、统一 `WINDOW_LAYER_BASE.float = 9990`、`arcReviewModal` 窄屏顶栏精简、`wb.studio` 徽标与副招按钮触控靶点修复。
 > 公开发布版本：**v1.4.1.1**（`manifest.json` `version: 1.4.1.1`；此前 `v1.4.1` / `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
 > 本发布内容：**v1.4.3 桌面端护眼缩放与窗口自由化升级** + 累计 **v1.4.2 移动端手感精修** + **v1.4.1.1 桌面窗口缩放与字号隔离热修**（详见第 14、15 节与第 13 节；已于 2026-12-23 升版 v1.4.1.1 并推送）
@@ -19,7 +19,7 @@
 ### 当前交付状态
 - **代码与词库数据包已在工作区完整落盘**，可直接复制到 SillyTavern 扩展目录使用：
   - `node scripts/build-lexicons.mjs` 已运行并生成 `data/*.json`（新增 `data/story_lexicon.json`，旧 `story_arc_vectors.json` / `story_arc_skeletons.json` 已删除）
-- `node --test scripts/test-*.mjs` → **400 / 400 全部通过（33 个测试文件，含 `test-v151-ux-stability.mjs`）**
+- `node --test scripts/test-*.mjs` → **457 / 457 全部通过（42 个测试文件，含 Wave 1/2 专项）**
   - 动态导入检查 `node scripts/check-imports.mjs` → **61 个运行时模块全部通过**
 - 真实无头 Chrome（CDP）在 1920×1080、1280×800（暗/浅主题）、375×667 的 E2E 最终通过，零浏览器异常；v1.4.2 新增 375×667 / 375×812 / 1280×800 / 1920×1080 共 8 组主题与布局配置的 1068 项断言（第 13 节）；v1.4.3 新增字号/窗口/三浮窗共存/375 兼容三套 E2E 全部通过（详见第 14 节）；v1.4.1.1 热修新增 31 项 E2E 断言（底边/对角线缩放、重开记忆、字号白名单隔离、375 移动端兼容，详见第 15 节；历史验证见第 9–12 节）。v7.1 词库重构以 Node 单测与构建/导入/镜像校验为准（第 16 节）；Wave 2 新增 375×667 / 375×812 / 1280×800（暗/浅）/ 1920×1080 五组视口共 603 项无头 Chrome E2E 断言（第 17 节）。
 - **待用户实机最终确认的事项**：
@@ -437,7 +437,7 @@ node scripts/build-daily-readable.mjs --check
 - 七子态：`plant 切入` → `play_rest 呼吸` / `play_weave 织招` → `pivot 落子` → `finale_plant 尾声` → `finale_afterglow 余韵` / `finale_afterglow_card 余韵牌`。暗牌埋线 / 翻盘按生命周期与节点触发。
 - `src/engines/arc/arcPlanner.js`：`validateArcSetup` / `startArc` / `buildSetupFromBlueprint`。起幕三缺一（主线 / 题材 / 骨架）拒绝；主核 1–2 个；沙盒 2–8 节；旧档同步迁移；`lastArcSetup` 不保存主轴文本；写入 `paceMode` 与 `remindInterval` / `nextRemindTurn`。
 - `src/engines/arc/arcStateMachine.js`：`mutateArc`、`setArcPaused`、`cancelActiveArc`、`removeArcTwist`、`planArcSwipe`（纯函数）、`commitArcTurn`（只从快照前进一次、消费手牌、推进 / 暗牌 / 伏笔）、`concludeArc` / `undoConcludeArc` / `dismissConcludedArc`、`nextActNumber`。快照含 `preNextRemindTurn`；pivot 自动进节与跳节重置提醒阈值；Swipe 同节保留玩家刚点的更大延后、跨节恢复提交前快照；补演后下一次提醒落在再演一轮。
-- `src/engines/arc/arcOrchestration.js`：三档阀位（`escort 1/6` 仅减法；`blend 3/6` 反差 + 伏笔 + 减法；`open 6/6`）；`smart` 映射为 `plant/pivot/finale_plant → escort`、`play_weave/finale_afterglow_card → blend`、`play_rest/finale_afterglow → open`；事件骰四态 `both / arc / daily / ambient`。
+- `src/engines/arc/arcOrchestration.js`：三档阀位（`escort 1/7` 仅减法；`blend 3/7` 反差 + 伏笔 + 减法；`open 7/7`）；`smart` 映射为 `plant/pivot/finale_plant → escort`、`play_weave/finale_afterglow_card → blend`、`play_rest/finale_afterglow → open`；事件骰四态 `both / arc / daily / ambient`。
 - `src/core/arcMigration.js`：旧 `nodes` 流程 → v2 `beats` 的纯函数迁移；`schema.js` 的 `normalizeActiveArc` 同时负责 v2 归一、旧档迁移与 pendingHand 校验；旧 `arcDailyMode='arc_only'` → `dailyEnabled=false`，旧 `arcYieldDaily=false` → `arcDailyValveMode='unrestricted'`。
 - `src/lifecycle.js`：`hydrateArc` / 读档、切聊补全派生域与缺失手牌；`stageNextCue` 纯本地；prepare 只读、commit 原子推进；生成期禁止手牌改写的 UI 锁；Swipe 只回滚本层快照并校验目标楼层。
 - 已删除旧 AI 故事链文件：`arcPrompts.js`、`arcParser.js`、`arcRhythm.js`、`storyArcContext.js`；`storyArcEngine.js` 仅重导出框架四模块。
@@ -850,3 +850,48 @@ node scripts/build-daily-readable.mjs --check
 - 真实无头 Chrome（CDP）E2E 探针（测完即删）：**4 / 4 套件全部通过**（`E2E-B1` 单卡配比栏/单向滑块/护盾锁/手机字号可达/跨池借抽 0px 漂移与权重零改写，`E2E-B2` 8 题材/180 字暗线 IME/草稿持久化/原位编辑/暗线库，`E2E-B3` 常驻织招自动补摸/副招换撤与撤回/自选面板，`E2E-B4` 浅色主题与零 `fixed bottom:0/inset:0`）。
 - `git diff --check` 干净。
 - 提交信息：`feat(ux-wave-b): streamline polarity slider UI, remove subplot/genre limits with draft and library support, add shuffle-bag cross-pool reroll, and split arc secondary move controls`。
+
+---
+
+## 20. 2026-12-28 Wave 1 审计收官波：安全、回合事务与数据保活
+
+### 20.1 安全与配置导入
+- `src/storage.js` / `src/decisionAdapter.js` / `src/decisionGateway.js` / `src/singleTurnEngine.js`：导入配置不再把本地 API Key 复用到导入端点；密钥按 `providerId@normalizedOrigin` 绑定；渠道配置、候选 ID 与来源校验严格化；空卡在候选裁剪前过滤，避免题号错位。
+- `src/core/store.js` / `src/ui/workbenchModal.js`：保存异常不再吞掉，保存结果显式返回 `{ ok, error }` 并给出导入/保存提示。
+
+### 20.2 回合事务、预算与历史
+- `src/engines/pipeline/turnTransaction.js` / `src/engines/pipeline/decisionPipeline.js` / `src/lifecycle.js`：prepare 与 commit 通过 `turnId`、`chatToken` 和目标楼层指纹绑定；重叠 prepare 显式拒绝；报告在附加 `deliveryCheck` 前强制执行 4KB 最终预算；锁牌预算不足时明确失败；待发手牌限定同一子态；删除非末条消息后可重定位历史事务。
+
+### 20.3 数据、故事链与日常保活
+- `src/core/schema.js` / `src/engines/arc/arcWeave.js` / `arcStateMachine.js` / `arcPlanner.js` / `src/diceEngine.js` / `src/dailyDiversification.js` / `src/core/lexiconRegistry.js`：12 个已选题材完整保留（含 `lastConcludedArc`）；休息/终章不再凭空补手牌，强行开演有明确提示并可一键退回休息态；手写与锁牌跨重载/Swipe 保留；`preBeatFocusNote` 随 Swipe 回滚；日常门控使用本机 `phaseCursors[moduleId]`，约束轨使用真实 `primaryModuleId`；禁用词包不再覆盖或删除官方/已启用词条；11 档骰盘尊重显式 `scaleId` 与自定义分档。
+- UI/草稿：`workshopView.js` 修复复制自建卡引用错误；`statusBadge.js` / `style.css` 修复「🃏 摸一招」20px 裁切；`draftStorage.js` 在防抖调度时冻结 `chatId`，切聊前刷新草稿；`handPopover.js` 修复休息态强行开演并补全草稿刷新。
+
+### 20.4 验证
+- 新增 `test-wave1-security.mjs`、`test-wave1-transaction.mjs`、`test-wave1-arc.mjs`、`test-wave1-daily-lexicon.mjs`、`test-wave1-drafts.mjs`，并同步原有回归；提交 `a3fe007`。
+
+---
+
+## 21. 2026-12-28 Wave 2 收官波：v1.5.2 无障碍、性能、手机首开与 Prompt 防转译
+
+### 21.1 `<xxs_postscript_cont>` 溯源结论
+- 全仓检索 `xxs` / `postscript` 及本插件模板后，确认 `<xxs_postscript_cont>` **不是本插件代码或模板**；本插件不硬写正则吞掉该标签。测试只验证外部 `third_party_postscript` 槽位与第三方后记块原样保留，同时本插件旧槽位在关闭/暂停/跳过时清空。
+
+### 21.2 Prompt 防复述 / 防隐喻转译
+- `src/promptComposer.js`：两处兼容纪律分支汇合后追加一条 `DIRECTION_INTERNALIZE_LINE`，要求仅将导演方向内化为剧情演出，禁止在正文、思维链、后记、附录或标签中复述、拆解或隐喻化导演指令。`composeDirectorPrompt` 直接调用时也消费 `chatState.skipNextTurn`，关闭总开关/日常、故事链暂停或未开拍、跳过下轮均为空字符串与空 segments；`messageBadge.js` 动态数值插入改为 `Number()` + `escapeHtml`。
+
+### 21.3 输入法、焦点与全局监听
+- `index.js`：聊天输入 `Enter` 在 `isComposing || keyCode === 229` 时直接放行；普通输入仅在指令指纹真正变化时才刷新，不再每次按键 80ms 全量重绘。
+- `src/ui/dom.js`：新增共享 `createFocusTrap`（`role=dialog`、`aria-modal`、初焦点、Tab/Shift+Tab 闭环、可见触发按钮归还）与 `registerEscapeLayer` 单一 LIFO Escape 栈；工作台、大纲、检视器、创意工坊编辑器（含自选/加戏模态）统一接入。
+- `index.js`：全局监听具名化、幂等初始化与 `teardownGlobalListeners()`；`Alt+D` / `Alt+R` 在任意插件弹层打开或可编辑输入态中让行。微面板关闭后先聚焦仍可见的楼层入口，再打开工作台/大纲，关闭时焦点回到该入口；检视器下层微面板保留自身焦点归属。
+
+### 21.4 渲染性能、阀位与手机首开
+- `style.css`：最新 AI 楼层与悬浮控件不再叠加实时 `backdrop-filter: blur(8px)`，改为自适应的半透明高对比底色；手牌呼吸与推进微点改为显式显示态门控的有限次动画，`prefers-reduced-motion` 下全部关闭；固定弹层无 `bottom:0` / `inset:0`。
+- `src/ui/promptPreview.js` / `promptInspectorModal.js` 等：删除旧 6 轨文案，统一读取 7 轨 `VALVE_LABELS`（1/7、3/7、7/7）。
+- `src/ui/microPanel.js`：`<=768px` 首次打开不再重复展示悬浮窗提示和 3 步卡，只在可滚动主体顶部保留 1 条可收起的新手卡；375×500 下主体可见高度由 48.9px 提升至 273px，375×812 为 585px。
+- `src/ui/statusBadge.js`：空聊天 `🎨 上手` 使用唯一 ID 去重并随 `CHAT_CHANGED` / 空聊天刷新轻量自愈，容器重绘后只清理插件节点、不误删第三方入口；README 入口位置同步为真实行为。
+
+### 21.5 验证
+- 新增 `test-wave2-ux-perf.mjs`（7）、`test-wave2-perf-css.mjs`（6）、`test-wave2-prompt.mjs`（5）、`test-wave2-ui-entry.mjs`（7）；全量 `457 / 457` 通过（42 个文件），`check-imports` 61 个运行时模块通过。
+- 无头 Chrome CDP 最终 **111 / 111**：1280×800 深/浅主题、375×812 的工作台/大纲/检视器/编辑器焦点陷阱与 Escape 顺序、工作台 → 编辑器两级 Escape、焦点归还、对比度 ≥4.5:1、零实时 blur、零常驻 infinite、零 `fixed bottom:0/inset:0`、375×500/375×812 首开及空聊天入口重复刷新/容器重绘自愈、0 console.error / pageerror。
+- 探针测完即删除；模型通道 API 配置、品牌、`homePage` / `auto_update` 未改，`manifest.json` 版本升至 `1.5.2` 并对齐 `i18n.js` 抽屉副标题与 README。
+- 提交信息：`fix(ux-a11y-perf): guard IME enter, add modal focus trap and LIFO escape stack, teardown global listeners, trim blur/animations, unify 7-track valves, fix mobile first-run layout, and harden anti-echo prompt`。
