@@ -29,6 +29,41 @@ function viewportSize() {
   };
 }
 
+/**
+ * 当前焦点是否落在可编辑控件上（输入框 / 文本域 / 可编辑区）。
+ * 安卓 Chrome 默认 resize 模式下软键盘会同时压矮布局视口，单靠视口高差无法识别。
+ */
+function isEditableFocused() {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement;
+  if (!active) return false;
+  const tag = String(active.tagName || '').toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const type = String(active.type || 'text').toLowerCase();
+    return !['button', 'checkbox', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(type);
+  }
+  return Boolean(active.isContentEditable);
+}
+
+/**
+ * 软键盘弹起时 visualViewport 会明显矮于布局视口（innerHeight / clientHeight），
+ * 或者焦点正停留在可编辑控件上。此时拖拽夹取只服务于当前可见区域，
+ * 松手坐标不得写回存储，避免键盘收起后入口“跳走”。
+ */
+function isSoftwareKeyboardOpen() {
+  if (isEditableFocused()) return true;
+  if (typeof window === 'undefined') return false;
+  const vv = window.visualViewport;
+  if (!vv) return false;
+  const layoutHeight = Math.max(
+    Number(window.innerHeight) || 0,
+    typeof document !== 'undefined' ? Number(document.documentElement?.clientHeight) || 0 : 0,
+  );
+  const visualHeight = Number(vv.height) || 0;
+  return layoutHeight > 0 && visualHeight > 0 && layoutHeight - visualHeight > 120;
+}
+
 /** 电脑端使用常驻迷你条，手机端使用浮球 / 紧凑条。 */
 export function isDesktopViewport(viewportWidth) {
   return (Number(viewportWidth) || 0) > COMPACT_BREAKPOINT;
@@ -213,6 +248,7 @@ export function createFloatingDock({
   let expanded = false;
   let idleTimer = null;
   let snapTimer = null;
+  let snapAnim = null;
   let drag = null;
   let suppressClickUntil = 0;
   let currentLeft = 0;
@@ -394,6 +430,11 @@ export function createFloatingDock({
     rootEl.addEventListener('pointermove', onPointerMove);
     rootEl.addEventListener('pointerup', onPointerUp);
     rootEl.addEventListener('pointercancel', onPointerCancel);
+    // 裸触摸 / 指针落在入口任意区域（含按钮与展开条）都立即恢复不透明。
+    rootEl.addEventListener('pointerdown', wake, { passive: true });
+    rootEl.addEventListener('touchstart', wake, { passive: true });
+    rootEl.addEventListener('pointerenter', wake);
+    rootEl.addEventListener('pointerleave', scheduleIdleFade);
 
     bindGlobalListeners();
     return rootEl;
@@ -403,6 +444,12 @@ export function createFloatingDock({
     clearTimeout(idleTimer);
     clearTimeout(snapTimer);
     clearTimeout(resizeTimer);
+    try {
+      snapAnim?.cancel?.();
+    } catch {
+      // 宿主不支持 WAAPI 取消：忽略。
+    }
+    snapAnim = null;
     idleTimer = null;
     snapTimer = null;
     resizeTimer = null;
@@ -489,6 +536,8 @@ export function createFloatingDock({
     const { width: vw, height: vh } = viewportSize();
     const pos = gs.floatingPos || {};
     const desktop = isDesktopViewport(vw);
+    const prevLeft = currentLeft;
+    const prevTop = currentTop;
 
     if (desktop) {
       const size = rectSize(miniBarEl, 520, 36);
@@ -538,7 +587,21 @@ export function createFloatingDock({
     }
 
     rootEl.classList.toggle('fd-floating-snap', snap);
+    const snapDx = snap ? prevLeft - currentLeft : 0;
+    const snapDy = snap ? prevTop - currentTop : 0;
     applyFixedPosition(rootEl, currentLeft, currentTop);
+    // 吸附回弹只用 transform（WAAPI 一次性 180ms，结束即释放），不改左/上定位与存储。
+    if (snap && (snapDx || snapDy) && typeof rootEl.animate === 'function') {
+      try {
+        snapAnim?.cancel?.();
+        snapAnim = rootEl.animate(
+          [{ transform: `translate(${snapDx}px, ${snapDy}px)` }, { transform: 'translate(0, 0)' }],
+          { duration: 180, easing: 'ease' },
+        );
+      } catch {
+        // 不支持 Web Animations 的宿主直接落位，不影响持久化。
+      }
+    }
     if (snap) {
       clearTimeout(snapTimer);
       snapTimer = setTimeout(() => rootEl?.classList.remove('fd-floating-snap'), 220);
@@ -618,6 +681,10 @@ export function createFloatingDock({
       gs.floatingBarPos = normalizeFloatingBarPos(pos);
       saveGlobalSettings(host);
       positionRoot();
+    } else if (isSoftwareKeyboardOpen()) {
+      // 软键盘临时压矮视口：本次松手不落盘，只按已存位置在当前可见区夹取显示；
+      // 键盘收起触发 resize 后，positionRoot 会按存储值在完整视口重新定位。
+      positionRoot({ snap: true });
     } else {
       const pos = resolveFloatingPosFromPoint({
         left: currentLeft,
@@ -629,6 +696,8 @@ export function createFloatingDock({
       saveGlobalSettings(host);
       positionRoot({ snap: true });
     }
+    // 松手后重新开始 2.5s 静置计时，入口会再次淡到 0.38。
+    scheduleIdleFade();
   }
 
   function onPointerUp() {
@@ -639,6 +708,7 @@ export function createFloatingDock({
     drag = null;
     rootEl?.classList.remove('fd-floating-dragging');
     if (rootEl) rootEl.style.transition = '';
+    scheduleIdleFade();
   }
 
   // ---------- 展开 / 收起（手机） ----------
@@ -715,7 +785,7 @@ export function createFloatingDock({
       if (!rootEl || drag) return;
       if (isDesktop()) rootEl.classList.add('fd-floating-idle');
       else if (!expanded) orbEl?.classList.add('fd-orb-idle');
-    }, 3000);
+    }, 2500);
   }
 
   function syncLayout() {

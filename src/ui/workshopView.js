@@ -2916,7 +2916,7 @@ function renderSlotPopover(state, ctx) {
   if (!p || !p.table) return '';
   const table = arr(ctx.data.slotTables).find((t) => t.name === p.table);
   const picked = pickRandomWords(arr(table?.words), 6);
-  return `<div class="fd-ws-slot-pop" role="dialog" aria-label="词库预览：${esc(p.table)}" data-fd-ws-slot-pop="${esc(p.table)}" style="position:fixed;top:${Math.round(p.top)}px;left:${Math.round(p.left)}px;width:${Math.round(p.width || 280)}px;max-height:${Math.round(p.maxHeight || 220)}px;overflow:auto;z-index:40;">
+  return `<div class="fd-ws-slot-pop" role="dialog" aria-label="词库预览：${esc(p.table)}" data-fd-ws-slot-pop="${esc(p.table)}" style="position:fixed;top:${Math.round(p.top)}px;left:${Math.round(p.left)}px;width:${Math.round(p.width || 280)}px;max-height:${Math.round(p.maxHeight || 220)}px;overflow:auto;z-index:calc(var(--tt-z-modal, 35000) + 20);">
     <div class="fd-ws-slot-pop-head"><b>🧩 ${esc(p.table)}</b><button type="button" class="fd-ws-mini-btn" data-fd-ws-act="slot-popover-close" aria-label="关闭预览">✕</button></div>
     <div class="fd-ws-slot-pop-words">${picked.length ? picked.map((w) => `<span class="fd-ws-word-chip">${esc(w)}</span>`).join('') : '<span class="fd-ws-hint">该词库暂无词条。</span>'}</div>
     <button type="button" class="fd-btn fd-btn-primary" data-fd-ws-act="slot-popover-edit" data-fd-ws-fv="${esc(p.table)}">编辑词库 ↗</button>

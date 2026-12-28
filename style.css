@@ -2,17 +2,27 @@
  * Fate & Weave · 四层无感 UI 样式（严格 .fd- 前缀，主题变量渐进增强，静态回退可读）
  *
  * 统一 z-index 分层（此后所有层级只引用变量，不再写死数字）：
- *   --fd-z-panel   = 9990 → L1 微面板 .fd-l1-panel 等悬浮面板表面
- *   --fd-z-popover = 9995 → L2 弹出层 .fd-l2-popover（popover / tooltip）
- *   --fd-z-modal   = 9998 → L3 模态遮罩 .fd-modal-backdrop（modal / overlay）
- *   --fd-z-inline  = 5    → 宿主消息区内联控件（.fd-l0-wrap；.fd-mes-controls 取 -1 = 4），
- *                          刻意保持最小，避免遮挡 SillyTavern 自身 UI 与上层浮层
+ *   --tt-z-fab   = 2500  → L1 独立悬浮入口（.fd-floating-root 及内部 orb / minibar）
+ *   --tt-z-modal = 35000 → L2 普通弹窗基值（面板 / popover / 模态遮罩 / 桌面浮窗）
+ *   --tt-z-toast = 51000 → L3 全局轻提示（.fd-toast）
+ *   旧别名 --fd-z-* 保留并统一指向三层契约，供既有测试与旧选择器兼容：
+ *   --fd-z-panel   = 35010 → L1 微面板 .fd-l1-panel（L2 基值 +10）
+ *   --fd-z-popover = 35020 → L2 弹出层 .fd-l2-popover（L2 基值 +20）
+ *   --fd-z-modal   = 35030 → L2 模态遮罩 .fd-modal-backdrop（L2 基值 +30）
+ *   --fd-z-inline  = 5     → 宿主消息区内联控件（.fd-l0-wrap；.fd-mes-controls 取 -1 = 4），
+ *                            刻意保持最小，避免遮挡 SillyTavern 自身 UI 与上层浮层
+ *
+ * 定制版安卓体验（第二阶段）：任何 L1 独立悬浮入口（2500）都必须被任意普通弹窗 /
+ * 遮罩 / 桌面浮窗（>=35010）覆盖；所有普通弹窗硬上限 <45000；toast 独占 51000。
  */
 
 :root {
-  --fd-z-panel: 9990;
-  --fd-z-popover: 9995;
-  --fd-z-modal: 9998;
+  --tt-z-fab: 2500;
+  --tt-z-modal: 35000;
+  --tt-z-toast: 51000;
+  --fd-z-panel: 35010;
+  --fd-z-popover: 35020;
+  --fd-z-modal: 35030;
   --fd-z-inline: 5;
   /* 桌面显示升级用语义字号；窄屏保持固定小字号，>=769px 再按视口 clamp 缩放。 */
   --fd-fs-xs: 10.5px;
@@ -367,7 +377,7 @@
   top: 10px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 2147483000;
+  z-index: var(--tt-z-toast, 51000);
   max-width: calc(100vw - 24px);
   padding: 6px 12px;
   border: 1px solid var(--fd-ctrl-border, rgba(255, 255, 255, 0.18));
@@ -457,7 +467,7 @@
 
 .fd-l1-panel {
   position: fixed;
-  z-index: var(--fd-z-panel);
+  z-index: calc(var(--tt-z-modal, 35000) + 10);
   width: 364px;
   max-width: calc(100vw - 16px);
   max-height: min(600px, calc(100vh - 24px));
@@ -534,14 +544,14 @@
 .fd-l2-badge { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; margin-left: 6px; border-radius: 999px; border: 1px solid var(--fd-border); background: var(--fd-surface); color: var(--fd-text-muted); font-size: calc(10.5px * var(--fw-font-scale, 1)); line-height: 16px; cursor: pointer; vertical-align: middle; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
 .fd-l2-badge:hover { background: var(--fd-surface-hover); color: var(--fd-text); }
 .fd-l2-badge.fd-l2-dot { width: 8px; height: 8px; padding: 0; border-radius: 50%; background: var(--fd-accent); border: none; }
-.fd-l2-popover { position: fixed; z-index: var(--fd-z-popover); width: 280px; max-width: calc(100vw - 16px); background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-bg), var(--fd-bg)); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: var(--fd-radius); box-shadow: var(--fd-shadow); padding: 10px 12px; font-size: calc(12px * var(--fw-font-scale, 1)); display: flex; flex-direction: column; gap: 8px; }
+.fd-l2-popover { position: fixed; z-index: calc(var(--tt-z-modal, 35000) + 20); width: 280px; max-width: calc(100vw - 16px); background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-bg), var(--fd-bg)); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: var(--fd-radius); box-shadow: var(--fd-shadow); padding: 10px 12px; font-size: calc(12px * var(--fw-font-scale, 1)); display: flex; flex-direction: column; gap: 8px; }
 .fd-l2-pop-head { display: flex; align-items: center; justify-content: space-between; font-size: calc(13px * var(--fw-font-scale, 1)); font-weight: 600; }
 .fd-l2-pop-body { font-size: calc(12px * var(--fw-font-scale, 1)); line-height: 1.45; color: var(--fd-text); }
 .fd-l2-pop-actions { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; border-top: var(--fd-divider); }
 
 /* ST 的 html 带 transform/perspective，会成为 position:fixed 的包含块；移动端 body 又是
    position:fixed，html 高度会塌缩为 0。因此这里绝不使用 inset/bottom，一律从 top:0 向下撑满。 */
-.fd-modal-backdrop { position: fixed; top: 0; left: 0; right: auto; bottom: auto; width: 100%; height: 100vh; height: 100dvh; box-sizing: border-box; z-index: var(--fd-z-modal); background: rgba(0, 0, 0, 0.58); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.fd-modal-backdrop { position: fixed; top: 0; left: 0; right: auto; bottom: auto; width: 100%; height: 100vh; height: 100dvh; box-sizing: border-box; z-index: calc(var(--tt-z-modal, 35000) + 30); background: rgba(0, 0, 0, 0.58); display: flex; align-items: center; justify-content: center; padding: 16px; }
 /* width:100% + max-width 兜底：任何视口下都不会超出可视区，也不会被滚动条宽度挤出右边缘。 */
 .fd-modal { width: 100%; max-width: min(960px, calc(100vw - 24px)); height: min(640px, calc(100vh - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box; min-width: 0; background-color: var(--fd-bg-base, #181a20); background-image: linear-gradient(var(--fd-bg), var(--fd-bg)); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: var(--fd-radius); box-shadow: var(--fd-shadow); display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: hidden; font-size: calc(13px * var(--fw-font-scale, 1)); }
 .fd-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 10px 14px; border-bottom: var(--fd-divider); flex-shrink: 0; }
@@ -1772,7 +1782,7 @@
   right: auto;
   bottom: auto;
   transform: none;
-  z-index: calc(var(--fd-z-panel) - 1);
+  z-index: var(--tt-z-fab, 2500);
   display: flex;
   align-items: flex-start;
   gap: 5px;
@@ -1780,12 +1790,13 @@
   opacity: 1;
   transition: opacity 240ms ease;
 }
-.fd-floating-root.fd-floating-idle { opacity: 0.68; }
+.fd-floating-root.fd-floating-idle { opacity: 0.38; }
 .fd-floating-root.fd-floating-dragging { cursor: grabbing; }
-.fd-floating-root.fd-floating-snap { transition: left 180ms ease, top 180ms ease, opacity 240ms ease; }
+.fd-floating-root.fd-floating-snap { transition: transform 180ms ease, opacity 240ms ease; }
 
 .fd-floating-orb {
   position: relative;
+  z-index: var(--tt-z-fab, 2500);
   flex: 0 0 auto;
   width: 40px;
   height: 40px;
@@ -1806,10 +1817,10 @@
   -webkit-touch-callout: none;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.38);
   opacity: 1;
-  transition: opacity 240ms ease, box-shadow 180ms ease, border-color 180ms ease;
+  transition: opacity 240ms ease;
 }
 .fd-floating-root.fd-floating-dragging .fd-floating-orb { cursor: grabbing; }
-.fd-floating-orb.fd-orb-idle { opacity: 0.45; }
+.fd-floating-orb.fd-orb-idle { opacity: 0.38; }
 .fd-floating-orb.fd-orb-running {
   border-color: var(--SmartThemeQuoteColor, var(--fd-accent));
   box-shadow: 0 0 0 2px var(--fd-accent-soft), 0 3px 14px rgba(0, 0, 0, 0.42);
@@ -1858,6 +1869,7 @@
 
 .fd-floating-minibar {
   position: relative;
+  z-index: var(--tt-z-fab, 2500);
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
@@ -2051,7 +2063,7 @@
 
 .fd-nudge-popover {
   position: fixed;
-  z-index: var(--fd-z-popover);
+  z-index: calc(var(--tt-z-modal, 35000) + 20);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2101,7 +2113,7 @@
 /* ---------- 手牌浮层 ---------- */
 .fd-hand-popover {
   position: fixed;
-  z-index: var(--fd-z-popover);
+  z-index: calc(var(--tt-z-modal, 35000) + 20);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -2282,12 +2294,12 @@
   width: 100%;
   height: 100vh;
   height: 100dvh;
-  z-index: var(--fd-z-modal);
+  z-index: calc(var(--tt-z-modal, 35000) + 30);
   background: rgba(0, 0, 0, 0.56);
 }
 .fd-prompt-inspector {
   position: fixed;
-  z-index: calc(var(--fd-z-modal) + 1);
+  z-index: calc(var(--tt-z-modal, 35000) + 31);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -5161,4 +5173,60 @@ mark.fd-ws-trial-word { background: rgba(250, 204, 21, .3); color: inherit; bord
   background: rgba(124, 156, 255, 0.12);
   font-size: calc(11px * var(--fw-font-scale, 1));
   line-height: 1.35;
+}
+
+/* ---------- 定制版安卓体验（第二阶段）：粗指针触控热区 / 底部安全区 ----------
+   只命中粗指针（触摸）或窄视口，桌面精确指针（鼠标 / 触控板）布局保持紧凑不变。
+   关键小控件热区统一 >= 44px；底部动作区用 safe-area 避让手势导航条。
+   这里只写 padding，不写 bottom:0 / inset:0，且不使用 backdrop-filter / 无限动画。 */
+@media (max-width: 680px), (pointer: coarse) {
+  .fd-icon-btn,
+  .fd-l1-panel .fd-icon-btn,
+  .fd-modal .fd-icon-btn,
+  .fd-l2-popover .fd-icon-btn,
+  .fd-drawer-root .fd-icon-btn,
+  .fd-hand-popover .fd-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .fd-preset-chip,
+  .fd-l1-panel .fd-preset-chip,
+  .fd-modal .fd-preset-chip,
+  .fd-l2-popover .fd-preset-chip,
+  .fd-hand-popover .fd-preset-chip {
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+
+  .fd-stepper-btn,
+  .fd-l1-panel .fd-stepper-btn,
+  .fd-modal .fd-stepper-btn,
+  .fd-l2-popover .fd-stepper-btn,
+  .fd-hand-popover .fd-stepper-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* 手牌气泡头部在 768 断点被缩到 30px，触摸态必须回升到 44px。 */
+  .fd-hand-head-actions .fd-icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* 手牌输入弹窗的关键操作按钮：触摸态不低于 44px，避免误触与遮挡。 */
+  .fd-hand-popover .fd-hand-focus-actions .fd-btn,
+  .fd-hand-popover .fd-hand-actions .fd-btn,
+  .fd-hand-popover .fd-hand-quick .fd-btn {
+    min-height: 44px;
+  }
+
+  /* 底部动作条 / 输入弹层避让手势导航条（仅追加安全内边距，不动定位）。 */
+  .fd-l1-panel > .fd-l1-bottom,
+  .fd-modal-backdrop > .fd-modal,
+  .fd-hand-popover .fd-hand-focus-actions {
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  }
 }

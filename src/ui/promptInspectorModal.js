@@ -468,7 +468,7 @@ export function createPromptInspectorModal({
     }
     if (document?.body?.contains(panelEl)) {
       // 保持节点顺序：遮罩永远在面板下方。
-      panelEl.style.zIndex = 'calc(var(--fd-z-modal) + 1)';
+      panelEl.style.zIndex = 'calc(var(--tt-z-modal, 35000) + 31)';
     }
     render();
     position();

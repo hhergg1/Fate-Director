@@ -9,11 +9,12 @@
 export const WINDOW_GEOMETRY_STORAGE_KEY = 'fw_win_geo_v1';
 export const WINDOW_GEOMETRY_DESKTOP_BREAKPOINT = 769;
 export const WINDOW_LAYER_BASE = Object.freeze({
-  // 快捷浮窗基准与 CSS --fd-z-panel (9990) 对齐，上限 9994 严守在 popover (9995) 之下；
-  // 工作台 >=10000；编辑器永远最高。
-  float: 9990,
-  workbench: 10000,
-  editor: 10020,
+  // 快捷浮窗基准与 CSS --fd-z-panel (35010 = --tt-z-modal 35000 + 10) 对齐，
+  // 上限 35014 严守在 popover (35020) 之下；工作台 35040 起、编辑器 35060 起永远更高。
+  // 全部普通弹窗 / 浮窗 < 45000，低于全局 toast (--tt-z-toast = 51000)。
+  float: 35010,
+  workbench: 35040,
+  editor: 35060,
 });
 
 const WINDOW_LAYER_SPAN = Object.freeze({
