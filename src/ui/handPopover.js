@@ -11,7 +11,7 @@
 import { saveChatState } from '../storage.js';
 import { escapeHtml } from './dom.js';
 import { computeHandPopoverGeometry } from './popoverGeometry.js';
-import { attachSafeTextDelegation, bindMobileKeyboardGuard } from './domUtils.js';
+import { attachSafeTextDelegation, bindMobileKeyboardGuard, preserveScrollPositions } from './domUtils.js';
 import { createDebouncedDraftSaver, loadDraft, clearDraft } from './draftStorage.js';
 import {
   HAND_STATE_LABELS,
@@ -407,6 +407,9 @@ export function createHandPopover({
       focusDraft = '';
       memoExpanded = false;
       memoDraft = '';
+      manualPickerOpen = false;
+      manualPickerQuery = '';
+      manualCustomMove = '';
     }
     const inFlight = Boolean(getInFlight?.());
     const fogOn = gs.arcFogOfWar !== false;
@@ -539,7 +542,7 @@ export function createHandPopover({
             <input type="search" class="fd-input fd-manual-search" id="fd_hand_manual_search" value="${escapeHtml(manualPickerQuery)}" placeholder="搜索全库…" autocomplete="off">
             <button type="button" class="fd-btn fd-mini-chip fd-btn-ghost" data-fd-hand-action="manual-close">收起</button>
           </div>
-          <div class="fd-manual-picker-list">${listHtml}</div>
+          <div class="fd-manual-picker-list" data-scroll-key="hand-manual-list">${listHtml}</div>
         </div>`;
     };
 
@@ -592,7 +595,8 @@ export function createHandPopover({
       ? `<button type="button" class="fd-btn fd-mini-chip fd-hand-rest" data-fd-hand-action="rest" ${disabledAttr} title="${escapeHtml(actionTitle || '隐藏本轮手牌，把本轮让给日常 7 轨全开')}">🙈 隐藏本轮</button>`
       : '';
 
-    rootEl.innerHTML = `
+    preserveScrollPositions(rootEl, () => {
+      rootEl.innerHTML = `
       <div class="fd-hand-head">
         <div class="fd-hand-head-main">
           <span class="fd-hand-state">${escapeHtml(`${icon} ${label}`)}</span>
@@ -609,7 +613,7 @@ export function createHandPopover({
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="reroll" ${disabledAttr} title="${escapeHtml(actionTitle || '整套重抽：招式与镜头一起换，解开锁牌')}">🎲 全换</button>
         <button type="button" class="fd-btn fd-mini-chip" data-fd-hand-action="hand-undo"${undoAttr} title="${canUndo ? '回退到上一份手牌' : '没有可撤回的手牌记录'}">↩️ 上一条</button>
       </div>
-      <div class="fd-hand-body">
+      <div class="fd-hand-body" data-scroll-key="hand-body">
         ${focusEditor}
         ${buildManualPickerHtml()}
         ${cardsHtml}
@@ -624,6 +628,7 @@ export function createHandPopover({
       </div>
       ${quickHtml}
     `;
+    });
     rootEl.setAttribute('data-fd-hand-state', state || '');
     position();
   }
@@ -939,7 +944,7 @@ export function createHandPopover({
         const pos = typeof e.target.selectionStart === 'number' ? e.target.selectionStart : manualPickerQuery.length;
         render();
         const nextInput = rootEl?.querySelector('#fd_hand_manual_search');
-        nextInput?.focus?.();
+        nextInput?.focus?.({ preventScroll: true });
         try { nextInput?.setSelectionRange?.(pos, pos); } catch { /* noop */ }
       }
     });

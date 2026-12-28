@@ -312,10 +312,10 @@ function currentRunTier(gs) {
 }
 
 const HUBS = [
-  { id: 'rules', label: '导演规则' },
-  { id: 'models', label: '模型通道' },
-  { id: 'studio', label: '创意工坊' },
-  { id: 'debug', label: '调试与备份' },
+  { id: 'rules', label: '导演规则', shortLabel: '规则' },
+  { id: 'models', label: '模型通道', shortLabel: '模型' },
+  { id: 'studio', label: '创意工坊', shortLabel: '工坊' },
+  { id: 'debug', label: '调试与备份', shortLabel: '调试' },
 ];
 
 // 统一的内联 SVG 图标：不依赖系统 emoji 字体，四个页签风格与对齐完全一致。
@@ -1948,7 +1948,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
         </div>
         <div class="fd-modal-body" data-scroll-key="wb-body">
           <nav class="fd-modal-nav" data-scroll-key="wb-nav">
-            ${HUBS.map((hub) => `<button type="button" class="fd-btn fd-nav-item${activeHub === hub.id ? ' fd-active' : ''}" data-fd-tab="${hub.id}">${hubIcon(hub.id)}<span>${escapeHtml(hub.label)}</span></button>`).join('')}
+            ${HUBS.map((hub) => `<button type="button" class="fd-btn fd-nav-item${activeHub === hub.id ? ' fd-active' : ''}" data-fd-tab="${hub.id}">${hubIcon(hub.id)}<span class="fd-nav-label-full">${escapeHtml(hub.label)}</span><span class="fd-nav-label-short">${escapeHtml(hub.shortLabel || hub.label)}</span></button>`).join('')}
           </nav>
           <div class="fd-modal-pane" data-scroll-key="wb-pane">${paneHtml}</div>
         </div>
@@ -1965,7 +1965,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
     if (activeId) {
       const restored = backdrop.querySelector(`#${activeId}`);
       if (restored) {
-        restored.focus?.();
+        restored.focus?.({ preventScroll: true });
         if (activeSelection !== null && typeof restored.setSelectionRange === 'function') {
           try {
             restored.setSelectionRange(activeSelection, activeSelection);

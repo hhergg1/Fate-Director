@@ -436,16 +436,16 @@ export function createArcReviewModal({
       backdrop.innerHTML = `
       <div class="fd-modal fd-arc-review-modal" role="dialog" aria-label="${APP_DISPLAY_NAME} 故事链剧本大纲">
         <div class="fd-modal-head">
-          <div class="fd-row" style="justify-content:flex-start;gap:6px;min-width:0;">
-            <strong class="fd-modal-title">📜 ${escapeHtml(APP_DISPLAY_NAME)} 剧本大纲</strong>
+          <strong class="fd-modal-title">📜 ${escapeHtml(APP_DISPLAY_NAME)} 剧本大纲</strong>
+          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-modal-close" id="fd_review_close" aria-label="关闭剧本大纲">✕</button>
+        </div>
+        <div class="fd-modal-pane" data-scroll-key="arc-review-pane">
+          <div class="fd-review-status-strip" role="status">
             <span class="fd-status-pill">第${Number(arc.actNumber) || 1}幕</span>
             <span class="fd-status-pill">${escapeHtml(skeletonName(lexicon, arc.skeletonId))}</span>
             <span class="fd-status-pill">${escapeHtml(`${SUB_STATE_ICONS[subState] || ''} ${SUB_STATE_LABELS[subState] || subState}`)}</span>
             <span class="fd-status-pill">${escapeHtml(VALVE_LABELS[valve] || valve)}</span>
           </div>
-          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" id="fd_review_close" aria-label="关闭剧本大纲">✕</button>
-        </div>
-        <div class="fd-modal-pane">
           ${locked ? '<div class="fd-notice fd-notice-warn"><span class="fd-notice-text">⏳ 命运演算中：本轮落地前暂不可改大纲，避免与已发送的牌序错位。</span></div>' : ''}
           <section class="fd-card">
             <div class="fd-card-title">

@@ -117,6 +117,42 @@ const ARC_ENDING_FALLBACK = [
   { id: 'aftershock', icon: '💫', name: '开放余震' },
 ];
 
+export const ARC_INTENSITY_LABELS = Object.freeze({
+  light: '轻快',
+  tension: '拉扯',
+  intense: '烈性',
+});
+
+export const ARC_TWIST_LIFECYCLE_LABELS = Object.freeze({
+  mid_ambush: '中段暗袭',
+  finale_encore: '尾声翻盘',
+  two_stage: '两段伏笔',
+});
+
+export function formatArcIntensityLabel(value) {
+  const key = String(value ?? '').trim();
+  if (!key) return '';
+  return ARC_INTENSITY_LABELS[key] || key;
+}
+
+export function formatArcTwistLifecycleLabel(value) {
+  const key = String(value ?? '').trim();
+  if (!key) return '中段暗袭';
+  return ARC_TWIST_LIFECYCLE_LABELS[key] || key;
+}
+
+export function formatVectorDimLabel(lexicon, vectorCard) {
+  if (!vectorCard) return '';
+  if (vectorCard.dimName && String(vectorCard.dimName).trim()) return String(vectorCard.dimName).trim();
+  if (vectorCard.label && String(vectorCard.label).trim()) return String(vectorCard.label).trim();
+  const dimId = String(vectorCard.dimId || '').trim();
+  if (dimId && Array.isArray(lexicon?.dimensions)) {
+    const dim = lexicon.dimensions.find((item) => item?.id === dimId);
+    if (dim?.name) return String(dim.name).trim();
+  }
+  return '叙事镜头';
+}
+
 /**
  * 渲染 Decision X-Ray 透视条（纯函数，便于单测）。
  * 仅在上一轮真实走了决策模型（source === 'decision'）时返回内容，否则返回空串。
@@ -284,7 +320,10 @@ export function createMicroPanel({
   let microWindow = null;
   let isOpen = false;
   let snoozeMenuOpen = false;
+  let mobileToolsOpen = false;
+  let arcAdvancedOpen = false;
   let launcherGravity = '';
+  let launcherGravityHydratedChatId = null;
   let launcherThemes = [];
   let launcherSkeletonId = '';
   let launcherEndingTone = '';
@@ -649,8 +688,12 @@ export function createMicroPanel({
   function close() {
     isOpen = false;
     snoozeMenuOpen = false;
+    mobileToolsOpen = false;
     cancelArcConfirm = false;
     earlyFinaleConfirm = false;
+    arcThemePickerOpen = false;
+    arcSkeletonPickerOpen = false;
+    arcBlueprintPickerOpen = false;
     debouncedArcThemeSearch.cancel();
     clearRangeTicks();
     detachPositionObservers();
@@ -1010,19 +1053,20 @@ export function createMicroPanel({
     const setup = buildLauncherSetup(globalSettings);
     launcherError = '';
     try {
-      const check = validateArcSetup({ setup, lexicon, globalSettings });
+      const domainContext = resolveDomainContext(globalSettings, chatState, runtimeData);
+      const isSolo = domainContext?.isPureSolo === true;
+      const check = validateArcSetup({ setup, lexicon, globalSettings, dailyIsPureSolo: isSolo });
       if (!check.ok) {
-        launcherError = check.message || '起幕条件不完整。';
+        launcherError = check.message || check.errors?.[0]?.message || '起幕条件不完整。';
         if (isOpen) render();
         return;
       }
-      const domainContext = resolveDomainContext(globalSettings, chatState, runtimeData);
       startArc({
         chatState,
         globalSettings,
         setup,
         lexicon,
-        dailyIsPureSolo: domainContext?.isPureSolo === true,
+        dailyIsPureSolo: isSolo,
       });
       resetLauncherDraft();
       gravityDraftSaver.clear();
@@ -1072,19 +1116,22 @@ export function createMicroPanel({
       ? '切回楼层胶囊模式'
       : '切到悬浮窗模式（手机/美化推荐）';
     return `
-      <div class="fd-l1-header">
+      <div class="fd-l1-header${mobileToolsOpen ? ' fd-tools-expanded' : ''}">
         <div class="fd-l1-title-group">
           <span class="fd-l1-status-label">🎭 ${t('l1.title')}</span>
           <span class="fd-scope-badge">${t('l1.scope.chat')}</span>
         </div>
         <div class="fd-l1-tools">
-          <button type="button" class="fd-btn fd-mini-chip fd-inspector-entry" id="fd_open_prompt_inspector" title="打开四轨导演总令检视器（上轮实际发送 / 下轮实时预览）">📥 总体注入<span class="fd-inspector-dot${hasPrompt ? ' fd-on' : ''}"></span></button>
-          <button type="button" class="fd-switch" id="fd_main_switch" role="switch" aria-checked="${globalSettings.enabled ? 'true' : 'false'}" title="${APP_DISPLAY_NAME} 总开关"></button>
-          <button type="button" class="fd-btn fd-icon-btn${chatState.snoozeTurns > 0 ? ' fd-active' : ''}" id="fd_btn_snooze" title="休眠倒计时">${snoozeLabel}</button>
-          <button type="button" class="fd-btn fd-icon-btn${chatState.blindMode ? ' fd-active' : ''}" id="fd_btn_blind" title="${chatState.blindMode ? '盲抽模式已开启（防剧透）' : '盲抽模式已关闭'}">${chatState.blindMode ? '🙈' : '👁️'}</button>
-          <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_display_mode" title="${displayTitle}" aria-label="${displayTitle}">${displayIcon}</button>
+          <button type="button" class="fd-btn fd-mini-chip fd-inspector-entry" id="fd_open_prompt_inspector" title="打开四轨导演总令检视器（上轮实际发送 / 下轮实时预览）">📥 <span class="fd-inspector-label-full">总体注入</span><span class="fd-inspector-label-short">注入</span><span class="fd-inspector-dot${hasPrompt ? ' fd-on' : ''}"></span></button>
+          <div class="fd-l1-tools-secondary" id="fd_l1_tools_secondary">
+            <button type="button" class="fd-switch" id="fd_main_switch" role="switch" aria-checked="${globalSettings.enabled ? 'true' : 'false'}" title="${APP_DISPLAY_NAME} 总开关"></button>
+            <button type="button" class="fd-btn fd-icon-btn${chatState.snoozeTurns > 0 ? ' fd-active' : ''}" id="fd_btn_snooze" title="休眠倒计时">${snoozeLabel}</button>
+            <button type="button" class="fd-btn fd-icon-btn${chatState.blindMode ? ' fd-active' : ''}" id="fd_btn_blind" title="${chatState.blindMode ? '盲抽模式已开启（防剧透）' : '盲抽模式已关闭'}">${chatState.blindMode ? '🙈' : '👁️'}</button>
+            <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_display_mode" title="${displayTitle}" aria-label="${displayTitle}">${displayIcon}</button>
+            ${fontScaleQuickHtml()}
+          </div>
           <button type="button" class="fd-btn fd-icon-btn" id="fd_btn_workbench" title="打开工作台（设置 / API / 试抽）">⚙️</button>
-          ${fontScaleQuickHtml()}
+          <button type="button" class="fd-btn fd-icon-btn fd-mobile-tools-btn${mobileToolsOpen ? ' fd-active' : ''}" id="fd_btn_mobile_tools" title="展开更多快捷工具与字号调节" aria-label="更多工具" aria-expanded="${mobileToolsOpen ? 'true' : 'false'}">⋯</button>
           <button type="button" class="fd-btn fd-icon-btn fd-panel-close" id="fd_panel_close" title="关闭微面板" aria-label="关闭微面板">✕</button>
         </div>
       </div>
@@ -1306,7 +1353,7 @@ export function createMicroPanel({
           <ol class="fd-onboard-steps">
             <li><strong>直接发消息</strong>：默认随机盲盒触发，回复落地后再揭晓本轮彩蛋。</li>
             <li><strong>想提前定调</strong>：点顶栏卡片或骰子旁的 <code>🔄</code> 随时手抽下轮，不满意重抽或点 <code>✕</code> 取消。</li>
-            <li><strong>跑长线剧本</strong>：切到「故事链」，填写主轴、选 1–5 个题材与结构骨架即可零 API 开拍；手牌小气泡随时看牌、换牌、加戏。</li>
+            <li><strong>跑长线剧本</strong>：切到「故事链」，填写主题、选至少 1 个题材与结构骨架即可零 API 开拍；手牌小气泡随时看牌、换牌、加戏。</li>
           </ol>
           <div class="fd-onboard-foot">${t('l1.notice.firstHint')}</div>
         </div>`);
@@ -1551,9 +1598,20 @@ export function createMicroPanel({
 
   const ARC_SANDBOX_PHASE_NAMES = { P1: '起势', P2: '展开', P3: '拐点', P4: '余韵' };
 
+  function hydrateLauncherDraftIfNeeded() {
+    const chatId = getChatId();
+    if (launcherGravityHydratedChatId === chatId) return;
+    launcherGravityHydratedChatId = chatId;
+    if (!String(launcherGravity || '').trim()) {
+      const saved = String(loadDraft(chatId, 'arc_launcher_gravity') || '');
+      if (saved) launcherGravity = saved;
+    }
+  }
+
   /** 起幕草稿复位：成功后或用户手动清空时调用；关闭面板本身不清空（重开自动恢复）。 */
   function resetLauncherDraft() {
     launcherGravity = '';
+    launcherGravityHydratedChatId = getChatId();
     launcherThemes = [];
     launcherSkeletonId = '';
     launcherEndingTone = '';
@@ -1687,14 +1745,23 @@ export function createMicroPanel({
     const missing = missingLauncherFields(getGlobalSettings());
     const startBtn = el.querySelector('#fd_arc_start');
     if (startBtn) {
-      startBtn.disabled = missing.length > 0;
-      if (missing.length > 0) startBtn.setAttribute('disabled', 'disabled');
-      else startBtn.removeAttribute('disabled');
+      const incomplete = missing.length > 0;
+      startBtn.removeAttribute('disabled');
+      startBtn.disabled = false;
+      startBtn.classList?.toggle?.('is-incomplete', incomplete);
+      startBtn.setAttribute('aria-disabled', incomplete ? 'true' : 'false');
     }
     const hint = el.querySelector('#fd_arc_missing_hint');
     if (hint) {
       hint.textContent = missing.length > 0 ? `还缺：${missing.join('、')}` : '条件齐备，可以开拍。';
       hint.classList.toggle('fd-arc-missing', missing.length > 0);
+    }
+    const stepGravity = el.querySelector('[data-fd-arc-step="gravity"]');
+    if (stepGravity) {
+      const done = Boolean(String(launcherGravity || '').trim());
+      stepGravity.classList?.toggle?.('is-done', done);
+      const badge = stepGravity.querySelector('.fd-arc-step-state');
+      if (badge) badge.textContent = done ? '✓' : '○';
     }
   }
 
@@ -1705,7 +1772,6 @@ export function createMicroPanel({
     if (Array.isArray(incomingThemes)) {
       launcherThemes = incomingThemes
         .filter((theme) => theme && typeof theme.id === 'string')
-        .slice(0, 5)
         .map((theme) => ({ id: theme.id, primary: theme.primary === true }));
       if (launcherThemes.length > 0 && !launcherThemes.some((theme) => theme.primary)) launcherThemes[0].primary = true;
     }
@@ -1778,35 +1844,42 @@ export function createMicroPanel({
       return hay.includes(query);
     });
     const selectedIds = new Set(launcherThemes.map((theme) => theme.id));
+    const primaryNames = launcherThemes.filter((t) => t.primary).map((t) => arcModuleOf(lexicon, t.id)?.name || t.id);
     return `
-      <div class="fd-arc-picker-sheet" id="fd_arc_theme_picker" role="dialog" aria-label="选择题材模块">
-        <div class="fd-arc-picker-head">
-          <strong>🎭 多选题材（至少 1 个，不限上限）</strong>
-          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-arc-picker-close="theme" aria-label="关闭题材选择">✕</button>
-        </div>
-        <input type="search" class="fd-input" id="fd_arc_theme_search" value="${escapeHtml(arcThemeSearch)}" placeholder="搜索题材（编号 / 名称 / 语义域）" autocomplete="off">
-        <div class="fd-arc-family-tabs" role="tablist">
-          <button type="button" class="fd-arc-family-tab${arcThemeFamily === 'all' ? ' fd-active' : ''}" data-fd-theme-family="all">全部 ${lexicon?.modules?.length || 0}</button>
-          ${families.map((fam) => {
-            const count = (lexicon?.modules || []).filter((mod) => (mod.family || 'other') === fam.id).length;
-            return `<button type="button" class="fd-arc-family-tab${arcThemeFamily === fam.id ? ' fd-active' : ''}" data-fd-theme-family="${escapeHtml(fam.id)}">${escapeHtml(fam.id)} ${escapeHtml(fam.name)} ${count}</button>`;
-          }).join('')}
-        </div>
-        <div class="fd-arc-picker-grid">
-          ${modules.length > 0 ? modules.map((mod) => {
-            const selected = selectedIds.has(mod.id);
-            const primary = launcherThemes.find((theme) => theme.id === mod.id)?.primary === true;
-            return `<button type="button" class="fd-arc-theme-card${selected ? ' fd-selected' : ''}${primary ? ' fd-primary' : ''}" data-fd-pick-theme="${escapeHtml(mod.id)}" aria-pressed="${selected ? 'true' : 'false'}">
-              <span class="fd-arc-theme-card-id">${escapeHtml(mod.id)}</span>
-              <span class="fd-arc-theme-card-name">${escapeHtml(mod.name || mod.id)}</span>
-              <span class="fd-arc-theme-card-meta">${mod.intensity ? `${escapeHtml(mod.intensity)}` : ''}${mod.allowSolo === false ? ' · 多人' : ''}</span>
-              ${selected ? `<span class="fd-arc-theme-card-mark">${primary ? '★ 主核' : '✦ 已选'}</span>` : ''}
-            </button>`;
-          }).join('') : '<div class="fd-muted-note">没有匹配的题材，换个关键词或家族试试。</div>'}
-        </div>
-        <div class="fd-arc-picker-foot">
-          <span class="fd-muted-note">已选 ${launcherThemes.length} 个 · 可回主表单用 ★/☆ 切换 1–2 个主核</span>
-          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="theme">完成</button>
+      <div class="fd-arc-picker-overlay" id="fd_arc_theme_picker_overlay" role="dialog" aria-modal="true" aria-label="选择题材模块">
+        <div class="fd-arc-picker-sheet fd-arc-picker-sheet-fixed" id="fd_arc_theme_picker">
+          <div class="fd-arc-picker-fixed-top">
+            <div class="fd-arc-picker-head">
+              <strong>🎭 多选题材（至少 1 个，不限上限）</strong>
+              <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-picker-close-btn" data-fd-arc-picker-close="theme" aria-label="关闭题材选择">✕</button>
+            </div>
+            <input type="search" class="fd-input" id="fd_arc_theme_search" value="${escapeHtml(arcThemeSearch)}" placeholder="搜索题材（名称 / 语义域）" autocomplete="off">
+            <div class="fd-arc-family-tabs" role="tablist">
+              <button type="button" class="fd-arc-family-tab${arcThemeFamily === 'all' ? ' fd-active' : ''}" data-fd-theme-family="all">全部 ${lexicon?.modules?.length || 0}</button>
+              ${families.map((fam) => {
+                const count = (lexicon?.modules || []).filter((mod) => (mod.family || 'other') === fam.id).length;
+                return `<button type="button" class="fd-arc-family-tab${arcThemeFamily === fam.id ? ' fd-active' : ''}" data-fd-theme-family="${escapeHtml(fam.id)}">${escapeHtml(fam.name)} ${count}</button>`;
+              }).join('')}
+            </div>
+          </div>
+          <div class="fd-arc-picker-scroll" data-scroll-key="arc-picker-scroll">
+            <div class="fd-arc-picker-grid">
+              ${modules.length > 0 ? modules.map((mod) => {
+                const selected = selectedIds.has(mod.id);
+                const primary = launcherThemes.find((theme) => theme.id === mod.id)?.primary === true;
+                const intensityLabel = formatArcIntensityLabel(mod.intensity);
+                return `<button type="button" class="fd-arc-theme-card${selected ? ' fd-selected' : ''}${primary ? ' fd-primary' : ''}" data-fd-pick-theme="${escapeHtml(mod.id)}" aria-pressed="${selected ? 'true' : 'false'}">
+                  <span class="fd-arc-theme-card-name">${escapeHtml(mod.name || mod.id)}</span>
+                  <span class="fd-arc-theme-card-meta">${escapeHtml(intensityLabel)}${mod.allowSolo === false ? `${intensityLabel ? ' · ' : ''}多人` : ''}</span>
+                  <span class="fd-arc-theme-card-mark"${selected ? '' : ' hidden'}>${primary ? '★ 主核' : '✦ 已选'}</span>
+                </button>`;
+              }).join('') : '<div class="fd-muted-note">没有匹配的题材，换个关键词或家族试试。</div>'}
+            </div>
+          </div>
+          <div class="fd-arc-picker-foot">
+            <span class="fd-muted-note fd-arc-picker-summary" id="fd_arc_theme_picker_summary">已选 ${launcherThemes.length} 个${primaryNames.length ? ` · 主核：★ ${escapeHtml(primaryNames.join('、'))}` : ''}</span>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="theme">✓ 完成选择</button>
+          </div>
         </div>
       </div>`;
   }
@@ -1814,28 +1887,35 @@ export function createMicroPanel({
   function buildSkeletonPickerHtml(lexicon) {
     if (!arcSkeletonPickerOpen) return '';
     const skeletons = lexicon?.skeletons || [];
+    const selected = arcSkeletonOf(lexicon, launcherSkeletonId);
     return `
-      <div class="fd-arc-picker-sheet" id="fd_arc_skeleton_picker" role="dialog" aria-label="选择结构骨架">
-        <div class="fd-arc-picker-head">
-          <strong>🧱 结构骨架（10 选 1 · 必选）</strong>
-          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-arc-picker-close="skeleton" aria-label="关闭骨架选择">✕</button>
-        </div>
-        <div class="fd-arc-picker-grid fd-skeleton-grid">
-          ${skeletons.length > 0 ? skeletons.map((skeleton) => {
-            const selected = skeleton.id === launcherSkeletonId;
-            const beats = Array.isArray(skeleton.beats) ? skeleton.beats : [];
-            const fixed = isSandboxSkeleton(skeleton) ? '2–8 节 · 自由积木' : `固定 ${skeleton.fixedBeats || beats.length} 节`;
-            return `<button type="button" class="fd-skeleton-card${selected ? ' fd-active' : ''}" data-fd-pick-skeleton="${escapeHtml(skeleton.id)}" aria-pressed="${selected ? 'true' : 'false'}">
-              <span class="fd-skeleton-name">${escapeHtml(skeleton.name || skeleton.title || skeleton.id)}</span>
-              <span class="fd-skeleton-rhythm">${escapeHtml(skeleton.rhythm || beats.map((beat) => beat.phase || '').join(' → '))}</span>
-              <span class="fd-skeleton-phases">${beats.map((beat) => `<i class="fd-skeleton-phase" data-phase="${escapeHtml(beat.phase || 'P1')}">${escapeHtml(beat.phase || 'P1')}</i>`).join('')}</span>
-              <span class="fd-skeleton-meta">${escapeHtml(fixed)} · 默认 ${escapeHtml(endingToneLabel(lexicon, skeleton.defaultEndingTone || 'return_normal'))}</span>
-            </button>`;
-          }).join('') : '<div class="fd-muted-note">故事链词库尚未加载，暂时无法选择骨架。</div>'}
-        </div>
-        <div class="fd-arc-picker-foot">
-          <span class="fd-muted-note">每节轮数完全自由；固定骨架的节数不可增删。</span>
-          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="skeleton">完成</button>
+      <div class="fd-arc-picker-overlay" id="fd_arc_skeleton_picker_overlay" role="dialog" aria-modal="true" aria-label="选择结构骨架">
+        <div class="fd-arc-picker-sheet fd-arc-picker-sheet-fixed" id="fd_arc_skeleton_picker">
+          <div class="fd-arc-picker-fixed-top">
+            <div class="fd-arc-picker-head">
+              <strong>🧱 结构骨架（必选 1 个）</strong>
+              <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-picker-close-btn" data-fd-arc-picker-close="skeleton" aria-label="关闭骨架选择">✕</button>
+            </div>
+          </div>
+          <div class="fd-arc-picker-scroll" data-scroll-key="arc-picker-scroll">
+            <div class="fd-arc-picker-grid fd-skeleton-grid">
+              ${skeletons.length > 0 ? skeletons.map((skeleton) => {
+                const isSelected = skeleton.id === launcherSkeletonId;
+                const beats = Array.isArray(skeleton.beats) ? skeleton.beats : [];
+                const fixed = isSandboxSkeleton(skeleton) ? '2–8 节 · 自由积木' : `固定 ${skeleton.fixedBeats || beats.length} 节`;
+                return `<button type="button" class="fd-skeleton-card${isSelected ? ' fd-active' : ''}" data-fd-pick-skeleton="${escapeHtml(skeleton.id)}" aria-pressed="${isSelected ? 'true' : 'false'}">
+                  <span class="fd-skeleton-name">${escapeHtml(skeleton.name || skeleton.title || skeleton.id)}</span>
+                  <span class="fd-skeleton-rhythm">${escapeHtml(skeleton.rhythm || beats.map((beat) => beat.phase || '').join(' → '))}</span>
+                  <span class="fd-skeleton-phases">${beats.map((beat) => `<i class="fd-skeleton-phase" data-phase="${escapeHtml(beat.phase || 'P1')}">${escapeHtml(beat.phase || 'P1')}</i>`).join('')}</span>
+                  <span class="fd-skeleton-meta">${escapeHtml(fixed)} · 默认 ${escapeHtml(endingToneLabel(lexicon, skeleton.defaultEndingTone || 'return_normal'))}</span>
+                </button>`;
+              }).join('') : '<div class="fd-muted-note">故事链词库尚未加载，暂时无法选择骨架。</div>'}
+            </div>
+          </div>
+          <div class="fd-arc-picker-foot">
+            <span class="fd-muted-note fd-arc-picker-summary" id="fd_arc_skeleton_picker_summary">${selected ? `已选：${escapeHtml(selected.name || selected.title || selected.id)}` : '请点选 1 个结构骨架'}</span>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="skeleton">✓ 完成选择</button>
+          </div>
         </div>
       </div>`;
   }
@@ -1850,34 +1930,49 @@ export function createMicroPanel({
       ? blueprints
       : blueprints.filter((bp) => bp.skeletonId === arcBlueprintCategory);
     return `
-      <div class="fd-arc-picker-sheet" id="fd_arc_blueprint_picker" role="dialog" aria-label="导演蓝图选卡">
-        <div class="fd-arc-picker-head">
-          <strong>🎬 导演蓝图（${blueprints.length} 套 · 仅预填）</strong>
-          <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn" data-fd-arc-picker-close="blueprint" aria-label="关闭导演蓝图">✕</button>
-        </div>
-        ${categoryCount ? `<div class="fd-arc-family-tabs" role="tablist">
-          <button type="button" class="fd-arc-family-tab${arcBlueprintCategory === 'all' ? ' fd-active' : ''}" data-fd-blueprint-category="all">全部</button>
-          ${usedSkeletonIds.map((id) => {
-            const sk = skeletons.find((item) => item.id === id);
-            return `<button type="button" class="fd-arc-family-tab${arcBlueprintCategory === id ? ' fd-active' : ''}" data-fd-blueprint-category="${escapeHtml(id)}">${escapeHtml(sk?.name || sk?.title || id)}</button>`;
-          }).join('')}
-        </div>` : ''}
-        <div class="fd-arc-picker-grid fd-blueprint-grid">
-          ${filtered.length > 0 ? filtered.map((bp) => {
-            const sk = skeletons.find((item) => item.id === bp.skeletonId);
-            return `<button type="button" class="fd-blueprint-card${selectedBlueprintId === bp.id ? ' fd-active' : ''}" data-fd-blueprint="${escapeHtml(bp.id)}" aria-pressed="${selectedBlueprintId === bp.id ? 'true' : 'false'}">
-              <span class="fd-blueprint-name">${escapeHtml(bp.name || bp.id)}</span>
-              <span class="fd-blueprint-skeleton">${escapeHtml(sk?.name || sk?.title || bp.skeletonId)}</span>
-              <span class="fd-blueprint-themes">${(bp.themes || []).map((theme) => `<i class="${theme.primary ? 'fd-primary' : ''}">${theme.primary ? '★' : '✦'} ${escapeHtml(theme.id)}</i>`).join('')}</span>
-              <span class="fd-blueprint-meta">暗牌 ${escapeHtml(bp.recommendedTwistLifecycle || 'mid_ambush')} · 尾声 ${escapeHtml(endingToneLabel(lexicon, bp.defaultEndingTone || 'return_normal'))}</span>
-            </button>`;
-          }).join('') : '<div class="fd-muted-note">没有符合条件的蓝图。</div>'}
-        </div>
-        <div class="fd-arc-picker-foot">
-          <span class="fd-muted-note">点蓝图立即预填表单；主线主题仍需你亲自填写。</span>
-          <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="blueprint">完成</button>
+      <div class="fd-arc-picker-overlay" id="fd_arc_blueprint_picker_overlay" role="dialog" aria-modal="true" aria-label="导演蓝图选卡">
+        <div class="fd-arc-picker-sheet fd-arc-picker-sheet-fixed" id="fd_arc_blueprint_picker">
+          <div class="fd-arc-picker-fixed-top">
+            <div class="fd-arc-picker-head">
+              <strong>🎬 导演蓝图（${blueprints.length} 套 · 仅预填）</strong>
+              <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fd-picker-close-btn" data-fd-arc-picker-close="blueprint" aria-label="关闭导演蓝图">✕</button>
+            </div>
+            ${categoryCount ? `<div class="fd-arc-family-tabs" role="tablist">
+              <button type="button" class="fd-arc-family-tab${arcBlueprintCategory === 'all' ? ' fd-active' : ''}" data-fd-blueprint-category="all">全部</button>
+              ${usedSkeletonIds.map((id) => {
+                const sk = skeletons.find((item) => item.id === id);
+                return `<button type="button" class="fd-arc-family-tab${arcBlueprintCategory === id ? ' fd-active' : ''}" data-fd-blueprint-category="${escapeHtml(id)}">${escapeHtml(sk?.name || sk?.title || id)}</button>`;
+              }).join('')}
+            </div>` : ''}
+          </div>
+          <div class="fd-arc-picker-scroll" data-scroll-key="arc-picker-scroll">
+            <div class="fd-arc-picker-grid fd-blueprint-grid">
+              ${filtered.length > 0 ? filtered.map((bp) => {
+                const sk = skeletons.find((item) => item.id === bp.skeletonId);
+                return `<button type="button" class="fd-blueprint-card${selectedBlueprintId === bp.id ? ' fd-active' : ''}" data-fd-blueprint="${escapeHtml(bp.id)}" aria-pressed="${selectedBlueprintId === bp.id ? 'true' : 'false'}">
+                  <span class="fd-blueprint-name">${escapeHtml(bp.name || bp.id)}</span>
+                  <span class="fd-blueprint-skeleton">${escapeHtml(sk?.name || sk?.title || bp.skeletonId)}</span>
+                  <span class="fd-blueprint-themes">${(bp.themes || []).map((theme) => `<i class="${theme.primary ? 'fd-primary' : ''}">${theme.primary ? '★' : '✦'} ${escapeHtml(arcModuleOf(lexicon, theme.id)?.name || theme.id)}</i>`).join('')}</span>
+                  <span class="fd-blueprint-meta">暗牌 ${escapeHtml(formatArcTwistLifecycleLabel(bp.recommendedTwistLifecycle))} · 尾声 ${escapeHtml(endingToneLabel(lexicon, bp.defaultEndingTone || 'return_normal'))}</span>
+                </button>`;
+              }).join('') : '<div class="fd-muted-note">没有符合条件的蓝图。</div>'}
+            </div>
+          </div>
+          <div class="fd-arc-picker-foot">
+            <span class="fd-muted-note">点蓝图预填表单；核心主题仍由你决定。</span>
+            <button type="button" class="fd-btn fd-mini-chip fd-btn-primary" data-fd-arc-picker-close="blueprint">✓ 完成选择</button>
+          </div>
         </div>
       </div>`;
+  }
+
+  function buildArcPickerOverlayHtml({ chatState, runtimeData }) {
+    if (activeTab !== 'arc' || chatState.activeArc) return '';
+    const lexicon = arcLexicon(runtimeData);
+    if (arcThemePickerOpen) return buildThemePickerHtml(lexicon);
+    if (arcSkeletonPickerOpen) return buildSkeletonPickerHtml(lexicon);
+    if (arcBlueprintPickerOpen) return buildBlueprintPickerHtml(lexicon);
+    return '';
   }
 
   function buildSandboxEditorHtml(skeleton) {
@@ -1898,10 +1993,22 @@ export function createMicroPanel({
       </div>`;
   }
 
+  function buildThemeChipsHtml(lexicon) {
+    if (launcherThemes.length === 0) {
+      return '<span class="fd-muted-note">尚未选择题材（至少 1 个，不限上限）</span>';
+    }
+    return launcherThemes.map((theme) => `
+        <span class="fd-arc-theme-chip${theme.primary ? ' fd-primary' : ''}">
+          <button type="button" class="fd-arc-theme-star" data-fd-arc-theme-star="${escapeHtml(theme.id)}" title="${theme.primary ? '主核题材（点击取消主核）' : '设为主核'}">${theme.primary ? '★' : '☆'}</button>
+          <span class="fd-arc-theme-name">${escapeHtml(arcModuleOf(lexicon, theme.id)?.name || theme.id)}</span>
+          <button type="button" class="fd-arc-theme-remove" data-fd-arc-theme-remove="${escapeHtml(theme.id)}" title="移除题材" aria-label="移除题材">✕</button>
+        </span>`).join('');
+  }
+
   function buildArcLauncherHtml({ globalSettings, runtimeData }) {
+    hydrateLauncherDraftIfNeeded();
     const lexicon = arcLexicon(runtimeData);
     const modules = lexicon?.modules || [];
-    const skeletons = lexicon?.skeletons || [];
     const blueprints = lexicon?.blueprints || [];
     const selectedSkeleton = arcSkeletonOf(lexicon, launcherSkeletonId);
     const endingOpts = endingToneOptions(lexicon);
@@ -1911,111 +2018,124 @@ export function createMicroPanel({
     const twistOn = launcherTwistEnabled ?? (globalSettings.arcTwistEnabled !== false);
     const undercurrentOn = launcherUndercurrentMode === true;
     const missing = missingLauncherFields(globalSettings);
+    const incomplete = missing.length > 0;
     const lastSetup = globalSettings.lastArcSetup || null;
     const selectedBlueprint = blueprints.find((bp) => bp.id === selectedBlueprintId) || null;
-
-    const themeChips = launcherThemes.length > 0
-      ? launcherThemes.map((theme) => `
-        <span class="fd-arc-theme-chip${theme.primary ? ' fd-primary' : ''}">
-          <button type="button" class="fd-arc-theme-star" data-fd-arc-theme-star="${escapeHtml(theme.id)}" title="${theme.primary ? '主核题材（点击取消主核）' : '设为主核'}">${theme.primary ? '★' : '☆'}</button>
-          <span class="fd-arc-theme-name">${escapeHtml(arcModuleLabel(lexicon, theme.id))}</span>
-          <button type="button" class="fd-arc-theme-remove" data-fd-arc-theme-remove="${escapeHtml(theme.id)}" title="移除题材" aria-label="移除题材">✕</button>
-        </span>`).join('')
-      : '<span class="fd-muted-note">尚未选择题材（必选 1–5 个）</span>';
+    const gravityDone = Boolean(String(launcherGravity || '').trim());
+    const themesDone = launcherThemes.length > 0 && launcherThemes.some((theme) => theme.primary === true);
+    const skeletonDone = Boolean(selectedSkeleton);
+    const skeletonLabel = selectedSkeleton ? (selectedSkeleton.name || selectedSkeleton.title || selectedSkeleton.id) : '必选';
+    const advSummary = `${twistOn ? '暗牌' : '明牌'} · ${pace === 'compact' ? '紧凑节奏' : '常规节奏'} · ${remind === 0 ? '关闭提醒' : `${remind}轮提醒`}`;
 
     return `
       <div class="fd-tab-pane" data-fd-pane="arc">
         <div class="fd-section-card fd-arc-launcher-card">
           <div class="fd-tab-title-row">
-            <span class="fd-tab-title">🧵 故事链 · 纯机械织布</span>
-            <span class="fd-muted-note">固定节数 · 无限轮数 · 手动挂挡</span>
+            <span class="fd-tab-title">🧵 故事链 · 开拍筹备</span>
+          </div>
+
+          <div class="fd-arc-stepper" role="navigation" aria-label="筹备进度">
+            <button type="button" class="fd-arc-step${gravityDone ? ' is-done' : ''}" data-fd-arc-step="gravity">
+              <span class="fd-arc-step-state">${gravityDone ? '✓' : '○'}</span>
+              <span class="fd-arc-step-label">① 主题</span>
+            </button>
+            <button type="button" class="fd-arc-step${themesDone ? ' is-done' : ''}" data-fd-arc-step="theme">
+              <span class="fd-arc-step-state">${themesDone ? '✓' : '○'}</span>
+              <span class="fd-arc-step-label">② 题材${launcherThemes.length > 0 ? `(${launcherThemes.length})` : ''}</span>
+            </button>
+            <button type="button" class="fd-arc-step${skeletonDone ? ' is-done' : ''}" data-fd-arc-step="skeleton">
+              <span class="fd-arc-step-state">${skeletonDone ? '✓' : '○'}</span>
+              <span class="fd-arc-step-label">③ ${escapeHtml(skeletonDone ? skeletonLabel : '骨架')}</span>
+            </button>
           </div>
 
           <div class="fd-arc-quick-row">
             <button type="button" class="fd-btn fd-mini-chip${arcBlueprintPickerOpen ? ' fd-btn-primary' : ''}" data-fd-arc-picker-toggle="blueprint" id="fd_arc_blueprints_open">🎬 导演蓝图（${blueprints.length}套）</button>
             ${lastSetup ? '<button type="button" class="fd-btn fd-mini-chip" id="fd_arc_use_last">🕘 沿用上次</button>' : ''}
-            <button type="button" class="fd-btn fd-mini-chip" id="fd_arc_apply_blueprint" ${selectedBlueprint ? '' : 'disabled'} title="把当前选中的蓝图填进下方表单，可继续修改">✨ 预填</button>
-            <span class="fd-muted-note">只预填，不自动开拍</span>
+            ${selectedBlueprint ? '<button type="button" class="fd-btn fd-mini-chip" id="fd_arc_apply_blueprint" title="把当前选中的蓝图填进下方表单">✨ 预填</button>' : ''}
           </div>
           ${selectedBlueprint ? `<div class="fd-muted-note">当前蓝图：${escapeHtml(selectedBlueprint.name || selectedBlueprint.id)}</div>` : ''}
-          ${buildBlueprintPickerHtml(lexicon)}
 
           ${!lexicon || modules.length === 0 ? '<div class="fd-error-box">故事链词库尚未加载，暂时无法起幕；请刷新页面或运行构建脚本。</div>' : ''}
 
-          <div class="fd-arc-field">
+          <div class="fd-arc-field" data-fd-arc-field="gravity">
             <label class="fd-launch-label" for="fd_arc_gravity">1. 核心主题 <span class="fd-required">必填</span></label>
-            <input type="text" class="fd-input" id="fd_arc_gravity" maxlength="160" value="${escapeHtml(launcherGravity || loadDraft(getChatId(), 'arc_launcher_gravity'))}" placeholder="一句话写下这一幕的长线远景：谁、想要什么、卡在哪里" autocomplete="off">
+            <input type="text" class="fd-input" id="fd_arc_gravity" maxlength="160" value="${escapeHtml(launcherGravity)}" placeholder="一句话写下这一幕的长线方向：谁、想要什么、卡在哪里" autocomplete="off">
             ${buildGravityRefsHtml(lexicon)}
           </div>
 
-          <div class="fd-arc-field">
+          <div class="fd-arc-field" data-fd-arc-field="theme">
             <div class="fd-arc-field-head">
               <span class="fd-launch-label">2. 多选题材（至少 1 个，不限上限）</span>
               <button type="button" class="fd-btn fd-mini-chip" data-fd-arc-picker-toggle="theme" id="fd_arc_theme_picker_open">${launcherThemes.length > 0 ? '修改题材' : '＋ 选择题材'} · 已选 ${launcherThemes.length} 个</button>
             </div>
-            <div class="fd-arc-theme-chips">${themeChips}</div>
-            <div class="fd-muted-note">第 1 个自动为 ★ 主核；点芯片上的 ★/☆ 可在 1–2 个主核间切换。</div>
-            ${buildThemePickerHtml(lexicon)}
+            <div class="fd-arc-theme-chips" id="fd_arc_theme_chips">${buildThemeChipsHtml(lexicon)}</div>
+            <div class="fd-muted-note">点芯片上的 ★/☆ 可在 1–2 个主核间切换。</div>
           </div>
 
-          <div class="fd-arc-field">
+          <div class="fd-arc-field" data-fd-arc-field="skeleton">
             <div class="fd-arc-field-head">
-              <span class="fd-launch-label">3. 结构骨架（10 选 1 · 必选）</span>
+              <span class="fd-launch-label">3. 结构骨架 <span class="fd-required">必选</span></span>
               <button type="button" class="fd-btn fd-mini-chip" data-fd-arc-picker-toggle="skeleton" id="fd_arc_skeleton_picker_open">${selectedSkeleton ? '更换骨架' : '选择骨架'}</button>
             </div>
-            <div class="fd-arc-skeleton-selected${selectedSkeleton ? '' : ' fd-empty'}">
+            <div class="fd-arc-skeleton-selected${selectedSkeleton ? '' : ' fd-empty'}" id="fd_arc_skeleton_selected">
               ${selectedSkeleton
                 ? `<strong>${escapeHtml(selectedSkeleton.name || selectedSkeleton.title || selectedSkeleton.id)}</strong>
                    <span class="fd-muted-note">${isSandboxSkeleton(selectedSkeleton) ? '自由积木 · 2–8 节' : `固定 ${selectedSkeleton.fixedBeats || selectedSkeleton.beats?.length || 0} 节`} · ${escapeHtml(selectedSkeleton.rhythm || (selectedSkeleton.beats || []).map((beat) => beat.phase).join(' → '))}</span>`
                 : '<span class="fd-muted-note">尚未选择结构骨架</span>'}
             </div>
-            ${buildSkeletonPickerHtml(lexicon)}
             ${buildSandboxEditorHtml(selectedSkeleton)}
           </div>
 
-          <div class="fd-arc-options-row">
-            <label class="fd-arc-option" title="开启后，每幕会按骨架锚点与所选蓝图挂载一张分阶段暗牌">
-              <input type="checkbox" id="fd_arc_twist_enabled" ${twistOn ? 'checked' : ''}> 🃏 暗牌
-            </label>
-            <label class="fd-arc-option" title="前期只埋细节不直奔主题，适合慢热与悬疑">
-              <input type="checkbox" id="fd_arc_undercurrent_mode" ${undercurrentOn ? 'checked' : ''}> 🌊 暗线潜行
-            </label>
-            <label class="fd-arc-option fd-arc-ending-label">
-              <span>尾声风味</span>
-              <select class="fd-input fd-arc-ending-select" id="fd_arc_ending_tone">
-                ${endingOpts.map((tone) => `<option value="${escapeHtml(tone.id)}" ${tone.id === endingValue ? 'selected' : ''}>${escapeHtml(tone.label)}</option>`).join('')}
-              </select>
-            </label>
-          </div>
-          <div class="fd-muted-note fd-arc-undercurrent-hint">🌊 暗线潜行：前期只埋细节不直奔主题，适合慢热与悬疑（进入高潮与尾声自动解除）。</div>
-
-          <div class="fd-arc-pace-block">
-            <span class="fd-launch-label">🎴 出牌节奏</span>
-            <div class="fd-arc-pace-toggle" role="group" aria-label="出牌节奏">
-              <button type="button" id="fd_arc_pace_natural" class="fd-btn fd-mini-chip${pace === 'natural' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="natural" aria-pressed="${pace === 'natural' ? 'true' : 'false'}">${escapeHtml(ARC_PACE_COPY.natural.label)}</button>
-              <button type="button" id="fd_arc_pace_compact" class="fd-btn fd-mini-chip${pace === 'compact' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="compact" aria-pressed="${pace === 'compact' ? 'true' : 'false'}">${escapeHtml(ARC_PACE_COPY.compact.label)}</button>
-            </div>
-            <div class="fd-arc-pace-hint" id="fd_arc_pace_hint">${escapeHtml(paceHintText(pace))}</div>
-          </div>
-
-          <div class="fd-arc-remind-block">
-            <div class="fd-arc-remind-row" role="group" aria-label="推进提醒">
-              <span class="fd-launch-label">⏰ 推进提醒</span>
-              <div class="fd-arc-remind-quick">
-                ${ARC_REMIND_QUICK_VALUES.map((value) => `<button type="button" class="fd-btn fd-mini-chip${remind === value ? ' fd-btn-primary' : ''}" data-fd-arc-remind="${value}" aria-pressed="${remind === value ? 'true' : 'false'}">${value === 0 ? '关' : `${value}轮`}</button>`).join('')}
+          <details class="fd-arc-advanced" id="fd_arc_advanced"${arcAdvancedOpen ? ' open' : ''}>
+            <summary class="fd-arc-advanced-head">
+              <span>⚙️ 高级导演设定（默认即可开拍）</span>
+              <span class="fd-muted-note fd-arc-advanced-summary" id="fd_arc_advanced_summary">${escapeHtml(advSummary)}</span>
+            </summary>
+            <div class="fd-arc-advanced-body">
+              <div class="fd-arc-options-row">
+                <label class="fd-arc-option" title="开启后，每幕会按骨架锚点与所选蓝图挂载一张分阶段暗牌">
+                  <input type="checkbox" id="fd_arc_twist_enabled" ${twistOn ? 'checked' : ''}> 🃏 暗牌
+                </label>
+                <label class="fd-arc-option" title="前期只埋细节不直奔主题，适合慢热与悬疑（高潮与尾声自动解除）">
+                  <input type="checkbox" id="fd_arc_undercurrent_mode" ${undercurrentOn ? 'checked' : ''}> 🌊 暗线潜行
+                </label>
+                <label class="fd-arc-option fd-arc-ending-label">
+                  <span>尾声风味</span>
+                  <select class="fd-input fd-arc-ending-select" id="fd_arc_ending_tone">
+                    ${endingOpts.map((tone) => `<option value="${escapeHtml(tone.id)}" ${tone.id === endingValue ? 'selected' : ''}>${escapeHtml(tone.label)}</option>`).join('')}
+                  </select>
+                </label>
               </div>
-              <label class="fd-arc-remind-custom" title="可输入 1–20 轮；0 表示关闭">
-                <input type="number" id="fd_arc_remind_interval" class="fd-input fd-arc-remind-input" min="0" max="20" step="1" inputmode="numeric" value="${remind}" aria-label="每 X 轮提醒推进（0 关闭）">
-                <span>轮</span>
-              </label>
-            </div>
-            <div class="fd-muted-note" id="fd_arc_remind_hint">${escapeHtml(formatRemindHint(remind))}</div>
-          </div>
 
-          <div class="fd-arc-launch-error${missing.length > 0 ? ' fd-arc-missing' : ''}" id="fd_arc_missing_hint">${missing.length > 0 ? `还缺：${escapeHtml(missing.join('、'))}` : '条件齐备，可以开拍。'}</div>
+              <div class="fd-arc-pace-block">
+                <span class="fd-launch-label">🎴 出牌节奏</span>
+                <div class="fd-arc-pace-toggle" role="group" aria-label="出牌节奏">
+                  <button type="button" id="fd_arc_pace_natural" class="fd-btn fd-mini-chip${pace === 'natural' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="natural" aria-pressed="${pace === 'natural' ? 'true' : 'false'}">${escapeHtml(ARC_PACE_COPY.natural.label)}</button>
+                  <button type="button" id="fd_arc_pace_compact" class="fd-btn fd-mini-chip${pace === 'compact' ? ' fd-btn-primary' : ''}" data-fd-arc-pace="compact" aria-pressed="${pace === 'compact' ? 'true' : 'false'}">${escapeHtml(ARC_PACE_COPY.compact.label)}</button>
+                </div>
+                <div class="fd-arc-pace-hint" id="fd_arc_pace_hint">${escapeHtml(paceHintText(pace))}</div>
+              </div>
+
+              <div class="fd-arc-remind-block">
+                <div class="fd-arc-remind-row" role="group" aria-label="推进提醒">
+                  <span class="fd-launch-label">⏰ 推进提醒</span>
+                  <div class="fd-arc-remind-quick">
+                    ${ARC_REMIND_QUICK_VALUES.map((value) => `<button type="button" class="fd-btn fd-mini-chip${remind === value ? ' fd-btn-primary' : ''}" data-fd-arc-remind="${value}" aria-pressed="${remind === value ? 'true' : 'false'}">${value === 0 ? '关' : `${value}轮`}</button>`).join('')}
+                  </div>
+                  <label class="fd-arc-remind-custom" title="可输入 1–20 轮；0 表示关闭">
+                    <input type="number" id="fd_arc_remind_interval" class="fd-input fd-arc-remind-input" min="0" max="20" step="1" inputmode="numeric" value="${remind}" aria-label="每 X 轮提醒推进（0 关闭）">
+                    <span>轮</span>
+                  </label>
+                </div>
+                <div class="fd-muted-note" id="fd_arc_remind_hint">${escapeHtml(formatRemindHint(remind))}</div>
+              </div>
+            </div>
+          </details>
+
+          <div class="fd-arc-launch-error${incomplete ? ' fd-arc-missing' : ''}" id="fd_arc_missing_hint">${incomplete ? `还缺：${escapeHtml(missing.join('、'))}` : '条件齐备，可以开拍。'}</div>
           ${launcherError ? `<div class="fd-error-box">${escapeHtml(launcherError)}</div>` : ''}
-          <button type="button" class="fd-btn fd-btn-primary fd-w-full" id="fd_arc_start" ${missing.length > 0 ? 'disabled' : ''}>🎬 开始执导</button>
-          <div class="fd-muted-note">固定黄金节数 + 无限自由轮数：空轮让整轮给日常；切入 / 落子 / 尾声由手牌与三档分流阀接管。</div>
+          <button type="button" class="fd-btn fd-btn-primary fd-w-full${incomplete ? ' is-incomplete' : ''}" id="fd_arc_start" aria-disabled="${incomplete ? 'true' : 'false'}">🎬 开始执导</button>
         </div>
       </div>`;
   }
@@ -2045,7 +2165,7 @@ export function createMicroPanel({
         : [
           hand.primaryCard?.text ? `★ ${hand.primaryCard.text}` : '',
           hand.secondaryCard?.text ? `✦ ${hand.secondaryCard.text}` : '',
-          hand.vectorCard ? `🎯 ${hand.vectorCard.dimId || String(hand.vectorCard.id || '').slice(0, 3)}` : '',
+          hand.vectorCard ? `🎯 ${formatVectorDimLabel(lexicon, hand.vectorCard)}` : '',
           hand.twistAction ? (hand.twistAction.mode === 'seed' ? '🪡 暗牌埋线' : '🃏 暗牌翻盘') : '',
         ].filter(Boolean).join(' ｜ '))
       : '';
@@ -2618,6 +2738,7 @@ export function createMicroPanel({
         ${buildFooterHtml({ report, lastDiceHtml, lastEventDiceHtml, decisionAvailable, decisionMeta, forceNext, inFlight })}
         ${buildGlobalSummaryBar({ chatState })}
       </div>
+      ${buildArcPickerOverlayHtml({ chatState, runtimeData })}
     `;
       bindEvents(el);
     };
@@ -2656,6 +2777,9 @@ export function createMicroPanel({
       resizable: true,
       nonBlocking: true,
       layer: 'float',
+      onExitDesktop: () => {
+        if (isOpen && panelEl) positionPanel(lastAnchorEl);
+      },
     });
   }
 
@@ -2708,6 +2832,18 @@ export function createMicroPanel({
       showToastMessage(next === 'floating' ? '🫧 已切换为悬浮窗模式，可自由拖动贴边' : '📌 已切回楼层胶囊模式');
       onStateChanged?.();
       close();
+    });
+
+    el.querySelector('#fd_btn_mobile_tools')?.addEventListener('click', (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      mobileToolsOpen = !mobileToolsOpen;
+      const header = el.querySelector('.fd-l1-header');
+      header?.classList?.toggle?.('fd-tools-expanded', mobileToolsOpen);
+      const btn = e.currentTarget;
+      btn?.classList?.toggle?.('fd-active', mobileToolsOpen);
+      btn?.setAttribute?.('aria-expanded', mobileToolsOpen ? 'true' : 'false');
+      requestReposition();
     });
 
     el.querySelector('#fd_panel_close')?.addEventListener('click', (e) => {
@@ -3428,6 +3564,199 @@ export function createMicroPanel({
       });
     }
 
+    // 故事链步骤条跳转、高级设定折叠记忆、独立覆盖选择器原位交互（Zero Jump）
+    const focusMissingArcField = (fieldKey) => {
+      const target = el.querySelector(`[data-fd-arc-field="${fieldKey}"]`);
+      if (!target) return;
+      target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      target.classList?.remove?.('fd-arc-step-pulse');
+      // 触发重排以重播脉冲动画
+      void target.offsetWidth;
+      target.classList?.add?.('fd-arc-step-pulse');
+      setTimeout(() => {
+        try { target.classList?.remove?.('fd-arc-step-pulse'); } catch { /* noop */ }
+      }, 1050);
+    };
+
+    const syncArcLauncherLiveStatus = () => {
+      const lexicon = arcLexicon(getRuntimeData());
+      const gs = getGlobalSettings();
+      const chipsWrap = el.querySelector('#fd_arc_theme_chips');
+      if (chipsWrap) chipsWrap.innerHTML = buildThemeChipsHtml(lexicon);
+      const themeToggleBtn = el.querySelector('#fd_arc_theme_picker_open');
+      if (themeToggleBtn) {
+        themeToggleBtn.textContent = `${launcherThemes.length > 0 ? '修改题材' : '＋ 选择题材'} · 已选 ${launcherThemes.length} 个`;
+      }
+      const themeStep = el.querySelector('[data-fd-arc-step="theme"]');
+      if (themeStep) {
+        const done = launcherThemes.length > 0 && launcherThemes.some((t) => t.primary === true);
+        themeStep.classList?.toggle?.('is-done', done);
+        const st = themeStep.querySelector('.fd-arc-step-state');
+        if (st) st.textContent = done ? '✓' : '○';
+        const lbl = themeStep.querySelector('.fd-arc-step-label');
+        if (lbl) lbl.textContent = `② 题材${launcherThemes.length > 0 ? `(${launcherThemes.length})` : ''}`;
+      }
+      const selectedSkeleton = arcSkeletonOf(lexicon, launcherSkeletonId);
+      const skWrap = el.querySelector('#fd_arc_skeleton_selected');
+      if (skWrap) {
+        skWrap.classList?.toggle?.('fd-empty', !selectedSkeleton);
+        skWrap.innerHTML = selectedSkeleton
+          ? `<strong>${escapeHtml(selectedSkeleton.name || selectedSkeleton.title || selectedSkeleton.id)}</strong>
+             <span class="fd-muted-note">${isSandboxSkeleton(selectedSkeleton) ? '自由积木 · 2–8 节' : `固定 ${selectedSkeleton.fixedBeats || selectedSkeleton.beats?.length || 0} 节`} · ${escapeHtml(selectedSkeleton.rhythm || (selectedSkeleton.beats || []).map((beat) => beat.phase).join(' → '))}</span>`
+          : '<span class="fd-muted-note">尚未选择结构骨架</span>';
+      }
+      const skToggleBtn = el.querySelector('#fd_arc_skeleton_picker_open');
+      if (skToggleBtn) skToggleBtn.textContent = selectedSkeleton ? '更换骨架' : '选择骨架';
+      const skStep = el.querySelector('[data-fd-arc-step="skeleton"]');
+      if (skStep) {
+        const done = Boolean(selectedSkeleton);
+        skStep.classList?.toggle?.('is-done', done);
+        const st = skStep.querySelector('.fd-arc-step-state');
+        if (st) st.textContent = done ? '✓' : '○';
+        const lbl = skStep.querySelector('.fd-arc-step-label');
+        if (lbl) lbl.textContent = `③ ${done ? (selectedSkeleton.name || selectedSkeleton.title || selectedSkeleton.id) : '骨架'}`;
+      }
+      updateLauncherGate(el);
+    };
+
+    const syncArcAdvancedSummary = () => {
+      const gs = getGlobalSettings();
+      const twistOn = launcherTwistEnabled ?? (gs.arcTwistEnabled !== false);
+      const pace = launcherPace(gs);
+      const remind = launcherRemind(gs);
+      const sum = el.querySelector('#fd_arc_advanced_summary');
+      if (sum) sum.textContent = `${twistOn ? '暗牌' : '明牌'} · ${pace === 'compact' ? '紧凑节奏' : '常规节奏'} · ${remind === 0 ? '关闭提醒' : `${remind}轮提醒`}`;
+    };
+
+    const advDetails = el.querySelector('#fd_arc_advanced');
+    advDetails?.addEventListener('toggle', () => {
+      arcAdvancedOpen = Boolean(advDetails.open);
+    });
+
+    for (const stepBtn of el.querySelectorAll('[data-fd-arc-step]')) {
+      stepBtn.addEventListener('click', () => {
+        focusMissingArcField(stepBtn.getAttribute('data-fd-arc-step'));
+      });
+    }
+
+    const pickerOverlay = el.querySelector('.fd-arc-picker-overlay');
+    pickerOverlay?.addEventListener('click', (e) => {
+      const target = e.target;
+      if (target === pickerOverlay) {
+        arcThemePickerOpen = false;
+        arcSkeletonPickerOpen = false;
+        arcBlueprintPickerOpen = false;
+        render();
+        return;
+      }
+      const pickerClose = target.closest?.('[data-fd-arc-picker-close]');
+      if (pickerClose) {
+        const kind = pickerClose.getAttribute('data-fd-arc-picker-close');
+        if (kind === 'theme') arcThemePickerOpen = false;
+        else if (kind === 'skeleton') arcSkeletonPickerOpen = false;
+        else if (kind === 'blueprint') arcBlueprintPickerOpen = false;
+        render();
+        return;
+      }
+      const familyBtn = target.closest?.('[data-fd-theme-family]');
+      if (familyBtn) {
+        arcThemeFamily = familyBtn.getAttribute('data-fd-theme-family') || 'all';
+        render();
+        return;
+      }
+      const blueprintTab = target.closest?.('[data-fd-blueprint-category]');
+      if (blueprintTab) {
+        arcBlueprintCategory = blueprintTab.getAttribute('data-fd-blueprint-category') || 'all';
+        render();
+        return;
+      }
+      const pickThemeBtn = target.closest?.('[data-fd-pick-theme]');
+      if (pickThemeBtn) {
+        const id = pickThemeBtn.getAttribute('data-fd-pick-theme');
+        const existing = launcherThemes.find((theme) => theme.id === id);
+        if (existing) {
+          if (launcherThemes.length <= 1) {
+            showToastMessage('至少保留 1 个题材');
+            return;
+          }
+          launcherThemes = launcherThemes.filter((theme) => theme.id !== id);
+          if (launcherThemes.length > 0 && !launcherThemes.some((theme) => theme.primary)) launcherThemes[0].primary = true;
+        } else {
+          launcherThemes = [...launcherThemes, { id, primary: launcherThemes.length === 0 }];
+        }
+        launcherError = '';
+        // 原位局部 DOM 切换：不重建微面板、不触碰搜索框焦点、0px 滚动/位置漂移。
+        const lexicon = arcLexicon(getRuntimeData());
+        const selMap = new Map(launcherThemes.map((t) => [t.id, t]));
+        for (const card of pickerOverlay.querySelectorAll('[data-fd-pick-theme]')) {
+          const cid = card.getAttribute('data-fd-pick-theme');
+          const picked = selMap.get(cid);
+          const isSel = Boolean(picked);
+          const isPri = picked?.primary === true;
+          card.classList?.toggle?.('fd-selected', isSel);
+          card.classList?.toggle?.('fd-primary', isPri);
+          card.setAttribute?.('aria-pressed', isSel ? 'true' : 'false');
+          const mark = card.querySelector('.fd-arc-theme-card-mark');
+          if (mark) {
+            mark.hidden = !isSel;
+            if (isSel) mark.textContent = isPri ? '★ 主核' : '✦ 已选';
+          }
+        }
+        const summaryEl = pickerOverlay.querySelector('#fd_arc_theme_picker_summary');
+        if (summaryEl) {
+          const primaryNames = launcherThemes.filter((t) => t.primary).map((t) => arcModuleOf(lexicon, t.id)?.name || t.id);
+          summaryEl.textContent = `已选 ${launcherThemes.length} 个${primaryNames.length ? ` · 主核：★ ${primaryNames.join('、')}` : ''}`;
+        }
+        syncArcLauncherLiveStatus();
+        return;
+      }
+      const skeletonBtn = target.closest?.('[data-fd-pick-skeleton]');
+      if (skeletonBtn) {
+        const id = skeletonBtn.getAttribute('data-fd-pick-skeleton');
+        const lexicon = arcLexicon(getRuntimeData());
+        const skeleton = arcSkeletonOf(lexicon, id);
+        if (!skeleton) return;
+        launcherSkeletonId = id;
+        const tones = endingToneOptions(lexicon);
+        if (skeleton.defaultEndingTone && tones.some((tone) => tone.id === skeleton.defaultEndingTone)) {
+          launcherEndingTone = skeleton.defaultEndingTone;
+        }
+        if (isSandboxSkeleton(skeleton)) {
+          const phases = (skeleton.beats || []).map((beat) => beat.phase).filter((phase) => ['P1', 'P2', 'P3', 'P4'].includes(phase));
+          launcherSandboxPhases = phases.length >= 2 ? phases.slice(0, 8) : ['P1', 'P2', 'P3', 'P4'];
+        }
+        launcherError = '';
+        // 原位局部切换选中态：保留覆盖层由用户点「✓ 完成选择」关闭，0px 跳动。
+        for (const card of pickerOverlay.querySelectorAll('[data-fd-pick-skeleton]')) {
+          const isSel = card.getAttribute('data-fd-pick-skeleton') === id;
+          card.classList?.toggle?.('fd-active', isSel);
+          card.setAttribute?.('aria-pressed', isSel ? 'true' : 'false');
+        }
+        const summaryEl = pickerOverlay.querySelector('#fd_arc_skeleton_picker_summary');
+        if (summaryEl) summaryEl.textContent = `已选：${skeleton.name || skeleton.title || skeleton.id}`;
+        syncArcLauncherLiveStatus();
+        return;
+      }
+      const blueprintBtn = target.closest?.('[data-fd-blueprint]');
+      if (blueprintBtn) {
+        const id = blueprintBtn.getAttribute('data-fd-blueprint');
+        const lexicon = arcLexicon(getRuntimeData());
+        const bp = (lexicon?.blueprints || []).find((item) => item.id === id);
+        if (!bp) return;
+        applyBlueprintToForm(bp, getGlobalSettings());
+        arcBlueprintPickerOpen = false;
+        render();
+      }
+    });
+
+    pickerOverlay?.addEventListener('input', (e) => {
+      if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) return;
+      if (e.target?.id === 'fd_arc_theme_search') {
+        arcThemeSearch = e.target.value;
+        debouncedArcThemeSearch();
+      }
+    });
+
     if (arcPane) {
       arcPane.addEventListener('click', (e) => {
         const target = e.target;
@@ -3617,7 +3946,19 @@ export function createMicroPanel({
           render();
           return;
         }
-        if (target.id === 'fd_arc_start') {
+        if (target.id === 'fd_arc_start' || target.closest?.('#fd_arc_start')) {
+          const missing = missingLauncherFields(getGlobalSettings());
+          if (missing.length > 0) {
+            showToastMessage(`请先完成：${missing.join('、')}`);
+            updateLauncherGate(el);
+            const firstField = !String(launcherGravity || '').trim()
+              ? 'gravity'
+              : (launcherThemes.length === 0 || !launcherThemes.some((t) => t.primary === true)
+                ? 'theme'
+                : 'skeleton');
+            focusMissingArcField(firstField);
+            return;
+          }
           handleStartArc();
           return;
         }
@@ -3754,7 +4095,7 @@ export function createMicroPanel({
             selectedBlueprintId = '';
             launcherError = '';
             launcherGravity = prev.arcGravity || '';
-            launcherThemes = (prev.selectedThemes || []).slice(0, 5).map((theme) => ({ id: theme.id, primary: theme.primary === true }));
+            launcherThemes = (prev.selectedThemes || []).map((theme) => ({ id: theme.id, primary: theme.primary === true }));
             launcherSkeletonId = prev.skeletonId || '';
             launcherEndingTone = prev.endingTone || '';
             launcherPaceMode = prev.paceMode || null;
@@ -3822,6 +4163,7 @@ export function createMicroPanel({
       }
       if (t.id === 'fd_arc_twist_enabled') {
         launcherTwistEnabled = Boolean(t.checked);
+        syncArcAdvancedSummary();
         return;
       }
       if (t.id === 'fd_arc_undercurrent_mode') {
@@ -3835,17 +4177,7 @@ export function createMicroPanel({
         }
       }
     });
-    // 题材搜索框输入后重绘会重建 DOM，重新聚焦并恢复光标。
-    if (arcThemePickerOpen) {
-      const search = el.querySelector('#fd_arc_theme_search');
-      if (search && document.activeElement !== search) {
-        search.focus?.({ preventScroll: true });
-        if (typeof search.setSelectionRange === 'function') {
-          const pos = search.value.length;
-          search.setSelectionRange(pos, pos);
-        }
-      }
-    }
+    // 废除无条件强制抢焦点回搜索框：仅当重绘前用户正在搜索框内输入时，由 restoreFocusState 恢复焦点。
     // ---------- 命运骰 Tab ----------
     el.querySelector('#fd_dice_auto_toggle')?.addEventListener('click', (e) => withButtonLock(e.currentTarget, async () => {
       await lifecycle.toggleDiceAutoEveryTurn();
@@ -4080,6 +4412,7 @@ export function createMicroPanel({
       return;
     }
     if (normalizeTab(tab)) rememberedTab = normalizeTab(tab);
+    hydrateLauncherDraftIfNeeded();
     isOpen = true;
     ensureEl();
     attachPositionObservers();
@@ -4091,6 +4424,7 @@ export function createMicroPanel({
   function open(anchorEl, tab) {
     if (anchorEl !== undefined) lastAnchorEl = anchorEl;
     if (normalizeTab(tab)) rememberedTab = normalizeTab(tab);
+    hydrateLauncherDraftIfNeeded();
     isOpen = true;
     ensureEl();
     attachPositionObservers();

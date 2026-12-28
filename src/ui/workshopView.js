@@ -4108,7 +4108,7 @@ export function createWorkshopView(options = {}) {
       }
       case 'slot-word-focus': {
         const input = boundRoot && boundRoot.querySelector ? boundRoot.querySelector('#fd_ws_slot_word_input') : null;
-        if (input && typeof input.focus === 'function') input.focus();
+        if (input && typeof input.focus === 'function') input.focus({ preventScroll: true });
         return;
       }
       case 'slot-word-cancel': state.slotWordInput = ''; state.slotWordEdit = -1; rerender(); return;

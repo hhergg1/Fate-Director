@@ -751,7 +751,8 @@ test('UI-V2-3 起幕表单：缺失闸门、主轴参考点选、题材多选、
     const panel = await openArcTab(ui);
     assert.ok(panel.querySelector('#fd_arc_gravity'), '核心主题输入框必须存在');
     assert.ok(panel.querySelector('#fd_arc_start'), '开始执导按钮必须存在');
-    assert.notEqual(panel.querySelector('#fd_arc_start').getAttribute('disabled'), null, '缺主题/题材/骨架时按钮必须禁用');
+    assert.equal(panel.querySelector('#fd_arc_start').getAttribute('aria-disabled'), 'true', '缺主题/题材/骨架时按钮必须标记 aria-disabled 且可点提示');
+    assert.ok(panel.querySelector('#fd_arc_start').classList.contains('is-incomplete'), '缺项时按钮必须带 .is-incomplete');
     assert.match(panel.querySelector('#fd_arc_missing_hint').textContent, /核心主题/);
     assert.equal(panel.querySelector('.fd-mode-badge'), null, '不得保留 AI 模式切换徽章');
     assert.equal(/AI 编剧|AI编剧/.test(panel.textContent), false);
@@ -782,7 +783,7 @@ test('UI-V2-3 起幕表单：缺失闸门、主轴参考点选、题材多选、
     click(panel, second);
     const afterTwo = panel.querySelectorAll('.fd-arc-theme-chip');
     assert.equal(afterTwo.length, 2);
-    assert.match(afterTwo[0].textContent, /M01/);
+    assert.ok(afterTwo[0].querySelector('[data-fd-arc-theme-star="M01"]'), '第 1 个题材芯片应为 M01（不裸露 ID 文案）');
     assert.ok(afterTwo[0].classList.contains('fd-primary'), '第 1 个题材自动带 ★ 主核');
     // 切主核
     const secondId = second.getAttribute('data-fd-pick-theme');
@@ -796,16 +797,17 @@ test('UI-V2-3 起幕表单：缺失闸门、主轴参考点选、题材多选、
     click(panel, '#fd_arc_blueprints_open');
     assert.ok(panel.querySelector('#fd_arc_blueprint_picker'));
     click(panel, '[data-fd-blueprint="bp_01"]');
-    assert.ok(panel.querySelector('.fd-arc-theme-chip').textContent.includes('M11'), '蓝图必须预填主题题材');
+    assert.ok(panel.querySelector('[data-fd-arc-theme-star="M11"]'), '蓝图必须预填主题题材');
     assert.match(panel.querySelector('.fd-arc-skeleton-selected').textContent, /慢火渐进潮汐|slow_tide/);
-    assert.equal(panel.querySelector('#fd_arc_apply_blueprint').getAttribute('disabled'), null, '点击蓝图后预填按钮应可用');
-    click(panel, '#fd_arc_apply_blueprint');
-    assert.equal(panel.querySelector('#fd_arc_blueprint_picker'), null, '预填后蓝图弹层应关闭');
+    assert.equal(panel.querySelector('#fd_arc_blueprint_picker'), null, '点击蓝图预填后蓝图覆盖层应关闭');
 
-    // 骨架选择与自由积木 2-8 节
+    // 骨架选择与自由积木 2-8 节（独立覆盖层：点选后由「完成」收起，避免底层塌缩跳动）
     click(panel, '#fd_arc_skeleton_picker_open');
     assert.ok(panel.querySelectorAll('[data-fd-pick-skeleton]').length === 10, '必须展示 10 套结构骨架');
     click(panel, '[data-fd-pick-skeleton="sk_sandbox"]');
+    assert.ok(panel.querySelector('#fd_arc_skeleton_picker'), '点选骨架后覆盖层保持打开等待确认');
+    click(panel, '[data-fd-arc-picker-close="skeleton"]');
+    assert.equal(panel.querySelector('#fd_arc_skeleton_picker'), null, '点完成关闭骨架覆盖层');
     assert.equal(panel.querySelectorAll('[data-fd-sandbox-phase]').length, 4, '自由积木默认 4 节');
     click(panel, '#fd_sandbox_add');
     assert.equal(panel.querySelectorAll('[data-fd-sandbox-phase]').length, 5);
@@ -814,11 +816,12 @@ test('UI-V2-3 起幕表单：缺失闸门、主轴参考点选、题材多选、
     // 固定骨架
     click(panel, '#fd_arc_skeleton_picker_open');
     click(panel, '[data-fd-pick-skeleton="sk_classic_4"]');
+    click(panel, '[data-fd-arc-picker-close="skeleton"]');
     assert.ok(panel.querySelector('.fd-arc-skeleton-selected').textContent.includes('经典起承转合'));
     assert.equal(panel.querySelector('#fd_arc_sandbox_editor'), null);
 
     // 填写完整后开始
-    assert.equal(panel.querySelector('#fd_arc_start').getAttribute('disabled'), null, '条件齐备后按钮必须启用');
+    assert.equal(panel.querySelector('#fd_arc_start').getAttribute('aria-disabled'), 'false', '条件齐备后按钮必须就绪');
     click(panel, '#fd_arc_start');
     assert.ok(ui.cs.activeArc, '开始执导后必须起幕');
     assert.equal(ui.cs.activeArc.skeletonId, 'sk_classic_4');

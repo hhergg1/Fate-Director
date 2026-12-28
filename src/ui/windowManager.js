@@ -9,10 +9,17 @@
 export const WINDOW_GEOMETRY_STORAGE_KEY = 'fw_win_geo_v1';
 export const WINDOW_GEOMETRY_DESKTOP_BREAKPOINT = 769;
 export const WINDOW_LAYER_BASE = Object.freeze({
-  // 快捷浮窗必须在 workbench 蒙层之下；工作台 >=10000；编辑器永远最高。
-  float: 9980,
+  // 快捷浮窗基准与 CSS --fd-z-panel (9990) 对齐，上限 9994 严守在 popover (9995) 之下；
+  // 工作台 >=10000；编辑器永远最高。
+  float: 9990,
   workbench: 10000,
   editor: 10020,
+});
+
+const WINDOW_LAYER_SPAN = Object.freeze({
+  float: 4,
+  workbench: 19,
+  editor: 19,
 });
 
 function toFiniteNumber(value, fallback = 0) {
@@ -171,14 +178,16 @@ function layerBucket(layer) {
 
 function nextLayerZ(layer) {
   const key = layerBucket(layer);
+  const span = WINDOW_LAYER_SPAN[key] ?? 19;
   const highest = LAYER_STACKS[key].reduce((max, entry) => Math.max(max, Number(entry?.z) || 0), WINDOW_LAYER_BASE[key]);
-  return Math.min(WINDOW_LAYER_BASE[key] + 19, highest + 1);
+  return Math.min(WINDOW_LAYER_BASE[key] + span, highest + 1);
 }
 
 function orderLayer(layer, topEntry = null) {
   const key = layerBucket(layer);
   const stack = LAYER_STACKS[key];
   const base = WINDOW_LAYER_BASE[key];
+  const span = WINDOW_LAYER_SPAN[key] ?? 19;
   if (!topEntry) return;
   if (!stack.includes(topEntry)) stack.push(topEntry);
   const others = stack.filter((entry) => entry !== topEntry);
@@ -187,17 +196,17 @@ function orderLayer(layer, topEntry = null) {
   // 已经严格位于同层最上方时，不重复抬升。
   if (topZ > highestOther && others.every((entry) => (Number(entry?.z) || 0) < topZ)) return;
   // 正常情况只给置顶窗口分配一个更高的 z，保留其它窗口原值（避免每次重绘整体降层）。
-  if (highestOther < base + 19) {
+  if (highestOther < base + span) {
     try { topEntry.setZ?.(highestOther + 1); } catch { /* ignore */ }
     return;
   }
-  // 19 个档位耗尽时才压缩重排：仍保证本次窗口严格最高，且所有浮窗低于工作台。
+  // 档位耗尽时压缩重排：仍保证本次窗口严格最高，且严格不超过本层封顶。
   const ordered = stack.slice().sort((a, b) => (Number(a?.z) || 0) - (Number(b?.z) || 0));
   const index = ordered.indexOf(topEntry);
   if (index >= 0) ordered.splice(index, 1);
   ordered.push(topEntry);
   ordered.forEach((entry, slot) => {
-    try { entry?.setZ?.(base + slot + 1); } catch { /* ignore */ }
+    try { entry?.setZ?.(Math.min(base + span, base + slot + 1)); } catch { /* ignore */ }
   });
 }
 
@@ -247,6 +256,7 @@ export function attachDesktopWindow(options = {}) {
     resizable = true,
     nonBlocking = false,
     onReset = null,
+    onExitDesktop = null,
     layer = null,
     storage = null,
     win: injectedWin = null,
@@ -720,8 +730,12 @@ export function attachDesktopWindow(options = {}) {
   function refresh() {
     if (destroyed) return;
     if (!isDesktopViewport()) {
+      const wasActive = active;
       if (active) cleanupActive();
       else clearMobileInlineGeometry();
+      if (wasActive && typeof onExitDesktop === 'function') {
+        try { onExitDesktop(); } catch { /* ignore */ }
+      }
       return;
     }
     if (!active) {
