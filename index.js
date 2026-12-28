@@ -1,5 +1,6 @@
 import { getChatState, getGlobalSettings, saveChatState, saveGlobalSettings } from './src/storage.js';
 import { resetEphemeralState, invalidateChatStateCache } from './src/core/store.js';
+import { createSwipeDeletePersister } from './src/core/swipeDeletePersister.js';
 import { getMergedRuntimeData, loadBaseData } from './src/dataLoader.js';
 import { getMergedDailyLexicon, getMergedStoryLexicon } from './src/core/lexiconRegistry.js';
 import { probeContext } from './src/contextProbe.js';
@@ -53,6 +54,12 @@ function createHostProxy() {
 }
 
 const host = createHostProxy();
+const swipeDeletePersister = createSwipeDeletePersister({
+  persist: () => saveChatState(host),
+  resolveChatId: () => host.getContext?.()?.chatId,
+  debounceMs: 32,
+  onError: (err) => reportError('index.messageSwipeDeleted.persist', err),
+});
 let baseData = null;
 let runtimeData = null;
 let liveInlineRoll = null;
@@ -179,6 +186,9 @@ const lifecycle = createLifecycleController({
   getBaseData: () => baseData,
   onStateUpdated: refreshUI,
   onLivePulse: () => statusBadge?.triggerPulse(),
+  onSwipeDeletedPersist: (targetHost) => {
+    swipeDeletePersister.request(targetHost?.getContext?.()?.chatId);
+  },
 });
 
 /**
@@ -665,6 +675,9 @@ async function initFateDirector() {
 
     if (event_types.CHAT_CHANGED) {
       eventSource.on(event_types.CHAT_CHANGED, () => {
+        // P1-7：旧聊天尚未开始的延迟落盘必须丢弃；已飞行中的保存让其自然结束，
+        // 单飞队列会等它结算后再处理新聊天的保存请求。
+        swipeDeletePersister.cancelPending();
         // P2-13：先落盘原聊天尚未触发的防抖草稿，再清理/关闭任何上下文。
         try { handPopover?.flushDrafts?.(); } catch (err) { reportError('chat_changed.flushHandDraft', err); }
         try { arcReviewModal?.flushDrafts?.(); } catch (err) { reportError('chat_changed.flushArcReviewDraft', err); }

@@ -53,6 +53,7 @@ export function createLifecycleController({
   getBaseData = null,
   onStateUpdated = null,
   onLivePulse = null,
+  onSwipeDeletedPersist = null,
 }) {
   let lastTurnReportMemory = null;
   let turnHistory = null;
@@ -1093,7 +1094,13 @@ export function createLifecycleController({
     ) || nonHistoryChanged;
 
     if (changed || nonHistoryChanged) {
-      saveChatState(host);
+      // P1-7：入口可注入单飞防抖落盘器，把批量删除风暴的 saveMetadata 合并；
+      // 独立控制器/旧调用不传时仍保持同步立即保存，兼容既有单测与语义。
+      if (typeof onSwipeDeletedPersist === 'function') {
+        onSwipeDeletedPersist(host);
+      } else {
+        saveChatState(host);
+      }
     }
     return getLastTurnReport();
   }
