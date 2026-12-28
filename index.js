@@ -181,6 +181,19 @@ const lifecycle = createLifecycleController({
   onLivePulse: () => statusBadge?.triggerPulse(),
 });
 
+/**
+ * MESSAGE_SWIPE_DELETED 的测试入口：重新计算当前分支并仅在有变化时持久化。
+ * 默认使用模块级 lifecycle；测试可注入隔离的 controller。
+ */
+export function handleMessageSwipeDeleted(payload, controller = lifecycle) {
+  try {
+    return controller.reconcileAfterSwipeDeleted(payload);
+  } catch (err) {
+    reportError('index.messageSwipeDeleted', err);
+    return null;
+  }
+}
+
 // Register interceptor synchronously so SillyTavern always resolves manifest.generate_interceptor
 globalThis.fateDirectorInterceptor = async function fateDirectorInterceptor(chat, contextSize, abort, type) {
   try {
@@ -734,6 +747,29 @@ async function initFateDirector() {
           onRefresh: refreshUI,
         });
         refreshUI();
+      });
+    }
+
+    if (event_types.MESSAGE_SWIPE_DELETED) {
+      eventSource.on(event_types.MESSAGE_SWIPE_DELETED, (eventData) => {
+        handleMessageSwipeDeleted(eventData);
+        const msgId = Number(eventData?.messageId);
+        const syncBadge = () => {
+          if (!Number.isInteger(msgId) || msgId < 0) return;
+          renderBadgeForMessageId(msgId, {
+            host,
+            globalSettings: getGlobalSettings(host),
+            chatState: getChatState(host),
+            onRefresh: refreshUI,
+          });
+        };
+        syncBadge();
+        refreshUI();
+        // 原生删除 swipe 后会重渲染当前楼层，晚一拍同步角标与控制条。
+        setTimeout(() => {
+          syncBadge();
+          refreshUI();
+        }, 80);
       });
     }
 

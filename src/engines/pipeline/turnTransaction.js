@@ -241,12 +241,56 @@ function snapshotSubset(source, keys) {
   return out;
 }
 
+const SWIPE_CALIBRATION_DROP_KEYS = [
+  ...HISTORY_SNAPSHOT_KEYS,
+  'rawCue', 'deliveryCheck', 'contrastId', 'seedId', 'valveMode', 'eventDieTarget',
+  'storyHandSummary', 'dailySummary',
+];
+
+/**
+ * Swipe 删除只改当前分支正文/快照，不改楼层索引。旧 history 可能仍指向已删除分支
+ * 的指纹与快照，必须按当前分支重建，不能保留旧 branch 的 cue/身份戳。
+ */
+function calibrateSwipeHistoryEntry(entry, fp, msgIndex, currentSnapshot) {
+  const next = {
+    ...entry,
+    msgIndex,
+    msgKey: fp.key,
+    msgContentHash: fp.contentHash,
+    msgStrong: fp.strong,
+    msgRole: fp.role,
+  };
+  for (const key of SWIPE_CALIBRATION_DROP_KEYS) delete next[key];
+  const compact = snapshotSubset(currentSnapshot, HISTORY_SNAPSHOT_KEYS);
+  Object.assign(next, compact);
+  if (Object.keys(compact).length > 0) {
+    const cue = typeof compact.brief === 'string' ? compact.brief : '';
+    next.status = 'injected';
+    next.title = compact.title || '';
+    next.rawCue = cue;
+    next.charCount = cue.length;
+    next.deliveryCheck = null;
+  } else {
+    next.status = 'skipped_prob';
+    next.title = '未触发';
+    next.rawCue = '';
+    next.charCount = 0;
+    next.deliveryCheck = null;
+  }
+  for (const key of Object.keys(next)) {
+    if (next[key] === undefined) delete next[key];
+  }
+  return next;
+}
+
 /**
  * 删除消息后的历史重定位：
  * - 带 msgKey 的条目按稳定身份（或弱内容指纹）重定位；
  * - 旧无指纹条目优先用楼层注入快照（msg.extra.fate_director 的紧凑字段）匹配；
  * - 仍无法匹配时保守处理：末条删除出界者丢弃、原位编辑者保留原索引；
  *   若同索引已被其他条目的稳定身份占据，则视为旧条目对应消息已删除而丢弃。
+ * - options.swipeDelete = { messageId, swipeId, newSwipeId }：原生 swipe 删除不移动楼层，
+ *   仅校准被删消息所在楼层的历史指纹/快照，其他楼层保持不变。
  */
 export function reconcileHistoryAfterDelete(history, chat, options = {}) {
   const list = Array.isArray(history) ? history : [];
@@ -254,6 +298,22 @@ export function reconcileHistoryAfterDelete(history, chat, options = {}) {
   const maxItems = Number.isFinite(Number(options.maxItems)) ? Math.max(1, Math.floor(Number(options.maxItems))) : 30;
   const fingerprints = messages.map((msg) => computeMessageFingerprint(msg));
   const snapshots = messages.map((msg) => readFloorSnapshot(msg));
+  const swipeRequested = options.swipeDelete !== undefined && options.swipeDelete !== null;
+  const swipeMessageId = Number(options.swipeDelete?.messageId);
+  const swipeIndex = swipeRequested && Number.isInteger(swipeMessageId)
+    && swipeMessageId >= 0 && swipeMessageId < messages.length
+    ? swipeMessageId
+    : -1;
+  if (swipeRequested && swipeIndex < 0) {
+    return {
+      entries: list.slice(),
+      matches: [],
+      removed: 0,
+      changed: false,
+      swipe: { index: -1, hadEntries: false, branchChanged: false, calibrated: false },
+    };
+  }
+  const swipeMode = swipeIndex >= 0;
   const indexOfEntry = (entry) => {
     const n = Number(entry?.msgIndex);
     return Number.isFinite(n) ? Math.floor(n) : -1;
@@ -266,6 +326,15 @@ export function reconcileHistoryAfterDelete(history, chat, options = {}) {
   // Pass 1：稳定身份 key。
   for (let i = 0; i < list.length; i++) {
     const entry = list[i];
+    // Swipe 删除不移动楼层：受影响楼层的所有历史条目都留在原楼层，随后统一校准。
+    if (swipeMode && indexOfEntry(entry) === swipeIndex) {
+      const targetFp = fingerprints[swipeIndex];
+      const entryRole = entry?.msgRole || '';
+      if (entryRole ? entryRole === targetFp.role : targetFp.role === 'a') {
+        resolved[i] = { newIndex: swipeIndex, match: 'swipe-floor' };
+        continue;
+      }
+    }
     const key = entry?.msgKey;
     if (!key) continue;
     const oldIndex = indexOfEntry(entry);
@@ -355,6 +424,37 @@ export function reconcileHistoryAfterDelete(history, chat, options = {}) {
   const entries = [];
   const matches = [];
   let removed = 0;
+  let swipeAffectedEntries = 0;
+  let swipeBranchChanged = false;
+  let swipeCalibratedChanged = false;
+  const swipeEntryCurrent = new Array(list.length).fill(false);
+  const swipeCurrentSnapshot = swipeMode ? snapshots[swipeIndex] : null;
+  const swipeCurrentSubset = swipeMode
+    ? snapshotSubset(swipeCurrentSnapshot, HISTORY_SNAPSHOT_KEYS)
+    : {};
+  const swipeCurrentSubsetJson = swipeMode ? stableStringifyForReconcile(swipeCurrentSubset) : '';
+  if (swipeMode) {
+    for (let i = 0; i < list.length; i++) {
+      const entry = list[i];
+      if (indexOfEntry(entry) !== swipeIndex) continue;
+      const targetFp = fingerprints[swipeIndex];
+      const entryRole = entry?.msgRole || '';
+      if (!(entryRole ? entryRole === targetFp.role : targetFp.role === 'a')) continue;
+      swipeAffectedEntries++;
+      const entrySubsetJson = stableStringifyForReconcile(snapshotSubset(entry, HISTORY_SNAPSHOT_KEYS));
+      const identityCurrent = entry?.msgKey === targetFp.key
+        && entry?.msgContentHash === targetFp.contentHash
+        && entry?.msgStrong === targetFp.strong
+        && entry?.msgRole === targetFp.role;
+      const subsetCurrent = entrySubsetJson === swipeCurrentSubsetJson;
+      if (entry?.msgKey && identityCurrent && subsetCurrent) swipeEntryCurrent[i] = true;
+      // 旧无指纹条目只能用快照判断分支是否变化；已有指纹则必须身份与快照同时一致。
+      const branchUnchanged = entry?.msgKey
+        ? identityCurrent && subsetCurrent
+        : subsetCurrent;
+      if (!branchUnchanged) swipeBranchChanged = true;
+    }
+  }
   for (let i = 0; i < list.length; i++) {
     const entry = list[i];
     const r = resolved[i];
@@ -363,14 +463,24 @@ export function reconcileHistoryAfterDelete(history, chat, options = {}) {
       continue;
     }
     const fp = fingerprints[r.newIndex];
-    entries.push({
+    let nextEntry = {
       ...entry,
       msgIndex: r.newIndex,
       msgKey: entry.msgKey || fp.key,
       msgContentHash: fp.contentHash,
       msgStrong: fp.strong,
       msgRole: fp.role,
-    });
+    };
+    if (swipeMode && r.newIndex === swipeIndex && !swipeEntryCurrent[i]) {
+      nextEntry = calibrateSwipeHistoryEntry(entry, fp, swipeIndex, swipeCurrentSnapshot);
+      if (stableStringifyForReconcile(nextEntry) !== stableStringifyForReconcile(entry)) {
+        swipeCalibratedChanged = true;
+      }
+    } else if (swipeMode) {
+      // Swipe 删除不改变任何楼层索引：非受影响楼层以及已匹配当前分支的条目必须保持原样。
+      nextEntry = entry;
+    }
+    entries.push(nextEntry);
     matches.push({ oldIndex: indexOfEntry(entry), newIndex: r.newIndex, match: r.match });
   }
   const trimmed = entries.length > maxItems ? entries.slice(entries.length - maxItems) : entries;
@@ -379,8 +489,23 @@ export function reconcileHistoryAfterDelete(history, chat, options = {}) {
     const newIndex = r && r.newIndex >= 0 && r.newIndex < messages.length ? r.newIndex : -1;
     return newIndex !== indexOfEntry(entry);
   });
-  const changed = indexChanged || entries.length !== list.length || trimmed.length !== list.length;
-  return { entries: trimmed, matches, removed: removed + (entries.length - trimmed.length), changed };
+  const changed = indexChanged || entries.length !== list.length || trimmed.length !== list.length
+    || swipeCalibratedChanged;
+  const result = {
+    entries: trimmed,
+    matches,
+    removed: removed + (entries.length - trimmed.length),
+    changed,
+  };
+  if (swipeMode) {
+    result.swipe = {
+      index: swipeIndex,
+      hadEntries: swipeAffectedEntries > 0,
+      branchChanged: swipeBranchChanged,
+      calibrated: swipeCalibratedChanged,
+    };
+  }
+  return result;
 }
 
 function extractTextFromMessageContent(content) {

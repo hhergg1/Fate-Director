@@ -1,5 +1,11 @@
 /** 生命周期控制器（v3）：只负责编排；规划/事务/故事链分别委托 engines/pipeline 与 engines/arc。 */
-import { getGlobalSettings, getChatState, saveChatState, saveGlobalSettings } from './storage.js';
+import {
+  getGlobalSettings,
+  getChatState,
+  saveChatState,
+  saveGlobalSettings,
+  readFloorSnapshot,
+} from './storage.js';
 import { probeContext, simpleHash } from './contextProbe.js';
 import { stripInlineRoll } from './inlineRollParser.js';
 import { registerDiceRuntimeProvider } from './diceEngine.js';
@@ -10,6 +16,13 @@ import {
   hydrateArcState,
   setArcPaused as setArcPausedState,
 } from './storyArcEngine.js';
+import { ARC_MANUAL_OVERRIDES } from './core/schema.js';
+import {
+  resolveArcSubState,
+  STORY_RECENT_VECTOR_MAX,
+  STORY_USED_WORD_MAX,
+  STORY_VECTOR_CYCLE_MAX,
+} from './engines/arc/arcWeave.js';
 import { runDecisionPipeline } from './engines/pipeline/decisionPipeline.js';
 import {
   createTurnTransactionManager,
@@ -878,6 +891,121 @@ export function createLifecycleController({
     return -1;
   }
 
+  /** 删楼/换分支后按当前 user 消息重绑锁与去重记忆；返回是否发生实际变化。 */
+  function rebindTurnMemoryAfterFloorChange(chatState, chat, maxShift) {
+    let changed = false;
+    const probe = probeContext(host);
+    const currentHash = probe.lastUserHash || '';
+    const currentUserIndex = probe.lastUserIndex;
+    if (chatState.lastTurnLock) {
+      const lockHash = chatState.lastTurnLock.userHash || '';
+      if (currentHash && lockHash !== currentHash) {
+        const lockUserIndex = findChatUserIndexByHash(chat, lockHash, maxShift);
+        if (lockUserIndex >= 0 && lockUserIndex === currentUserIndex) {
+          chatState.lastTurnLock = { ...chatState.lastTurnLock, userHash: currentHash };
+        } else {
+          chatState.lastTurnLock = null;
+        }
+        changed = true;
+      }
+    }
+    if (turnHistory) {
+      const historyHash = turnHistory.userHash || '';
+      if (currentHash && historyHash !== currentHash) {
+        const historyUserIndex = findChatUserIndexByHash(chat, historyHash, maxShift);
+        if (historyUserIndex >= 0 && historyUserIndex === currentUserIndex) {
+          turnHistory = { ...turnHistory, userHash: currentHash };
+        } else {
+          turnHistory = null;
+        }
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * 用当前已提交历史同步 lastTurnReport 与内存报告；返回是否发生实际变化。
+   * 仅写入不超过硬预算的恢复报告。
+   */
+  function syncLastTurnReportFromHistory(chatState, entries, { clearWhenEmpty = false } = {}) {
+    const beforeMemory = lastTurnReportMemory;
+    const beforeState = chatState.lastTurnReport;
+    if (entries.length > 0) {
+      const latest = entries[entries.length - 1];
+      const report = enforceReportHardLimit(reportFromHistoryEntry(latest), REPORT_HARD_MAX_BYTES);
+      lastTurnReportMemory = report;
+      chatState.lastTurnReport = report;
+      return JSON.stringify(report) !== JSON.stringify(beforeState)
+        || JSON.stringify(report) !== JSON.stringify(beforeMemory);
+    }
+    if (!clearWhenEmpty) return false;
+    const changed = beforeMemory != null || beforeState != null;
+    lastTurnReportMemory = null;
+    chatState.lastTurnReport = null;
+    return changed;
+  }
+
+  /**
+   * 用当前 activeArc 的提交后状态构造安全的「前态」楼层快照。
+   * 紧凑楼层快照不含旧手牌/完整回滚字段，因此不能恢复被删分支的原快照；
+   * 这里丢弃旧 rolledHand 与旧前态，避免后续回滚到已不存在的分支。
+   */
+  function buildSafeArcFloorSnapshot(activeArc, mesId) {
+    const numericMesId = Number(mesId);
+    if (!activeArc || typeof activeArc !== 'object' || !Number.isFinite(numericMesId)) return null;
+    const beats = Array.isArray(activeArc.beats) ? activeArc.beats : [];
+    const stageMax = Math.max(0, (beats.length || 1) - 1);
+    const stage = Math.min(stageMax, Math.max(0, Math.floor(Number(activeArc.stageIndex) || 0)));
+    const beat = beats[stage] || {};
+    const asArray = (value) => (Array.isArray(value) ? value : []);
+    const manualOverride = ARC_MANUAL_OVERRIDES.includes(activeArc.manualRestOverride)
+      ? activeArc.manualRestOverride
+      : null;
+    return {
+      mesId: Math.max(0, Math.floor(numericMesId)),
+      preStageIndex: stage,
+      preTurnsInBeat: Math.max(0, Math.floor(Number(activeArc.turnsInBeat) || 0)),
+      preNextRemindTurn: activeArc.nextRemindTurn == null
+        ? null
+        : Math.max(0, Math.floor(Number(activeArc.nextRemindTurn) || 0)),
+      preSubState: resolveArcSubState(activeArc),
+      prePivotArmed: activeArc.pivotArmed === true,
+      preManualRestOverride: manualOverride,
+      preTwistSeeded: activeArc.twist?.seeded === true,
+      preTwistTriggered: activeArc.twist?.triggered === true,
+      preStarvation: { ...(activeArc.starvation && typeof activeArc.starvation === 'object' ? activeArc.starvation : {}) },
+      preRecentVectorIds: [...asArray(activeArc.recentVectorIds)].slice(0, STORY_RECENT_VECTOR_MAX),
+      preBeatFocusNote: String(beat.beatFocusNote || '').slice(0, 120),
+      preTotalTurnsSpent: Math.max(0, Math.floor(Number(activeArc.totalTurnsSpent) || 0)),
+      preUsedWordIds: [...asArray(activeArc.usedWordIds)].slice(-STORY_USED_WORD_MAX),
+      preUsedVectorCycle: [...asArray(activeArc.usedVectorCycle)].slice(0, STORY_VECTOR_CYCLE_MAX),
+      rolledHand: null,
+    };
+  }
+
+  /**
+   * 当 lastFloorSnapshot.mesId 指向被删除 swipe 的楼层且分支可能变化时：
+   * 新当前楼层仍有紧凑楼层快照 -> 重建安全前态快照；否则清空，避免沿用已删分支状态。
+   */
+  function reconcileArcFloorSnapshotAfterSwipe(chatState, swipeIndex, currentMessage, branchAffected) {
+    if (!branchAffected) return false;
+    const activeArc = chatState.activeArc;
+    const snapshot = activeArc?.lastFloorSnapshot;
+    if (!activeArc || !snapshot || typeof snapshot !== 'object') return false;
+    const mesId = Number(snapshot.mesId);
+    if (!Number.isFinite(mesId) || Math.floor(mesId) !== swipeIndex) return false;
+    const currentFloorSnapshot = readFloorSnapshot(currentMessage);
+    const hasCurrentFloorSnapshot = Boolean(
+      currentFloorSnapshot && typeof currentFloorSnapshot === 'object'
+      && Object.keys(currentFloorSnapshot).length > 0,
+    );
+    const nextSnapshot = hasCurrentFloorSnapshot ? buildSafeArcFloorSnapshot(activeArc, swipeIndex) : null;
+    if (JSON.stringify(nextSnapshot) === JSON.stringify(snapshot)) return false;
+    activeArc.lastFloorSnapshot = nextSnapshot;
+    return true;
+  }
+
   /**
    * 删除楼层后：
    * 1) 历史条目按消息指纹 / 楼层快照重定位，后续楼层 msgIndex 准确平移（旧无指纹历史用快照兜底）；
@@ -892,9 +1020,6 @@ export function createLifecycleController({
     const { entries, matches, changed } = reconcileHistoryAfterDelete(history, chat, { maxItems: 30 });
     chatState.history = entries;
 
-    const probe = probeContext(host);
-    const currentHash = probe.lastUserHash || '';
-    const currentUserIndex = probe.lastUserIndex;
     // 删楼数量上界：旧最大楼层索引相对当前楼层数的溢出 + 已重定位条目的索引前移量。
     const oldMaxIndex = history.reduce((max, entry) => {
       const n = Number(entry?.msgIndex);
@@ -903,28 +1028,7 @@ export function createLifecycleController({
     const shiftFromMatches = (Array.isArray(matches) ? matches : [])
       .reduce((max, m) => Math.max(max, (Number(m.oldIndex) || 0) - (Number(m.newIndex) || 0)), 0);
     const maxShift = Math.max(0, oldMaxIndex - (chat.length - 1), shiftFromMatches);
-    if (chatState.lastTurnLock) {
-      const lockHash = chatState.lastTurnLock.userHash || '';
-      if (currentHash && lockHash !== currentHash) {
-        const lockUserIndex = findChatUserIndexByHash(chat, lockHash, maxShift);
-        if (lockUserIndex >= 0 && lockUserIndex === currentUserIndex) {
-          chatState.lastTurnLock = { ...chatState.lastTurnLock, userHash: currentHash };
-        } else {
-          chatState.lastTurnLock = null;
-        }
-      }
-    }
-    if (turnHistory) {
-      const historyHash = turnHistory.userHash || '';
-      if (currentHash && historyHash !== currentHash) {
-        const historyUserIndex = findChatUserIndexByHash(chat, historyHash, maxShift);
-        if (historyUserIndex >= 0 && historyUserIndex === currentUserIndex) {
-          turnHistory = { ...turnHistory, userHash: currentHash };
-        } else {
-          turnHistory = null;
-        }
-      }
-    }
+    rebindTurnMemoryAfterFloorChange(chatState, chat, maxShift);
 
     if (entries.length > 0) {
       const latest = entries[entries.length - 1];
@@ -937,6 +1041,58 @@ export function createLifecycleController({
     }
     if (changed || entries.length > 0) {
       // 删楼后立即持久化重映射结果，避免再次打开聊天时仍指向旧楼层。
+      saveChatState(host);
+    }
+    return getLastTurnReport();
+  }
+
+  /**
+   * 原生 MESSAGE_SWIPE_DELETED 后校准 Fate 状态：
+   * - history 仍由 reconcileHistoryAfterDelete 统一重定位/校准，可按被删分支重建当前分支指纹与快照；
+   * - lastFloorSnapshot 仅在 mesId 命中且当前分支可能变化时重建安全前态或清空；
+   * - lastTurnReport 仅在报告属于受影响楼层时按最新历史重建/清理；
+   * - 只有实际发生变化才调用 saveChatState(host)（单次），重复调用幂等。
+   */
+  function reconcileAfterSwipeDeleted(payload) {
+    const chatState = getChatState(host);
+    const chat = Array.isArray(host?.chat) ? host.chat : [];
+    const messageId = Number(payload?.messageId);
+    if (!Number.isInteger(messageId) || messageId < 0 || messageId >= chat.length) {
+      return getLastTurnReport();
+    }
+    const history = Array.isArray(chatState.history) ? chatState.history : [];
+    const oldLatestFloor = history.reduce((max, entry) => {
+      const n = Number(entry?.msgIndex);
+      return Number.isFinite(n) ? Math.max(max, Math.floor(n)) : max;
+    }, -1);
+    const { entries, changed, swipe } = reconcileHistoryAfterDelete(history, chat, {
+      maxItems: 30,
+      swipeDelete: payload,
+    });
+    chatState.history = entries;
+
+    // Swipe 删除不移动楼层；若受影响的是当前 user 消息且正文切换，则锁/去重记忆失配即清理。
+    let nonHistoryChanged = rebindTurnMemoryAfterFloorChange(chatState, chat, 0);
+
+    const report = chatState.lastTurnReport;
+    let reportAffected = false;
+    if (report && typeof report === 'object') {
+      const reportFloor = Number(report.floorIndex);
+      reportAffected = Number.isFinite(reportFloor)
+        ? Math.floor(reportFloor) === messageId
+        : oldLatestFloor === messageId;
+    }
+    const branchAffected = !swipe?.hadEntries || swipe?.branchChanged === true;
+    if (reportAffected && branchAffected) {
+      nonHistoryChanged = syncLastTurnReportFromHistory(chatState, entries, { clearWhenEmpty: true })
+        || nonHistoryChanged;
+    }
+
+    nonHistoryChanged = reconcileArcFloorSnapshotAfterSwipe(
+      chatState, messageId, chat[messageId], branchAffected,
+    ) || nonHistoryChanged;
+
+    if (changed || nonHistoryChanged) {
       saveChatState(host);
     }
     return getLastTurnReport();
@@ -961,7 +1117,7 @@ export function createLifecycleController({
     getForceNextTrigger, setForceNextTrigger, toggleForceNextTrigger,
     getLastTurnReport, stageNextCue, discardStagedCue, toggleSkipNextTurn, rerollForSwipe,
     checkArcTimelineDrift, rollbackArcToLatestFloor, dismissArcDrift,
-    reconcileAfterMessageDeleted, getInFlightTurn,
+    reconcileAfterMessageDeleted, reconcileAfterSwipeDeleted, getInFlightTurn,
     resetTurnMemory, resetTransient,
     getTransactionState: () => turn.getTransactionState(),
     clearAllExtensionPrompts: () => clearPromptsForDisabled('disabled'),
