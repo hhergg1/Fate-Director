@@ -44,6 +44,7 @@ import {
 } from '../diceEngine.js';
 import { applyTheme } from './themeManager.js';
 import { createWorkshopView } from './workshopView.js';
+import { loadWorkshopPrefs, updateWorkshopPrefs } from './workshopV2Prefs.js';
 import {
   createFocusTrap,
   escapeHtml,
@@ -365,6 +366,7 @@ export function createWorkbenchModal({
   let editorWindowEl = null;
   let activeHub = 'rules';
   let activeSubTab = 'studio';
+  let wbRailExpanded = loadWorkshopPrefs().railExpanded === true;
   let focusCard = null;
   // 新创意工坊视图（状态跨 workbench 重绘保留；工作台关闭时清理编辑/试演浮层）。
   let workshopView = null;
@@ -537,12 +539,28 @@ const CARD_RENDER_ALL_LIMIT = 600;
       ensureModuleWeight,
       commit: (opts = {}) => commitWorkbench(opts),
       rerender: () => render(),
+      renderLegacyPane: (pane) => (pane === 'cards'
+        ? renderCardsPane(getGlobalSettings(), getChatState(), getRuntimeData())
+        : ''),
+      renderDicePane: (gs, runtimeData) => renderDicePane(gs, runtimeData),
       scrollTop: (value) => {
         const pane = backdrop?.querySelector('.fd-modal-pane');
         if (pane) pane.scrollTop = Number(value) || 0;
       },
       setSubTab: (tab) => {
-        if (['studio', 'cards', 'dice'].includes(tab)) { activeSubTab = tab; render(); }
+        const view = workshopView;
+        if (!view || !['studio', 'cards', 'dice'].includes(tab)) return;
+        const st = view.getState();
+        if (tab === 'dice') {
+          st.track = 'dice';
+          st.section = '';
+        } else if (tab === 'cards') {
+          st.track = 'pack';
+          st.section = '';
+          st.compatView = 'cards';
+        }
+        activeSubTab = 'studio';
+        render();
       },
     });
     return workshopView;
@@ -557,6 +575,17 @@ const CARD_RENDER_ALL_LIMIT = 600;
     const hostEl = backdrop.querySelector('#fd_ws_host');
     if (!hostEl) return;
     const view = ensureWorkshopView();
+    const vs = view.getState();
+    if (activeSubTab === 'cards') {
+      vs.track = 'pack';
+      vs.section = '';
+      vs.compatView = 'cards';
+      activeSubTab = 'studio';
+    } else if (activeSubTab === 'dice') {
+      vs.track = 'dice';
+      vs.section = '';
+      activeSubTab = 'studio';
+    }
     view.bind(hostEl);
     hostEl.innerHTML = view.render(getGlobalSettings(), getChatState(), getRuntimeData());
   }
@@ -1812,28 +1841,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
   }
 
   function renderStudioHub(gs, cs, runtimeData) {
-    return `
-      <div class="fd-hub-head">
-        <div class="fd-hub-title">🎨 创意工坊</div>
-        <span class="fd-muted-note">词库工坊 · 旧卡池 · 命运刻度</span>
-      </div>
-      ${segmented({
-        name: 'studio-sub',
-        value: activeSubTab,
-        attrName: 'data-fd-subtab',
-        block: true,
-        options: [
-          { value: 'studio', label: '🛠 创意工坊' },
-          { value: 'cards', label: '🃏 旧卡池（兼容）' },
-          { value: 'dice', label: '🎲 命运刻度 DIY' },
-        ],
-      })}
-      ${activeSubTab === 'dice'
-        ? renderDicePane(gs, runtimeData)
-        : activeSubTab === 'cards'
-          ? renderCardsPane(gs, cs, runtimeData)
-          : '<div id="fd_ws_host" class="fd-ws-host"></div>'}
-    `;
+    return '<div id="fd_ws_host" class="fd-ws-host"></div>';
   }
 
   // ---------- 调试与备份中心 ----------
@@ -2022,9 +2030,10 @@ const CARD_RENDER_ALL_LIMIT = 600;
     else paneHtml = renderRulesHub(gs, cs);
 
     const doRender = () => {
+      const railCollapsed = activeHub === 'studio' && !wbRailExpanded;
       clearRangeTicks();
       backdrop.innerHTML = `
-      <div class="fd-modal fd-workbench-modal" role="dialog" aria-modal="true" aria-label="${APP_DISPLAY_NAME} 深度工作台" tabindex="-1">
+      <div class="fd-modal fd-workbench-modal${railCollapsed ? ' fw-wb-rail-collapsed' : ''}" role="dialog" aria-modal="true" aria-label="${APP_DISPLAY_NAME} 深度工作台" tabindex="-1">
         <div class="fd-modal-head">
           <strong class="fd-modal-title">${APP_DISPLAY_NAME} 工作台 <span class="fd-scope-badge">全局默认</span></strong>
           ${fontScaleQuickHtml()}
@@ -2033,7 +2042,8 @@ const CARD_RENDER_ALL_LIMIT = 600;
         ${saveAlert.global || saveAlert.chat ? `<div class="fd-error-box fd-wb-save-alert" role="alert">${escapeHtml([saveAlert.global, saveAlert.chat].filter(Boolean).join('；'))}。本次更改尚未写入磁盘，仅当前会话有效，请检查宿主存储后重试。</div>` : ''}
         <div class="fd-modal-body" data-scroll-key="wb-body">
           <nav class="fd-modal-nav" data-scroll-key="wb-nav">
-            ${HUBS.map((hub) => `<button type="button" class="fd-btn fd-nav-item${activeHub === hub.id ? ' fd-active' : ''}" data-fd-tab="${hub.id}">${hubIcon(hub.id)}<span class="fd-nav-label-full">${escapeHtml(hub.label)}</span><span class="fd-nav-label-short">${escapeHtml(hub.shortLabel || hub.label)}</span></button>`).join('')}
+            <button type="button" class="fd-btn fd-nav-rail-toggle" id="fd_wb_rail_toggle" title="${wbRailExpanded ? '折叠主导航' : '展开主导航'}" aria-label="${wbRailExpanded ? '折叠主导航' : '展开主导航'}" aria-expanded="${wbRailExpanded ? 'true' : 'false'}">${wbRailExpanded ? '«' : '»'}</button>
+            ${HUBS.map((hub) => `<button type="button" class="fd-btn fd-nav-item${activeHub === hub.id ? ' fd-active' : ''}" data-fd-tab="${hub.id}" title="${escapeHtml(hub.label)}" aria-label="${escapeHtml(hub.label)}">${hubIcon(hub.id)}<span class="fd-nav-label-full">${escapeHtml(hub.label)}</span><span class="fd-nav-label-short">${escapeHtml(hub.shortLabel || hub.label)}</span></button>`).join('')}
           </nav>
           <div class="fd-modal-pane" data-scroll-key="wb-pane">${paneHtml}</div>
         </div>
@@ -2184,6 +2194,11 @@ const CARD_RENDER_ALL_LIMIT = 600;
     const runtimeData = getRuntimeData();
 
     backdrop.querySelector('#fd_wb_close')?.addEventListener('click', close);
+    backdrop.querySelector('#fd_wb_rail_toggle')?.addEventListener('click', () => {
+      wbRailExpanded = !wbRailExpanded;
+      updateWorkshopPrefs({ railExpanded: wbRailExpanded });
+      render();
+    });
     safeTextGuard?.destroy?.();
     safeTextGuard = attachSafeTextDelegation(backdrop, {
       allowEscape: true,
@@ -3478,6 +3493,7 @@ const CARD_RENDER_ALL_LIMIT = 600;
   function open(tab = 'rules') {
     if (typeof document === 'undefined') return;
     const wasOpen = Boolean(backdrop);
+    wbRailExpanded = loadWorkshopPrefs().railExpanded === true;
     const triggerEl = wasOpen ? null : document.activeElement;
     const target = resolveWorkbenchTarget(tab);
     activeHub = target.tab;

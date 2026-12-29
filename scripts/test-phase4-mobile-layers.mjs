@@ -203,9 +203,19 @@ test('P4-5 触控热区：粗指针/窄屏下 icon / chip / stepper >= 44px，�
   const marker = '@media (max-width: 680px), (pointer: coarse)';
   const start = CSS.lastIndexOf(marker);
   assert.ok(start > CSS.indexOf('.fd-stepper-btn {'), '粗指针媒体查询必须位于基础紧凑规则之后以正确覆盖');
-  const tail = CSS.slice(start);
-  const close = tail.lastIndexOf('}');
-  const coarseBlock = tail.slice(0, close + 1);
+  // 只截取该媒体查询自身的平衡大括号块；后续可能还有其它 @media 规则。
+  const open = CSS.indexOf('{', start);
+  let depth = 0;
+  let end = -1;
+  for (let i = open; i < CSS.length; i += 1) {
+    if (CSS[i] === '{') depth += 1;
+    else if (CSS[i] === '}') {
+      depth -= 1;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  assert.ok(open > start && end > open, '粗指针媒体查询应有完整的规则块');
+  const coarseBlock = CSS.slice(open, end + 1);
 
   const iconBase = ruleBody(CSS, '.fd-icon-btn');
   const chipBase = ruleBody(CSS, '.fd-preset-chip');

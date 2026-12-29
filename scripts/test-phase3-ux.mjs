@@ -2040,9 +2040,18 @@ test('UI-V2-20 移动端键盘视口、触控尺寸与主题按钮对比度样�
     assert.doesNotMatch(keyboardBlock[1], /(^|[;{\s])(bottom|inset)\s*:/, '键盘态不得使用 bottom/inset');
 
     // 移动端触控与圆形主题按钮样式。
-    const lastMobile = css.lastIndexOf('@media (max-width: 768px)');
-    assert.ok(lastMobile >= 0);
-    const mobileBlock = css.slice(lastMobile, css.indexOf('\n}', lastMobile) + 2);
+    // 工坊 2.0 会在文件末尾追加自己的 768px 媒体块；必须选取真正包含手牌工具规则的那一块，
+    // 不能盲取最后一个同名断点。
+    const mobileBlocks = [...css.matchAll(/@media\s*\(max-width:\s*768px\)\s*\{/g)].map((m) => {
+      let depth = 1, i = m.index + m[0].length;
+      for (; i < css.length && depth > 0; i++) {
+        if (css[i] === '{') depth++;
+        else if (css[i] === '}') depth--;
+      }
+      return css.slice(m.index, i);
+    });
+    const mobileBlock = mobileBlocks.find((block) => block.includes('.fd-hand-tools .fd-btn'));
+    assert.ok(mobileBlock, '缺少手牌工具移动端媒体块');
     assert.match(mobileBlock, /\.fd-hand-tools \.fd-btn[\s\S]*?min-height:\s*30px/, '移动端手牌工具按钮至少 30px');
     assert.match(mobileBlock, /\.fd-hand-quick \.fd-btn[\s\S]*?min-height:\s*30px/, '移动端快捷换节按钮至少 30px');
     assert.match(mobileBlock, /\.fd-review-star[\s\S]*?width:\s*30px;\s*height:\s*30px/, '移动端主题星标至少 30px');

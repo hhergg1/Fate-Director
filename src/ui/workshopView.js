@@ -7,7 +7,7 @@
  * - 所有动态文本经 escapeHtml；不直接改引擎状态，试演/挂起通过 onTrial / onArmTrial 回调交给主程序；
  * - 不向 globalSettings 拷贝官方词库：只写 gs.workshop（packs / officialOverrides / disabledIds）增量。
  */
-import { escapeHtml, showToastMessage } from './dom.js';
+import { escapeHtml, showToastMessage, registerEscapeLayer, createFocusTrap } from './dom.js';
 import {
   createEditorState,
   renderWorkshopEditor,
@@ -35,6 +35,7 @@ import { runWorkshopTrial } from '../core/trialEngine.js';
 import { MODULE_ORDER, MODULE_DOMAIN_GROUPS, DAILY_SECTION_META, DAILY_SECTION_META_BY_TRACK, DEFAULT_DAILY_MODULE_RATES } from '../constants.js';
 import { computeAnchoredPopoverGeometry } from './popoverGeometry.js';
 import { attachSafeTextDelegation, debounce } from './domUtils.js';
+import { loadWorkshopPrefs, updateWorkshopPrefs, saveWorkshopPrefs } from './workshopV2Prefs.js';
 
 export const LOCAL_USER_PACK_ID = 'local_user_pack';
 export const PAGE_SIZE = 24;
@@ -45,9 +46,10 @@ const OFFICIAL_FURNACE_IDS = ['general', 'intimate', 'dramatic', 'combat', 'jour
 // ---------- 三大主轨 & 板块元数据 ----------
 
 export const TRACKS = Object.freeze([
-  { id: 'daily', icon: '🧰', label: '日常工坊', sub: '日常总阀的 7 个板块 + 叙事镜头' },
+  { id: 'daily', icon: '☀️', label: '日常工坊', sub: '日常总阀的 7 个板块 + 叙事镜头' },
   { id: 'story', icon: '📖', label: '故事链工坊', sub: '题材 / 镜头 / 骨架 / 蓝图 / 暗牌 / 尾声' },
-  { id: 'pack', icon: '📦', label: '扩展包 & AI 制卡', sub: 'AI 扩充提示词 · 导入预检 · 我的扩展包' },
+  { id: 'pack', icon: '📦', label: '扩展包 & 兼容迁移', sub: 'AI 扩充提示词 · 导入预检 · 我的扩展包 · 旧卡池迁移' },
+  { id: 'dice', icon: '🎲', label: '命运刻度 DIY', sub: '自定义命运刻度与随机档位' },
 ]);
 
 export const SECTIONS = Object.freeze({
@@ -86,7 +88,10 @@ const SECTION_OF_KIND = {
 
 // ---------- 二级信息架构（v1.5）：4 个板块双栏「目录 + 画布」，其余 10 个板块全宽 ----------
 
-const TWO_COLUMN_SECTIONS = new Set(['daily/modules', 'story/themes', 'story/dimensions']);
+const TWO_COLUMN_SECTIONS = new Set([
+  'daily/modules', 'story/themes', 'story/dimensions',
+  'story/skeletons', 'story/blueprints', 'story/twists', 'story/endings',
+]);
 
 /**
  * 该板块是否使用「左目录 + 右画布」双栏布局。
@@ -844,6 +849,41 @@ export function paginateEntries(entries, visibleCount = PAGE_SIZE) {
   const list = arr(entries);
   const count = Math.max(PAGE_SIZE, Number(visibleCount) || PAGE_SIZE);
   return { visible: list.slice(0, count), total: list.length, hasMore: list.length > count, remaining: Math.max(0, list.length - count) };
+}
+
+/**
+ * 跨全工坊纯检索：忽略当前大类/阶段筛选，搜索日常与故事链全部板块，
+ * 并为每条命中标注真实来源轨、来源板块与大类名称（供 UI 徽标与确定性单测使用）。
+ */
+export function searchWorkshopEntries(data, query, opts = {}) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const filter = opts.filter || 'all';
+  const out = [];
+  for (const track of ['daily', 'story']) {
+    for (const sec of SECTIONS[track]) {
+      let entries = collectBoardEntries(data, track, sec.id, {});
+      if (track === 'story' && sec.id === 'themes') {
+        const cards = themePhaseCardEntries(data.themes, data).map((e) => ({ ...e, overridden: entryMeta('storyThemeCard', e.item, data).overridden }));
+        entries = [...entries, ...cards];
+      }
+      const hits = filterBoardEntries(entries, { filter, search: q });
+      const sourceLabel = `${track === 'daily' ? '日常' : '故事链'} · ${CAPSULE_LABELS[sec.id] || sec.label}`;
+      for (const e of hits) {
+        const moduleName = e.moduleName || e.themeName || e.item?.name || e.item?.title || '';
+        out.push({
+          ...e,
+          _sourceTrack: track,
+          _sourceSection: sec.id,
+          _sourceLabel: sourceLabel,
+          _sourceIcon: sec.icon || '📇',
+          _sourceModuleName: moduleName,
+          _sourceKey: `${track}/${sec.id}`,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 // ---------- 试演 payload 构造 ----------
@@ -2031,6 +2071,7 @@ function renderCard(entry, ctx, state) {
   const isGhost = item._ghost === true;
   const disabled = item._disabled === true || isGhost;
   const custom = isCustom(item);
+  const viewMode = state.viewMode === 'grid' ? 'grid' : 'list';
   const showReason = state.reasonKey === entry.key;
   const lamp = `<button type="button" class="fd-ws-lamp ${st.active ? 'fd-ws-lamp-on' : 'fd-ws-lamp-off'}" data-fd-ws-act="toggle-reason" data-fd-ws-fv="${esc(entry.key)}" aria-expanded="${showReason ? 'true' : 'false'}" title="${esc(st.active ? '可触发：点击查看说明' : '未激活：点击查看原因')}">${st.active ? '🟢 可触发' : '⚪ 未激活'}</button>`;
   const acts = [];
@@ -2060,51 +2101,102 @@ function renderCard(entry, ctx, state) {
     ? `<div class="fd-ws-reason ${st.active ? 'fd-ws-reason-on' : 'fd-ws-reason-off'}">${st.active ? '🟢 当前可触发：取决于本轮抽选结果与可用池；试演可查看真实合成效果。' : `⚪ 未激活原因：${esc(st.reason)}`}</div>`
     : '';
   const justCreated = Boolean(state.lastCreatedId && String(item.id || '') === String(state.lastCreatedId));
-  return `<article class="fd-ws-card${disabled ? ' fd-ws-card-off' : ''}${entry.overridden ? ' fd-ws-card-overridden' : ''}${justCreated ? ' fw-just-created' : ''}" data-fd-ws-card="${esc(entry.key)}" data-fd-ws-item-id="${esc(item.id || '')}">
+  const title = entry.title || item.name || item.id || '未命名';
+  const extraSource = entry._sourceLabel
+    ? `<span class="fd-ws-badge fd-ws-source-badge">${esc(entry._sourceIcon || '')} ${esc(entry._sourceLabel)}${entry._sourceModuleName ? ` · ${esc(entry._sourceModuleName)}` : ''}</span>`
+    : '';
+  const selectedModule = !entry._sourceLabel && state.navFilter?.type === 'module';
+  const selectedTheme = !entry._sourceLabel && state.navFilter?.type === 'theme';
+  const duplicateBadges = selectedModule
+    ? (DAILY_BADGE_KINDS.has(entry.kind) ? audienceBadge(entryAudience(entry)) : '')
+    : (selectedTheme ? '' : `${entryBadgesHtml(entry)}${domainsHtml(entry.domains)}`);
+  const sharedCls = `fd-ws-card${viewMode === 'list' ? ' fd-ws-row' : ' fd-ws-grid-card'}${disabled ? ' fd-ws-card-off' : ''}${entry.overridden ? ' fd-ws-card-overridden' : ''}${justCreated ? ' fw-just-created' : ''}`;
+  const cardAttrs = `data-fd-ws-card="${esc(entry.key)}" data-fd-ws-item-id="${esc(item.id || '')}"`;
+  if (viewMode === 'list') {
+    const rawPreview = String(renderCardBody(entry, ctx, { ...state, compactPreview: true }))
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 180);
+    const levelMap = { L1: 'L1·轻松', L2: 'L2·摩擦', L3: 'L3·强事件' };
+    const level = item.level && levelMap[item.level] ? `<span class="fd-ws-badge fd-ws-level">${levelMap[item.level]}</span>` : '';
+    const menuActs = [
+      ...acts.filter((html) => !html.includes('data-fd-ws-act="edit"')),
+      ...secActs,
+      lamp,
+    ];
+    const editHtml = isGhost ? '' : `<button type="button" class="fd-btn fd-ws-row-edit" data-fd-ws-act="edit" data-fd-ws-fv="${esc(entry.key)}">${entry.overridden ? '✏️ 改写' : custom ? '✏️ 编辑' : '✏️ 改写'}</button>`;
+    return `<article class="${sharedCls}" ${cardAttrs}>
+      <button type="button" class="fd-ws-row-toggle${disabled ? ' fd-off' : ' fd-on'}" data-fd-ws-act="${disabled ? 'enable' : 'disable'}" data-fd-ws-fv="${esc(entry.key)}" aria-pressed="${disabled ? 'false' : 'true'}" title="${disabled ? '点击启用' : '点击屏蔽'}" aria-label="${disabled ? '启用' : '屏蔽'}：${esc(title)}"><span aria-hidden="true"></span></button>
+      <div class="fd-ws-row-main">
+        <div class="fd-ws-row-line"><span class="fd-ws-row-icon" aria-hidden="true">${esc(entry.icon || '📇')}</span><span class="fd-ws-row-title">${esc(title)}</span><span class="fd-ws-row-preview">${esc(rawPreview || '（无正文预览）')}</span></div>
+        <div class="fd-ws-row-meta">${level}${extraSource}${sourceBadge(entry, data)}${duplicateBadges}</div>
+      </div>
+      <div class="fd-ws-row-actions">
+        ${editHtml}
+        <details class="fd-ws-more-menu"><summary class="fd-btn fd-ws-row-more" aria-label="更多操作：${esc(title)}">⋯</summary><div class="fd-ws-more-pop">${menuActs.join('')}</div></details>
+      </div>
+      ${reasonPanel}
+    </article>`;
+  }
+  // 网格视图保留正文速览，但故事链等结构化条目只平铺紧凑摘要，避免整张题材/骨架卡撑满一屏。
+  const compactGrid = entry._sourceTrack === 'story'
+    || (!entry._sourceTrack && state.track === 'story')
+    || String(entry.kind || '').startsWith('story');
+  const gridBody = compactGrid
+    ? `<div class="fd-ws-grid-summary">${esc(String(renderCardBody(entry, ctx, { ...state, compactPreview: true }))
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 220) || '（无正文预览）')}</div>`
+    : `<div class="fd-ws-card-body">${renderCardBody(entry, ctx, state)}</div>`;
+  return `<article class="${sharedCls}" ${cardAttrs}>
     <div class="fd-ws-card-head">
       <div class="fd-ws-card-heading">
         <span class="fd-ws-card-icon" aria-hidden="true">${esc(entry.icon || '📇')}</span>
         <div class="fd-ws-card-title-wrap">
-          <h4 class="fd-ws-card-title">${esc(entry.title || item.name || item.id || '未命名')}</h4>
-          <div class="fd-ws-card-meta">${sourceBadge(entry, data)}${entryBadgesHtml(entry)}${domainsHtml(entry.domains)}</div>
+          <h4 class="fd-ws-card-title">${esc(title)}</h4>
+          <div class="fd-ws-card-meta">${extraSource}${sourceBadge(entry, data)}${duplicateBadges}</div>
         </div>
       </div>
       <div class="fd-ws-card-lamp-wrap">${lamp}</div>
     </div>
     ${reasonPanel}
-    <div class="fd-ws-card-body">${renderCardBody(entry, ctx, state)}</div>
-    <div class="fd-ws-card-actions">${primaryActs.join('')}</div>
-    ${(overflowActs.length || secActs.length) ? `<div class="fd-ws-card-actions fd-ws-card-actions-secondary">${overflowActs.join('')}${secActs.join('')}</div>` : ''}
+    ${gridBody}
+    <div class="fd-ws-card-actions fd-ws-grid-actions">${[...primaryActs, ...overflowActs, ...secActs].join('')}</div>
   </article>`;
 }
 
 // ---------- 渲染：导航 / 胶囊 / 速览 / 阶段条 ----------
 
-function renderTracks(state) {
-  return `<div class="fd-ws-tracks" role="tablist" aria-label="创意工坊主轨">${TRACKS.map((t) => `<button type="button" role="tab" aria-selected="${state.track === t.id ? 'true' : 'false'}" class="fd-ws-track${state.track === t.id ? ' fd-on' : ''}" data-fd-ws-act="track" data-fd-ws-fv="${t.id}"><span class="fd-ws-track-title">${t.icon} ${esc(t.label)}</span></button>`).join('')}</div>`;
+function renderTracks(state, data) {
+  return `<div class="fd-ws-topbar">
+    <div class="fd-ws-tracks" role="tablist" aria-label="创意工坊主轨">${TRACKS.map((t) => `<button type="button" role="tab" aria-selected="${state.track === t.id ? 'true' : 'false'}" class="fd-ws-track${state.track === t.id ? ' fd-on' : ''}" data-fd-ws-act="track" data-fd-ws-fv="${t.id}"><span class="fd-ws-track-title">${t.icon} ${esc(t.label)}</span></button>`).join('')}</div>
+    <div class="fd-ws-topbar-new">${primaryNewHtml(state, data)}</div>
+  </div>`;
 }
 
 /** L2 胶囊上的「单位数量」：全部来自实时数据，而不是生效/总数。 */
 function capsuleCount(data, sectionId) {
   switch (sectionId) {
-    case 'modules': return `${data.modules.length}大类`;
-    case 'slots': return `${data.slotTemplates.length}模板`;
-    case 'furnace': return `${data.furnaceList.length}组`;
-    case 'contrast': return `${data.contrastFormulas.length}条`;
-    case 'foreshadowing': return `${data.foreshadowings.length}条`;
-    case 'negative': return `${data.negativeConstraints.length}条`;
+    case 'modules': return String(data.modules.length);
+    case 'slots': return String(data.slotTemplates.length);
+    case 'furnace': return String(data.furnaceList.length);
+    case 'contrast': return String(data.contrastFormulas.length);
+    case 'foreshadowing': return String(data.foreshadowings.length);
+    case 'negative': return String(data.negativeConstraints.length);
     case 'vector': {
       const total = data.dailyVectors.length;
       const custom = data.dailyVectors.filter((v) => isCustom(v)).length;
       const builtin = Math.max(0, total - custom);
-      return custom > 0 ? `${builtin}+${custom}维` : `${total}维`;
+      return `${builtin}+${custom}`;
     }
-    case 'themes': return `${data.themes.length}大类`;
+    case 'themes': return String(data.themes.length);
     case 'dimensions': {
       const total = data.dimensions.length;
       const custom = data.dimensions.filter((d) => isCustom(d)).length;
       const builtin = Math.max(0, total - custom);
-      return custom > 0 ? `${builtin}+${custom}维` : `${total}维`;
+      return `${builtin}+${custom}`;
     }
     case 'skeletons': return String(data.skeletons.length);
     case 'blueprints': return String(data.blueprints.length);
@@ -2114,23 +2206,32 @@ function capsuleCount(data, sectionId) {
   }
 }
 
-function renderCapsules(state, data) {
+const CAPSULE_LABELS = Object.freeze({
+  modules: '主题卡', slots: '填空造句', furnace: '灵感碰撞', contrast: '错频反差',
+  foreshadowing: '分支伏笔', vector: '叙事镜头', negative: '导演减法',
+  themes: '题材库', dimensions: '叙事镜头', skeletons: '结构骨架', blueprints: '一键蓝图',
+  twists: '自定义暗线卡', endings: '尾声风味',
+});
+
+function renderCapsules(state, data, ctx = {}) {
   const sections = SECTIONS[state.track] || [];
   if (!sections.length) return '';
   const daily = state.track === 'daily';
-  let prevGroup = '';
   const items = sections.map((s) => {
-    const label = s.id === 'endings' ? '尾声与主轴' : s.label;
+    const label = CAPSULE_LABELS[s.id] || s.label;
     const count = capsuleCount(data, s.id);
     const on = state.section === s.id;
-    const meta = daily ? sectionMeta('daily', s.id) : null;
-    const sep = meta && prevGroup && meta.groupKey !== prevGroup
-      ? '<span class="fd-ws-capsule-sep" aria-hidden="true">·</span>'
-      : '';
-    if (meta) prevGroup = meta.groupKey;
-    return `${sep}<button type="button" role="tab" aria-selected="${on ? 'true' : 'false'}" class="fd-ws-capsule${on ? ' fd-on' : ''}" data-fd-ws-act="section" data-fd-ws-fv="${s.id}"><span class="fd-ws-capsule-label">${s.icon} ${esc(label)}</span>${count ? `<span class="fd-ws-capsule-count">${esc(count)}</span>` : ''}</button>`;
+    return `<button type="button" role="tab" aria-selected="${on ? 'true' : 'false'}" class="fd-ws-capsule${on ? ' fd-on' : ''}" data-fd-ws-act="section" data-fd-ws-fv="${s.id}"><span class="fd-ws-capsule-label">${s.icon} ${esc(label)}</span>${count ? `<span class="fd-ws-capsule-count">(${esc(count)})</span>` : ''}</button>`;
   }).join('');
-  return `<div class="fd-ws-capsules${daily ? ' fd-ws-capsules-daily' : ''}" role="tablist" aria-label="二级板块">${items}</div>`;
+  const info = daily ? sectionMappingInfo('daily', state.section, ctx.gs || {}) : null;
+  const toggle = info && info.trackKey
+    ? `<label class="fd-ws-map-switch fd-ws-capsule-switch" title="${info.enabled ? '点击关闭该板块' : '点击启用该板块'}"><input type="checkbox" class="fd-ws-map-check" data-fd-ws-act="board-track-toggle" data-fd-ws-track="${esc(info.trackKey)}"${info.enabled ? ' checked' : ''} aria-label="${info.enabled ? '关闭' : '启用'}${esc(info.name)}" /><span>${info.enabled ? '启用' : '关闭'}</span></label>`
+    : '';
+  const infoBtn = `<button type="button" class="fd-ws-info-btn${state.infoOpen ? ' fd-on' : ''}" data-fd-ws-act="info-open" aria-haspopup="dialog" aria-expanded="${state.infoOpen ? 'true' : 'false'}" title="查看当前板块的归属与注入机制">ⓘ 机制</button>`;
+  return `<div class="fd-ws-capsulebar" data-fd-ws-capsulebar>
+    <div class="fd-ws-capsules${daily ? ' fd-ws-capsules-daily' : ''}" role="tablist" aria-label="二级板块">${items}</div>
+    <div class="fd-ws-capsulebar-tail">${toggle}${infoBtn}</div>
+  </div>`;
 }
 
 // ---------- 权重胶囊（真源：chatState.blocks[moduleId]） ----------
@@ -2151,19 +2252,24 @@ function weightCapsule(cs, id) {
 // ---------- 左栏目录辅助 ----------
 
 function navOpen(state, key, fallback) {
-  const v = state.navOpen ? state.navOpen[key] : undefined;
+  const groups = state.prefs && state.prefs.groups ? state.prefs.groups : {};
+  const v = groups[key];
   return v === undefined ? fallback : v;
 }
 
-function navRow({ act, fv, arg, ico, name, count, on, ghost, extra, title }) {
+function navRow({ act, fv, arg, ico, name, sub, on, ghost, extra, title }) {
   // 用 div 承载行级动作：行右侧可能再嵌权重胶囊等按钮，button 套 button 是非法 HTML。
-  return `<div class="fd-ws-nav-row${on ? ' fd-on' : ''}${ghost ? ' fd-ws-nav-ghost' : ''}" role="button" tabindex="0" data-fd-ws-act="${act}" data-fd-ws-fv="${esc(fv)}"${arg !== undefined ? ` data-fd-ws-arg="${esc(arg)}"` : ''}${title ? ` title="${esc(title)}"` : ''}><span class="fd-ws-nav-ico">${ico}</span><span class="fd-ws-nav-name">${esc(name)}</span>${count !== undefined ? `<span class="fd-ws-nav-count">${count}</span>` : ''}${extra || ''}</div>`;
+  return `<div class="fd-ws-nav-row${on ? ' fd-on' : ''}${ghost ? ' fd-ws-nav-ghost' : ''}" role="button" tabindex="0" data-fd-ws-act="${act}" data-fd-ws-fv="${esc(fv)}"${arg !== undefined ? ` data-fd-ws-arg="${esc(arg)}"` : ''}${title ? ` title="${esc(title)}"` : ''}>
+    <span class="fd-ws-nav-ico">${ico}</span>
+    <span class="fd-ws-nav-main"><span class="fd-ws-nav-name">${esc(name)}</span>${sub ? `<span class="fd-ws-nav-sub">${esc(sub)}</span>` : ''}</span>
+    <span class="fd-ws-nav-tail">${extra || ''}</span>
+  </div>`;
 }
 
 function navGroup(title, body, count, openKey, state, fallbackOpen, extraClass) {
   const open = openKey ? navOpen(state, openKey, fallbackOpen) : true;
   const caret = openKey ? `<button type="button" class="fd-ws-nav-caret" data-fd-ws-act="nav-group-toggle" data-fd-ws-fv="${esc(openKey)}" aria-expanded="${open}">${open ? '▾' : '▸'}</button>` : '';
-  return `<div class="fd-ws-nav-group${extraClass ? ` ${extraClass}` : ''}"><div class="fd-ws-nav-group-title">${caret}<span class="fd-ws-nav-group-label">${title}</span>${count !== undefined ? ` <span class="fd-ws-nav-group-count">${count}</span>` : ''}</div>${open ? `<div class="fd-ws-nav-list">${body || '<div class="fd-ws-nav-empty">暂无条目</div>'}</div>` : ''}</div>`;
+  return `<div class="fd-ws-nav-group${extraClass ? ` ${extraClass}` : ''}"><div class="fd-ws-nav-group-title">${caret}<span class="fd-ws-nav-group-label">${title}</span>${count !== undefined ? ` <span class="fd-ws-nav-group-count">(${count})</span>` : ''}</div>${open ? `<div class="fd-ws-nav-list">${body || '<div class="fd-ws-nav-empty">暂无条目</div>'}</div>` : ''}</div>`;
 }
 
 function themeDots(t) {
@@ -2182,80 +2288,172 @@ function moduleRow(state, cs, m) {
   const total = arr(m.cards).length;
   const enabled = arr(m.cards).filter((c) => !c._disabled).length;
   const on = state.navFilter && state.navFilter.type === 'module' && String(state.navFilter.value) === String(m.id);
-  return navRow({ act: 'nav-module', fv: m.id, ico: esc(m.icon || '🃏'), name: m.name || m.id, count: `${enabled}/${total}`, on, extra: `${moduleBadgesHtml(m)}${weightCapsule(cs, m.id)}` });
+  const gate = m.audience === 'solo_ok' ? ' · 👤 独处可' : m.audience === 'need_group' ? ' · 🎭 群像' : '';
+  return navRow({ act: 'nav-module', fv: m.id, ico: esc(m.icon || '🃏'), name: m.name || m.id, sub: `${enabled}/${total} 条${gate}`, on, extra: `<span class="fd-ws-nav-state${enabled > 0 ? ' fd-on' : ''}" aria-hidden="true">●</span>${weightCapsule(cs, m.id)}` });
 }
 
 function themeRow(state, t) {
   const on = state.navFilter && state.navFilter.type === 'theme' && String(state.navFilter.value) === String(t.id);
-  return navRow({ act: 'nav-theme', fv: t.id, ico: esc(t.icon || '📖'), name: t.name || t.id, count: `${t.count ?? 0} 张`, on, extra: themeDots(t) });
+  return navRow({ act: 'nav-theme', fv: t.id, ico: esc(t.icon || '📖'), name: t.name || t.id, sub: `${t.count ?? 0} 张`, on, extra: themeDots(t) });
 }
 
-function renderNav(state, data, ctx) {
+function renderNav(state, data, ctx, opts = {}) {
   const cs = ctx && ctx.cs;
   const active = (type, value) => state.navFilter && state.navFilter.type === type && String(state.navFilter.value) === String(value);
   const sec = state.section;
+  const q = String(state.navSearch || '').trim().toLowerCase();
+  const match = (...parts) => !q || parts.some((p) => String(p || '').toLowerCase().includes(q));
   const rows = [];
   let topNew = '';
   let head = '';
 
   if (state.track === 'daily' && sec === 'modules') {
-    topNew = `<button type="button" class="fd-ws-nav-new" data-fd-ws-act="new-custom-module">＋ 新建主题大类</button>`;
-    head = navRow({ act: 'nav-clear', fv: 'all-modules', ico: '🗂️', name: '全部主题卡', count: String(data.cards.length), on: !state.navFilter });
-    const customs = data.modules.filter((m) => isCustom(m));
-    rows.push(navGroup('⭐ 我的自定义大类', customs.map((m) => moduleRow(state, cs, m)).join('') || '<div class="fd-ws-nav-empty fd-ws-nav-empty-soft">暂无自定义大类</div>', customs.length));
-    MODULE_DOMAIN_GROUPS.forEach((g, gi) => {
-      const mods = data.modules.filter((m) => MODULE_ORDER.some((o) => o.id === m.id && o.domain === g.domain));
-      if (!mods.length) return;
-      const hasActive = mods.some((m) => active('module', m.id));
-      rows.push(navGroup(esc(g.title), mods.map((m) => moduleRow(state, cs, m)).join(''), mods.length, `modules:${g.domain}`, state, gi === 0 || hasActive));
-    });
+    topNew = `<button type="button" class="fd-ws-nav-new" data-fd-ws-act="new-custom-module">＋ 新建大类</button>`;
+    head = navRow({ act: 'nav-clear', fv: 'all-modules', ico: '🗂️', name: '全部主题卡', sub: `${data.cards.length} 条`, on: !state.navFilter });
+    const matched = data.modules.filter((m) => match(m.name, m.id));
+    const customs = matched.filter((m) => isCustom(m));
+    const positives = matched.filter((m) => !isCustom(m) && normalizePolarity(m.polarity, 'positive') !== 'negative');
+    const negatives = matched.filter((m) => !isCustom(m) && normalizePolarity(m.polarity, 'positive') === 'negative');
+    const groups = [
+      ['✨ 我的自定义', customs, 'polarity:custom'],
+      ['☀️ 正面板块', positives, 'polarity:positive'],
+      ['⚡ 负面板块', negatives, 'polarity:negative'],
+    ];
+    for (const [title, mods, key] of groups) {
+      if (!mods.length) continue;
+      rows.push(navGroup(title, mods.map((m) => moduleRow(state, cs, m)).join(''), mods.length, key, state, true));
+    }
+    if (!rows.length) rows.push('<div class="fd-ws-nav-empty">未找到匹配的大类</div>');
   } else if (state.track === 'daily' && sec === 'slots') {
-    topNew = `<button type="button" class="fd-ws-nav-new" data-fd-ws-act="new-slot">＋ 新建词表</button>`;
-    head = navRow({ act: 'nav-clear', fv: 'all-slots', ico: '🧩', name: '全部槽位模板', count: String(data.slotTemplates.length), on: !state.navFilter });
-    const tables = data.slotTables || [];
+    topNew = `<button type="button" class="fd-ws-nav-new" data-fd-ws-act="new-slot">＋ 新建大类</button>`;
+    head = navRow({ act: 'nav-clear', fv: 'all-slots', ico: '🧩', name: '全部槽位模板', sub: `${data.slotTemplates.length} 条`, on: !state.navFilter });
+    const tables = (data.slotTables || []).filter((t) => match(t.name));
     const tableRows = tables.map((t) => navRow({
       act: 'nav-table', fv: t.name, ico: '🧩', name: t.name,
-      count: t._ghost ? '已屏蔽' : `${arr(t.words).length} 词`,
+      sub: t._ghost ? '已屏蔽' : `${arr(t.words).length} 词`,
       on: active('slotTable', t.name), ghost: !!t._ghost,
     })).join('');
-    rows.push(navGroup('🧩 隔离词表', tableRows, tables.length));
+    rows.push(navGroup('🧩 隔离词表', tableRows, tables.length, 'nav:slottables', state, true));
   } else if (state.track === 'story' && sec === 'themes') {
-    topNew = `<button type="button" class="fd-ws-nav-new" data-fd-ws-act="new-theme">＋ 新建题材大类</button>`;
-    head = navRow({ act: 'nav-clear', fv: 'all-themes', ico: '📖', name: '全部题材招式', count: String(data.themes.length), on: !state.navFilter && !state.phaseFilter });
-    const customs = data.themes.filter((t) => isCustom(t));
-    rows.push(navGroup('⭐ 我的自定义题材', customs.map((t) => themeRow(state, t)).join('') || '<div class="fd-ws-nav-empty fd-ws-nav-empty-soft">暂无自定义题材</div>', customs.length));
+    topNew = `<button type="button" class="fd-ws-nav-new" data-fd-ws-act="new-theme">＋ 新建大类</button>`;
+    head = navRow({ act: 'nav-clear', fv: 'all-themes', ico: '📖', name: '全部题材招式', sub: `${data.themes.length} 条`, on: !state.navFilter && !state.phaseFilter });
+    const customs = data.themes.filter((t) => isCustom(t) && match(t.name, t.id));
+    if (customs.length) rows.push(navGroup('✨ 我的自定义', customs.map((t) => themeRow(state, t)).join(''), customs.length, 'themes:custom', state, true));
     const fams = new Map();
     for (const t of data.themes) {
+      if (isCustom(t) || !match(t.name, t.id, t.familyName)) continue;
       const f = String(t.family || '');
       if (!f || f === 'custom') continue;
       if (!fams.has(f)) fams.set(f, { title: t.familyName || `题材组 ${f}`, list: [] });
       fams.get(f).list.push(t);
     }
     for (const [f, g] of [...fams.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])))) {
-      const hasActive = g.list.some((t) => active('theme', t.id));
-      rows.push(navGroup(esc(g.title), g.list.map((t) => themeRow(state, t)).join(''), g.list.length, `themes:${f}`, state, f === 'A' || hasActive));
+      rows.push(navGroup(`📁 ${esc(g.title)}`, g.list.map((t) => themeRow(state, t)).join(''), g.list.length, `themes:${f}`, state, true));
     }
+    if (!rows.length) rows.push('<div class="fd-ws-nav-empty">未找到匹配的题材</div>');
   } else if (state.track === 'story' && sec === 'dimensions') {
-    topNew = `<button type="button" class="fd-ws-nav-new" data-fd-ws-act="new-dimension">＋ 新增自定义维度</button>`;
-    const dims = data.dimensions;
+    topNew = `<button type="button" class="fd-ws-nav-new" data-fd-ws-act="new-dimension">＋ 新建大类</button>`;
+    const dims = data.dimensions.filter((d) => match(d.name, d.id));
     const curId = state.navFilter && state.navFilter.type === 'item' && state.navFilter.kind === 'storyDimension'
       ? state.navFilter.id
       : (dims[0] ? dims[0].id : '');
     const body = dims.map((d) => navRow({
       act: 'nav-item', fv: 'storyDimension', arg: d.id, ico: '🎥',
-      name: `${d.id} ${d.name || ''}`.trim(), count: `${arr(d.vectors).length} 词`,
+      name: `${d.id} ${d.name || ''}`.trim(), sub: `${arr(d.vectors).length} 词`,
       on: String(curId) === String(d.id), extra: `<span class="fd-ws-nav-phase">${phaseMini(d)}</span>`,
     })).join('');
-    rows.push(navGroup('🎥 镜头维度', body, dims.length));
+    rows.push(navGroup('🎥 镜头维度', body, dims.length, 'nav:storydimensions', state, true));
+  } else if (state.track === 'story' && sec === 'skeletons') {
+    head = navRow({ act: 'nav-clear', fv: 'all-skeletons', ico: '🦴', name: '全部结构骨架', sub: `${data.skeletons.length} 条`, on: !(state.navFilter && state.navFilter.type === 'item') });
+    const curId = state.navFilter && state.navFilter.type === 'item' && state.navFilter.kind === 'skeleton' ? String(state.navFilter.id) : '';
+    const matched = data.skeletons.filter((it) => match(it.name, it.id, it.rhythm));
+    const fixed4 = matched.filter((it) => Number(it.fixedBeats) === 4);
+    const fixed5 = matched.filter((it) => Number(it.fixedBeats) === 5);
+    const free = matched.filter((it) => Number(it.fixedBeats) !== 4 && Number(it.fixedBeats) !== 5);
+    const groups = [
+      ['🦴 四拍结构', fixed4, 'story:sk:4'],
+      ['🦴 五拍结构', fixed5, 'story:sk:5'],
+      ['🧱 自由节拍', free, 'story:sk:free'],
+    ];
+    for (const [title, list, key] of groups) {
+      if (!list.length) continue;
+      const body = list.map((it) => navRow({
+        act: 'nav-item', fv: 'skeleton', arg: it.id, ico: '🦴', name: it.name || it.id,
+        sub: `${arr(it.beats).length} 节拍 · ${it.fixedBeats || '自由'}`, on: curId === String(it.id),
+      })).join('');
+      rows.push(navGroup(title, body, list.length, key, state, true));
+    }
+    if (!rows.length) rows.push('<div class="fd-ws-nav-empty">未找到匹配的骨架</div>');
+  } else if (state.track === 'story' && sec === 'blueprints') {
+    head = navRow({ act: 'nav-clear', fv: 'all-blueprints', ico: '🗺️', name: '全部蓝图', sub: `${data.blueprints.length} 条`, on: !(state.navFilter && state.navFilter.type === 'item') });
+    const curId = state.navFilter && state.navFilter.type === 'item' && state.navFilter.kind === 'blueprint' ? String(state.navFilter.id) : '';
+    const skName = (id) => (data.skeletons.find((s) => String(s.id) === String(id))?.name) || id || '自由骨架';
+    const groups = new Map();
+    for (const it of data.blueprints) {
+      if (!match(it.name, it.id, it.skeletonId, skName(it.skeletonId))) continue;
+      const key = String(it.skeletonId || 'free');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(it);
+    }
+    for (const [key, list] of groups) {
+      const body = list.map((it) => navRow({
+        act: 'nav-item', fv: 'blueprint', arg: it.id, ico: '🗺️', name: it.name || it.id,
+        sub: `${skName(it.skeletonId)}`, on: curId === String(it.id),
+      })).join('');
+      rows.push(navGroup(`🗺️ ${skName(key)}`, body, list.length, `story:bp:${key}`, state, true));
+    }
+    if (!rows.length) rows.push('<div class="fd-ws-nav-empty">未找到匹配的蓝图</div>');
+  } else if (state.track === 'story' && sec === 'twists') {
+    head = navRow({ act: 'nav-clear', fv: 'all-twists', ico: '🎴', name: '全部暗线卡', sub: `${data.twists.length} 条`, on: !(state.navFilter && state.navFilter.type === 'item') });
+    const curId = state.navFilter && state.navFilter.type === 'item' && state.navFilter.kind === 'twist' ? String(state.navFilter.id) : '';
+    const groups = [
+      ['中段突袭', 'mid_ambush', 'story:tw:mid_ambush'],
+      ['双阶段埋反', 'two_stage', 'story:tw:two_stage'],
+      ['尾声安可', 'finale_encore', 'story:tw:finale_encore'],
+    ];
+    for (const [title, lc, key] of groups) {
+      const list = data.twists.filter((it) => String(it.lifecycle || '') === lc && match(it.name, it.id, it.seedCue, it.revealCue));
+      if (!list.length) continue;
+      const body = list.map((it) => navRow({
+        act: 'nav-item', fv: 'twist', arg: it.id, ico: '🎴', name: it.name || it.id,
+        sub: `${title} · ${String(it.id || '')}`, on: curId === String(it.id),
+      })).join('');
+      rows.push(navGroup(`🎴 ${title}`, body, list.length, key, state, true));
+    }
+    if (!rows.length) rows.push('<div class="fd-ws-nav-empty">未找到匹配的暗线卡</div>');
+  } else if (state.track === 'story' && sec === 'endings') {
+    head = navRow({ act: 'nav-clear', fv: 'all-endings', ico: '🌙', name: '全部尾声', sub: `${data.endingTones.length + data.gravityRefs.length} 条`, on: !(state.navFilter && state.navFilter.type === 'item') });
+    const nf = state.navFilter && state.navFilter.type === 'item' ? state.navFilter : null;
+    const tones = data.endingTones.filter((it) => match(it.name, it.id, it.cue));
+    const refs = data.gravityRefs.filter((it) => match(it.text, it.group, it.groupName));
+    if (tones.length) {
+      rows.push(navGroup('🌙 尾声风味', tones.map((it) => navRow({
+        act: 'nav-item', fv: 'endingTone', arg: it.id, ico: it.icon || '🌙', name: it.name || it.id,
+        sub: '尾声风味', on: nf && nf.kind === 'endingTone' && String(nf.id) === String(it.id),
+      })).join(''), tones.length, 'story:end:tone', state, true));
+    }
+    if (refs.length) {
+      rows.push(navGroup('🧭 主轴参考', refs.map((it) => navRow({
+        act: 'nav-item', fv: 'gravityRef', arg: it.id, ico: '🧭', name: firstChars(it.text || it.id, 20),
+        sub: it.groupName || '主轴参考', on: nf && nf.kind === 'gravityRef' && String(nf.id) === String(it.id),
+      })).join(''), refs.length, 'story:end:ref', state, true));
+    }
+    if (!rows.length) rows.push('<div class="fd-ws-nav-empty">未找到匹配的尾声条目</div>');
   }
 
   const activeFilterChip = state.navFilter
     ? `<div class="fd-ws-nav-filter"><span>当前筛选：${esc(navFilterLabel(state.navFilter))}</span><button type="button" class="fd-link-btn" data-fd-ws-act="nav-clear">清除筛选</button></div>`
     : '';
-  return `<nav class="fd-ws-nav${state.mobileOpen ? ' fd-ws-mobile-hidden' : ''}" aria-label="工坊导航">
-    <div class="fd-ws-nav-top">${topNew}${activeFilterChip}</div>
-    ${head ? `<div class="fd-ws-nav-group fd-ws-nav-group-head"><div class="fd-ws-nav-list">${head}</div></div>` : ''}
-    ${rows.join('')}
+  return `<nav class="fd-ws-nav${opts.drawer ? ' fd-ws-nav-drawer-copy' : ''}" aria-label="工坊大类导航">
+    <div class="fd-ws-nav-top">
+      <div class="fd-ws-nav-newrow">${topNew}${opts.drawer ? '<button type="button" class="fd-link-btn fd-ws-drawer-close" data-fd-ws-act="cat-drawer-close">关闭 ✕</button>' : ''}</div>
+      <label class="fd-ws-nav-search"><span aria-hidden="true">🔍</span><input type="text" data-fd-ws-navsearch autocomplete="off" placeholder="搜大类…" aria-label="筛选大类" value="${esc(state.navSearch || '')}" /></label>
+      ${activeFilterChip}
+    </div>
+    <div class="fd-ws-cat-list" data-scroll-key="ws-cat-list">
+      ${head ? `<div class="fd-ws-nav-group fd-ws-nav-group-head"><div class="fd-ws-nav-list">${head}</div></div>` : ''}
+      ${rows.join('')}
+    </div>
   </nav>`;
 }
 
@@ -2650,20 +2848,23 @@ function renderPackList(state, ctx, data) {
       <div><h3>🗂️ 我的扩展包（${order.length}）</h3><p class="fd-ws-hint">本地创作 + 导入包统一管理：启用/停用即时热装载；导出为归一化 FateWeavePack v1 JSON；卸载非内置包会清理其屏蔽记录；若当前故事链引用该包题材会二次确认。</p></div>
     </div>
     <div class="fd-ws-pack-list">${rows || '<div class="fd-ws-empty">还没有扩展包；可在上方导入或直接新建自定义条目（会自动写入本地创作包）。</div>'}</div>
-    <div class="fd-ws-pack-legacy"><span class="fd-ws-hint">旧入口仍可用：</span><button type="button" class="fd-btn fd-btn-ghost" data-fd-ws-act="subtab" data-fd-ws-fv="cards">🃏 旧卡池（兼容）</button><button type="button" class="fd-btn fd-btn-ghost" data-fd-ws-act="subtab" data-fd-ws-fv="dice">🎲 命运刻度 DIY</button></div>
   </section>`;
 }
 
 function renderPackCenter(state, ctx) {
   const data = ctx.data;
+  const compatView = state.compatView === 'cards' ? 'cards' : 'packs';
+  const subtabs = `<div class="fd-ws-pack-subtabs" role="tablist" aria-label="扩展包与旧卡池"><button type="button" role="tab" aria-selected="${compatView === 'packs' ? 'true' : 'false'}" class="fd-ws-pack-subtab${compatView === 'packs' ? ' fd-on' : ''}" data-fd-ws-act="pack-view" data-fd-ws-fv="packs">📦 扩展包 & AI 制卡</button><button type="button" role="tab" aria-selected="${compatView === 'cards' ? 'true' : 'false'}" class="fd-ws-pack-subtab${compatView === 'cards' ? ' fd-on' : ''}" data-fd-ws-act="pack-view" data-fd-ws-fv="cards">🃏 旧卡池（兼容）</button></div>`;
+  const body = compatView === 'cards'
+    ? `${typeof ctx.renderLegacyPane === 'function' ? ctx.renderLegacyPane('cards') : '<div class="fd-ws-empty">旧卡池迁移模块暂不可用。</div>'}`
+    : `${renderAiPanel(state, ctx, data)}${renderImportPanel(state, ctx, data)}${renderPackList(state, ctx, data)}`;
   return `<div class="fd-ws-pack">
     <div class="fd-ws-pack-hero">
       <div><h2 class="fd-ws-pack-title">📦 扩展包 & AI 制卡中心</h2><p class="fd-ws-hint">AI 只负责扩充词库：生成规格提示词 → 复制给外部 AI → 把返回的 FateWeavePack v1 JSON 粘贴回导入预检。所有导入内容只写入 \`gs.workshop.packs\`，不会改动官方词库或把官方词库拷进设置。</p></div>
       <div class="fd-ws-pack-stats"><span class="fd-ws-stat-chip">本地自建 <b>${(data.slotTables || []).length && data.packs[LOCAL_USER_PACK_ID] ? packOverview(data.packs[LOCAL_USER_PACK_ID]).total : 0}</b> 条</span><span class="fd-ws-stat-chip">扩展包 <b>${Object.keys(data.packs || {}).filter((id) => id !== LOCAL_USER_PACK_ID).length}</b> 个</span><span class="fd-ws-stat-chip">启用中 <b>${Object.values(data.packs || {}).filter((p) => p && p.enabled !== false).length}</b> 个</span></div>
     </div>
-    ${renderAiPanel(state, ctx, data)}
-    ${renderImportPanel(state, ctx, data)}
-    ${renderPackList(state, ctx, data)}
+    ${subtabs}
+    ${compatView === 'cards' ? `<div class="fd-ws-legacy-wrap">${body}</div>` : body}
   </div>`;
 }
 
@@ -2745,6 +2946,44 @@ function boardActions(state, data) {
     acts.push(boardBtn('new-endingTone', '', '＋ 新建尾声风味', true), boardBtn('new-gravityRef', '', '＋ 新建主轴参考'));
   }
   return acts.join('');
+}
+
+/** 2.0 顶栏唯一主操作：按当前板块直达对应的新建表单。 */
+function primaryNewHtml(state, data) {
+  const sec = state.section;
+  const navModule = state.navFilter?.type === 'module' ? state.navFilter.value : '';
+  const navTheme = state.navFilter?.type === 'theme' ? state.navFilter.value : '';
+  const curDim = state.navFilter?.type === 'item' && state.navFilter.kind === 'storyDimension'
+    ? state.navFilter.id
+    : (data.dimensions[0] ? data.dimensions[0].id : '');
+  let html = '';
+  if (state.track === 'daily' && sec === 'modules') html = navModule ? boardBtn('new-dailyCard', '', '+ 新建', true) : boardBtn('new-custom-module', '', '+ 新建', true);
+  else if (state.track === 'daily' && sec === 'slots') html = boardBtn('new-slot', '', '+ 新建', true);
+  else if (state.track === 'daily' && sec === 'furnace') html = boardBtn('new-furnace', '', '+ 新建', true);
+  else if (state.track === 'daily' && sec === 'contrast') html = boardBtn('new-contrast', '', '+ 新建', true);
+  else if (state.track === 'daily' && sec === 'foreshadowing') html = boardBtn('new-foreshadowing', '', '+ 新建', true);
+  else if (state.track === 'daily' && sec === 'negative') html = boardBtn('new-negative', '', '+ 新建', true);
+  else if (state.track === 'daily' && sec === 'vector') html = boardBtn('new-dailyVector', '', '+ 新建', true);
+  else if (state.track === 'story' && sec === 'themes') html = navTheme ? boardBtn('new-theme-card', navTheme, '+ 新建', true, state.phaseFilter || 'P1') : boardBtn('new-theme', '', '+ 新建', true);
+  else if (state.track === 'story' && sec === 'dimensions') html = curDim ? boardBtn('new-vector', curDim, '+ 新建', true) : boardBtn('new-dimension', '', '+ 新建', true);
+  else if (state.track === 'story' && sec === 'skeletons') html = boardBtn('new-skeleton', '', '+ 新建', true);
+  else if (state.track === 'story' && sec === 'blueprints') html = boardBtn('new-blueprint', '', '+ 新建', true);
+  else if (state.track === 'story' && sec === 'twists') html = boardBtn('new-twist', '', '+ 新建', true);
+  else if (state.track === 'story' && sec === 'endings') html = boardBtn('new-endingTone', '', '+ 新建', true);
+  return html;
+}
+
+/** 已选中自建主题大类时，将编辑/导出/删除收进工具栏的轻量更多菜单，避免第三级标题栏。 */
+function moduleContextActions(state, data) {
+  if (!(state.track === 'daily' && state.section === 'modules' && state.navFilter?.type === 'module')) return '';
+  const id = state.navFilter.value;
+  const mod = arr(data.modules).find((m) => m && m.id === id);
+  const acts = [boardBtn('edit-module', id, '✏️ 编辑大类')];
+  if (mod && isCustom(mod)) {
+    const pend = state.pendingDelete === `module:${id}`;
+    acts.push(boardBtn('module-export', id, '⬇️ 导出'), boardBtn('module-delete', id, pend ? '⚠️ 确认删除大类' : '🗑️ 删除大类'));
+  }
+  return `<details class="fd-ws-context-menu"><summary class="fd-ws-filter fd-ws-context-summary" title="当前大类操作">⚙ 大类</summary><div class="fd-ws-context-pop">${acts.join('')}</div></details>`;
 }
 
 /**
@@ -2923,34 +3162,98 @@ function renderSlotPopover(state, ctx) {
   </div>`;
 }
 
+function currentCategoryLabel(state, data, sectionId) {
+  const nf = state.navFilter;
+  if (sectionId === 'modules') {
+    if (nf && nf.type === 'module') {
+      const m = arr(data.modules).find((x) => String(x.id) === String(nf.value));
+      if (m) return `${m.icon || '🃏'} ${m.name || m.id} (${arr(m.cards).length})`;
+    }
+    const count = arr(data.cards).length;
+    return `全部主题卡 (${count})`;
+  }
+  if (sectionId === 'themes' && nf && nf.type === 'theme') {
+    const t = arr(data.themes).find((x) => String(x.id) === String(nf.value));
+    if (t) return `${t.icon || '📖'} ${t.name || t.id} (${t.count ?? 0})`;
+  }
+  if (nf && nf.type === 'item') {
+    const picked = collectBoardEntries(data, state.track, sectionId, { navFilter: nf });
+    if (picked.length) {
+      const title = picked[0].title || picked[0].item?.name || picked[0].item?.text || nf.id;
+      return `${picked[0].icon || '📇'} ${firstChars(String(title), 24)} (${picked.length})`;
+    }
+  }
+  const count = sectionId === 'slots' ? data.slotTemplates.length
+    : sectionId === 'furnace' ? data.furnaceList.length
+      : sectionId === 'contrast' ? data.contrastFormulas.length
+        : sectionId === 'foreshadowing' ? data.foreshadowings.length
+          : sectionId === 'negative' ? data.negativeConstraints.length
+            : sectionId === 'vector' ? data.dailyVectors.length
+              : sectionId === 'dimensions' ? data.dimensions.length
+                : sectionId === 'skeletons' ? data.skeletons.length
+                  : sectionId === 'blueprints' ? data.blueprints.length
+                    : sectionId === 'twists' ? data.twists.length
+                      : sectionId === 'endings' ? data.endingTones.length + data.gravityRefs.length : 0;
+  return `${CAPSULE_LABELS[sectionId] || sectionId} (${count})`;
+}
+
+function renderCatChrome(state, data, ctx, sectionId) {
+  const label = currentCategoryLabel(state, data, sectionId);
+  const navHtml = renderNav(state, data, ctx);
+  const newAct = sectionId === 'modules' ? 'new-custom-module' : sectionId === 'themes' ? 'new-theme' : sectionId === 'dimensions' ? 'new-dimension' : '';
+  const drawer = state.catDrawerOpen
+    ? `<div class="fd-ws-cat-drawer-backdrop" data-fd-ws-act="cat-drawer-close" aria-hidden="true"></div>
+      <section class="fd-ws-cat-drawer" role="dialog" aria-modal="true" aria-label="选择大类">
+        <div class="fd-ws-cat-drawer-head"><strong>📂 选择大类</strong><button type="button" class="fd-ws-icon-btn" data-fd-ws-act="cat-drawer-close" aria-label="关闭大类抽屉">✕</button></div>
+        ${renderNav({ ...state, catDrawerOpen: false }, data, ctx, { drawer: true })}
+      </section>`
+    : '';
+  return `<div class="fd-ws-cat-drawer-wrap"><button type="button" class="fd-ws-cat-drawer-trigger" data-fd-ws-act="cat-drawer-toggle" aria-expanded="${state.catDrawerOpen ? 'true' : 'false'}" aria-haspopup="dialog">📂 当前：${esc(label)} ▾</button>${newAct ? `<button type="button" class="fd-btn fd-ws-cat-drawer-new" data-fd-ws-act="${newAct}">＋ 大类</button>` : ''}</div>${drawer}<aside class="fd-ws-side">${navHtml}</aside>`;
+}
+
+function renderMechanismPopover(state, ctx, baseEntries) {
+  if (!state.infoOpen) return '';
+  const sectionId = state.section;
+  const label = CAPSULE_LABELS[sectionId] || SECTION_MAP[sectionId]?.label || sectionId;
+  const guide = buildGuide(sectionId, ctx.data, baseEntries || [], state);
+  const info = sectionMappingInfo(state.track, sectionId, ctx.gs || {});
+  const meta = guide.meta || SECTION_GUIDE[sectionId] || {};
+  return `<div class="fd-ws-info-backdrop" data-fd-ws-act="info-close" aria-hidden="true"></div>
+    <section class="fd-ws-info-pop" id="fd_ws_info_pop" role="dialog" aria-modal="true" aria-label="机制说明：${esc(label)}">
+      <div class="fd-ws-info-head"><h3>ⓘ 机制 · ${esc(label)}</h3><button type="button" class="fd-ws-icon-btn" data-fd-ws-act="info-close" aria-label="关闭机制说明">✕</button></div>
+      <div class="fd-ws-info-body">
+        ${info ? `<p><b>归属：</b>${esc(info.group)}　<b>状态：</b>${info.enabled ? `已启用（${info.rate == null ? '常驻' : `${info.rate}%`}）` : '已关闭'}</p><p><b>注入位置：</b>${esc(info.injection)}</p>` : ''}
+        <p><b>⏱ 触发时机：</b>${esc(meta.timing || '—')}</p>
+        <p><b>🎲 抽选方式：</b>${esc(meta.pick || '—')}</p>
+        <p><b>📮 注入去向：</b>${esc(meta.inject || info?.injection || '—')}</p>
+        ${sectionId === 'foreshadowing' ? `<div class="fd-ws-foreshadow-pick"><span class="fd-ws-quick-k">🧪 伏笔试演模式</span><div class="fd-ws-mode-seg" role="group" aria-label="伏笔试演模式"><button type="button" class="fd-ws-mode-btn${normalizeForeshadowMode(state.foreshadowMode) === 'plant' ? ' fd-on' : ''}" data-fd-ws-act="foreshadow-mode" data-fd-ws-fv="plant" aria-pressed="${normalizeForeshadowMode(state.foreshadowMode) === 'plant' ? 'true' : 'false'}">🌱 试演埋笔</button><button type="button" class="fd-ws-mode-btn${normalizeForeshadowMode(state.foreshadowMode) === 'recover' ? ' fd-on' : ''}" data-fd-ws-act="foreshadow-mode" data-fd-ws-fv="recover" aria-pressed="${normalizeForeshadowMode(state.foreshadowMode) === 'recover' ? 'true' : 'false'}">🌾 试演回收</button></div></div>` : ''}
+        <div class="fd-ws-quick-stats">${(guide.stats || []).join('')}</div>
+        ${moduleDetailHtml(ctx.data, state.navFilter)}
+        ${sectionId === 'themes' ? themeDetailHtml(ctx.data, state) : ''}
+      </div>
+    </section>`;
+}
+
 function renderBoard(ctx, state) {
-  const { data, gs, cs } = ctx;
+  const { data, gs } = ctx;
   const sectionId = state.section;
   const twoCol = isTwoColumnSection(state.track, sectionId);
-  const navHtml = twoCol ? renderNav(state, data, ctx) : '';
-  const mainCls = `fd-ws-main${twoCol && !state.mobileOpen ? ' fd-ws-mobile-hidden' : ''}`;
-  const layoutCls = `fd-ws-layout${twoCol ? '' : ' fd-ws-layout-full'}`;
-  const back = twoCol ? `<button type="button" class="fd-ws-back" data-fd-ws-act="mobile-back">← 返回目录</button>` : '';
+  const viewMode = state.viewMode === 'grid' ? 'grid' : 'list';
+  const layoutCls = `fd-ws-layout${twoCol ? '' : ' fd-ws-layout-full'} fd-ws-view-${viewMode}`;
+  const catChrome = twoCol ? renderCatChrome(state, data, ctx, sectionId) : '';
   const slotsTab = sectionId === 'slots' ? (state.slotTab === 'tables' ? 'tables' : 'templates') : '';
 
   if (sectionId === 'slots' && state.navFilter?.type === 'slotTable') {
     const table = (data.slotTables || []).find((t) => t.name === state.navFilter.value);
     if (table) {
-      return `<div class="${layoutCls}">${navHtml}<main class="${mainCls}" aria-label="词表详情">${back}${slotTableDetailHtml(state, ctx, table)}</main></div>`;
+      return `<div class="${layoutCls}"><main class="fd-ws-main" aria-label="词表详情">${slotTableDetailHtml(state, ctx, table)}</main></div>`;
     }
   }
 
   if (slotsTab === 'tables') {
-    return `<div class="${layoutCls}"><main class="${mainCls}" aria-label="填空词库">
-      ${back}
-      <div class="fd-ws-board-head">
-        <div class="fd-ws-board-title-wrap">
-          <h2 class="fd-ws-board-title">🧩 填空造句</h2>
-          <span class="fd-ws-board-sub">管理隔离词库：左右双栏，批量粘贴自动去空行 / 去重。</span>
-        </div>
-      </div>
+    return `<div class="${layoutCls}"><main class="fd-ws-main" aria-label="填空词库">
+      <div class="fd-ws-board-head"><div class="fd-ws-board-title-wrap"><h2 class="fd-ws-board-title">🧩 填空造句</h2><span class="fd-ws-board-sub">管理隔离词库：左右双栏，批量粘贴自动去空行 / 去重。</span></div></div>
       ${renderSlotTabs(state, data)}
-      ${buildSectionMappingBar(state.track, sectionId, gs, { open: state.mapOpen?.[sectionId] === true })}
       ${renderSlotLibrary(state, ctx)}
     </main></div>`;
   }
@@ -2962,38 +3265,49 @@ function renderBoard(ctx, state) {
   const entryState = defaultDim ? { ...state, navFilter: { type: 'item', kind: 'storyDimension', value: defaultDim } } : state;
   const collected = collectBoardEntries(data, state.track, sectionId, entryState)
     .filter((e) => !(sectionId === 'slots' && e.kind === 'slotTable'));
-  // 极性筛选只作用于「日常 · 主题模块」；通用（*）条目在正/负筛选下都保留。
   const showPolarity = state.track === 'daily' && sectionId === 'modules';
-  const polKey = showPolarity && (state.polarityFilter === 'positive' || state.polarityFilter === 'negative') ? state.polarityFilter : 'all';
-  const polActive = polKey !== 'all';
+  const isGlobalSearch = state.searchScope === 'all' && !!String(state.search || '').trim();
+  let baseEntries;
+  let scoped;
+  let filterCounts;
+  let filtered;
+  let polActive = false;
+  let polKey = 'all';
   const polCounts = showPolarity ? polarityFilterCounts(data) : null;
-  const polarityBar = showPolarity
-    ? `<div class="fd-ws-filters fd-ws-polarity-filters" role="group" aria-label="按极性筛选主题模块">
-        ${POLARITY_FILTERS.map((f) => {
-          const on = polKey === f.id;
-          return `<button type="button" class="fd-ws-filter fd-ws-pol-filter-${f.id}${on ? ' fd-on' : ''}" data-fd-ws-act="polarity" data-fd-ws-fv="${f.id}" aria-pressed="${on ? 'true' : 'false'}">${esc(f.label)}<span class="fd-ws-filter-count">${esc(polCounts[f.id])}</span></button>`;
-        }).join('')}
-      </div>`
-    : '';
-  const baseEntries = polActive
-    ? collected.filter((e) => {
-      const p = entryPolarity(e);
-      return p === polKey || p === '*';
-    })
-    : collected;
-  const scoped = applyScopeFilter(baseEntries, sectionId, state.subFilter);
-  const enabledCount = scoped.filter((e) => !e.item._disabled && !e.item._ghost).length;
-  const filterCounts = {
-    all: scoped.length,
-    custom: scoped.filter((e) => isCustom(e.item)).length,
-    modified: scoped.filter((e) => e.overridden).length,
-    disabled: scoped.filter((e) => e.item._disabled === true || e.item._ghost === true).length,
-  };
-  const filtered = filterBoardEntries(scoped, { filter: state.filter, search: state.search });
+  if (isGlobalSearch) {
+    const hits = searchWorkshopEntries(data, state.search, { filter: 'all' });
+    baseEntries = hits;
+    scoped = hits;
+    filterCounts = {
+      all: hits.length,
+      custom: hits.filter((e) => isCustom(e.item)).length,
+      modified: hits.filter((e) => e.overridden).length,
+      disabled: hits.filter((e) => e.item._disabled === true || e.item._ghost === true).length,
+    };
+    filtered = filterBoardEntries(hits, { filter: state.filter, search: state.search });
+  } else {
+    polKey = showPolarity && (state.polarityFilter === 'positive' || state.polarityFilter === 'negative') ? state.polarityFilter : 'all';
+    polActive = polKey !== 'all';
+    baseEntries = polActive
+      ? collected.filter((e) => {
+        const p = entryPolarity(e);
+        return p === polKey || p === '*';
+      })
+      : collected;
+    scoped = applyScopeFilter(baseEntries, sectionId, state.subFilter);
+    filterCounts = {
+      all: scoped.length,
+      custom: scoped.filter((e) => isCustom(e.item)).length,
+      modified: scoped.filter((e) => e.overridden).length,
+      disabled: scoped.filter((e) => e.item._disabled === true || e.item._ghost === true).length,
+    };
+    filtered = filterBoardEntries(scoped, { filter: state.filter, search: state.search });
+  }
+  const enabledCount = baseEntries.filter((e) => !e.item._disabled && !e.item._ghost).length;
   const page = paginateEntries(filtered, state.visibleCount);
-  const crossSearch = !!state.search && !!state.navFilter && (state.navFilter.type === 'module' || state.navFilter.type === 'theme') && filtered.length === 0;
-  const navChip = state.navFilter ? `<div class="fd-ws-board-filter"><span>筛选：${esc(navFilterLabel(state.navFilter))}</span><button type="button" class="fd-link-btn" data-fd-ws-act="nav-clear">清除</button></div>` : '';
-  const phaseChip = sectionId === 'themes' && state.phaseFilter ? `<div class="fd-ws-board-filter"><span>相位：${esc(state.phaseFilter)}（只看该相位题材卡）</span><button type="button" class="fd-link-btn" data-fd-ws-act="phase" data-fd-ws-fv="${esc(state.phaseFilter)}">取消</button></div>` : '';
+  const crossSearch = !isGlobalSearch && !!state.search && !!state.navFilter && (state.navFilter.type === 'module' || state.navFilter.type === 'theme') && filtered.length === 0;
+  const navChip = state.navFilter ? `<span class="fd-ws-board-chip">筛选：${esc(navFilterLabel(state.navFilter))}<button type="button" class="fd-link-btn" data-fd-ws-act="nav-clear">清除</button></span>` : '';
+  const phaseChip = sectionId === 'themes' && state.phaseFilter ? `<span class="fd-ws-board-chip">相位：${esc(state.phaseFilter)}<button type="button" class="fd-link-btn" data-fd-ws-act="phase" data-fd-ws-fv="${esc(state.phaseFilter)}">取消</button></span>` : '';
   const emptyText = state.search
     ? `没有匹配「${esc(state.search)}」的条目`
     : state.filter === 'custom' ? '还没有自建条目：可在官方条目上点「✨ 复制到自建」或点右上角新建。'
@@ -3007,44 +3321,40 @@ function renderBoard(ctx, state) {
   const moreHtml = page.hasMore
     ? `<div class="fd-ws-more"><button type="button" class="fd-btn" data-fd-ws-act="more">加载更多（已显示 ${page.visible.length} / ${page.total}，剩余 ${page.remaining} 条）</button><span class="fd-ws-hint">懒渲染：每次只渲染 ${PAGE_SIZE} 条卡片，避免一次生成上千 DOM。</span></div>`
     : (page.total > PAGE_SIZE ? `<div class="fd-ws-more"><span class="fd-ws-hint">已全部显示 ${page.total} 条。</span></div>` : '');
+  const polarityBar = showPolarity
+    ? `<div class="fd-ws-filters fd-ws-polarity-filters" role="group" aria-label="按极性筛选主题模块">${POLARITY_FILTERS.map((f) => {
+      const on = polKey === f.id;
+      return `<button type="button" class="fd-ws-filter fd-ws-pol-filter-${f.id}${on ? ' fd-on' : ''}" data-fd-ws-act="polarity" data-fd-ws-fv="${f.id}" aria-pressed="${on ? 'true' : 'false'}">${esc(f.label)}<span class="fd-ws-filter-count">${esc(polCounts[f.id])}</span></button>`;
+    }).join('')}</div>` : '';
+  const phaseFilters = sectionId === 'themes'
+    ? `<div class="fd-ws-filters fd-ws-phase-filters" role="group" aria-label="按相位筛选题材卡"><button type="button" class="fd-ws-filter${!state.phaseFilter ? ' fd-on' : ''}" data-fd-ws-act="phase" data-fd-ws-fv="">全部相位</button>${P1_P4.map((p) => `<button type="button" class="fd-ws-filter${state.phaseFilter === p ? ' fd-on' : ''}" data-fd-ws-act="phase" data-fd-ws-fv="${p}" aria-pressed="${state.phaseFilter === p ? 'true' : 'false'}">${p}</button>`).join('')}</div>` : '';
+  const moreFilters = `${polarityBar}${scopeFilterBar(state, sectionId, baseEntries)}${phaseFilters}`;
+  const searchPlaceholder = isGlobalSearch ? '搜索全工坊名称 / 正文 / 标签…' : '搜索名称 / 正文 / 标签…（当前大类）';
+  const toolbar = `<div class="fd-ws-toolbar" role="toolbar" aria-label="工坊万能工具栏">
+    <div class="fd-ws-tool-search">
+      <div class="fd-ws-search-wrap"><span class="fd-ws-search-ico" aria-hidden="true">🔍</span><input id="fd_ws_search" class="fd-ws-search" type="search" data-fd-ws-search value="${esc(state.search)}" placeholder="${searchPlaceholder}" autocomplete="off" aria-label="${esc(searchPlaceholder)}" />${state.search ? '<button type="button" class="fd-ws-search-clear" data-fd-ws-act="clear-search" aria-label="清除搜索">✕</button>' : ''}</div>
+      <button type="button" class="fd-ws-scope-btn${state.searchScope === 'all' ? ' fd-on' : ''}" data-fd-ws-act="search-scope" data-fd-ws-fv="${state.searchScope === 'all' ? 'category' : 'all'}" aria-pressed="${state.searchScope === 'all' ? 'true' : 'false'}" title="切换搜索范围">${state.searchScope === 'all' ? '全工坊' : '当前大类'}</button>
+    </div>
+    <div class="fd-ws-tool-filters" role="group" aria-label="来源与状态筛选">${FILTERS.map((f) => `<button type="button" class="fd-ws-filter${state.filter === f.id ? ' fd-on' : ''}" data-fd-ws-act="filter" data-fd-ws-fv="${f.id}" aria-pressed="${state.filter === f.id ? 'true' : 'false'}">${esc(f.label)}<span class="fd-ws-filter-count">${filterCounts[f.id] ?? 0}</span></button>`).join('')}${moreFilters ? `<details class="fd-ws-filter-more"><summary class="fd-ws-filter fd-ws-filter-more-btn" title="极性 / 门控 / 相位筛选">筛选 ▾</summary><div class="fd-ws-filter-pop">${moreFilters}</div></details>` : ''}</div>
+    <div class="fd-ws-tool-tools">${moduleContextActions(state, data)}</div>
+    <div class="fd-ws-view-switch" role="group" aria-label="浏览视图"><button type="button" class="fd-ws-view-btn${viewMode === 'list' ? ' fd-on' : ''}" data-fd-ws-act="view-mode" data-fd-ws-fv="list" aria-pressed="${viewMode === 'list' ? 'true' : 'false'}">☰ 列表</button><button type="button" class="fd-ws-view-btn${viewMode === 'grid' ? ' fd-on' : ''}" data-fd-ws-act="view-mode" data-fd-ws-fv="grid" aria-pressed="${viewMode === 'grid' ? 'true' : 'false'}">⊞ 网格</button></div>
+  </div>`;
+  const resultText = isGlobalSearch
+    ? `全工坊搜索「${esc(state.search)}」命中 ${page.total} 条${state.filter !== 'all' ? '（已筛选）' : ''}`
+    : `显示 ${page.visible.length} / ${page.total} 条${state.search ? `（搜索「${esc(state.search)}」）` : ''}${polActive ? `（${polKey === 'positive' ? '☀️ 正面' : '⚡ 负面'}）` : ''}`;
   return `<div class="${layoutCls}">
-    ${navHtml}
-    <main class="${mainCls}" aria-label="${esc(sec.label)}画布">
-      ${back}
-      <div class="fd-ws-board-head">
-        <div class="fd-ws-board-title-wrap">
-          <h2 class="fd-ws-board-title">${sec.icon} ${esc(sec.label)}</h2>
-          <span class="fd-ws-board-sub">${esc(sec.sub)}</span>
-          <span class="fd-ws-board-count">生效 ${enabledCount} / 共 ${baseEntries.length}</span>
-          ${navChip}${phaseChip}
-        </div>
-        <div class="fd-ws-board-actions">${boardActions(state, data)}</div>
-      </div>
+    ${catChrome}
+    <main class="fd-ws-main" aria-label="${esc(sec.label)}画布">
+      <div class="fd-ws-canvas-summary"><span class="fd-ws-board-count">生效 ${enabledCount} / 共 ${baseEntries.length}${isGlobalSearch ? ' · 全工坊' : ''}</span>${navChip}${phaseChip}<div class="fd-ws-result-line"><span>${resultText}</span>${state.search || state.filter !== 'all' || state.navFilter || state.phaseFilter || state.subFilter || polActive ? '<button type="button" class="fd-link-btn" data-fd-ws-act="reset-view">重置搜索与筛选</button>' : ''}</div></div>
       ${sectionId === 'slots' ? renderSlotTabs(state, data) : ''}
-      ${polarityBar}
-      ${buildSectionMappingBar(state.track, sectionId, gs, { open: state.mapOpen?.[sectionId] === true })}
-      ${moduleDetailHtml(data, state.navFilter)}
-      ${sectionId === 'themes' ? themeDetailHtml(data, state) : ''}
-      ${sectionId === 'themes' ? renderPhaseBar(data, state) : ''}
-      ${renderQuickBar(sectionId, data, baseEntries, state)}
-      <div class="fd-ws-toolbar">
-        <div class="fd-ws-search-wrap">
-          <span class="fd-ws-search-ico" aria-hidden="true">🔍</span>
-          <input id="fd_ws_search" class="fd-ws-search" type="search" data-fd-ws-search value="${esc(state.search)}" placeholder="搜索名称 / 正文 / 标签…（当前板块）" autocomplete="off" aria-label="搜索当前板块" />
-          ${state.search ? '<button type="button" class="fd-ws-search-clear" data-fd-ws-act="clear-search" aria-label="清除搜索">✕</button>' : ''}
-        </div>
-        <div class="fd-ws-filters" role="group" aria-label="来源与状态筛选">
-          ${FILTERS.map((f) => `<button type="button" class="fd-ws-filter${state.filter === f.id ? ' fd-on' : ''}" data-fd-ws-act="filter" data-fd-ws-fv="${f.id}" aria-pressed="${state.filter === f.id ? 'true' : 'false'}">${esc(f.label)}<span class="fd-ws-filter-count">${filterCounts[f.id] ?? 0}</span></button>`).join('')}
-        </div>
-      </div>
-      ${scopeFilterBar(state, sectionId, baseEntries)}
+      ${toolbar}
       ${renderTrialPanel(state.trial)}
-      <div class="fd-ws-result-line"><span>显示 ${page.visible.length} / ${page.total} 条${state.search ? `（搜索「${esc(state.search)}」）` : ''}${polActive ? `（${polKey === 'positive' ? '☀️ 正面' : '⚡ 负面'}）` : ''}</span>${state.search || state.filter !== 'all' || state.navFilter || state.phaseFilter || state.subFilter || polActive ? '<button type="button" class="fd-link-btn" data-fd-ws-act="reset-view">重置搜索与筛选</button>' : ''}</div>
       ${crossSearch ? `<div class="fd-ws-cross-search"><button type="button" class="fd-link-btn" data-fd-ws-act="search-all-categories">当前大类无匹配 · 点此在全部大类中搜索「${esc(state.search)}」</button></div>` : ''}
-      <div class="fd-ws-canvas" id="fd_ws_canvas" aria-live="polite">${cardsHtml}</div>
+      <div class="fd-ws-canvas fd-ws-canvas-${viewMode}" id="fd_ws_canvas" data-scroll-key="ws-item-list" tabindex="-1" aria-live="polite">${cardsHtml}</div>
       ${moreHtml}
       ${slotsTab === 'templates' ? renderSlotPopover(state, ctx) : ''}
     </main>
+    ${renderMechanismPopover(state, ctx, baseEntries)}
   </div>`;
 }
 
@@ -3053,15 +3363,23 @@ function renderBoard(ctx, state) {
 // ---------- 主视图工厂 ----------
 
 export function createWorkshopView(options = {}) {
+  const initialPrefs = loadWorkshopPrefs();
   const state = {
     track: 'daily',
     section: 'modules',
     search: '',
+    searchScope: initialPrefs.scope === 'all' ? 'all' : 'category',
+    navSearch: '',
     filter: 'all',
     polarityFilter: 'all',
     navFilter: null,
     phaseFilter: '',
     guideOpen: false,
+    infoOpen: false,
+    catDrawerOpen: false,
+    compatView: 'packs',
+    viewMode: initialPrefs.view === 'grid' ? 'grid' : 'list',
+    prefs: initialPrefs,
     navOpen: {},
     subFilter: '',
     wordVisible: 0,
@@ -3093,10 +3411,17 @@ export function createWorkshopView(options = {}) {
   let liveTimer = null;
   let highlightTimer = null;
   let safeTextGuard = null;
+  let overlayTrap = null;
+  let overlayEscapeUnsub = null;
+  let overlayKind = '';
+  let pendingFocusSelector = '';
   const debouncedSearchRerender = debounce(() => {
     state.visibleCount = PAGE_SIZE;
     rerender();
   }, 180);
+  const debouncedNavSearchRerender = debounce(() => {
+    rerender();
+  }, 150);
 
   const getGs = () => (typeof options.getGlobalSettings === 'function' ? options.getGlobalSettings() : {}) || {};
   const getCs = () => (typeof options.getChatState === 'function' ? options.getChatState() : {}) || {};
@@ -3116,12 +3441,75 @@ export function createWorkshopView(options = {}) {
     }
     if (!lex) lex = shimFromRuntime(runtimeData);
     const data = prepareData(lex, gs);
-    return { gs, cs, runtimeData, lex, lexSource, data };
+    return { gs, cs, runtimeData, lex, lexSource, data, prefs: state.prefs };
   }
 
   const rerender = () => {
     if (typeof options.rerender === 'function') options.rerender();
   };
+
+  function closeOverlayTrap() {
+    try { overlayTrap?.deactivate?.(); } catch { /* noop */ }
+    overlayTrap = null;
+    try { overlayEscapeUnsub?.(); } catch { /* noop */ }
+    overlayEscapeUnsub = null;
+    overlayKind = '';
+  }
+
+  function closeOverlayState(focusBack = false) {
+    if (state.infoOpen) { state.infoOpen = false; if (focusBack) pendingFocusSelector = '[data-fd-ws-act="info-open"]'; }
+    if (state.catDrawerOpen) { state.catDrawerOpen = false; if (focusBack) pendingFocusSelector = '[data-fd-ws-act="cat-drawer-toggle"]'; }
+  }
+
+  function closeTopWorkshopOverlay() {
+    const had = state.infoOpen || state.catDrawerOpen;
+    if (!had) return;
+    closeOverlayState(true);
+    rerender();
+  }
+
+  function syncWorkshopOverlay() {
+    if (!boundRoot || typeof boundRoot.querySelector !== 'function') return;
+    const kind = state.infoOpen ? 'info' : state.catDrawerOpen ? 'drawer' : '';
+    if (!kind || state.editor?.open) {
+      closeOverlayTrap();
+      if (pendingFocusSelector && boundRoot.isConnected !== false) {
+        const selector = pendingFocusSelector;
+        pendingFocusSelector = '';
+        const el = boundRoot.querySelector(selector);
+        if (el && typeof el.focus === 'function') {
+          try { el.focus({ preventScroll: true }); } catch { /* noop */ }
+        }
+      }
+      return;
+    }
+    const selector = kind === 'info' ? '.fd-ws-info-pop' : '.fd-ws-cat-drawer';
+    const el = boundRoot.querySelector(selector);
+    if (!el) return;
+    if (overlayTrap && overlayKind !== kind) closeOverlayTrap();
+    if (!overlayTrap) {
+      overlayKind = kind;
+      overlayTrap = createFocusTrap(el, {
+        container: () => boundRoot && typeof boundRoot.querySelector === 'function' ? boundRoot.querySelector(selector) : el,
+        label: kind === 'info' ? '机制说明' : '选择大类',
+      });
+      overlayEscapeUnsub = registerEscapeLayer('workshop-v2-overlay', closeTopWorkshopOverlay);
+      overlayTrap.activate();
+    } else if (typeof document !== 'undefined' && document.activeElement && !el.contains(document.activeElement)) {
+      overlayTrap.refresh?.();
+    }
+  }
+
+  function scheduleWorkshopOverlaySync() {
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(() => { try { syncWorkshopOverlay(); } catch { /* noop */ } });
+    }
+  }
+
+  function applyPrefs(patch) {
+    try { state.prefs = updateWorkshopPrefs(patch); } catch { state.prefs = { ...state.prefs, ...patch }; }
+    return state.prefs;
+  }
   const scrollTop = (v) => {
     if (typeof options.scrollTop === 'function') options.scrollTop(v);
   };
@@ -3203,6 +3591,8 @@ export function createWorkshopView(options = {}) {
   // ---------- 打开 / 关闭编辑器 ----------
 
   function openEditor(request) {
+    closeOverlayState(false);
+    closeOverlayTrap();
     const ctx = resolveCtx();
     const ed = createEditorState(request, { lex: ctx.lex, gs: ctx.gs, chatState: ctx.cs });
     ed.open = true;
@@ -3889,9 +4279,17 @@ export function createWorkshopView(options = {}) {
 
   async function handleClick(act, fv, arg, el) {
     if (act === 'ed:' || String(act).startsWith('ed:')) return;
+    if (['nav-module', 'nav-table', 'nav-furnace', 'nav-theme', 'nav-item'].includes(act)) {
+      const navInput = boundRoot && boundRoot.querySelector ? boundRoot.querySelector('[data-fd-ws-navsearch]') : null;
+      if (navInput) state.navSearch = String(navInput.value ?? '');
+      closeOverlayState(false);
+      state.infoOpen = false;
+      state.catDrawerOpen = false;
+      pendingFocusSelector = '#fd_ws_canvas';
+    }
     switch (act) {
       case 'track': {
-        if (!['daily', 'story', 'pack'].includes(fv)) return;
+        if (!['daily', 'story', 'pack', 'dice'].includes(fv)) return;
         state.track = fv;
         state.section = fv === 'pack' ? '' : (SECTIONS[fv][0]?.id || '');
         state.navFilter = null;
@@ -3906,10 +4304,16 @@ export function createWorkshopView(options = {}) {
         state.slotTrial = {};
         state.wordVisible = 0;
         state.search = '';
+        state.navSearch = '';
         state.filter = 'all';
+        state.polarityFilter = 'all';
         state.visibleCount = PAGE_SIZE;
         state.reasonKey = '';
         state.pendingDelete = null;
+        state.compatView = 'packs';
+        closeOverlayState(false);
+        state.infoOpen = false;
+        state.catDrawerOpen = false;
         state.mobileOpen = fv === 'pack' ? false : true;
         rerender();
         return;
@@ -3931,11 +4335,85 @@ export function createWorkshopView(options = {}) {
         state.slotTrial = {};
         state.wordVisible = 0;
         state.search = '';
+        state.navSearch = '';
         state.filter = 'all';
+        state.polarityFilter = 'all';
         state.visibleCount = PAGE_SIZE;
         state.reasonKey = '';
         state.pendingDelete = null;
+        state.infoOpen = false;
+        state.catDrawerOpen = false;
         state.mobileOpen = true;
+        rerender();
+        return;
+      }
+      case 'search-scope': {
+        const next = fv === 'all' ? 'all' : 'category';
+        state.searchScope = next;
+        applyPrefs({ scope: next });
+        state.visibleCount = PAGE_SIZE;
+        state.pendingDelete = null;
+        rerender();
+        return;
+      }
+      case 'view-mode': {
+        const next = fv === 'grid' ? 'grid' : 'list';
+        state.viewMode = next;
+        applyPrefs({ view: next });
+        state.visibleCount = PAGE_SIZE;
+        state.pendingDelete = null;
+        rerender();
+        return;
+      }
+      case 'info-open': {
+        state.catDrawerOpen = false;
+        state.infoOpen = true;
+        rerender();
+        return;
+      }
+      case 'info-close': {
+        if (!state.infoOpen) return;
+        state.infoOpen = false;
+        pendingFocusSelector = '[data-fd-ws-act="info-open"]';
+        rerender();
+        return;
+      }
+      case 'cat-drawer-toggle': {
+        if (state.catDrawerOpen) {
+          state.catDrawerOpen = false;
+          pendingFocusSelector = '[data-fd-ws-act="cat-drawer-toggle"]';
+        } else {
+          state.infoOpen = false;
+          state.catDrawerOpen = true;
+        }
+        rerender();
+        return;
+      }
+      case 'cat-drawer-close': {
+        if (!state.catDrawerOpen) return;
+        state.catDrawerOpen = false;
+        pendingFocusSelector = '[data-fd-ws-act="cat-drawer-toggle"]';
+        rerender();
+        return;
+      }
+      case 'pack-view': {
+        state.compatView = fv === 'cards' ? 'cards' : 'packs';
+        rerender();
+        return;
+      }
+      case 'nav-group-toggle': {
+        const group = String(fv || getAttr(el, 'data-fd-ws-group') || '');
+        if (!group) return;
+        const groups = { ...(state.prefs?.groups || {}) };
+        // 所有工坊大类分组默认展开；未写入偏好时直接取反会把 undefined 变成 true，导致首次点击无法折叠。
+        const currentlyOpen = navOpen(state, group, true);
+        groups[group] = !currentlyOpen;
+        applyPrefs({ groups: { [group]: groups[group] } });
+        rerender();
+        return;
+      }
+      case 'navsearch': {
+        state.navSearch = String(fv || '');
         rerender();
         return;
       }
@@ -4057,19 +4535,14 @@ export function createWorkshopView(options = {}) {
       case 'search-all-categories':
         state.navFilter = null;
         state.phaseFilter = '';
+        state.searchScope = 'all';
+        applyPrefs({ scope: 'all' });
         state.visibleCount = PAGE_SIZE;
         rerender();
         return;
-      case 'nav-group-toggle': {
-        const key = String(el.getAttribute('data-fd-ws-fv') || '');
-        // 以按钮当前的 aria-expanded 为准：各分组默认展开状态不同（首个/含选中项默认展开）。
-        if (key) state.navOpen[key] = el.getAttribute('aria-expanded') !== 'true';
-        rerender();
-        return;
-      }
       case 'more': state.visibleCount += PAGE_SIZE; rerender(); return;
-      case 'clear-search': state.search = ''; state.visibleCount = PAGE_SIZE; rerender(); return;
-      case 'reset-view': state.search = ''; state.filter = 'all'; state.polarityFilter = 'all'; state.navFilter = null; state.phaseFilter = ''; state.subFilter = ''; state.visibleCount = PAGE_SIZE; rerender(); return;
+      case 'clear-search': state.search = ''; state.searchScope = 'category'; applyPrefs({ scope: 'category' }); state.visibleCount = PAGE_SIZE; rerender(); return;
+      case 'reset-view': state.search = ''; state.searchScope = 'category'; applyPrefs({ scope: 'category' }); state.filter = 'all'; state.polarityFilter = 'all'; state.navFilter = null; state.phaseFilter = ''; state.subFilter = ''; state.navSearch = ''; state.visibleCount = PAGE_SIZE; rerender(); return;
       case 'nav-clear': state.navFilter = null; state.phaseFilter = ''; state.visibleCount = PAGE_SIZE; rerender(); return;
       case 'nav-module': state.track = 'daily'; state.section = 'modules'; state.navFilter = { type: 'module', value: fv }; state.phaseFilter = ''; state.polarityFilter = 'all'; state.visibleCount = PAGE_SIZE; state.search = ''; state.filter = 'all'; state.mobileOpen = true; rerender(); return;
       case 'nav-table': state.track = 'daily'; state.section = 'slots'; state.navFilter = { type: 'slotTable', value: fv }; state.phaseFilter = ''; state.visibleCount = PAGE_SIZE; state.search = ''; state.filter = 'all'; state.mobileOpen = true; rerender(); return;
@@ -4300,6 +4773,13 @@ export function createWorkshopView(options = {}) {
     // 中文 IME 组合态守卫：组合期间严禁同步状态、截断或重绘，彻底根治断字/吞字。
     if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) return;
     const ctx = resolveCtx();
+    // 大类目录搜索：同样防抖刷新，避免在输入过程中重建大类列表打断中文 IME。
+    const navSearchEl = target.getAttribute && target.getAttribute('data-fd-ws-navsearch') !== null ? target : null;
+    if (navSearchEl) {
+      state.navSearch = String(target.value ?? '');
+      debouncedNavSearchRerender();
+      return;
+    }
     // 搜索框：防抖刷新，避免打字期全量重建 DOM 打断焦点与输入法。
     const searchEl = target.getAttribute && target.getAttribute('data-fd-ws-search') !== null ? target : null;
     if (searchEl) {
@@ -4488,19 +4968,25 @@ export function createWorkshopView(options = {}) {
     }
     const track = TRACKS.find((t) => t.id === state.track) || TRACKS[0];
     const isPack = state.track === 'pack';
-    if (!isPack && !SECTIONS[state.track]?.some((s) => s.id === state.section)) {
+    const isDice = state.track === 'dice';
+    if (!isPack && !isDice && !SECTIONS[state.track]?.some((s) => s.id === state.section)) {
       state.section = SECTIONS[state.track]?.[0]?.id || 'modules';
     }
-    return `<div class="fd-ws" id="fd_ws_root" data-fd-ws-track="${esc(state.track)}" data-fd-ws-section="${esc(state.section)}">
-      <div class="fd-ws-head">
-        <h2 class="fd-ws-title">🎨 创意工坊</h2>
-        ${renderTracks(state)}
-      </div>
-      ${isPack ? renderPackCenter(state, ctx) : `<div class="fd-ws-studio">
+    const packCtx = { ...ctx, renderLegacyPane: options.renderLegacyPane };
+    const body = isDice
+      ? `<div class="fd-ws-dice-wrap">${typeof options.renderDicePane === 'function' ? options.renderDicePane(ctx.gs, ctx.runtimeData) : '<div class="fd-ws-empty">命运刻度 DIY 面板暂不可用。</div>'}</div>`
+      : isPack
+        ? renderPackCenter(state, packCtx)
+        : `<div class="fd-ws-studio">
         ${renderCapsules(state, ctx.data)}
         ${renderBoard(ctx, state)}
-      </div>`}
+      </div>`;
+    const rendered = `<div class="fd-ws fd-ws-track-${esc(state.track)}" id="fd_ws_root" data-fd-ws-track="${esc(state.track)}" data-fd-ws-section="${esc(state.section)}">
+<div class="fd-ws-head">${renderTracks(state, ctx.data)}</div>
+      ${body}
     </div>`;
+    scheduleWorkshopOverlaySync();
+    return rendered;
   }
 
   /** 供 workbench / 测试读取的只读快照。 */
@@ -4510,6 +4996,9 @@ export function createWorkshopView(options = {}) {
 
   function destroy() {
     debouncedSearchRerender.cancel();
+    debouncedNavSearchRerender.cancel();
+    closeOverlayTrap();
+    pendingFocusSelector = '';
     if (highlightTimer) {
       try { clearTimeout(highlightTimer); } catch { /* noop */ }
       highlightTimer = null;

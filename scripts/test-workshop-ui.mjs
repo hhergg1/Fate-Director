@@ -517,14 +517,16 @@ function setChange(root, selector, options) {
 
 // ===================== 1. 结构、计数与懒渲染 =====================
 
-test('轨道与板块结构：3 主轨、日常 7 板块、故事链 6 板块', () => {
-  assert.deepEqual(TRACKS.map((t) => t.id), ['daily', 'story', 'pack']);
+test('2.0 工坊结构：主顶栏 4 段（日常 / 故事链 / 扩展包与迁移 / 命运刻度），日常 7 板块、故事链 6 板块', () => {
+  assert.deepEqual(TRACKS.map((t) => t.id), ['daily', 'story', 'pack', 'dice']);
   assert.equal(TRACKS[0].label, '日常工坊');
-  assert.equal(TRACKS[0].icon, '🧰');
+  assert.equal(TRACKS[0].icon, '☀️');
   assert.equal(TRACKS[1].label, '故事链工坊');
   assert.equal(TRACKS[1].icon, '📖');
-  assert.equal(TRACKS[2].label, '扩展包 & AI 制卡');
+  assert.equal(TRACKS[2].label, '扩展包 & 兼容迁移');
   assert.equal(TRACKS[2].icon, '📦');
+  assert.equal(TRACKS[3].label, '命运刻度 DIY');
+  assert.equal(TRACKS[3].icon, '🎲');
   assert.equal(SECTIONS.daily.length, 7);
   assert.equal(SECTIONS.story.length, 6);
   assert.deepEqual(SECTIONS.daily.map((s) => s.id), ['modules', 'slots', 'furnace', 'contrast', 'foreshadowing', 'vector', 'negative']);
@@ -1154,29 +1156,35 @@ test('试演：可挂起项走 onArmTrial，不可挂起资产走 onTrial 预览
   assert.equal(t3.mode, 'preview', '回调缺失时伏笔只做只读预览');
 });
 
-test('移动端二级钻取：初始只显示目录，点板块进入画布并出现「← 返回目录」，返回后恢复', () => {
+test('窄屏大类抽屉：触发条展开目录、选定后关闭并聚焦右侧列表，关闭按钮复位', async () => {
   const h = makeViewHarness();
   h.mount();
   let s = h.view.getState();
-  assert.equal(s.mobileOpen, false, '初始 mobileOpen 应为 false');
-  let nav = q(h.hostEl, 'nav.fd-ws-nav');
-  let main = q(h.hostEl, 'main.fd-ws-main');
-  assert.ok(!nav.className.includes('fd-ws-mobile-hidden'), '初始目录应可见');
-  assert.ok(main.className.includes('fd-ws-mobile-hidden'), '初始画布应隐藏（手机端先显示目录）');
-  const secBtn = q(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="modules"]');
-  dispatchClick(secBtn);
+  assert.equal(s.catDrawerOpen, false, '初始抽屉应关闭');
+  const trigger = q(h.hostEl, '[data-fd-ws-act="cat-drawer-toggle"]');
+  assert.ok(trigger.textContent.includes('📂 当前：'), '触发条应显示当前目录入口');
+  assert.ok(trigger.textContent.includes('全部'), '未选大类时触发条显示全部卡片');
+  assert.equal(h.hostEl.querySelector('.fd-ws-cat-drawer'), null, '初始不渲染抽屉浮层');
+  dispatchClick(trigger);
   s = h.view.getState();
-  assert.equal(s.mobileOpen, true, '点击板块应进入画布');
-  nav = q(h.hostEl, 'nav.fd-ws-nav');
-  main = q(h.hostEl, 'main.fd-ws-main');
-  assert.ok(nav.className.includes('fd-ws-mobile-hidden'), '进入画布后目录应隐藏');
-  assert.ok(!main.className.includes('fd-ws-mobile-hidden'), '进入画布后画布应可见');
-  const back = q(h.hostEl, '[data-fd-ws-act="mobile-back"]');
-  assert.ok(back.textContent.includes('← 返回目录'), '画布顶部应有返回按钮');
-  dispatchClick(back);
+  assert.equal(s.catDrawerOpen, true, '点击触发条应打开抽屉');
+  const drawer = q(h.hostEl, '.fd-ws-cat-drawer');
+  assert.ok(drawer.getAttribute('role') === 'dialog' && drawer.getAttribute('aria-modal') === 'true', '抽屉应为模态对话框语义');
+  const search = q(drawer, '[data-fd-ws-navsearch]');
+  assert.ok(search && search.getAttribute('aria-label') === '筛选大类', '抽屉目录搜索应接入安全的目录筛选输入');
+  const row = q(drawer, '[data-fd-ws-act="nav-module"][data-fd-ws-fv="life_friction"]');
+  assert.ok(row, '抽屉内应列出大类');
+  dispatchClick(row);
   s = h.view.getState();
-  assert.equal(s.mobileOpen, false, '点返回应回到目录');
-  assert.ok(q(h.hostEl, 'main.fd-ws-main').className.includes('fd-ws-mobile-hidden'), '返回后画布隐藏');
+  assert.equal(s.catDrawerOpen, false, '选定大类后抽屉应自动关闭');
+  assert.equal(s.navFilter?.value, 'life_friction', '应切到选定大类');
+  assert.equal(h.hostEl.querySelector('.fd-ws-cat-drawer'), null, '关闭后不保留抽屉浮层');
+  await tick();
+  assert.equal(globalThis.document.activeElement?.id, 'fd_ws_canvas', '选定后应把焦点交还右侧列表');
+  dispatchClick(q(h.hostEl, '[data-fd-ws-act="cat-drawer-toggle"]'));
+  assert.ok(q(h.hostEl, '.fd-ws-cat-drawer'), '再次点击应打开抽屉');
+  dispatchClick(q(h.hostEl, '.fd-ws-cat-drawer [data-fd-ws-act="cat-drawer-close"]'));
+  assert.equal(h.view.getState().catDrawerOpen, false, '关闭按钮应关闭抽屉');
 });
 
 // ===== v1.5 创意工坊 IA 重构：双栏/全宽、目录完整、权重快调、新建预填、导航去重、按钮唯一、卡片降噪、机制速览折叠 =====
@@ -1189,8 +1197,12 @@ function expandAllNavGroups(h) {
   }
 }
 
-test('isTwoColumnSection：仅 3 个板块双栏（填空造句改为全宽），其余板块全宽（pack 轨不走此函数）', () => {
-  const two = [['daily', 'modules'], ['story', 'themes'], ['story', 'dimensions']];
+test('isTwoColumnSection：日常主题与故事链 6 板块双栏，填空造句等日常板块全宽（pack 轨不走此函数）', () => {
+  const two = [
+    ['daily', 'modules'],
+    ['story', 'themes'], ['story', 'dimensions'], ['story', 'skeletons'],
+    ['story', 'blueprints'], ['story', 'twists'], ['story', 'endings'],
+  ];
   for (const [t, s] of two) assert.equal(isTwoColumnSection(t, s), true, `${t}/${s} 应为双栏`);
   const all = [...SECTIONS.daily.map((s) => ['daily', s.id]), ...SECTIONS.story.map((s) => ['story', s.id])];
   assert.equal(all.length, 13);
@@ -1210,7 +1222,13 @@ test('目录完整性：24 个官方日常大类 / 37 个故事题材 / V01–V1
   const moduleIds = moduleRows.map((el) => el.getAttribute('data-fd-ws-fv'));
   for (const id of ['life_friction', 'nsfw_play', 'crisis_eerie']) assert.ok(moduleIds.includes(id), `缺少大类 ${id}`);
   const groups = qa(h.hostEl, '.fd-ws-nav-group .fd-ws-nav-group-label').map((el) => el.textContent);
-  for (const title of ['🌿 日常与共处', '💗 情感与亲密', '🎭 关系与博弈', '🧭 世界与危机']) assert.ok(groups.some((g) => g.includes(title)), `缺少域分组 ${title}`);
+  for (const title of ['☀️ 正面板块', '⚡ 负面板块']) assert.ok(groups.some((g) => g.includes(title)), `缺少极性分组 ${title}`);
+  const rows = qa(h.hostEl, '[data-fd-ws-act="nav-module"]');
+  for (const row of rows) {
+    const name = q(row, '.fd-ws-nav-name');
+    assert.ok(name && !name.textContent.includes('☀️ 正面') && !name.textContent.includes('⚡ 负面'), '极性已由分组表达，行内不再重复极性徽标');
+    assert.ok(q(row, '.fd-ws-nav-sub'), '每条大类应有第二行数量/门控副行');
+  }
   // 槽位词表
   clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="slots"]');
   clickEl(h.hostEl, '[data-fd-ws-act="slot-tab"][data-fd-ws-fv="tables"]');
@@ -1282,13 +1300,18 @@ test('导航去重：左栏不再列板块；全宽板块不渲染 nav 且画布
   assert.ok(q(h.hostEl, '.fd-ws-layout').className.includes('fd-ws-layout-full'), '全宽板块应有全宽布局类');
 });
 
-test('按钮唯一性：整页只有一个「新建主题大类」/「新建题材大类」入口', () => {
+test('2.0 新建入口归位：顶栏每屏仅一个「+ 新建」主按钮；桌面左栏与窄屏抽屉各保留一个大类新建入口', () => {
   const h = makeViewHarness();
   h.mount();
-  const count = (needle) => (h.hostEl.innerHTML.match(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
-  assert.equal(count('data-fd-ws-act="new-custom-module"'), 1, '日常主题板块整页只应有 1 个新建主题大类');
+  const topBtn = () => qa(h.hostEl, '.fd-ws-topbar-new [data-fd-ws-act]');
+  assert.equal(topBtn().length, 1, '主顶栏右侧只应有一个主操作按钮');
+  assert.ok(topBtn()[0].textContent.includes('+ 新建'));
+  assert.equal(qa(h.hostEl, '.fd-ws-side [data-fd-ws-act="new-custom-module"]').length, 1, '桌面左栏应有且仅有一个新建主题大类入口');
+  assert.equal(qa(h.hostEl, '.fd-ws-cat-drawer-new').length, 1, '窄屏抽屉触发区应有且仅有一个新建大类入口');
   clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
-  assert.equal(count('data-fd-ws-act="new-theme"'), 1, '故事链题材板块整页只应有 1 个新建题材大类');
+  assert.equal(topBtn().length, 1, '故事链主顶栏也只应有一个主操作按钮');
+  assert.equal(qa(h.hostEl, '.fd-ws-side [data-fd-ws-act="new-theme"]').length, 1, '桌面左栏应有且仅有一个新建题材大类入口');
+  assert.equal(qa(h.hostEl, '.fd-ws-cat-drawer-new').length, 1, '故事链窄屏抽屉也只保留一个新建入口');
 });
 
 test('卡片降噪：不显示内部英文 ID、官方徽章与尾声调 ID', () => {
@@ -1305,23 +1328,26 @@ test('卡片降噪：不显示内部英文 ID、官方徽章与尾声调 ID', ()
   assert.ok(!/\(sk_[a-z0-9_]+\)/.test(h.hostEl.innerHTML), '蓝图卡不应在括号里显示骨架 ID');
 });
 
-test('机制速览：默认折叠只显示白话提示条；点击展开 4 格，再点收起', () => {
+test('机制说明：平时 0 占位，点击 ⓘ 机制 弹出归属/注入/触发说明，关闭后恢复', () => {
   const h = makeViewHarness();
   h.mount();
-  assert.equal(h.view.getState().guideOpen, false, '默认应折叠');
-  assert.equal(h.hostEl.querySelector('.fd-ws-quick-body'), null, '折叠时不渲染详情');
-  const summary = q(h.hostEl, '.fd-ws-quick-summary');
-  assert.ok(summary.textContent.includes(SECTION_GUIDE.modules.timing), '折叠条应显示白话机制总结');
-  let toggle = q(h.hostEl, '[data-fd-ws-act="guide-toggle"]');
-  assert.ok(toggle.textContent.includes('展开详情与域命中'), '折叠时按钮文案应为「展开详情与域命中」');
-  dispatchClick(toggle);
-  assert.equal(h.view.getState().guideOpen, true, '点击后应展开');
-  assert.equal(qa(h.hostEl, '.fd-ws-quick-cell').length, 4, '展开后应有 4 格详情');
-  toggle = q(h.hostEl, '[data-fd-ws-act="guide-toggle"]');
-  assert.ok(toggle.textContent.includes('收起详情'), '展开后按钮文案应为「收起详情」');
-  dispatchClick(toggle);
-  assert.equal(h.view.getState().guideOpen, false, '再次点击应收起');
-  assert.equal(h.hostEl.querySelector('.fd-ws-quick-body'), null);
+  assert.equal(h.view.getState().infoOpen, false, '默认不打开机制说明');
+  assert.equal(h.hostEl.querySelector('.fd-ws-info-pop'), null, '平时不渲染机制弹层（0 占位）');
+  assert.equal(h.hostEl.querySelector('.fd-ws-quick-summary'), null, '不再有常驻说明横幅');
+  const open = q(h.hostEl, '[data-fd-ws-act="info-open"]');
+  assert.ok(open.textContent.includes('机制'), '板块条右侧应有极轻的机制按钮');
+  assert.equal(open.getAttribute('aria-expanded'), 'false');
+  dispatchClick(open);
+  assert.equal(h.view.getState().infoOpen, true, '点击后应打开机制说明');
+  const pop = q(h.hostEl, '.fd-ws-info-pop');
+  assert.ok(pop.getAttribute('role') === 'dialog' && pop.getAttribute('aria-modal') === 'true', '机制说明应是模态对话框');
+  const text = q(pop, '.fd-ws-info-body').textContent;
+  assert.ok(text.includes('归属：') && text.includes('注入位置：'), '说明应包含归属与注入位置');
+  assert.ok(text.includes(SECTION_GUIDE.modules.timing), '说明应包含当前板块触发机制');
+  assert.equal(q(h.hostEl, '[data-fd-ws-act="info-open"]').getAttribute('aria-expanded'), 'true');
+  dispatchClick(q(pop, '[data-fd-ws-act="info-close"]'));
+  assert.equal(h.view.getState().infoOpen, false, '关闭按钮应收起说明');
+  assert.equal(h.hostEl.querySelector('.fd-ws-info-pop'), null, '收起后不保留说明节点');
 });
 
 test('红线：新工坊源码无 AI 编剧/节点/重构本幕/强制推进/+1 轮等禁用文案；不拷贝官方词库', () => {
@@ -1339,7 +1365,17 @@ test('红线：新工坊源码无 AI 编剧/节点/重构本幕/强制推进/+1 
   const wsCss = css.slice(Math.max(0, wsStart)).replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(/bottom\s*:\s*0/.test(wsCss), false, '创意工坊样式不得写 bottom:0');
   assert.equal(/inset\s*:\s*0/.test(wsCss), false, '创意工坊样式不得写 inset:0');
-  assert.equal(/position\s*:\s*fixed/.test(wsCss), false, '创意工坊样式段不应新增 position:fixed 元素');
+  // 2.0 机制说明与窄屏大类抽屉相对工坊内容区绝对定位，确保窄工作台内不溢出；
+  // 任何保留下来的 fixed 浮层也不得搭配 bottom:0 / inset:0。
+  const wsFixedRules = [...wsCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /position\s*:\s*fixed/.test(m[2]));
+  for (const rule of wsFixedRules) {
+    assert.match(rule[1], /\.fd-ws-(?:info-backdrop|info-pop|cat-drawer-backdrop|cat-drawer|cat-drawer-wrap)/, '仅机制说明与手机大类抽屉允许 fixed');
+    assert.equal(/bottom\s*:\s*0/.test(rule[2]), false, 'fixed 浮层不得使用 bottom:0');
+    assert.equal(/inset\s*:\s*0/.test(rule[2]), false, 'fixed 浮层不得使用 inset:0');
+  }
+  assert.ok(/\.fd-ws\s*\{[^}]*position\s*:\s*relative/.test(wsCss), '工坊内容区应为抽屉与机制说明提供受控定位上下文');
+  assert.ok(/\.fd-ws\s+\.fd-ws-cat-drawer\s*\{[^}]*position\s*:\s*absolute/.test(wsCss), '手机大类抽屉应相对工坊内容区受控定位');
+  assert.ok(/\.fd-ws\s+\.fd-ws-info-pop\s*\{[^}]*position\s*:\s*absolute/.test(wsCss), '机制说明应相对工坊内容区受控定位');
   assert.ok(/@media\s*\(min-width:\s*769px\)/.test(wsCss), '应有桌面 clamp 宽度媒体查询');
   assert.ok(/@media\s*\(max-width:\s*768px\)/.test(wsCss), '应有手机 <=768px 二级钻取媒体查询');
   assert.ok(/clamp\(/.test(wsCss), '桌面宽度应使用 clamp');
@@ -1366,50 +1402,55 @@ test('DAILY_SECTION_META：7 条覆盖、名称唯一、与 SECTIONS 一一对�
   assert.equal(sectionMeta('story', 'themes'), null, '故事链不套用日常元数据');
 });
 
-test('日常 7 板块统一命名：L2 与映射条不再出现旧名', () => {
+test('日常 7 板块统一命名：L2 胶囊与机制说明不再出现旧名', () => {
   const h = makeViewHarness();
   h.mount();
   const oldNames = ['16维向量', '方向槽位', '节奏槽位', '跨轮伏笔', '防套路禁令'];
   for (const sec of SECTIONS.daily) {
     clickEl(h.hostEl, `[data-fd-ws-act="section"][data-fd-ws-fv="${sec.id}"]`);
     const l2 = q(h.hostEl, '.fd-ws-capsules-daily').innerHTML;
-    const bar = q(h.hostEl, '.fd-ws-mapbar').innerHTML;
+    assert.ok(l2.includes(sec.label), `L2 应显示统一名称「${sec.label}」`);
+    dispatchClick(q(h.hostEl, '[data-fd-ws-act="info-open"]'));
+    const infoText = q(h.hostEl, '.fd-ws-info-body').textContent;
     for (const old of oldNames) {
       assert.ok(!l2.includes(old), `L2 不应再出现旧名「${old}」`);
-      assert.ok(!bar.includes(old), `映射条不应再出现旧名「${old}」`);
+      assert.ok(!infoText.includes(old), `机制说明不应再出现旧名「${old}」`);
     }
-    assert.ok(l2.includes(sec.label), `L2 应显示统一名称「${sec.label}」`);
+    dispatchClick(q(h.hostEl, '[data-fd-ws-act="info-close"]'));
   }
 });
 
-test('板块映射条：归属 / 状态灯 / 注入段齐全，叙事镜头读独立开关与概率', () => {
+test('板块机制说明：归属 / 状态 / 注入段齐全，叙事镜头读独立开关与概率', () => {
   const h = makeViewHarness();
   h.mount();
   for (const sec of SECTIONS.daily) {
     clickEl(h.hostEl, `[data-fd-ws-act="section"][data-fd-ws-fv="${sec.id}"]`);
-    const bar = q(h.hostEl, `.fd-ws-mapbar[data-fd-ws-mapbar="${sec.id}"]`);
-    const text = bar.textContent;
-    assert.ok(text.includes('归属：'), `${sec.id} 映射条应有归属`);
-    assert.ok(text.includes('注入：'), `${sec.id} 映射条应有注入段`);
-    assert.ok(/🟢 已启用（\d+%）|⚪ 已关闭/.test(text), `${sec.id} 映射条应有状态灯与占比`);
-    assert.equal(qa(bar, 'input[data-fd-ws-act="board-track-toggle"]').length, 1, `${sec.id} 应有行内开关`);
-    assert.ok(q(h.hostEl, `[data-fd-ws-act="map-toggle"][data-fd-ws-fv="${sec.id}"]`).textContent.includes('展开机制详解'));
+    const bar = q(h.hostEl, '.fd-ws-capsulebar');
+    assert.equal(qa(bar, 'input[data-fd-ws-act="board-track-toggle"]').length, 1, `${sec.id} 板块条应有总开关`);
+    assert.ok(q(bar, '[data-fd-ws-act="info-open"]').textContent.includes('机制'), `${sec.id} 应有机制说明入口`);
+    dispatchClick(q(bar, '[data-fd-ws-act="info-open"]'));
+    const pop = q(h.hostEl, '.fd-ws-info-pop');
+    const text = pop.textContent;
+    assert.ok(text.includes('归属：'), `${sec.id} 说明应有归属`);
+    assert.ok(text.includes('注入位置：'), `${sec.id} 说明应有注入位置`);
+    assert.ok(/已启用（(?:\d+%|常驻)）|已关闭/.test(text), `${sec.id} 说明应有启用状态与占比`);
+    dispatchClick(q(pop, '[data-fd-ws-act="info-close"]'));
   }
   clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="vector"]');
-  const bar = q(h.hostEl, '.fd-ws-mapbar');
   assert.ok(q(h.hostEl, '.fd-ws-capsules-daily').textContent.includes('叙事镜头'), '第 7 板块应叫叙事镜头');
-  assert.ok(String(bar.getAttribute('aria-label') || '').includes('叙事镜头'), '映射条应标识叙事镜头');
   const info = sectionMappingInfo('daily', 'vector', h.gs);
   assert.equal(info.isVector, true);
   assert.equal(info.enabled, h.gs.dailyVectorEnabled !== false, '叙事镜头开关应读 dailyVectorEnabled');
   const expectedRate = Number.isFinite(Number(h.gs.dailyVectorChance)) ? Math.max(0, Math.min(100, Number(h.gs.dailyVectorChance))) : 50;
   assert.equal(info.rate, expectedRate, '叙事镜头概率应读 dailyVectorChance');
-  if (info.enabled) assert.ok(bar.textContent.includes(`（${info.rate}%）`), '映射条应显示叙事镜头概率');
-  dispatchClick(q(h.hostEl, '[data-fd-ws-act="map-toggle"][data-fd-ws-fv="vector"]'));
-  assert.ok(h.hostEl.querySelector('.fd-ws-mapbar-body').textContent.includes(SECTION_GUIDE.vector.timing), '展开后应显示机制详解');
+  dispatchClick(q(h.hostEl, '[data-fd-ws-act="info-open"]'));
+  const vectorPop = q(h.hostEl, '.fd-ws-info-pop');
+  if (info.enabled) assert.ok(vectorPop.textContent.includes(`已启用（${info.rate}%）`), '说明应显示叙事镜头概率');
+  else assert.ok(vectorPop.textContent.includes('已关闭'), '说明应显示叙事镜头关闭');
+  assert.ok(vectorPop.textContent.includes(SECTION_GUIDE.vector.timing), '说明应展示当前板块触发机制');
 });
 
-test('映射条行内开关：写回 gs 并重绘，不触发行导航', () => {
+test('板块条行内开关：写回 gs 并重绘，不触发行导航，机制说明同步状态', () => {
   const h = makeViewHarness();
   h.mount();
   const sectionBefore = h.view.getState().section;
@@ -1419,7 +1460,9 @@ test('映射条行内开关：写回 gs 并重绘，不触发行导航', () => {
   assert.equal(h.gs.dailySubModules.cards, !wasEnabled, '开关应写回 dailySubModules');
   assert.equal(h.calls.commit, 1, '开关应提交一次');
   assert.equal(h.view.getState().section, sectionBefore, '开关不得触发板块导航');
-  assert.ok(q(h.hostEl, '.fd-ws-mapbar').textContent.includes(wasEnabled ? '⚪ 已关闭' : '🟢 已启用'), '重绘后状态灯应同步');
+  dispatchClick(q(h.hostEl, '[data-fd-ws-act="info-open"]'));
+  assert.ok(q(h.hostEl, '.fd-ws-info-pop').textContent.includes(wasEnabled ? '已关闭' : '已启用'), '重绘后机制说明状态应同步');
+  dispatchClick(q(h.hostEl, '[data-fd-ws-act="info-close"]'));
   dispatchClick(box());
   assert.equal(h.gs.dailySubModules.cards, wasEnabled);
   clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="vector"]');
@@ -1438,11 +1481,13 @@ test('填空造句双页签：模板页无常驻词表栏，词库页承载词�
   assert.ok(tabs[1].textContent.includes('填空词库'));
   assert.equal(h.hostEl.querySelector('#fd_ws_slot_word_input'), null, '模板页不应常驻词表管理');
   assert.equal(h.hostEl.querySelector('.fd-ws-table-mgr'), null, '模板页不应出现隔离词表管理块');
+  // 2.0 默认列表把正文渲染为单行预览；完整正文（含可点击词块芯片）在精简网格视图查看。
+  dispatchClick(q(h.hostEl, '[data-fd-ws-act="view-mode"][data-fd-ws-fv="grid"]'));
   const card = qa(h.hostEl, '[data-fd-ws-card]').find((el) => (el.getAttribute('data-fd-ws-card') || '').startsWith('slot:'));
   assert.ok(card, '模板页应有造句模板卡');
   assert.ok(!card.innerHTML.includes('{{slot:'), '模板卡不应显示原始 {{slot:}} token');
   assert.ok(qa(card, '[data-fd-ws-act="slot-preview"]').length >= 1, '模板卡应把词块渲染为可点击芯片');
-  dispatchClick(tabs[1]);
+  dispatchClick(qa(h.hostEl, '[data-fd-ws-act="slot-tab"]')[1]);
   assert.equal(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]').length, 28, '词库页左栏应列出 28 张官方词表');
   dispatchClick(qa(h.hostEl, '[data-fd-ws-act="slot-lib-select"]')[0]);
   assert.ok(h.hostEl.querySelector('[data-fd-ws-slot-batch]'), '词库详情应有多行批量录入框');

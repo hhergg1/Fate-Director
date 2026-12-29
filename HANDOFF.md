@@ -1,7 +1,7 @@
 # Fate & Weave 项目交接文档
 
-> 最后更新：2026-12-28
-> 最新状态：**v1.5.2 审计收官双波修复已完成**（Wave 1 安全/事务/数据 + Wave 2 无障碍/性能/手机首开/Prompt 防转译；**457 / 457** Node 单测、**42** 个测试文件 + **111 / 111** 无头 Chrome CDP 断言通过，覆盖 1280×800 深/浅双主题、375×812、375×500 首开与空聊天入口场景）。详见第 20–21 节。
+> 最后更新：2026-12-29
+> 最新状态：**v1.5.2 审计收官双波修复 + 创意工坊 2.0 Wave 1 已完成**（Wave 1 安全/事务/数据 + Wave 2 无障碍/性能/手机首开/Prompt 防转译 + 创意工坊 2.0 Wave 1 骨架瘦身/浏览革命；当前 **470 / 470** Node 单测、**47** 个测试文件 + **110 / 110** 创意工坊 2.0 Wave 1 无头 Chrome CDP 断言通过；v1.5.2 审计时为 457 / 457、42 个文件 + 111 / 111 CDP）。详见第 20–22 节。
 > 关键变更：移动端微面板四段垂直 Flex（仅 `.fd-l1-body` 收缩滚动）、窄屏顶栏单行 + `⋯` 工具与字号抽屉、工作台移动端 4 列均分 Tab、桌面→窄屏 resize 立即重新钳位 `top`、故事链置顶 3 步进度条 + 折叠高级设定 + 独立覆盖选择器（原位更新 0px 跳动、废除抢焦点回搜索框）、草稿水合同步校验、`intensity`/`recommendedTwistLifecycle`/`dimId` 全量汉化、题材数量统一不限上限、手牌浮层 `📋 自选` 滚动保活与换牌复位、统一 `WINDOW_LAYER_BASE.float = 9990`、`arcReviewModal` 窄屏顶栏精简、`wb.studio` 徽标与副招按钮触控靶点修复。
 > 公开发布版本：**v1.4.1.1**（`manifest.json` `version: 1.4.1.1`；此前 `v1.4.1` / `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
 > 本发布内容：**v1.4.3 桌面端护眼缩放与窗口自由化升级** + 累计 **v1.4.2 移动端手感精修** + **v1.4.1.1 桌面窗口缩放与字号隔离热修**（详见第 14、15 节与第 13 节；已于 2026-12-23 升版 v1.4.1.1 并推送）
@@ -895,3 +895,21 @@ node scripts/build-daily-readable.mjs --check
 - 无头 Chrome CDP 最终 **111 / 111**：1280×800 深/浅主题、375×812 的工作台/大纲/检视器/编辑器焦点陷阱与 Escape 顺序、工作台 → 编辑器两级 Escape、焦点归还、对比度 ≥4.5:1、零实时 blur、零常驻 infinite、零 `fixed bottom:0/inset:0`、375×500/375×812 首开及空聊天入口重复刷新/容器重绘自愈、0 console.error / pageerror。
 - 探针测完即删除；模型通道 API 配置、品牌、`homePage` / `auto_update` 未改，`manifest.json` 版本升至 `1.5.2` 并对齐 `i18n.js` 抽屉副标题与 README。
 - 提交信息：`fix(ux-a11y-perf): guard IME enter, add modal focus trap and LIFO escape stack, teardown global listeners, trim blur/animations, unify 7-track valves, fix mobile first-run layout, and harden anti-echo prompt`。
+
+---
+
+## 22. 2026-12-29 创意工坊 2.0 Wave 1：骨架瘦身、防竖排目录与高密度浏览
+
+### 22.1 工作台侧栏与两级顶栏
+- `src/ui/workbenchModal.js` 在桌面端切入 `studio` Hub 时自动给工作台加 `.fw-wb-rail-collapsed`（侧栏 48px，仅图标与 `title`/`aria-label`，顶部 `»` 展开钮）；切回规则/模型/调试自动恢复宽栏。用户手动展开/折叠状态经由 `src/ui/workshopV2Prefs.js` 存入 `localStorage`（键 `fw_ws_ui_prefs_v2`），不写扩展设置。
+- `src/ui/workshopView.js` 移除工作台内容区重复的「创意工坊」标题壳，顶部统一为 1 行主轨（日常工坊｜故事链工坊｜扩展包 & 兼容迁移｜命运刻度 DIY，右侧唯一 `+ 新建`）+ 1 行板块条（实时数量，右侧总开关与 `ⓘ 机制`）；机制详解改为轻量弹层，接入 LIFO Escape 栈，平时不占位。旧卡池完整迁入「扩展包 & 兼容迁移」子页，保留迁移、导入导出与旧卡池浏览能力。
+
+### 22.2 目录、工具栏与双视图
+- 左侧目录改为双行防竖排结构：第一行图标 + 名称（单行省略）+ 状态微标/开关，第二行 `20/20 条` 与门控提示；日常主题卡按「我的自定义 / 正面 / 负面」分组，故事链按题材家族分组，分组折叠态持久化。窄工作台（`.fw-win-compact`）与 `<=768px` 改为内容区顶部 `📂 当前… ▾` 全宽抽屉（搜索、分组、遮罩/Escape 关闭并归还焦点）。
+- 右侧统一为 1 行工具栏：当前大类/全工坊跨板块搜索（默认 `当前大类`，`全工坊` 命中全部日常/故事链板块并带来源板块/大类徽标）、全部/自建/已改写/已屏蔽/开关筛选、默认「☰ 列表」/「⊞ 网格」切换；列表每行包含启停、名称与摘要、紧凑标签、编辑与 `⋯` 操作（改写 / 复制到自建 / 启停或屏蔽 / 恢复或删除）。长列表以 `DocumentFragment` + 父容器单一事件委托渲染，并通过 `data-scroll-key` 与 `preserveScrollPositions` 保持滚动位置。
+- 本地偏好模块 `src/ui/workshopV2Prefs.js` 提供 `loadWorkshopPrefs` / `saveWorkshopPrefs` / `updateWorkshopPrefs` / `normalizeWorkshopPrefs`，对所有损坏 JSON 与存储异常安全回退。
+
+### 22.3 验证与文档
+- 新增 `scripts/test-workshop-v2-prefs.mjs`（26）与 `scripts/test-workshop-v2-browse.mjs`（7）；全量 `node --test scripts/test-*.mjs` 为 **470 / 470** 通过（47 个文件）；`node scripts/check-imports.mjs` 为 `IMPORT CHECK OK: 63 modules`。
+- 一次性的无头 Chrome CDP 验收脚本（临时目录 `.tmp/audit151/`，验完即删）覆盖 375×667、375×500、620px 窄工作台、768、1280×800 深/浅主题、1920×1080、85%/135% 字号，及列表/网格/刷新记忆/滚动保活/全工坊中文搜索/复制到自建/编辑/故事链/抽屉/Escape/焦点归还/对比度：最终 **110 / 110** 通过，0 页面或控制台错误；无 `position: fixed` 的 `bottom:0`/`inset:0`。
+- 未升版（仍为 v1.5.2）、未触及模型通道 API 配置、品牌、`homePage` / `auto_update`，旧 Wave 1/2 防回退单测与现有编辑器/复制/导入导出能力保持全绿。
