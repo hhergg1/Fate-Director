@@ -1,12 +1,12 @@
 # Fate & Weave 项目交接文档
 
 > 最后更新：2026-12-29
-> 最新状态：**v1.5.2 审计收官双波修复 + 创意工坊 2.0 Wave 1 已完成**（Wave 1 安全/事务/数据 + Wave 2 无障碍/性能/手机首开/Prompt 防转译 + 创意工坊 2.0 Wave 1 骨架瘦身/浏览革命；当前 **470 / 470** Node 单测、**47** 个测试文件 + **110 / 110** 创意工坊 2.0 Wave 1 无头 Chrome CDP 断言通过；v1.5.2 审计时为 457 / 457、42 个文件 + 111 / 111 CDP）。详见第 20–22 节。
+> 最新状态：**v1.5.3 正式发布（创意工坊 2.0 Wave 1 + Wave 2）**；当前 **515 / 515** Node 单测、**49** 个测试文件、导入检查 65 模块全绿，含 v1.5.2 审计收官双波与工坊统一平台/批量事务/可靠保存/词表校验。详见第 20–24 节。
 > 关键变更：移动端微面板四段垂直 Flex（仅 `.fd-l1-body` 收缩滚动）、窄屏顶栏单行 + `⋯` 工具与字号抽屉、工作台移动端 4 列均分 Tab、桌面→窄屏 resize 立即重新钳位 `top`、故事链置顶 3 步进度条 + 折叠高级设定 + 独立覆盖选择器（原位更新 0px 跳动、废除抢焦点回搜索框）、草稿水合同步校验、`intensity`/`recommendedTwistLifecycle`/`dimId` 全量汉化、题材数量统一不限上限、手牌浮层 `📋 自选` 滚动保活与换牌复位、统一 `WINDOW_LAYER_BASE.float = 9990`、`arcReviewModal` 窄屏顶栏精简、`wb.studio` 徽标与副招按钮触控靶点修复。
-> 公开发布版本：**v1.4.1.1**（`manifest.json` `version: 1.4.1.1`；此前 `v1.4.1` / `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
-> 本发布内容：**v1.4.3 桌面端护眼缩放与窗口自由化升级** + 累计 **v1.4.2 移动端手感精修** + **v1.4.1.1 桌面窗口缩放与字号隔离热修**（详见第 14、15 节与第 13 节；已于 2026-12-23 升版 v1.4.1.1 并推送）
-> 当前工作树：在发布版 1.4.1.1 之上包含 **v7.1 日常词库重构**（`002f16a`，31 模块 / 660 卡正负两级 + 三档受众门控）与 **Wave 2 v7.1 日常 UI 闭环**（微面板双向比例尺 / 折叠正负板块 / 三态场景门控、悬浮条极性微标、工坊极性编辑与检视器摘要；仅本地提交，**未升版、未推送**；详见第 16–17 节）
-> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v7.1（七板块正负两级 + 三档受众）/ 命运骰 2.0**（发布基线 1.4.1.1；v7.1 为未升版开发提交）
+> 公开发布版本：**v1.5.3**（`manifest.json` `version: 1.5.3`；此前 `v1.5.2` / `v1.5.1` / `v1.5.0` / `v1.4.1.1` / `v1.4.1` / `v1.4.0` / `v1.3.2` / `v1.3.1` / `v1.3.0` 标签保留）
+> 本发布内容：**创意工坊 2.0 Wave 1 + Wave 2**、审计收官双波安全/事务/数据与无障碍/性能/Prompt 防转译修复（详见第 20–23 节；2026-12-29 升版 v1.5.3 并推送）。
+> 当前工作树：v1.5.3 正式发布，已提交并推送 `main` 与标签 `v1.5.3`；后续开发请从该标签起。
+> 当前引擎代际：**故事链 v2.0（纯机械织布）/ 日常 v7.1（七板块正负两级 + 三档受众）/ 命运骰 2.0**（正式发布基线 v1.5.3）。
 > 工作区：当前会话仓库根目录（目录名可能沿用旧名，不影响对外品牌）
 > 目标宿主：SillyTavern 第三方浏览器扩展（Native ES Module，无构建步骤，直接加载）
 
@@ -912,7 +912,7 @@ node scripts/build-daily-readable.mjs --check
 ### 22.3 验证与文档
 - 新增 `scripts/test-workshop-v2-prefs.mjs`（26）与 `scripts/test-workshop-v2-browse.mjs`（7）；全量 `node --test scripts/test-*.mjs` 为 **470 / 470** 通过（47 个文件）；`node scripts/check-imports.mjs` 为 `IMPORT CHECK OK: 63 modules`。
 - 一次性的无头 Chrome CDP 验收脚本（临时目录 `.tmp/audit151/`，验完即删）覆盖 375×667、375×500、620px 窄工作台、768、1280×800 深/浅主题、1920×1080、85%/135% 字号，及列表/网格/刷新记忆/滚动保活/全工坊中文搜索/复制到自建/编辑/故事链/抽屉/Escape/焦点归还/对比度：最终 **110 / 110** 通过，0 页面或控制台错误；无 `position: fixed` 的 `bottom:0`/`inset:0`。
-- 未升版（仍为 v1.5.2）、未触及模型通道 API 配置、品牌、`homePage` / `auto_update`，旧 Wave 1/2 防回退单测与现有编辑器/复制/导入导出能力保持全绿。
+- 当次 Wave 2 提交未单独升版、随后随 v1.5.3 发布统一升版；未触及模型通道 API 配置、品牌、`homePage` / `auto_update`，旧 Wave 1/2 防回退单测与现有编辑器/复制/导入导出能力保持全绿。
 
 ## 23. 2026-12-29 创意工坊 2.0 Wave 2：故事链统一、批量操作、可靠保存与词表校验
 
@@ -927,5 +927,11 @@ node scripts/build-daily-readable.mjs --check
 - `src/ui/dom.js` 提供可重排的全局 layer 栈（LIFO）；`src/ui/workbenchModal.js` 用 `captureFocusTrap` 管理焦点循环与关闭后归还，Escape 可按顶层层逐级关闭弹层/抽屉/确认；`closeTopWorkshopOverlay` 统一处理编辑器、批量、词表管理器、删除/未保存确认与局部菜单；关闭后焦点回到触发元素（或 reopen 预定的目标），编辑抽屉关闭后能继续编辑下一条。Toast 与保存错误只在真实成功后提示，失败不通知宿主成功且保留现场供重试。
 
 ### 23.4 验证与文档
-- 新增 `scripts/test-workshop-batch.mjs`（8）与 `scripts/test-workshop-slots.mjs`（24），扩展 `scripts/test-workshop-ui.mjs` 至 54；全量 49 个测试文件共 **511** 项通过，`node scripts/check-imports.mjs` 为 `IMPORT CHECK OK: 65 modules`。无头 Chrome DOM/布局/对比度/移动端审计与 Wave 1 审查均已覆盖 375/620/768/1280/1920 视口，所有页面内 `window.__errors` 为空。
-- 文档同步更新 README 与 HANDOFF；测试/浏览器临时文件在验收后清理并重建，仅保留正式测试脚本。未升版、未改模型通道/品牌/设置文件及运行时目录。
+- 新增 `scripts/test-workshop-batch.mjs`（8）与 `scripts/test-workshop-slots.mjs`（24），扩展 `scripts/test-workshop-ui.mjs` 至 54；全量 49 个测试文件共 **515** 项通过，`node scripts/check-imports.mjs` 为 `IMPORT CHECK OK: 65 modules`。无头 Chrome DOM/布局/对比度/移动端审计与 Wave 1 审查均已覆盖 375/620/768/1280/1920 视口，所有页面内 `window.__errors` 为空。
+- 文档同步更新 README 与 HANDOFF；测试/浏览器临时文件在验收后清理并重建，仅保留正式测试脚本。当次 Wave 2 提交未单独升版、未改模型通道/品牌/设置文件及运行时目录；随后随 v1.5.3 发布统一升版并推送。
+
+## 24. 2026-12-29 v1.5.3 发布：创意工坊 2.0 正式版
+- 升版范围：`manifest.json` → `1.5.3`，`src/core/i18n.js` 的 `drawer.subtitle` → `v1.5.3`，README 标题/最新版本说明与 HANDOFF 状态头同步。`homePage`、`auto_update`、模型通道与运行时目录未改。
+- 发布内容：创意工坊 2.0 Wave 1（两级顶栏、可折叠侧栏、双行防竖排目录、跨板块搜索、紧凑列表/网格）+ Wave 2（故事链统一目录/工具栏/双视图、批量事务操作条、宽屏并排/窄屏全宽编辑抽屉、保存并下一条、失败重试与放弃回滚、词表管理/槽位与伏笔分支校验、全局 LIFO Escape 与焦点归还），并包含 v1.5.2 审计收官双波。
+- 发布验证：`node scripts/check-imports.mjs` 为 `IMPORT CHECK OK: 65 modules`；49 个测试文件共 **515 / 515** 通过（含 `test-workshop-batch` 8、`test-workshop-slots` 24、`test-workshop-ui` 54 与版本三处一致性断言）；无头 Chrome 视口/DOM/布局/对比度验收在升版前已完成，页面错误为 0。
+- 交付：提交 `main`、附注标签 `v1.5.3`，并推送提交与标签到 `origin`（`https://github.com/hhergg1/Fate-Director.git`）；临时验收文件与测试 Chrome 已清理。
