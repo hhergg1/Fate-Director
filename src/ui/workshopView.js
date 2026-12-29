@@ -7,10 +7,11 @@
  * - 所有动态文本经 escapeHtml；不直接改引擎状态，试演/挂起通过 onTrial / onArmTrial 回调交给主程序；
  * - 不向 globalSettings 拷贝官方词库：只写 gs.workshop（packs / officialOverrides / disabledIds）增量。
  */
-import { escapeHtml, showToastMessage, registerEscapeLayer, createFocusTrap } from './dom.js';
+import { escapeHtml, showToastMessage, registerEscapeLayer, moveEscapeLayerToTop, createFocusTrap } from './dom.js';
 import {
   createEditorState,
   renderWorkshopEditor,
+  renderWorkshopEditorDrawer,
   applyEditorInput,
   applyEditorAction,
   syncEditorLive,
@@ -36,6 +37,10 @@ import { MODULE_ORDER, MODULE_DOMAIN_GROUPS, DAILY_SECTION_META, DAILY_SECTION_M
 import { computeAnchoredPopoverGeometry } from './popoverGeometry.js';
 import { attachSafeTextDelegation, debounce } from './domUtils.js';
 import { loadWorkshopPrefs, updateWorkshopPrefs, saveWorkshopPrefs } from './workshopV2Prefs.js';
+import {
+  buildSelectedPack, buildBatchWritePlan, invertBatchSelection, updateBatchSelection,
+  kindSupportsPolarity, kindSupportsAudience,
+} from '../core/workshopBatch.js';
 
 export const LOCAL_USER_PACK_ID = 'local_user_pack';
 export const PAGE_SIZE = 24;
@@ -1254,11 +1259,14 @@ function applyWorkshopActionInner(w, action) {
         }
         const wm = WRITE_MAP[kind];
         if (!wm) return { ok: false, message: `未知的新建类型：${kind}` };
-        if (kind === 'storyDimension' || kind === 'storyVector') {
-          pack.storyArc.vectors.push(value);
-        } else {
-          pack[wm.scope][wm.packKey].push(value);
-        }
+        const list = kind === 'storyDimension' || kind === 'storyVector'
+          ? pack.storyArc.vectors
+          : pack[wm.scope][wm.packKey];
+        // 编辑器保存失败后会在内存中保留已应用的草稿；重试/继续编辑后再次保存时
+        // 只替换同 id 条目，避免在自建词库里留下重复项。
+        const existingIndex = action.upsert === true ? list.findIndex((x) => x && x.id === value.id) : -1;
+        if (existingIndex >= 0) list[existingIndex] = value;
+        else list.push(value);
         if (kind === 'storyTheme') {
           // 新建自建题材时，确保默认 4 相位都存在
           const hit = pack.storyArc.customThemes.find((t) => t && t.id === value.id);
@@ -2110,6 +2118,10 @@ function renderCard(entry, ctx, state) {
   const duplicateBadges = selectedModule
     ? (DAILY_BADGE_KINDS.has(entry.kind) ? audienceBadge(entryAudience(entry)) : '')
     : (selectedTheme ? '' : `${entryBadgesHtml(entry)}${domainsHtml(entry.domains)}`);
+  const batchChecked = Boolean(state.batch && Array.isArray(state.selected) && state.selected.includes(entry.key));
+  const batchBox = state.batch
+    ? `<label class="fd-ws-batch-check" title="批量选择"><input type="checkbox" data-fd-ws-act="batch-toggle" data-fd-ws-fv="${esc(entry.key)}" ${batchChecked ? 'checked' : ''} aria-label="选择：${esc(title)}"></label>`
+    : '';
   const sharedCls = `fd-ws-card${viewMode === 'list' ? ' fd-ws-row' : ' fd-ws-grid-card'}${disabled ? ' fd-ws-card-off' : ''}${entry.overridden ? ' fd-ws-card-overridden' : ''}${justCreated ? ' fw-just-created' : ''}`;
   const cardAttrs = `data-fd-ws-card="${esc(entry.key)}" data-fd-ws-item-id="${esc(item.id || '')}"`;
   if (viewMode === 'list') {
@@ -2127,6 +2139,7 @@ function renderCard(entry, ctx, state) {
     ];
     const editHtml = isGhost ? '' : `<button type="button" class="fd-btn fd-ws-row-edit" data-fd-ws-act="edit" data-fd-ws-fv="${esc(entry.key)}">${entry.overridden ? '✏️ 改写' : custom ? '✏️ 编辑' : '✏️ 改写'}</button>`;
     return `<article class="${sharedCls}" ${cardAttrs}>
+      ${batchBox}
       <button type="button" class="fd-ws-row-toggle${disabled ? ' fd-off' : ' fd-on'}" data-fd-ws-act="${disabled ? 'enable' : 'disable'}" data-fd-ws-fv="${esc(entry.key)}" aria-pressed="${disabled ? 'false' : 'true'}" title="${disabled ? '点击启用' : '点击屏蔽'}" aria-label="${disabled ? '启用' : '屏蔽'}：${esc(title)}"><span aria-hidden="true"></span></button>
       <div class="fd-ws-row-main">
         <div class="fd-ws-row-line"><span class="fd-ws-row-icon" aria-hidden="true">${esc(entry.icon || '📇')}</span><span class="fd-ws-row-title">${esc(title)}</span><span class="fd-ws-row-preview">${esc(rawPreview || '（无正文预览）')}</span></div>
@@ -2151,6 +2164,7 @@ function renderCard(entry, ctx, state) {
       .slice(0, 220) || '（无正文预览）')}</div>`
     : `<div class="fd-ws-card-body">${renderCardBody(entry, ctx, state)}</div>`;
   return `<article class="${sharedCls}" ${cardAttrs}>
+    ${batchBox}
     <div class="fd-ws-card-head">
       <div class="fd-ws-card-heading">
         <span class="fd-ws-card-icon" aria-hidden="true">${esc(entry.icon || '📇')}</span>
@@ -3234,6 +3248,46 @@ function renderMechanismPopover(state, ctx, baseEntries) {
     </section>`;
 }
 
+function renderBatchBar(state, entries) {
+  if (!state.batch) return '';
+  const total = entries.length;
+  const selected = Array.isArray(state.selected) ? state.selected.length : 0;
+  const expanded = state.batchExpanded === true;
+  const none = selected === 0 ? ' disabled' : '';
+  const confirm = state.batchConfirm === 'delete'
+    ? `<div class="fd-ws-batch-confirm" role="alert"><span>将删除所选纯自建条目（不可恢复）；官方/导入包会自动跳过。</span><button type="button" class="fd-btn fd-ws-act-danger" data-fd-ws-act="batch-delete-confirm">确认删除</button><button type="button" class="fd-btn" data-fd-ws-act="batch-delete-cancel">取消</button></div>`
+    : '';
+  const noticeType = state.batchNoticeType === 'err' ? 'err' : state.batchNotice ? 'info' : '';
+  const notice = state.batchNotice
+    ? `<div class="fd-ws-batch-notice fd-ws-batch-notice-${noticeType}" role="${noticeType === 'err' ? 'alert' : 'status'}" tabindex="-1"><span>${esc(state.batchNotice)}</span>${noticeType === 'err' ? '<button type="button" class="fd-btn fd-ws-batch-retry" data-fd-ws-act="batch-retry">重试保存</button>' : ''}</div>`
+    : '';
+  return `<section class="fd-ws-batch-bar${expanded ? ' fd-open' : ''}" aria-label="批量管理">
+    <div class="fd-ws-batch-head">
+      <strong>☑ 批量管理</strong>
+      <span class="fd-ws-batch-count"><span class="fd-ws-batch-count-long">已选 ${selected} / 当前筛选 ${total} 条（含尚未加载显示）</span><span class="fd-ws-batch-count-short">已选 ${selected} / ${total}</span></span>
+      <button type="button" class="fd-btn fd-ws-batch-expand" data-fd-ws-act="batch-expand" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? '收起操作 ▴' : '展开操作 ▾'}</button>
+    </div>
+    <div class="fd-ws-batch-body">
+      <div class="fd-ws-batch-ops fd-ws-batch-selectops">
+        <button type="button" class="fd-btn" data-fd-ws-act="batch-select-all">全选当前筛选</button>
+        <button type="button" class="fd-btn" data-fd-ws-act="batch-invert">反选</button>
+        <button type="button" class="fd-btn" data-fd-ws-act="batch-clear"${none}>清空选择</button>
+        <button type="button" class="fd-btn" data-fd-ws-act="batch-toggle-mode" aria-pressed="true">退出批量</button>
+      </div>
+      <div class="fd-ws-batch-ops">
+        <button type="button" class="fd-btn" data-fd-ws-act="batch-enable"${none}>↩ 启用</button>
+        <button type="button" class="fd-btn" data-fd-ws-act="batch-disable"${none}>🚫 屏蔽</button>
+        <span class="fd-ws-batch-group"><label class="fd-ws-batch-label" for="fd_ws_batch_polarity">极性</label><select id="fd_ws_batch_polarity" class="fd-ws-batch-select" data-fd-ws-batch-select="polarity"><option value="default">跟随默认 / 继承</option><option value="positive">☀️ 正面</option><option value="negative">⚡ 负面</option></select><button type="button" class="fd-btn" data-fd-ws-act="batch-apply-polarity"${none}>应用极性</button></span>
+        <span class="fd-ws-batch-group"><label class="fd-ws-batch-label" for="fd_ws_batch_audience">门控</label><select id="fd_ws_batch_audience" class="fd-ws-batch-select" data-fd-ws-batch-select="audience"><option value="default">跟随默认 / 继承</option><option value="solo_ok">单人可触发</option><option value="need_duo">需双人</option><option value="need_group">需群组</option></select><button type="button" class="fd-btn" data-fd-ws-act="batch-apply-audience"${none}>应用门控</button></span>
+        <button type="button" class="fd-btn" data-fd-ws-act="batch-export"${none}>⬇ 导出所选（含依赖）</button>
+        <button type="button" class="fd-btn fd-ws-act-danger" data-fd-ws-act="batch-delete-ask"${none}>🗑 删除纯自建…</button>
+      </div>
+      <div class="fd-ws-hint">点击卡片左侧复选框；按住 Shift 点击可选连续区间。批量写入一次提交，失败项会逐条回报，不会静默跳过。</div>
+      ${confirm}${notice}
+    </div>
+  </section>`;
+}
+
 function renderBoard(ctx, state) {
   const { data, gs } = ctx;
   const sectionId = state.section;
@@ -3304,6 +3358,12 @@ function renderBoard(ctx, state) {
     filtered = filterBoardEntries(scoped, { filter: state.filter, search: state.search });
   }
   const enabledCount = baseEntries.filter((e) => !e.item._disabled && !e.item._ghost).length;
+  // 批量选择只针对本次筛选结果；筛选变化后自动剔除已不可选项，避免误操作藏在不可见列表中的条目。
+  state.batchCandidates = filtered;
+  if (state.batch && Array.isArray(state.selected) && state.selected.length) {
+    const validKeys = new Set(filtered.map((e) => e.key));
+    state.selected = state.selected.filter((key) => validKeys.has(key));
+  }
   const page = paginateEntries(filtered, state.visibleCount);
   const crossSearch = !isGlobalSearch && !!state.search && !!state.navFilter && (state.navFilter.type === 'module' || state.navFilter.type === 'theme') && filtered.length === 0;
   const navChip = state.navFilter ? `<span class="fd-ws-board-chip">筛选：${esc(navFilterLabel(state.navFilter))}<button type="button" class="fd-link-btn" data-fd-ws-act="nav-clear">清除</button></span>` : '';
@@ -3336,7 +3396,7 @@ function renderBoard(ctx, state) {
       <button type="button" class="fd-ws-scope-btn${state.searchScope === 'all' ? ' fd-on' : ''}" data-fd-ws-act="search-scope" data-fd-ws-fv="${state.searchScope === 'all' ? 'category' : 'all'}" aria-pressed="${state.searchScope === 'all' ? 'true' : 'false'}" title="切换搜索范围">${state.searchScope === 'all' ? '全工坊' : '当前大类'}</button>
     </div>
     <div class="fd-ws-tool-filters" role="group" aria-label="来源与状态筛选">${FILTERS.map((f) => `<button type="button" class="fd-ws-filter${state.filter === f.id ? ' fd-on' : ''}" data-fd-ws-act="filter" data-fd-ws-fv="${f.id}" aria-pressed="${state.filter === f.id ? 'true' : 'false'}">${esc(f.label)}<span class="fd-ws-filter-count">${filterCounts[f.id] ?? 0}</span></button>`).join('')}${moreFilters ? `<details class="fd-ws-filter-more"><summary class="fd-ws-filter fd-ws-filter-more-btn" title="极性 / 门控 / 相位筛选">筛选 ▾</summary><div class="fd-ws-filter-pop">${moreFilters}</div></details>` : ''}</div>
-    <div class="fd-ws-tool-tools">${moduleContextActions(state, data)}</div>
+    <div class="fd-ws-tool-tools"><button type="button" class="fd-ws-filter fd-ws-batch-toggle${state.batch ? ' fd-on' : ''}" data-fd-ws-act="batch-toggle-mode" aria-pressed="${state.batch ? 'true' : 'false'}" title="批量选择、统一改属性、启用/屏蔽、导出与删除">☑ 批量</button>${moduleContextActions(state, data)}</div>
     <div class="fd-ws-view-switch" role="group" aria-label="浏览视图"><button type="button" class="fd-ws-view-btn${viewMode === 'list' ? ' fd-on' : ''}" data-fd-ws-act="view-mode" data-fd-ws-fv="list" aria-pressed="${viewMode === 'list' ? 'true' : 'false'}">☰ 列表</button><button type="button" class="fd-ws-view-btn${viewMode === 'grid' ? ' fd-on' : ''}" data-fd-ws-act="view-mode" data-fd-ws-fv="grid" aria-pressed="${viewMode === 'grid' ? 'true' : 'false'}">⊞ 网格</button></div>
   </div>`;
   const resultText = isGlobalSearch
@@ -3348,6 +3408,7 @@ function renderBoard(ctx, state) {
       <div class="fd-ws-canvas-summary"><span class="fd-ws-board-count">生效 ${enabledCount} / 共 ${baseEntries.length}${isGlobalSearch ? ' · 全工坊' : ''}</span>${navChip}${phaseChip}<div class="fd-ws-result-line"><span>${resultText}</span>${state.search || state.filter !== 'all' || state.navFilter || state.phaseFilter || state.subFilter || polActive ? '<button type="button" class="fd-link-btn" data-fd-ws-act="reset-view">重置搜索与筛选</button>' : ''}</div></div>
       ${sectionId === 'slots' ? renderSlotTabs(state, data) : ''}
       ${toolbar}
+      ${renderBatchBar(state, filtered)}
       ${renderTrialPanel(state.trial)}
       ${crossSearch ? `<div class="fd-ws-cross-search"><button type="button" class="fd-link-btn" data-fd-ws-act="search-all-categories">当前大类无匹配 · 点此在全部大类中搜索「${esc(state.search)}」</button></div>` : ''}
       <div class="fd-ws-canvas fd-ws-canvas-${viewMode}" id="fd_ws_canvas" data-scroll-key="ws-item-list" tabindex="-1" aria-live="polite">${cardsHtml}</div>
@@ -3395,6 +3456,16 @@ export function createWorkshopView(options = {}) {
     reasonKey: '',
     mobileOpen: false,
     editor: null,
+    drawerNav: [],
+    drawerIndex: -1,
+    batch: false,
+    batchExpanded: false,
+    selected: [],
+    anchorKey: '',
+    batchConfirm: '',
+    batchNotice: '',
+    batchNoticeType: '',
+    writeNotice: null,
     trial: null,
     foreshadowMode: 'plant',
     pendingDelete: null,
@@ -3415,6 +3486,10 @@ export function createWorkshopView(options = {}) {
   let overlayEscapeUnsub = null;
   let overlayKind = '';
   let pendingFocusSelector = '';
+  let batchRetryCommit = null;
+  let batchWorkshopSnapshot = null;
+  let pendingWriteRetry = null;
+  const editorRetryCommits = new WeakMap();
   const debouncedSearchRerender = debounce(() => {
     state.visibleCount = PAGE_SIZE;
     rerender();
@@ -3426,6 +3501,39 @@ export function createWorkshopView(options = {}) {
   const getGs = () => (typeof options.getGlobalSettings === 'function' ? options.getGlobalSettings() : {}) || {};
   const getCs = () => (typeof options.getChatState === 'function' ? options.getChatState() : {}) || {};
   const getRuntime = () => (typeof options.getRuntimeData === 'function' ? options.getRuntimeData() : {}) || {};
+
+  /** 保存失败/放弃时用来回滚尚未落盘的内存改写（只快照 workshop 子树）。 */
+  function captureWorkshopSnapshot(gs) {
+    if (!gs || typeof gs !== 'object') return null;
+    try {
+      const had = Object.prototype.hasOwnProperty.call(gs, 'workshop');
+      if (!had) return { gs, had: false, raw: '' };
+      const raw = JSON.stringify(gs.workshop);
+      if (raw === undefined) return null;
+      return { gs, had: true, raw };
+    } catch { return null; }
+  }
+
+  function restoreWorkshopSnapshot(snapshot) {
+    if (!snapshot || !snapshot.gs) return false;
+    try {
+      if (!snapshot.had) delete snapshot.gs.workshop;
+      else snapshot.gs.workshop = JSON.parse(snapshot.raw);
+      invalidateLexiconCache();
+      return true;
+    } catch { return false; }
+  }
+
+  function ensureEditorWorkshopSnapshot(ed, gs) {
+    if (ed && !ed.workshopSnapshot) ed.workshopSnapshot = captureWorkshopSnapshot(gs);
+  }
+
+  function revertEditorWorkshopChanges(ed) {
+    if (!ed || !ed.workshopSnapshot) return false;
+    const restored = restoreWorkshopSnapshot(ed.workshopSnapshot);
+    ed.workshopSnapshot = null;
+    return restored;
+  }
 
   function resolveCtx(gsArg, csArg, runtimeArg) {
     const gs = gsArg || getGs();
@@ -3451,8 +3559,6 @@ export function createWorkshopView(options = {}) {
   function closeOverlayTrap() {
     try { overlayTrap?.deactivate?.(); } catch { /* noop */ }
     overlayTrap = null;
-    try { overlayEscapeUnsub?.(); } catch { /* noop */ }
-    overlayEscapeUnsub = null;
     overlayKind = '';
   }
 
@@ -3462,25 +3568,121 @@ export function createWorkshopView(options = {}) {
   }
 
   function closeTopWorkshopOverlay() {
-    const had = state.infoOpen || state.catDrawerOpen;
-    if (!had) return;
-    closeOverlayState(true);
-    rerender();
+    if (state.editor?.open) {
+      const ed = state.editor;
+      if (ed.pendingDeleteConfirm) {
+        ed.pendingDeleteConfirm = false;
+        pendingFocusSelector = '.fw-ws-drawer-more > summary';
+        rerender();
+        return;
+      }
+      if (state.editor.pendingClose) {
+        state.editor.pendingClose = false;
+        state.editor.pendingNavIndex = null;
+        pendingFocusSelector = '#fd_ws_editor_save';
+        rerender();
+        return;
+      }
+      const openDetails = boundRoot?.querySelector?.('.fw-ws-drawer details[open]');
+      if (openDetails) {
+        openDetails.open = false;
+        const summary = openDetails.querySelector?.('summary');
+        if (summary && typeof summary.focus === 'function') summary.focus();
+        return;
+      }
+      requestEditorClose();
+      return;
+    }
+    if (state.infoOpen || state.catDrawerOpen) {
+      closeOverlayState(true);
+      rerender();
+      return;
+    }
+    if (state.batch && state.batchConfirm) {
+      state.batchConfirm = '';
+      pendingFocusSelector = '[data-fd-ws-act="batch-delete-ask"]';
+      rerender();
+      return;
+    }
+    const openDetails = boundRoot?.querySelector?.('details[open]');
+    if (openDetails) {
+      openDetails.open = false;
+      const summary = openDetails.querySelector?.('summary');
+      if (summary && typeof summary.focus === 'function') summary.focus();
+      return;
+    }
+    if (state.batch) {
+      resetBatchState(true);
+      batchRetryCommit = null;
+      pendingFocusSelector = '[data-fd-ws-act="batch-toggle-mode"]';
+      rerender();
+    }
+  }
+
+  function closeWorkshopOverlayFromEscape() {
+    // 全局栈在回调前已弹出当前层；释放旧订阅器，关闭后若仍有更下层视图（如编辑器下面的批量栏）再登记新层。
+    const release = overlayEscapeUnsub;
+    overlayEscapeUnsub = null;
+    try { release?.(); } catch { /* noop */ }
+    closeTopWorkshopOverlay();
+    // 这次 Escape 只收掉了确认条/局部菜单时，工坊弹层仍然打开；补回全局栈，下一次 Escape 才能继续生效。
+    scheduleWorkshopOverlaySync();
+  }
+
+  function syncWorkshopEscapeLayer(active) {
+    if (!active) {
+      const release = overlayEscapeUnsub;
+      overlayEscapeUnsub = null;
+      try { release?.(); } catch { /* noop */ }
+      return;
+    }
+    if (!overlayEscapeUnsub) {
+      overlayEscapeUnsub = registerEscapeLayer('workshop-v2-overlay', closeWorkshopOverlayFromEscape);
+    } else {
+      moveEscapeLayerToTop('workshop-v2-overlay');
+    }
   }
 
   function syncWorkshopOverlay() {
     if (!boundRoot || typeof boundRoot.querySelector !== 'function') return;
-    const kind = state.infoOpen ? 'info' : state.catDrawerOpen ? 'drawer' : '';
-    if (!kind || state.editor?.open) {
-      closeOverlayTrap();
-      if (pendingFocusSelector && boundRoot.isConnected !== false) {
-        const selector = pendingFocusSelector;
-        pendingFocusSelector = '';
-        const el = boundRoot.querySelector(selector);
-        if (el && typeof el.focus === 'function') {
-          try { el.focus({ preventScroll: true }); } catch { /* noop */ }
-        }
+    const applyPendingFocus = () => {
+      if (!pendingFocusSelector) return false;
+      const selector = pendingFocusSelector;
+      pendingFocusSelector = '';
+      const el = boundRoot.querySelector(selector);
+      if (el && typeof el.focus === 'function') {
+        try { el.focus({ preventScroll: true }); } catch { /* noop */ }
       }
+      return true;
+    };
+    const hasEditor = Boolean(state.editor?.open);
+    const hasPopover = state.infoOpen || state.catDrawerOpen;
+    const hasBatch = Boolean(state.batch);
+    syncWorkshopEscapeLayer(hasEditor || hasPopover || hasBatch);
+    if (hasEditor) {
+      const selector = '.fw-ws-drawer';
+      const el = boundRoot.querySelector(selector);
+      const overlay = drawerIsOverlay();
+      if (overlay && el) {
+        if (overlayTrap && overlayKind !== 'editor') closeOverlayTrap();
+        if (!overlayTrap) {
+          overlayKind = 'editor';
+          overlayTrap = createFocusTrap(el, {
+            container: () => boundRoot && typeof boundRoot.querySelector === 'function' ? boundRoot.querySelector(selector) : el,
+            label: '编辑抽屉',
+          });
+          overlayTrap.activate();
+        } else if (typeof document !== 'undefined' && document.activeElement && !el.contains(document.activeElement)) {
+          overlayTrap.refresh?.();
+        }
+      } else if (overlayTrap) closeOverlayTrap();
+      applyPendingFocus();
+      return;
+    }
+    const kind = state.infoOpen ? 'info' : state.catDrawerOpen ? 'drawer' : '';
+    if (!kind) {
+      closeOverlayTrap();
+      if (boundRoot.isConnected !== false) applyPendingFocus();
       return;
     }
     const selector = kind === 'info' ? '.fd-ws-info-pop' : '.fd-ws-cat-drawer';
@@ -3493,7 +3695,6 @@ export function createWorkshopView(options = {}) {
         container: () => boundRoot && typeof boundRoot.querySelector === 'function' ? boundRoot.querySelector(selector) : el,
         label: kind === 'info' ? '机制说明' : '选择大类',
       });
-      overlayEscapeUnsub = registerEscapeLayer('workshop-v2-overlay', closeTopWorkshopOverlay);
       overlayTrap.activate();
     } else if (typeof document !== 'undefined' && document.activeElement && !el.contains(document.activeElement)) {
       overlayTrap.refresh?.();
@@ -3519,7 +3720,83 @@ export function createWorkshopView(options = {}) {
 
   /** 写回工作台：保存 + 失效词库缓存 + 通知主程序重建 runtimeData/重绘。 */
   function commit(opts = {}) {
-    if (typeof options.commit === 'function') options.commit({ render: opts.render !== false });
+    if (typeof options.commit !== 'function') return { ok: true, error: '' };
+    return options.commit({ render: opts.render !== false });
+  }
+
+  function normalizeCommitResult(result) {
+    if (result && typeof result === 'object' && typeof result.ok === 'boolean') {
+      return { ok: result.ok, error: result.ok ? '' : String(result.error || '未知错误') };
+    }
+    if (result === false) return { ok: false, error: '宿主保存接口返回失败' };
+    // 兼容旧测试/旧宿主：undefined / true 表示同步保存完成。
+    return { ok: true, error: '' };
+  }
+
+  /**
+   * 发起一次保存并在完成时回调。历史 commit 回调是同步的、没有返回值；
+   * 真实宿主可能 return Promise<{ok,error}>。两条路都在这里统一，调用方据此决定是否提示成功。
+   */
+  function settleCommit(opts, onSettled) {
+    let raw;
+    try {
+      raw = commit(opts);
+    } catch (err) {
+      raw = { ok: false, error: err?.message || String(err || '未知错误') };
+    }
+    if (raw && typeof raw.then === 'function') {
+      return Promise.resolve(raw).then(
+        normalizeCommitResult,
+        (err) => ({ ok: false, error: err?.message || String(err || '未知错误') }),
+      ).then((result) => {
+        try { onSettled?.(result); } catch { /* 视图回调失败不应把已落盘写成失败 */ }
+        return result;
+      });
+    }
+    const result = normalizeCommitResult(raw);
+    onSettled?.(result);
+    return result;
+  }
+
+  function beginEditorCommit(ed, success) {
+    if (!ed || state.editor !== ed) return { ok: false, error: '编辑器已关闭' };
+    editorRetryCommits.set(ed, success);
+    ed.saving = true;
+    ed.saveError = '';
+    const finish = (result) => {
+      if (state.editor !== ed) return result;
+      ed.saving = false;
+      if (!result.ok) {
+        ed.saveError = result.error || '未知错误';
+        try { ed.failedDraftSnapshot = JSON.stringify(ed.draft); } catch { ed.failedDraftSnapshot = null; }
+        rerender();
+        toast(`保存失败：${ed.saveError}。修改仍在草稿中，尚未写入磁盘`);
+        return result;
+      }
+      editorRetryCommits.delete(ed);
+      ed.workshopSnapshot = null;
+      return success(result);
+    };
+    const pending = settleCommit({ render: false }, finish);
+    if (pending && typeof pending.then === 'function') {
+      rerender();
+      return pending;
+    }
+    return pending;
+  }
+
+  function retryEditorSave() {
+    const ed = state.editor;
+    if (!ed) return false;
+    if (ed.saving) return false;
+    const retry = editorRetryCommits.get(ed);
+    if (typeof retry !== 'function') return handleEditorSave(ed.lastSaveIntent || {});
+    // 失败后用户又改了草稿：按当前草稿重新走保存动作（创建动作会 upsert），
+    // 不能继续用旧草稿对应的提交回调，否则会把旧内容当成新内容保存。
+    let sameDraft = ed.failedDraftSnapshot == null;
+    try { sameDraft = JSON.stringify(ed.draft) === ed.failedDraftSnapshot; } catch { sameDraft = false; }
+    if (!sameDraft) return handleEditorSave(ed.lastSaveIntent || {});
+    return beginEditorCommit(ed, retry);
   }
 
   /**
@@ -3590,21 +3867,96 @@ export function createWorkshopView(options = {}) {
 
   // ---------- 打开 / 关闭编辑器 ----------
 
-  function openEditor(request) {
+  function drawerIsOverlay() {
+    if (options.drawerOverlay === true) return true;
+    if (options.drawerOverlay === false) return false;
+    const hostW = Number(boundRoot?.clientWidth) || 0;
+    // 内容区可用宽度不足 920px（含 1280 桌面模态的约 836px 内宽）时改为
+    // 满宽覆盖，避免把左侧分类目录和列表挤成竖排单字折行。
+    if (hostW > 0 && hostW < 920) return true;
+    if (boundRoot?.closest?.('.fw-win-compact')) return true;
+    try {
+      if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 768px)')?.matches) return true;
+      if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 768) return true;
+    } catch { /* noop */ }
+    return false;
+  }
+
+  function editorKeyOf(editorOrKind, itemArg) {
+    const kind = typeof editorOrKind === 'string' ? editorOrKind : editorOrKind?.kind;
+    const item = typeof editorOrKind === 'string' ? itemArg : editorOrKind?.item;
+    if (!kind) return '';
+    return `${kind}:${item?.id || item?.name || ''}`;
+  }
+
+  function editorRequestFromEntry(entry) {
+    const item = entry.item;
+    const request = { kind: entry.kind, mode: 'edit', item, context: {} };
+    if (entry.kind === 'storyThemeCard') {
+      request.context = { themeId: entry.themeId || item.moduleId, phase: entry.phase || item.phase, inlineLocation: item._inlineLocation === 'inline' ? 'inline' : '' };
+    }
+    if (entry.kind === 'storyVector') request.context = { dimensionId: entry.dimensionId || item.dimensionId || '', inlineLocation: item._inlineLocation || '' };
+    if (entry.kind === 'storyDimension') request.context = { dimensionId: item.id };
+    return request;
+  }
+
+  function buildEditorNav(ctx, request) {
+    try {
+      if (!['daily', 'story'].includes(state.track) || !state.section) return { nav: [], index: -1 };
+      const all = collectBoardEntries(ctx.data, state.track, state.section, { ...state, navFilter: null, phaseFilter: '' });
+      const nav = all.filter((e) => e.kind !== 'slotTable' && !e.item?._ghost);
+      const key = editorKeyOf(request.kind, request.item);
+      const index = nav.findIndex((e) => e.key === key);
+      return { nav, index };
+    } catch { return { nav: [], index: -1 }; }
+  }
+
+  function activateEditorRequest(request, nav, index) {
     closeOverlayState(false);
     closeOverlayTrap();
+    if (state.editor) revertEditorWorkshopChanges(state.editor);
     const ctx = resolveCtx();
     const ed = createEditorState(request, { lex: ctx.lex, gs: ctx.gs, chatState: ctx.cs });
     ed.open = true;
     ed.baseline = JSON.stringify(ed.draft);
     state.editor = ed;
+    state.drawerNav = nav || [];
+    state.drawerIndex = Number.isInteger(index) ? index : -1;
     state.reasonKey = '';
+    pendingFocusSelector = '#fd_ws_editor_form input:not([disabled]), #fd_ws_editor_form textarea:not([disabled]), #fd_ws_editor_form select:not([disabled])';
     rerender();
-    scrollTop(0);
+  }
+
+  function openEditor(request, opts = {}) {
+    const ctx = resolveCtx();
+    const built = opts.keepNav && state.drawerNav?.length
+      ? { nav: state.drawerNav, index: opts.index ?? state.drawerIndex }
+      : buildEditorNav(ctx, request);
+    activateEditorRequest(request, built.nav, built.index);
+  }
+
+  function openEditorAt(index, opts = {}) {
+    const nav = opts.nav || state.drawerNav || [];
+    if (!Number.isInteger(index) || index < 0 || index >= nav.length) return false;
+    const entry = nav[index];
+    if (!entry || entry.item?._ghost || entry.kind === 'slotTable') return false;
+    const ctx = resolveCtx();
+    const ed = createEditorState(editorRequestFromEntry(entry), { lex: ctx.lex, gs: ctx.gs, chatState: ctx.cs });
+    if (state.editor) revertEditorWorkshopChanges(state.editor);
+    ed.open = true;
+    ed.baseline = JSON.stringify(ed.draft);
+    state.editor = ed;
+    state.drawerNav = nav;
+    state.drawerIndex = index;
+    state.reasonKey = '';
+    pendingFocusSelector = '#fd_ws_editor_form input:not([disabled]), #fd_ws_editor_form textarea:not([disabled]), #fd_ws_editor_form select:not([disabled])';
+    if (opts.render !== false) rerender();
+    return true;
   }
 
   function editorDirty(editor) {
     if (!editor) return false;
+    if (editor.saveError) return true; // 保存失败时，即使草稿与基线相同也仍有未落盘修改
     try { return JSON.stringify(editor.draft) !== editor.baseline; } catch { return false; }
   }
 
@@ -3615,20 +3967,62 @@ export function createWorkshopView(options = {}) {
       if (typeof onClosed === 'function') onClosed();
       return;
     }
+    if (ed.saving) {
+      toast('正在保存，请稍候…');
+      return;
+    }
     if (typeof onClosed === 'function') ed.afterClose = onClosed;
-    if (!force && editorDirty(ed)) { ed.pendingClose = true; rerender(); return; }
+    if (!force && editorDirty(ed)) {
+      ed.pendingClose = true;
+      ed.pendingNavIndex = 'close';
+      pendingFocusSelector = '[data-fd-ws-act="editor-save-continue"]';
+      rerender();
+      return;
+    }
     const afterClose = typeof onClosed === 'function' ? onClosed : ed.afterClose;
+    const returnKey = editorKeyOf(ed.kind, ed.item);
+    revertEditorWorkshopChanges(ed);
     state.editor = null;
+    state.drawerNav = [];
+    state.drawerIndex = -1;
+    if (returnKey && !String(returnKey).endsWith(':')) pendingFocusSelector = `[data-fd-ws-card="${returnKey.replace(/"/g, '\\"')}"]`;
     rerender();
-    scrollTop(0);
     if (typeof afterClose === 'function') {
       try { afterClose(); } catch { /* 工作台关闭回调失败不影响编辑器关闭 */ }
     }
   }
 
   function closeEditor() {
+    revertEditorWorkshopChanges(state.editor);
     state.editor = null;
+    state.drawerNav = [];
+    state.drawerIndex = -1;
     rerender();
+  }
+
+  /** 抽屉内上一条 / 下一条导航；脏草稿先就地确认，确认后再切到目标索引。 */
+  function requestEditorNavigate(targetIndex) {
+    const ed = state.editor;
+    const nav = state.drawerNav || [];
+    const target = Number(targetIndex);
+    if (ed?.saving) {
+      toast('正在保存，请稍候…');
+      return false;
+    }
+    if (!ed || !Number.isInteger(target) || target < 0 || target >= nav.length) return false;
+    const curKey = editorKeyOf(ed.kind, ed.item);
+    const curIdx = Number.isInteger(state.drawerIndex) && state.drawerIndex >= 0
+      ? state.drawerIndex
+      : nav.findIndex((e) => e.key === curKey);
+    if (curIdx === target) return false;
+    if (editorDirty(ed)) {
+      ed.pendingClose = true;
+      ed.pendingNavIndex = target;
+      pendingFocusSelector = '[data-fd-ws-act="editor-save-continue"]';
+      rerender();
+      return true;
+    }
+    return openEditorAt(target, { nav });
   }
 
   // ---------- 试演 ----------
@@ -3748,17 +4142,42 @@ export function createWorkshopView(options = {}) {
     }
     const changed = applyCanEnable(canEnable);
     if (!changed) { toast('无法自动开启该开关，请到规则 / 日常设置里手动开启'); return; }
-    commit({ render: false });
-    rerender();
-    toast('🔓 已开启对应开关，正在重试试演…');
-    if (t && t.kind && t.item) {
-      await runTrial(t.kind, t.item, { foreshadowMode: t.foreshadowMode || state.foreshadowMode, themeId: t.themeId, dimension: t.dimension });
-    }
+    t.canEnable = null;
+    persistChange('🔓 已开启对应开关，正在重试试演…', () => {
+      if (t && t.kind && t.item) {
+        runTrial(t.kind, t.item, { foreshadowMode: t.foreshadowMode || state.foreshadowMode, themeId: t.themeId, dimension: t.dimension });
+      }
+    });
   }
 
   // ---------- 写动作统一出口 ----------
 
-  function runWrite(action, okText) {
+  function persistChange(okText, afterSuccess) {
+    const finish = (saved) => {
+      const ok = !saved || saved.ok !== false;
+      if (!ok) {
+        pendingWriteRetry = () => settleCommit({ render: false }, finish);
+        state.writeNotice = { error: saved?.error || '未知错误', text: okText || '操作' };
+        rerender();
+        toast(`保存失败：${saved?.error || '未知错误'}。修改仍保留在当前会话，请重试保存`);
+        return saved || { ok: false, error: '未知错误' };
+      }
+      pendingWriteRetry = null;
+      if (state.writeNotice) state.writeNotice = null;
+      if (typeof afterSuccess === 'function') {
+        try { afterSuccess(); } catch { /* 写入成功后的界面行为失败不影响已落盘结果 */ }
+      }
+      rerender();
+      if (okText) toast(okText);
+      return saved || { ok: true, error: '' };
+    };
+    pendingWriteRetry = () => settleCommit({ render: false }, finish);
+    const pending = settleCommit({ render: false }, finish);
+    if (pending && typeof pending.then === 'function') rerender();
+    return pending;
+  }
+
+  function runWrite(action, okText, afterSuccess) {
     const ctx = resolveCtx();
     const res = applyWorkshopAction(ctx.gs, action);
     if (!res.ok) {
@@ -3766,10 +4185,178 @@ export function createWorkshopView(options = {}) {
       return res;
     }
     ensureWeightsForAction(action, res);
-    commit({ render: false });
-    rerender();
-    if (okText || res.message) toast(okText || res.message);
+    persistChange(okText || res.message || '', typeof afterSuccess === 'function' ? () => afterSuccess(res) : null);
     return res;
+  }
+
+  function resetBatchState(exit = false) {
+    if (exit && batchWorkshopSnapshot) {
+      restoreWorkshopSnapshot(batchWorkshopSnapshot);
+      batchWorkshopSnapshot = null;
+    }
+    state.selected = [];
+    state.anchorKey = '';
+    state.batchConfirm = '';
+    state.batchNotice = '';
+    state.batchNoticeType = '';
+    batchRetryCommit = null;
+    if (exit) {
+      state.batch = false;
+      state.batchExpanded = false;
+    }
+  }
+
+  function batchSelectedEntries(ctx) {
+    const candidates = Array.isArray(state.batchCandidates) ? state.batchCandidates : [];
+    const byKey = new Map(candidates.map((e) => [e.key, e]));
+    return (Array.isArray(state.selected) ? state.selected : []).map((k) => byKey.get(k)).filter(Boolean);
+  }
+
+  function runBatchWrite(type, value) {
+    const ctx = resolveCtx();
+    const entries = batchSelectedEntries(ctx);
+    if (!entries.length) {
+      state.batchNotice = '请先勾选至少一个当前筛选内的条目。';
+      rerender();
+      return;
+    }
+    const plan = buildBatchWritePlan(entries, { type, value });
+    const labels = { enable: '启用', disable: '屏蔽', polarity: '修改极性', audience: '修改门控', delete: '删除' };
+    const skipReason = (reason) => {
+      if (reason === 'unsupported') return type === 'polarity' ? '类型不支持修改极性' : type === 'audience' ? '类型不支持修改门控' : '类型不支持';
+      if (reason === 'protected') {
+        if (type === 'delete') return '非本地自建条目（官方/导入包/幽灵已保护）';
+        if (type === 'enable' || type === 'disable') return '幽灵条目（不可启用/屏蔽）';
+        return '幽灵或非本地包条目（受保护）';
+      }
+      if (reason === 'invalid') return '缺少有效 ID 或写入值无效';
+      return '原因未知';
+    };
+    const describeSkipped = (skipped) => {
+      const grouped = new Map();
+      for (const s of skipped) {
+        const label = skipReason(s && s.reason);
+        grouped.set(label, (grouped.get(label) || 0) + 1);
+      }
+      return [...grouped.entries()].map(([label, n]) => `${label} ×${n}`).join('、');
+    };
+    if (!plan.actions.length) {
+      const head = type === 'delete' ? '未执行：没有可删除的本地自建条目' : `未执行：所选 ${entries.length} 条均无法${labels[type] || type}`;
+      state.batchNotice = `${head}——${describeSkipped(plan.skipped)}。`;
+      toast(state.batchNotice);
+      rerender();
+      return;
+    }
+    let successCount = 0;
+    const failed = [];
+    const hadPendingSnapshot = Boolean(batchWorkshopSnapshot);
+    if (!batchWorkshopSnapshot) batchWorkshopSnapshot = captureWorkshopSnapshot(ctx.gs);
+    for (const { entry, action } of plan.actions) {
+      let res;
+      try {
+        res = applyWorkshopAction(ctx.gs, action);
+      } catch (err) {
+        res = { ok: false, message: err && err.message ? err.message : String(err) };
+      }
+      if (!res || res.ok === false) {
+        failed.push({ key: entry.key, title: entry.title || entry.item?.name || entry.key, message: res?.message || '操作失败' });
+        continue;
+      }
+      ensureWeightsForAction(action, res);
+      successCount += 1;
+    }
+    const failedKeys = new Set(failed.map((f) => f.key));
+    const finish = (saved) => {
+      const ok = !saved || saved.ok !== false;
+      const parts = [`已${labels[type] || type} ${successCount} 条`];
+      if (plan.skipped.length) parts.push(`跳过 ${plan.skipped.length} 条（${describeSkipped(plan.skipped)}）`);
+      if (failed.length) parts.push(`失败 ${failed.length} 条：${failed[0].title}（${failed[0].message}）${failed.length > 1 ? ` 等 ${failed.length} 条` : ''}`);
+      if (!ok) parts.push(`保存失败：${saved.error || '未知错误'}（${successCount} 条仅当前会话生效，请重试）`);
+      state.batchNotice = `批量${labels[type] || type}：${parts.join('；')}。`;
+      state.batchNoticeType = !ok ? 'err' : (failed.length ? 'warn' : 'ok');
+      state.batchConfirm = '';
+      if (ok) {
+        state.selected = state.selected.filter((k) => failedKeys.has(k));
+        state.anchorKey = state.selected[0] || '';
+      }
+      if (!ok) {
+        batchRetryCommit = () => settleCommit({ render: false }, finish);
+        try { showToastMessage(`批量保存失败：${saved.error || '未知错误'}，未写入磁盘`); } catch { /* 忽略 */ }
+      } else {
+        batchRetryCommit = null;
+        if (successCount > 0) batchWorkshopSnapshot = null;
+        if (failed.length) {
+          try { showToastMessage(`批量操作部分失败：${failed[0].title}：${failed[0].message}`); } catch { /* 忽略 */ }
+        } else {
+          toast(state.batchNotice);
+        }
+      }
+      rerender();
+      return saved || { ok: true, error: '' };
+    };
+    if (successCount > 0) {
+      batchRetryCommit = () => settleCommit({ render: false }, finish);
+      const pending = settleCommit({ render: false }, finish);
+      if (pending && typeof pending.then === 'function') {
+        rerender();
+        return pending;
+      }
+      return pending;
+    }
+    if (!hadPendingSnapshot) {
+      restoreWorkshopSnapshot(batchWorkshopSnapshot);
+      batchWorkshopSnapshot = null;
+    }
+    return finish({ ok: true, error: '' });
+  }
+
+  function collectStoryDependencies(ctx) {
+    const out = [];
+    for (const s of SECTIONS.story) {
+      try {
+        out.push(...collectBoardEntries(ctx.data, 'story', s.id, { navFilter: null, phaseFilter: '', search: '', filter: 'all', polarityFilter: 'all', subFilter: '' }));
+      } catch { /* 单个板块依赖收集失败不阻塞其余依赖 */ }
+    }
+    return out;
+  }
+
+  async function exportBatchSelection() {
+    const ctx = resolveCtx();
+    const selectedEntries = batchSelectedEntries(ctx);
+    if (!selectedEntries.length) {
+      state.batchNotice = '请先勾选要导出的条目。';
+      rerender();
+      return;
+    }
+    try {
+      const availableEntries = collectStoryDependencies(ctx);
+      const pack = buildSelectedPack(selectedEntries, { availableEntries, name: `工坊批量导出（${selectedEntries.length} 条所选）` });
+      if (!pack || typeof pack !== 'object') throw new Error('打包结果为空');
+      const lex = normalizeLexCtx(ctx.lex);
+      const installedPackIds = Object.keys(obj(ctx.gs?.workshop?.packs)).filter((id) => id !== pack.packId);
+      const out = buildPackExport(pack, { daily: lex.daily, storyArc: lex.story }, { installedPackIds });
+      if (!out || out.ok === false || !out.json) {
+        const first = (Array.isArray(out?.errors) ? out.errors : []).find((e) => e && e.message);
+        throw new Error(first?.message || '导出校验未通过');
+      }
+      const filename = out.filename || `${pack.packId}.fateweavepack.json`;
+      let delivered = '';
+      try {
+        if (downloadTextFile(filename, out.json)) delivered = `已下载 ${filename}`;
+      } catch { /* 回退到复制 */ }
+      if (!delivered) {
+        if (await copyTextToClipboard(out.json)) delivered = '下载不可用，已复制导出 JSON 到剪贴板';
+      }
+      if (!delivered) throw new Error('下载与剪贴板均不可用，请检查浏览器权限');
+      const depNames = [...pack.daily.customModules, ...pack.daily.cards, ...pack.storyArc.customThemes, ...pack.storyArc.themeCards, ...pack.storyArc.skeletons, ...pack.storyArc.blueprints].map((x) => x?.id).filter(Boolean);
+      const extra = Math.max(0, depNames.length - selectedEntries.length);
+      state.batchNotice = `导出完成：已打包 ${selectedEntries.length} 条所选${extra ? `，并自动补齐 ${extra} 条依赖` : ''}。${delivered}`;
+      toast(state.batchNotice);
+    } catch (err) {
+      state.batchNotice = `导出失败：${err && err.message ? err.message : String(err)}`;
+      try { showToastMessage(state.batchNotice); } catch { /* 忽略 */ }
+    }
+    rerender();
   }
 
   function existingIdsForCopy(ctx, kind) {
@@ -3857,12 +4444,11 @@ export function createWorkshopView(options = {}) {
       const entry = findEntry(ctx, fv);
       if (!entry) { toast('未找到该条目'); return; }
       if (entry.item._ghost) { toast('幽灵卡无需复制'); return; }
-      const res = applyWorkshopAction(ctx.gs, { type: 'copy', kind: entry.kind, item: entry.item, context: { moduleId: entry.moduleId || '', themeId: entry.themeId || entry?.item?.moduleId || '', dimensionId: entry.dimensionId || '' }, existingIds: existingIdsForCopy(ctx, entry.kind) });
-      if (!res.ok) { toast(res.message || '复制失败'); return; }
-      ensureWeightsForAction({ type: 'copy', kind: entry.kind }, res);
-      commit({ render: false });
-      rerender();
-      toast(res.message || '已复制到自建');
+      runWrite({
+        type: 'copy', kind: entry.kind, item: entry.item,
+        context: { moduleId: entry.moduleId || '', themeId: entry.themeId || entry?.item?.moduleId || '', dimensionId: entry.dimensionId || '' },
+        existingIds: existingIdsForCopy(ctx, entry.kind),
+      }, null);
       return;
     }
     if (act === 'disable' || act === 'enable') {
@@ -3912,12 +4498,7 @@ export function createWorkshopView(options = {}) {
         return;
       }
       if (act === 'vec-disable' || act === 'vec-enable') {
-        const dis = vectorDisabled(dim, vec, ctx.data);
-        const res = applyWorkshopAction(ctx.gs, { type: act === 'vec-disable' ? 'disable' : 'enable', kind: 'storyVector', item: { ...vec, dimensionId: dim.id } });
-        if (!res.ok) { toast(res.message || '操作失败'); return; }
-        commit({ render: false });
-        rerender();
-        toast(act === 'vec-disable' ? '已屏蔽该镜头词条' : '已恢复该镜头词条');
+        runWrite({ type: act === 'vec-disable' ? 'disable' : 'enable', kind: 'storyVector', item: { ...vec, dimensionId: dim.id } }, act === 'vec-disable' ? '已屏蔽该镜头词条' : '已恢复该镜头词条');
         return;
       }
       if (act === 'vec-restore') {
@@ -3950,39 +4531,57 @@ export function createWorkshopView(options = {}) {
   }
 
   function handleEditorAction(action, fv, el, root) {
-    if (!state.editor) return;
+    if (!state.editor || state.editor.saving) return;
     const ctx = resolveCtx();
     const ectx = editorCtx(ctx);
     const res = applyEditorAction(state.editor, action, fv, ectx, root, el);
     if (!res || !res.handled) return;
     if (res.tableSave) {
+      ensureEditorWorkshopSnapshot(state.editor, ctx.gs);
       const wres = applyWorkshopAction(ctx.gs, { type: 'saveSlotTable', name: res.tableSave.name, words: res.tableSave.words, source: res.tableSave.source });
       if (wres.ok) {
-        const hit = collectAllSlotTables(ctx.lex, ctx.gs).find((t) => t.name === res.tableSave.name);
-        state.editor.draft.tableSource = hit ? (hit.source === 'official' ? 'official' : (hit.packId || 'custom')) : 'custom';
-        state.editor.draft.tableWords = res.tableSave.words.join('\n');
-        state.editor.notice = wres.message || '词表已保存并立即生效';
-        commit({ render: false });
-        toast(state.editor.notice);
+        const ed = state.editor;
+        const notice = wres.message || '词表已保存并立即生效';
+        beginEditorCommit(ed, () => {
+          if (state.editor !== ed) return { ok: true, error: '' };
+          const hit = collectAllSlotTables(ctx.lex, ctx.gs).find((t) => t.name === res.tableSave.name);
+          ed.draft.tableSource = hit ? (hit.source === 'official' ? 'official' : (hit.packId || 'custom')) : 'custom';
+          ed.draft.tableWords = res.tableSave.words.join('\n');
+          ed.notice = notice;
+          ed.saveError = '';
+          toast(notice);
+          rerender();
+          return { ok: true, error: '' };
+        });
       } else {
+        revertEditorWorkshopChanges(state.editor);
         state.editor.notice = wres.message || '词表保存失败';
+        rerender();
       }
-      rerender();
       return;
     }
     if (res.deleteTable) {
+      ensureEditorWorkshopSnapshot(state.editor, ctx.gs);
       const wres = applyWorkshopAction(ctx.gs, { type: 'deleteSlotTable', name: res.deleteTable.name, packId: res.deleteTable.packId });
       if (wres.ok) {
-        state.editor.draft.tableName = '';
-        state.editor.draft.tableWords = '';
-        state.editor.draft.tableSource = 'new';
-        state.editor.notice = wres.message || '词表已删除';
-        commit({ render: false });
-        toast(state.editor.notice);
+        const ed = state.editor;
+        const notice = wres.message || '词表已删除';
+        beginEditorCommit(ed, () => {
+          if (state.editor !== ed) return { ok: true, error: '' };
+          ed.draft.tableName = '';
+          ed.draft.tableWords = '';
+          ed.draft.tableSource = 'new';
+          ed.notice = notice;
+          ed.saveError = '';
+          toast(notice);
+          rerender();
+          return { ok: true, error: '' };
+        });
       } else {
+        revertEditorWorkshopChanges(state.editor);
         state.editor.notice = wres.message || '词表删除失败';
+        rerender();
       }
-      rerender();
       return;
     }
     if (res.focusTemplate) {
@@ -3998,116 +4597,220 @@ export function createWorkshopView(options = {}) {
     }
   }
 
-  function handleEditorSave() {
-    if (!state.editor) return;
+  function locateCreatedEntry(kind, value, createdId) {
+    if (!createdId) return;
+    const targetId = kind === 'storyVector' && value?.dimensionId ? String(value.dimensionId) : createdId;
+    const locate = () => {
+      if (!boundRoot || typeof boundRoot.querySelector !== 'function') return;
+      const card = boundRoot.querySelector(`[data-fd-ws-item-id="${targetId}"]`);
+      if (!card) return;
+      card.classList?.add?.('fw-just-created');
+      try { card.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); } catch {
+        try { card.scrollIntoView?.(); } catch { /* noop */ }
+      }
+      if (highlightTimer) clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => {
+        highlightTimer = null;
+        state.lastCreatedId = '';
+        card.classList?.remove?.('fw-just-created');
+      }, 1200);
+      highlightTimer?.unref?.();
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(locate);
+    else locate();
+  }
+
+  /**
+   * Wave 2 抽屉保存：保存后留在当前条目刷新快照；next=true 时推进到相邻条目。
+   * 旧编辑器行为保留在 handleEditorSaveLegacy，便于回退排查。
+   */
+  function handleEditorSave(opts = {}) {
+    const ed = state.editor;
+    if (!ed || ed.saving) return false;
+    const targetIndex = Number.isInteger(opts.targetIndex) ? opts.targetIndex : null;
+    const closeAfter = opts.closeAfter === true;
+    const wasNext = opts.next === true;
     const ctx = resolveCtx();
     const ectx = editorCtx(ctx);
-    const payload = buildEditorPayload(state.editor, ectx);
+    const payload = buildEditorPayload(ed, ectx);
     if (!payload.ok) {
-      state.editor.errors = payload.errors && payload.errors.length ? payload.errors : ['请检查必填项'];
+      ed.errors = payload.errors && payload.errors.length ? payload.errors : ['请检查必填项'];
+      ed.saveError = '';
       rerender();
-      return;
+      return false;
     }
-    // 词表管理编辑器：直接落盘词表
-    if (payload.extra?.tableSave) {
-      const ts = payload.extra.tableSave;
-      const wres = applyWorkshopAction(ctx.gs, { type: 'saveSlotTable', name: ts.name, words: ts.words, source: ts.source });
-      if (!wres.ok) { state.editor.errors = [wres.message || '词表保存失败']; rerender(); return; }
-      state.editor.draft.tableWords = ts.words.join('\n');
-      state.editor.draft.tableSource = ts.source === 'official' ? 'official' : 'custom';
-      state.editor.notice = wres.message || '词表已保存并立即生效';
-      state.editor.errors = [];
-      commit({ render: false });
-      toast(state.editor.notice);
-      rerender();
-      scrollTop(0);
-      return;
-    }
+    ed.lastSaveIntent = { ...opts };
+    ed.errors = [];
+    ed.notice = '';
+    ed.saveError = '';
     const kind = payload.kind;
-    const value = payload.value;
+    const value = payload.value || {};
     const item = payload.item || {};
+    const wasIndex = state.drawerIndex;
+    const nav = state.drawerNav || [];
+    const wasCreate = payload.mode === 'create';
+    const tableSave = payload.extra?.tableSave;
+    const draftSnapshot = JSON.stringify(ed.draft);
+    if (tableSave) {
+      ensureEditorWorkshopSnapshot(ed, ctx.gs);
+      const wres = applyWorkshopAction(ctx.gs, { type: 'saveSlotTable', name: tableSave.name, words: tableSave.words, source: tableSave.source });
+      if (!wres.ok) {
+        revertEditorWorkshopChanges(ed);
+        ed.errors = [wres.message || '词表保存失败'];
+        rerender();
+        return false;
+      }
+      const afterTableSave = typeof ed.afterClose === 'function' ? ed.afterClose : null;
+      return beginEditorCommit(ed, () => {
+        if (state.editor !== ed) return { ok: true, error: '' };
+        ed.draft.tableWords = tableSave.words.join('\n');
+        ed.draft.tableSource = tableSave.source === 'official' ? 'official' : 'custom';
+        ed.notice = wres.message || '词表已保存并立即生效';
+        ed.errors = [];
+        ed.saveError = '';
+        ed.baseline = draftSnapshot;
+        ed.pendingClose = false;
+        ed.pendingNavIndex = null;
+        const finishTableClose = () => {
+          ed.afterClose = null;
+          state.editor = null;
+          state.drawerNav = [];
+          state.drawerIndex = -1;
+          if (afterTableSave) { try { afterTableSave(); } catch { /* 忽略关闭回调失败 */ } }
+          rerender();
+        };
+        if (wasNext || targetIndex !== null || closeAfter) {
+          const nextTarget = targetIndex !== null ? targetIndex : (wasNext ? wasIndex + 1 : -1);
+          if (!closeAfter && nextTarget >= 0 && nextTarget < nav.length) {
+            const moved = openEditorAt(nextTarget, { nav, render: false });
+            if (moved) {
+              ed.afterClose = null;
+              rerender();
+              toast(wres.message || '已保存，继续编辑下一条');
+              return { ok: true, error: '' };
+            }
+          }
+          finishTableClose();
+          toast(wres.message || ed.notice || '已保存');
+          return { ok: true, error: '' };
+        }
+        rerender();
+        toast(wres.message || ed.notice);
+        return { ok: true, error: '' };
+      });
+    }
+
     let action;
     if (payload.source === 'official' && payload.mode === 'edit') {
-      if (kind === 'storyVector' && payload.value?.inline) {
-        // 官方词条覆盖键为 vector:<词条ID>
-        action = { type: 'override', kind, id: item.id, patch: { text: value.text } };
-      } else {
-        action = { type: 'override', kind, id: item.id, patch: value };
-      }
+      if (kind === 'storyVector' && value?.inline) action = { type: 'override', kind, id: item.id, patch: { text: value.text } };
+      else action = { type: 'override', kind, id: item.id, patch: value };
     } else if (payload.mode === 'create') {
+      // 首次提交失败时条目已应用到内存草稿；之后即使改了标题/正文导致重新生成 id，
+      // 也必须沿用第一次生成的 id 并 upsert，避免同一草稿在自建词库里出现两份。
+      if (ed.inMemoryCreated && ed.inMemoryCreatedId) value.id = ed.inMemoryCreatedId;
       action = { type: 'create', kind, packId: payload.packId || LOCAL_USER_PACK_ID, value, context: state.editor.context || {} };
+      if (ed.inMemoryCreated) action.upsert = true;
     } else {
       action = { type: 'update', kind, item, value, context: state.editor.context || {} };
     }
+    ensureEditorWorkshopSnapshot(ed, ctx.gs);
     const res = applyWorkshopAction(ctx.gs, action);
     if (!res.ok) {
-      state.editor.errors = [res.message || '保存失败'];
+      revertEditorWorkshopChanges(ed);
+      ed.errors = [res.message || '保存失败'];
       rerender();
-      return;
+      return false;
+    }
+    if (payload.mode === 'create') {
+      ed.inMemoryCreated = true;
+      ed.inMemoryCreatedId = String(value?.id || '');
     }
     ensureWeightsForAction(action, res);
     const createdId = action.type === 'create' ? String(value?.id || '') : '';
-    const afterSave = typeof state.editor.afterClose === 'function' ? state.editor.afterClose : null;
-    state.editor = null;
-    // 防御性双保险：确保词库注册表版本号立刻递增、下一次读取立即可见新条目。
-    invalidateLexiconCache();
-    // 保存即见：新建条目时切回包含该条目的视图，并自动定位高亮 1.2s。
-    if (createdId) {
-      state.filter = 'all';
-      state.search = '';
-      state.lastCreatedId = createdId;
-      if (kind === 'dailyVector') {
-        state.track = 'daily';
-        state.section = 'vector';
-        state.navFilter = null;
-      } else if (kind === 'storyDimension') {
-        state.track = 'story';
-        state.section = 'dimensions';
-        state.navFilter = null;
-        state.expandVectors[createdId] = true;
-      } else if (kind === 'storyVector' && value?.dimensionId) {
-        state.track = 'story';
-        state.section = 'dimensions';
-        state.navFilter = { type: 'item', kind: 'storyDimension', id: value.dimensionId };
-        state.expandVectors[value.dimensionId] = true;
-      } else if (state.navFilter?.type === 'item') {
-        state.navFilter = null;
+    const afterSave = typeof ed.afterClose === 'function' ? ed.afterClose : null;
+    return beginEditorCommit(ed, () => {
+      if (state.editor !== ed) {
+        toast(res.message || '已保存并生效');
+        return { ok: true, error: '' };
       }
-      if (kind !== 'storyVector') {
-        // 如果新建卡片位于分页之外，自动放开足够页数确保立即可见。
-        state.visibleCount = Math.max(state.visibleCount || PAGE_SIZE, 200);
+      invalidateLexiconCache();
+      if (createdId) {
+        state.filter = 'all';
+        state.search = '';
+        state.lastCreatedId = createdId;
+        if (kind === 'dailyVector') { state.track = 'daily'; state.section = 'vector'; state.navFilter = null; }
+        else if (kind === 'storyDimension') { state.track = 'story'; state.section = 'dimensions'; state.navFilter = null; state.expandVectors[createdId] = true; }
+        else if (kind === 'storyVector' && value?.dimensionId) {
+          state.track = 'story'; state.section = 'dimensions';
+          state.navFilter = { type: 'item', kind: 'storyDimension', id: value.dimensionId };
+          state.expandVectors[value.dimensionId] = true;
+        } else if (state.navFilter?.type === 'item') state.navFilter = null;
+        if (kind !== 'storyVector') state.visibleCount = Math.max(state.visibleCount || PAGE_SIZE, 200);
       }
-    }
-    commit({ render: false });
-    rerender();
-    toast(res.message || '已保存并生效');
-    if (createdId) {
-      const targetId = kind === 'storyVector' && value?.dimensionId ? String(value.dimensionId) : createdId;
-      const locate = () => {
-        if (!boundRoot || typeof boundRoot.querySelector !== 'function') return;
-        const card = boundRoot.querySelector(`[data-fd-ws-item-id="${targetId}"]`);
-        if (card) {
-          card.classList?.add?.('fw-just-created');
-          try { card.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); } catch {
-            try { card.scrollIntoView?.(); } catch { /* noop */ }
-          }
-          if (highlightTimer) clearTimeout(highlightTimer);
-          highlightTimer = setTimeout(() => {
-            highlightTimer = null;
-            state.lastCreatedId = '';
-            card.classList?.remove?.('fw-just-created');
-          }, 1200);
-          highlightTimer?.unref?.();
-        }
+      const finishClose = (focusKey) => {
+        state.editor = null;
+        state.drawerNav = [];
+        state.drawerIndex = -1;
+        if (focusKey) pendingFocusSelector = `[data-fd-ws-card="${String(focusKey).replace(/"/g, '\\"')}"]`;
+        if (afterSave) { try { afterSave(); } catch { /* 忽略关闭回调失败 */ } }
+        rerender();
       };
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(locate);
-      else locate();
-    } else {
-      scrollTop(0);
-    }
-    if (afterSave) {
-      try { afterSave(); } catch { /* 工作台关闭回调失败不影响保存 */ }
-    }
+      if (wasNext || targetIndex !== null || closeAfter) {
+        const nextTarget = targetIndex !== null ? targetIndex : (wasNext ? wasIndex + 1 : -1);
+        if (!wasCreate && nextTarget >= 0 && nextTarget < nav.length) {
+          const moved = openEditorAt(nextTarget, { nav, render: false });
+          if (moved) {
+            rerender();
+            toast(res.message || '已保存，继续编辑下一条');
+            return { ok: true, error: '' };
+          }
+        }
+        if (wasNext && wasCreate) {
+          // 新建后条目已经进入索引；若通告栏还有下一条则继续，而不是直接关抽屉。
+          const freshCtx = resolveCtx();
+          const createdKey = editorKeyOf(kind, { id: createdId, name: value.name });
+          const fresh = buildEditorNav(freshCtx, { kind, item: { id: createdId, name: value.name } });
+          const createdIdx = fresh.nav.findIndex((e) => e.key === createdKey);
+          if (createdIdx >= 0 && createdIdx + 1 < fresh.nav.length) {
+            const moved = openEditorAt(createdIdx + 1, { nav: fresh.nav, render: false });
+            if (moved) {
+              rerender();
+              toast(res.message || '已保存，继续编辑下一条');
+              return { ok: true, error: '' };
+            }
+          }
+        }
+        if (createdId) {
+          finishClose(editorKeyOf(kind, { id: createdId, name: value.name }));
+          toast(res.message || '已保存并生效');
+          locateCreatedEntry(kind, value, createdId);
+          return { ok: true, error: '' };
+        }
+        const fallbackKey = editorKeyOf(kind, item);
+        finishClose(closeAfter || nextTarget >= nav.length ? fallbackKey : '');
+        toast(res.message || '已保存');
+        return { ok: true, error: '' };
+      }
+      if (wasCreate) {
+        finishClose(editorKeyOf(kind, { id: createdId, name: value.name }));
+        toast(res.message || '已保存并生效');
+        locateCreatedEntry(kind, value, createdId);
+        return { ok: true, error: '' };
+      }
+      // 保留抽屉：用最新合并视图刷新当前条目快照，列表与滚动位置保持不动。
+      const freshCtx = resolveCtx();
+      const savedKey = editorKeyOf(kind, { id: item.id || value.id || value.name, name: item.name || value.name });
+      const fresh = buildEditorNav(freshCtx, { kind, item: { id: item.id || value.id || item.name || value.name } });
+      const freshIdx = fresh.nav.findIndex((e) => e.key === savedKey);
+      if (freshIdx >= 0) {
+        openEditorAt(freshIdx, { nav: fresh.nav, render: false });
+        rerender();
+      } else {
+        closeEditor();
+      }
+      toast(res.message || '已保存并生效');
+      return { ok: true, error: '' };
+    });
   }
 
   function openSlotTableManager(tableName, opts = {}) {
@@ -4132,7 +4835,10 @@ export function createWorkshopView(options = {}) {
     }
     ed.open = true;
     ed.baseline = JSON.stringify(ed.draft);
+    if (state.editor) revertEditorWorkshopChanges(state.editor);
     state.editor = ed;
+    state.drawerNav = [];
+    state.drawerIndex = -1;
     state.reasonKey = '';
     rerender();
     scrollTop(0);
@@ -4199,13 +4905,9 @@ export function createWorkshopView(options = {}) {
         toast('预检未通过，禁止强行导入');
         return;
       }
-      const wres = applyWorkshopAction(gs, { type: 'pack-import', pack: res.pack });
-      if (!wres.ok) { state.pack.import.error = wres.message || '导入失败'; rerender(); return; }
-      ensureWeightsForAction({ type: 'pack-import' }, wres);
-      state.pack.import = { raw: '', fileName: '', result: null, error: '' };
-      commit({ render: false });
-      rerender();
-      toast(wres.message || '扩展包已导入并热装载');
+      runWrite({ type: 'pack-import', pack: res.pack }, null, () => {
+        state.pack.import = { raw: '', fileName: '', result: null, error: '' };
+      });
       return;
     }
     if (act === 'import-clear') {
@@ -4214,12 +4916,7 @@ export function createWorkshopView(options = {}) {
       return;
     }
     if (act === 'pack-toggle') {
-      const res = applyWorkshopAction(gs, { type: 'pack-toggle', packId: fv });
-      if (!res.ok) { toast(res.message || '操作失败'); return; }
-      ensureWeightsForAction({ type: 'pack-toggle' }, res);
-      commit({ render: false });
-      rerender();
-      toast(res.message || '已切换启用状态');
+      runWrite({ type: 'pack-toggle', packId: fv }, null);
       return;
     }
     if (act === 'pack-export' || act === 'pack-copy') {
@@ -4264,20 +4961,17 @@ export function createWorkshopView(options = {}) {
         return;
       }
       state.pendingUninstall = null;
-      const res = applyWorkshopAction(gs, { type: 'pack-uninstall', packId: fv });
-      if (!res.ok) { toast(res.message || '卸载失败'); return; }
-      if (state.editor && state.editor.packId === fv) state.editor = null;
-      if (state.trial && state.trial.open) state.trial = null;
-      commit({ render: false });
-      rerender();
-      toast(res.message || '已卸载扩展包');
+      runWrite({ type: 'pack-uninstall', packId: fv }, null, () => {
+        if (state.editor && state.editor.packId === fv) state.editor = null;
+        if (state.trial && state.trial.open) state.trial = null;
+      });
       return;
     }
   }
 
   // ---------- 点击总入口 ----------
 
-  async function handleClick(act, fv, arg, el) {
+  async function handleClick(act, fv, arg, el, event) {
     if (act === 'ed:' || String(act).startsWith('ed:')) return;
     if (['nav-module', 'nav-table', 'nav-furnace', 'nav-theme', 'nav-item'].includes(act)) {
       const navInput = boundRoot && boundRoot.querySelector ? boundRoot.querySelector('[data-fd-ws-navsearch]') : null;
@@ -4315,6 +5009,7 @@ export function createWorkshopView(options = {}) {
         state.infoOpen = false;
         state.catDrawerOpen = false;
         state.mobileOpen = fv === 'pack' ? false : true;
+        resetBatchState(true);
         rerender();
         return;
       }
@@ -4344,9 +5039,90 @@ export function createWorkshopView(options = {}) {
         state.infoOpen = false;
         state.catDrawerOpen = false;
         state.mobileOpen = true;
+        resetBatchState(true);
         rerender();
         return;
       }
+      case 'batch-toggle-mode': {
+        if (state.batch) resetBatchState(true);
+        else { state.batch = true; resetBatchState(false); state.batchExpanded = false; }
+        rerender();
+        return;
+      }
+      case 'batch-retry': {
+        if (!state.batch || typeof batchRetryCommit !== 'function') return;
+        await batchRetryCommit();
+        return;
+      }
+      case 'write-retry': {
+        if (typeof pendingWriteRetry !== 'function') return;
+        await pendingWriteRetry();
+        return;
+      }
+      case 'batch-expand': {
+        if (!state.batch) return;
+        state.batchExpanded = !state.batchExpanded;
+        rerender();
+        return;
+      }
+      case 'batch-select-all': {
+        if (!state.batch) return;
+        const keys = (Array.isArray(state.batchCandidates) ? state.batchCandidates : []).map((e) => e.key);
+        state.selected = keys.slice();
+        state.anchorKey = keys[0] || '';
+        state.batchConfirm = '';
+        rerender();
+        return;
+      }
+      case 'batch-invert': {
+        if (!state.batch) return;
+        const keys = (Array.isArray(state.batchCandidates) ? state.batchCandidates : []).map((e) => e.key);
+        state.selected = invertBatchSelection(state.selected, keys);
+        state.anchorKey = state.selected[0] || '';
+        state.batchConfirm = '';
+        rerender();
+        return;
+      }
+      case 'batch-clear': {
+        if (!state.batch) return;
+        resetBatchState(false);
+        rerender();
+        return;
+      }
+      case 'batch-toggle': {
+        if (!state.batch) return;
+        const keys = (Array.isArray(state.batchCandidates) ? state.batchCandidates : []).map((e) => e.key);
+        const checked = el && typeof el.checked === 'boolean' ? el.checked : false;
+        const shiftKey = Boolean(event && event.shiftKey && state.anchorKey && keys.includes(state.anchorKey));
+        state.selected = updateBatchSelection(state.selected, keys, fv, { checked, shiftKey, anchorKey: state.anchorKey });
+        if (!shiftKey) state.anchorKey = fv;
+        state.batchConfirm = '';
+        rerender();
+        return;
+      }
+      case 'batch-enable': if (state.batch) runBatchWrite('enable'); return;
+      case 'batch-disable': if (state.batch) runBatchWrite('disable'); return;
+      case 'batch-apply-polarity': {
+        if (!state.batch) return;
+        const sel = boundRoot && boundRoot.querySelector ? boundRoot.querySelector('[data-fd-ws-batch-select="polarity"]') : null;
+        runBatchWrite('polarity', sel ? String(sel.value || 'default') : 'default');
+        return;
+      }
+      case 'batch-apply-audience': {
+        if (!state.batch) return;
+        const sel = boundRoot && boundRoot.querySelector ? boundRoot.querySelector('[data-fd-ws-batch-select="audience"]') : null;
+        runBatchWrite('audience', sel ? String(sel.value || 'default') : 'default');
+        return;
+      }
+      case 'batch-delete-ask': {
+        if (!state.batch || !Array.isArray(state.selected) || !state.selected.length) return;
+        state.batchConfirm = 'delete';
+        rerender();
+        return;
+      }
+      case 'batch-delete-cancel': if (state.batch) { state.batchConfirm = ''; rerender(); } return;
+      case 'batch-delete-confirm': if (state.batch) { state.batchConfirm = ''; runBatchWrite('delete'); } return;
+      case 'batch-export': if (state.batch) await exportBatchSelection(); return;
       case 'search-scope': {
         const next = fv === 'all' ? 'all' : 'category';
         state.searchScope = next;
@@ -4457,11 +5233,10 @@ export function createWorkshopView(options = {}) {
           if (!gs.dailySubModules || typeof gs.dailySubModules !== 'object') gs.dailySubModules = {};
           gs.dailySubModules[meta.switchKey] = gs.dailySubModules[meta.switchKey] === false;
         }
-        if (typeof options.clearPromptSlots === 'function') { try { options.clearPromptSlots(); } catch { /* 忽略 */ } }
-        if (typeof options.saveGlobalSettings === 'function') { try { options.saveGlobalSettings(); } catch { /* 忽略 */ } }
-        else commit({ render: false });
-        if (typeof options.onStateChanged === 'function') { try { options.onStateChanged(); } catch { /* 忽略 */ } }
-        rerender();
+        persistChange('', () => {
+          if (typeof options.clearPromptSlots === 'function') { try { options.clearPromptSlots(); } catch { /* 忽略 */ } }
+          if (typeof options.onStateChanged === 'function') { try { options.onStateChanged(); } catch { /* 忽略 */ } }
+        });
         return;
       }
       case 'slot-tab': {
@@ -4574,9 +5349,7 @@ export function createWorkshopView(options = {}) {
         const cur = raw === 'x1' || raw === 'x2' || raw === 'x3' ? raw : 'off';
         const next = WEIGHT_CYCLE[(WEIGHT_CYCLE.indexOf(cur) + 1) % WEIGHT_CYCLE.length];
         cs.blocks[modId] = next;
-        commit({ render: false });
-        rerender();
-        toast(`权重已切换为「${WEIGHT_LABEL[next]}」（${next}）`);
+        persistChange(`权重已切换为「${WEIGHT_LABEL[next]}」（${next}）`);
         return;
       }
       case 'slot-word-focus': {
@@ -4718,9 +5491,190 @@ export function createWorkshopView(options = {}) {
         return;
       }
       case 'editor-save': handleEditorSave(); return;
+      case 'editor-save-next': handleEditorSave({ next: true }); return;
+      case 'editor-save-retry': retryEditorSave(); return;
+      case 'editor-prev': {
+        if (!state.editor) return;
+        const nav = state.drawerNav || [];
+        const key = editorKeyOf(state.editor.kind, state.editor.item);
+        let idx = Number.isInteger(state.drawerIndex) && state.drawerIndex >= 0 ? state.drawerIndex : nav.findIndex((e) => e.key === key);
+        if (idx < 0) idx = (nav.findIndex((e) => e.key === key) + 1) || 0;
+        requestEditorNavigate(idx - 1);
+        return;
+      }
+      case 'editor-next': {
+        if (!state.editor) return;
+        const nav = state.drawerNav || [];
+        const key = editorKeyOf(state.editor.kind, state.editor.item);
+        let idx = Number.isInteger(state.drawerIndex) && state.drawerIndex >= 0 ? state.drawerIndex : nav.findIndex((e) => e.key === key);
+        if (idx < 0) idx = (nav.findIndex((e) => e.key === key) + 1) || 0;
+        requestEditorNavigate(idx + 1);
+        return;
+      }
+      case 'editor-save-continue': {
+        const ed = state.editor;
+        if (!ed) return;
+        if (ed.pendingNavIndex === 'close') handleEditorSave({ closeAfter: true });
+        else if (Number.isInteger(ed.pendingNavIndex)) handleEditorSave({ targetIndex: ed.pendingNavIndex });
+        else handleEditorSave();
+        return;
+      }
+      case 'editor-toggle': {
+        const ed = state.editor;
+        if (!ed || ed.saving) return;
+        const entry = findEntry(ctx, editorKeyOf(ed.kind, ed.item));
+        if (!entry) { toast('未找到该条目'); return; }
+        if (editorDirty(ed)) { toast('请先保存或放弃当前修改，再切换启用状态'); return; }
+        const kind = ed.kind;
+        const item = entry.item;
+        const actionType = item._disabled ? 'enable' : 'disable';
+        ensureEditorWorkshopSnapshot(ed, ctx.gs);
+        const wr = applyWorkshopAction(ctx.gs, { type: actionType, kind, item });
+        if (!wr.ok) { revertEditorWorkshopChanges(ed); toast(wr.message || '操作失败'); return; }
+        ensureWeightsForAction({ type: actionType, kind, item }, wr);
+        const okText = actionType === 'disable' ? '已屏蔽（可在「已屏蔽」筛选里找回）' : '已恢复启用';
+        beginEditorCommit(ed, () => {
+          if (state.editor !== ed) return { ok: true, error: '' };
+          invalidateLexiconCache();
+          const freshCtx = resolveCtx();
+          const fresh = buildEditorNav(freshCtx, { kind, item: { id: item.id || item.name, name: item.name } });
+          const key = editorKeyOf(kind, item);
+          const idx = fresh.nav.findIndex((e) => e.key === key);
+          if (idx >= 0) {
+            state.drawerNav = fresh.nav;
+            openEditorAt(idx, { nav: fresh.nav, render: false });
+          } else {
+            state.editor = null;
+            state.drawerNav = [];
+            state.drawerIndex = -1;
+          }
+          rerender();
+          toast(okText);
+          return { ok: true, error: '' };
+        });
+        return;
+      }
+      case 'editor-restore': {
+        const ed = state.editor;
+        if (!ed || ed.saving) return;
+        const entry = findEntry(ctx, editorKeyOf(ed.kind, ed.item));
+        if (!entry) { toast('未找到该条目'); return; }
+        if (editorDirty(ed)) { toast('请先保存或放弃当前修改，再还原官方原版'); return; }
+        const kind = ed.kind;
+        const item = entry.item;
+        ensureEditorWorkshopSnapshot(ed, ctx.gs);
+        const wr = applyWorkshopAction(ctx.gs, { type: 'restore', kind, item });
+        if (!wr.ok) { revertEditorWorkshopChanges(ed); toast(wr.message || '还原失败'); return; }
+        ensureWeightsForAction({ type: 'restore', kind, item }, wr);
+        beginEditorCommit(ed, () => {
+          if (state.editor !== ed) return { ok: true, error: '' };
+          invalidateLexiconCache();
+          const freshCtx = resolveCtx();
+          const fresh = buildEditorNav(freshCtx, { kind, item: { id: item.id || item.name, name: item.name } });
+          const key = editorKeyOf(kind, item);
+          const idx = fresh.nav.findIndex((e) => e.key === key);
+          if (idx >= 0) {
+            state.drawerNav = fresh.nav;
+            openEditorAt(idx, { nav: fresh.nav, render: false });
+          } else {
+            state.editor = null;
+            state.drawerNav = [];
+            state.drawerIndex = -1;
+          }
+          rerender();
+          toast('已恢复官方原版（并清除官方改写）');
+          return { ok: true, error: '' };
+        });
+        return;
+      }
+      case 'editor-copy': {
+        const ed = state.editor;
+        if (!ed || ed.saving) return;
+        const entry = findEntry(ctx, editorKeyOf(ed.kind, ed.item));
+        if (!entry) { toast('未找到该条目'); return; }
+        if (entry.item._ghost) { toast('幽灵卡无需复制'); return; }
+        if (editorDirty(ed)) { toast('请先保存或放弃当前修改，再复制条目'); return; }
+        const kind = ed.kind;
+        const item = entry.item;
+        ensureEditorWorkshopSnapshot(ed, ctx.gs);
+        const cp = applyWorkshopAction(ctx.gs, {
+          type: 'copy', kind, item,
+          context: { moduleId: entry.moduleId || '', themeId: entry.themeId || item.moduleId || '', dimensionId: entry.dimensionId || '', phase: entry.phase || item.phase || '' },
+          existingIds: existingIdsForCopy(ctx, kind),
+        });
+        if (!cp.ok) { revertEditorWorkshopChanges(ed); toast(cp.message || '复制失败'); return; }
+        ensureWeightsForAction({ type: 'copy', kind }, cp);
+        beginEditorCommit(ed, () => {
+          if (state.editor !== ed) return { ok: true, error: '' };
+          invalidateLexiconCache();
+          const created = cp.created || {};
+          const newKey = editorKeyOf(kind, created);
+          const freshCtx = resolveCtx();
+          const fresh = buildEditorNav(freshCtx, { kind, item: { id: created.id || created.name, name: created.name } });
+          const idx = fresh.nav.findIndex((e) => e.key === newKey);
+          if (idx >= 0) {
+            state.drawerNav = fresh.nav;
+            activateEditorRequest(editorRequestFromEntry(fresh.nav[idx]), fresh.nav, idx);
+          } else {
+            state.editor = null;
+            state.drawerNav = [];
+            state.drawerIndex = -1;
+          }
+          rerender();
+          toast(cp.message || '已复制到自建');
+          return { ok: true, error: '' };
+        });
+        return;
+      }
+      case 'editor-delete-confirm': {
+        if (!state.editor) return;
+        state.editor.pendingDeleteConfirm = true;
+        return handleClick('editor-delete', '', '', el);
+      }
+      case 'editor-delete-cancel': {
+        if (state.editor) { state.editor.pendingDeleteConfirm = false; rerender(); }
+        return;
+      }
+      case 'editor-delete': {
+        const ed = state.editor;
+        if (!ed || ed.saving) return;
+        const entry = findEntry(ctx, editorKeyOf(ed.kind, ed.item));
+        if (!entry) { toast('未找到该条目'); return; }
+        if (!isCustom(entry.item) || entry.item._ghost) { toast('只能删除自建条目'); return; }
+        if (!ed.pendingDeleteConfirm) { ed.pendingDeleteConfirm = true; rerender(); return; }
+        const kind = ed.kind;
+        const item = entry.item;
+        ensureEditorWorkshopSnapshot(ed, ctx.gs);
+        const wr = applyWorkshopAction(ctx.gs, { type: 'delete', kind, item });
+        if (!wr.ok) { revertEditorWorkshopChanges(ed); toast(wr.message || '删除失败'); return; }
+        ensureWeightsForAction({ type: 'delete', kind, item }, wr);
+        beginEditorCommit(ed, () => {
+          if (state.editor !== ed) return { ok: true, error: '' };
+          invalidateLexiconCache();
+          state.editor = null;
+          state.drawerNav = [];
+          state.drawerIndex = -1;
+          state.pendingDelete = null;
+          rerender();
+          toast('已删除自建条目');
+          return { ok: true, error: '' };
+        });
+        return;
+      }
       case 'editor-cancel': case 'editor-close': requestEditorClose(); return;
-      case 'editor-discard': requestEditorClose(true); return;
-      case 'editor-keep': if (state.editor) { state.editor.pendingClose = false; state.editor.afterClose = null; rerender(); } return;
+      case 'editor-discard': {
+        const ed = state.editor;
+        const pni = ed?.pendingNavIndex;
+        if (ed && Number.isInteger(pni) && pni >= 0 && pni < (state.drawerNav || []).length) {
+          ed.pendingClose = false;
+          ed.pendingNavIndex = null;
+          openEditorAt(pni, { nav: state.drawerNav });
+        } else {
+          requestEditorClose(true);
+        }
+        return;
+      }
+      case 'editor-keep': if (state.editor) { state.editor.pendingClose = false; state.editor.pendingNavIndex = null; state.editor.afterClose = null; rerender(); } return;
       case 'trial-close': state.trial = null; rerender(); return;
       case 'foreshadow-mode': {
         const mode = normalizeForeshadowMode(fv);
@@ -4897,7 +5851,7 @@ export function createWorkshopView(options = {}) {
       handleEditorAction(act.slice(3), fv, el, root);
       return;
     }
-    const p = handleClick(act, fv, arg, el);
+    const p = handleClick(act, fv, arg, el, e);
     if (p && typeof p.catch === 'function') p.catch(() => { toast('操作失败，请重试'); });
   }
 
@@ -4908,6 +5862,16 @@ export function createWorkshopView(options = {}) {
     // IME 组合期间不拦截任何回车/快捷键，且输入框内阻止冒泡防酒馆快捷键抢键。
     if (e?.isComposing || safeTextGuard?.isEventComposing?.(e)) {
       if (isInput) e.stopPropagation?.();
+      return;
+    }
+    if (state.editor?.open && e?.altKey && !e?.ctrlKey && !e?.metaKey && (e?.key === 'ArrowUp' || e?.key === 'ArrowDown')) {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      const nav = state.drawerNav || [];
+      const key = editorKeyOf(state.editor.kind, state.editor.item);
+      let idx = Number.isInteger(state.drawerIndex) && state.drawerIndex >= 0 ? state.drawerIndex : nav.findIndex((x) => x.key === key);
+      if (idx < 0) idx = -1;
+      requestEditorNavigate(idx + (e.key === 'ArrowDown' ? 1 : -1));
       return;
     }
     if (isInput && e?.key !== 'Escape') {
@@ -4934,7 +5898,7 @@ export function createWorkshopView(options = {}) {
     if (e?.key === 'Escape' && state.editor) {
       e.preventDefault?.();
       e.stopPropagation?.();
-      requestEditorClose();
+      closeTopWorkshopOverlay();
     }
   }
 
@@ -4961,11 +5925,6 @@ export function createWorkshopView(options = {}) {
 
   function render(gsArg, csArg, runtimeArg) {
     const ctx = resolveCtx(gsArg, csArg, runtimeArg);
-    if (state.editor?.open) {
-      return `<div class="fd-ws fd-ws-editing" id="fd_ws_root">
-        ${renderWorkshopEditor(state.editor, editorCtx(ctx))}
-      </div>`;
-    }
     const track = TRACKS.find((t) => t.id === state.track) || TRACKS[0];
     const isPack = state.track === 'pack';
     const isDice = state.track === 'dice';
@@ -4981,12 +5940,47 @@ export function createWorkshopView(options = {}) {
         ${renderCapsules(state, ctx.data)}
         ${renderBoard(ctx, state)}
       </div>`;
-    const rendered = `<div class="fd-ws fd-ws-track-${esc(state.track)}" id="fd_ws_root" data-fd-ws-track="${esc(state.track)}" data-fd-ws-section="${esc(state.section)}">
+    const editorOpen = Boolean(state.editor?.open);
+    const overlay = editorOpen && drawerIsOverlay();
+    const drawer = editorOpen
+      ? renderWorkshopEditorDrawer(state.editor, editorCtx(ctx), editorDrawerMeta(ctx, overlay))
+      : '';
+    const content = editorOpen
+      ? `<div class="fd-ws-editor-layout ${overlay ? 'is-overlay' : 'is-split'}">
+          <div class="fw-ws-editor-main"${overlay ? ' inert aria-hidden="true"' : ''}>${body}</div>
+          ${drawer}
+        </div>`
+      : body;
+    const writeNotice = state.writeNotice
+      ? `<div class="fd-ws-write-notice" role="alert"><span>⚠ 保存失败：${esc(state.writeNotice.error)}。${esc(state.writeNotice.text || '当前修改')}仅保留在当前会话，刷新或关闭后可能丢失。</span><button type="button" class="fd-btn fd-btn-primary fd-ws-write-retry" data-fd-ws-act="write-retry"${pendingWriteRetry ? '' : ' disabled'}>重试保存</button></div>`
+      : '';
+    const rendered = `<div class="fd-ws fd-ws-track-${esc(state.track)}${editorOpen ? ' fd-ws-editing' : ''}" id="fd_ws_root" data-fd-ws-track="${esc(state.track)}" data-fd-ws-section="${esc(state.section)}">
 <div class="fd-ws-head">${renderTracks(state, ctx.data)}</div>
-      ${body}
+      ${writeNotice}
+      ${content}
     </div>`;
     scheduleWorkshopOverlaySync();
     return rendered;
+  }
+
+  function editorDrawerMeta(ctx, overlay) {
+    const nav = state.drawerNav || [];
+    const index = Number.isInteger(state.drawerIndex) ? state.drawerIndex : -1;
+    const ed = state.editor || {};
+    const w = obj(ctx.gs?.workshop);
+    const id = String(ed.item?.id || '');
+    const overrides = [obj(obj(w.officialOverrides).daily), obj(obj(w.officialOverrides).storyArc)];
+    const keys = id ? overrideKeyVariants(ed.kind, id) : [];
+    return {
+      overlay,
+      total: nav.length,
+      index,
+      hasPrev: index > 0,
+      hasNext: index >= 0 && index + 1 < nav.length,
+      overridden: ed.source === 'official' && keys.some((k) => overrides.some((m) => Object.prototype.hasOwnProperty.call(m, k))),
+      disabled: Boolean(ed.item?._disabled),
+      canDelete: ed.mode === 'edit' && Boolean(ed.item) && ed.kind !== 'slotTable' && isCustom(ed.item),
+    };
   }
 
   /** 供 workbench / 测试读取的只读快照。 */
@@ -4997,6 +5991,14 @@ export function createWorkshopView(options = {}) {
   function destroy() {
     debouncedSearchRerender.cancel();
     debouncedNavSearchRerender.cancel();
+    syncWorkshopEscapeLayer(false);
+    if (state.editor) revertEditorWorkshopChanges(state.editor);
+    if (batchWorkshopSnapshot) {
+      restoreWorkshopSnapshot(batchWorkshopSnapshot);
+      batchWorkshopSnapshot = null;
+    }
+    pendingWriteRetry = null;
+    batchRetryCommit = null;
     closeOverlayTrap();
     pendingFocusSelector = '';
     if (highlightTimer) {

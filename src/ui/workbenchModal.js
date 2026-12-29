@@ -487,12 +487,49 @@ const CARD_RENDER_ALL_LIMIT = 600;
    * 统一提交入口：先落盘设置 + 聊天态，再失效词库缓存，最后通知主程序重建 runtimeData / 重绘。
    * 注意顺序：invalidateLexiconCache() 必须在 onStateChanged() 之前，否则 refreshUI 会读到旧合并视图。
    */
+  function normalizeCommitResult(result) {
+    if (result && typeof result === 'object' && typeof result.ok === 'boolean') {
+      return { ok: result.ok, error: result.ok ? '' : String(result.error || '未知错误') };
+    }
+    if (result === false) return { ok: false, error: '宿主保存接口返回失败' };
+    // 兼容只返回 undefined / true 的旧宿主适配器和测试替身。
+    return { ok: true, error: '' };
+  }
+
   function commitWorkbench({ render: shouldRender = true } = {}) {
-    saveGlobalSettings(host);
-    saveChatState(host);
-    invalidateLexiconCache();
-    onStateChanged?.();
-    if (shouldRender) render();
+    let globalResult;
+    let chatResult;
+    try {
+      globalResult = saveGlobalSettings(host);
+      chatResult = saveChatState(host);
+    } catch (err) {
+      const error = err?.message || String(err || '未知错误');
+      globalResult = globalResult ?? { ok: false, error };
+      chatResult = chatResult ?? { ok: false, error };
+    }
+    const finish = (rawGlobal, rawChat) => {
+      const global = normalizeCommitResult(rawGlobal);
+      const chat = normalizeCommitResult(rawChat);
+      invalidateLexiconCache();
+      onStateChanged?.();
+      if (shouldRender) render();
+      const failed = [global, chat].filter((item) => !item.ok);
+      return {
+        ok: failed.length === 0,
+        error: failed.map((item) => item.error).filter(Boolean).join('；') || '',
+        global,
+        chat,
+      };
+    };
+    const asyncResult = (globalResult && typeof globalResult.then === 'function')
+      || (chatResult && typeof chatResult.then === 'function');
+    if (!asyncResult) return finish(globalResult, chatResult);
+    const normalizeAsync = (value) => Promise.resolve(value).then(
+      normalizeCommitResult,
+      (err) => ({ ok: false, error: err?.message || String(err || '未知错误') }),
+    );
+    return Promise.all([normalizeAsync(globalResult), normalizeAsync(chatResult)])
+      .then(([global, chat]) => finish(global, chat));
   }
 
   /**

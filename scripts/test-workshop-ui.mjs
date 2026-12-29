@@ -27,6 +27,7 @@ import {
 } from '../src/ui/workshopEditorModal.js';
 import { buildAiExpansionPrompt, extractPackJson, collectPromptReference } from '../src/ui/workshopPrompt.js';
 import { DAILY_SECTION_META } from '../src/constants.js';
+import { registerEscapeLayer } from '../src/ui/dom.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -443,6 +444,8 @@ function makeViewHarness(opts = {}) {
   const cs = getChatState(host);
   let runtimeData = getMergedRuntimeData(BASE, gs);
   const calls = { trial: [], armTrial: [], commit: 0, stateChanged: 0, subTab: [], weights: [], scroll: [] };
+  // 测试可注入提交实现（返回 {ok:false}、抛错或 Promise），默认保持同步成功。
+  const control = opts.control || (opts.commit ? { commit: opts.commit } : {});
   let rebuilds = 0;
   const rebuild = () => {
     invalidateLexiconCache();
@@ -462,8 +465,19 @@ function makeViewHarness(opts = {}) {
     },
     commit: () => {
       calls.commit += 1;
-      rebuild();
-      calls.stateChanged += 1;
+      const settle = (result) => {
+        if (!result || result.ok !== false) {
+          rebuild();
+          calls.stateChanged += 1;
+        }
+        return result;
+      };
+      if (typeof control.commit === 'function') {
+        const result = control.commit({ calls, gs, cs });
+        if (result && typeof result.then === 'function') return result.then(settle);
+        return settle(result);
+      }
+      return settle(undefined);
     },
     rerender: () => { hostEl.innerHTML = view.render(); },
     scrollTop: (v) => { calls.scroll.push(v); },
@@ -486,7 +500,7 @@ function makeViewHarness(opts = {}) {
   const mount = () => { hostEl.innerHTML = view.render(); };
   view.bind(hostEl);
   mount();
-  return { dom, host, gs, cs, view, hostEl, calls, mount, rebuild, getRuntime: () => runtimeData, rebuilds: () => rebuilds };
+  return { dom, host, gs, cs, view, hostEl, calls, control, mount, rebuild, getRuntime: () => runtimeData, rebuilds: () => rebuilds };
 }
 
 function q(root, selector) {
@@ -790,6 +804,32 @@ test('槽位 / 熔炉 / 错频 / 伏笔 / 减法 / 16维向量 的新建与覆�
   assert.ok(slotEntry.item.template.includes('覆盖：'));
 });
 
+test('槽位模板：未注册的孤儿槽位阻止入库，合法槽位可正常保存', () => {
+  const gs = createDefaultGlobalSettings();
+  const lex = fullLex(gs);
+  const ectx = { lex, gs, chatState: createDefaultChatState() };
+  const tableNames = collectAllSlotTables(lex, gs)
+    .filter((t) => !t._ghost && t.words.length)
+    .map((t) => t.name);
+  assert.ok(tableNames.length > 0, '应存在可引用的词表');
+
+  const badEd = createEditorState({ kind: 'slot', mode: 'create' }, ectx);
+  badEd.draft.name = '拼错词表测试';
+  badEd.draft.template = '她看向{{slot:一定不存在的词表_xyz}}，没有说话。';
+  const badPayload = buildEditorPayload(badEd, ectx);
+  assert.equal(badPayload.ok, false, '包含孤儿槽位的模板不得保存');
+  assert.ok(badPayload.errors.some((e) => e.includes('未找到词表')), '错误信息应指出未找到的词表');
+
+  const goodEd = createEditorState({
+    kind: 'slot',
+    mode: 'create',
+    draft: { name: '合法词表测试', template: `她看向{{slot:${tableNames[0]}}}，没有说话。` },
+  }, ectx);
+  const goodPayload = buildEditorPayload(goodEd, ectx);
+  assert.equal(goodPayload.ok, true, '全部槽位可解析时模板应可保存');
+  assert.ok(goodPayload.value && goodPayload.value.template.includes(`{{slot:${tableNames[0]}}}`));
+});
+
 test('熔炉幽灵卡：屏蔽后 full 视图不返回该组时，视图用 disabledIds 补「已屏蔽」幽灵卡并可恢复', () => {
   const gs = createDefaultGlobalSettings();
   // 真实屏蔽一个熔炉组
@@ -1072,11 +1112,14 @@ test('E2E：故事链→题材→编辑官方题材→改 #fd_ws_f_phases_P1→�
   assert.notEqual(previewAfter, previewBefore, '预览应发生变化');
   clickEl(h.hostEl, '[data-fd-ws-act="editor-save"]');
   await Promise.resolve();
-  assert.equal(h.hostEl.querySelector('#fd_ws_editor_form'), null, '保存后编辑器应关闭');
+  assert.ok(h.hostEl.querySelector('#fd_ws_editor_form'), '普通保存后编辑抽屉应保持打开，便于连续修改');
+  assert.ok(h.hostEl.querySelector('.fw-ws-drawer'), '普通保存后右侧编辑抽屉应仍在');
+  assert.ok(h.hostEl.querySelector('.fw-ws-drawer').innerHTML.includes('已改写'), '保存官方覆盖后抽屉应标记已改写');
   const map = h.gs.workshop.officialOverrides.storyArc;
   assert.ok(map[`themeCard:${first.id}`], '应写入 themeCard:ID 覆盖');
   assert.equal(map[`themeCard:${first.id}`].text, newText, '覆盖文本应为新输入');
   assert.ok(h.calls.commit >= 1 && h.rebuilds() >= 1, '保存后应 commit + 重建 runtime');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-cancel"]');
   // 相位 Tab 查看 P1 题材卡：应显示已改写 + 恢复按钮
   clickEl(h.hostEl, '[data-fd-ws-act="phase"][data-fd-ws-fv="P1"]');
   const tcard = q(h.hostEl, `[data-fd-ws-card="storyThemeCard:${first.id}"]`);
@@ -1556,4 +1599,398 @@ test('E2E 回归：故事题材卡的 DOM 复制按钮实际复制成功，不�
   const toastText = h.dom.body.querySelector('.fd-toast')?.textContent || '';
   assert.ok(toastText.includes('已复制'), `应出现复制成功提示，实际：${toastText}`);
   assert.ok(!toastText.includes('操作失败'), '复制按钮不应落入通用失败兜底');
+});
+
+test('批量管理 UI：移动端默认折叠、可展开/收起，选择与退出状态正确', () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-toggle-mode"]');
+  let bar = q(h.hostEl, '.fd-ws-batch-bar');
+  assert.equal(bar.classList.contains('fd-open'), false, '进入批量后默认折叠');
+  assert.equal(q(h.hostEl, '.fd-ws-batch-expand').getAttribute('aria-expanded'), 'false');
+  assert.ok(q(h.hostEl, '.fd-ws-batch-count-short').textContent.includes('已选 0 /'), '移动端短计数');
+  assert.ok(q(h.hostEl, '.fd-ws-batch-count-long').textContent.includes('当前筛选'), '桌面端完整计数');
+  assert.ok(q(h.hostEl, '.fd-ws-batch-body'), '操作区始终在 DOM 中，由 CSS 控制折叠');
+
+  clickEl(h.hostEl, '.fd-ws-batch-expand');
+  bar = q(h.hostEl, '.fd-ws-batch-bar');
+  assert.equal(bar.classList.contains('fd-open'), true, '展开操作后应加 fd-open');
+  assert.equal(q(h.hostEl, '.fd-ws-batch-expand').getAttribute('aria-expanded'), 'true');
+  assert.ok(q(h.hostEl, '.fd-ws-batch-expand').textContent.includes('收起操作'));
+
+  const boxes = qa(h.hostEl, '.fd-ws-batch-check input');
+  assert.ok(boxes.length > 4, '列表应有可勾选卡片');
+  boxes[0].checked = true;
+  dispatchClick(boxes[0]);
+  const boxesAfter = qa(h.hostEl, '.fd-ws-batch-check input');
+  boxesAfter[2].checked = true;
+  dispatchEvent(boxesAfter[2], 'click', { shiftKey: true });
+  assert.deepEqual(h.view.getState().selected, [boxes[0].getAttribute('data-fd-ws-fv'), boxesAfter[1].getAttribute('data-fd-ws-fv'), boxesAfter[2].getAttribute('data-fd-ws-fv')], 'Shift 连选应覆盖连续三项');
+  assert.ok(q(h.hostEl, '.fd-ws-batch-count-short').textContent.includes('已选 3 /'), '连选后计数同步');
+
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-clear"]');
+  assert.deepEqual(h.view.getState().selected, []);
+  assert.equal(q(h.hostEl, '.fd-ws-batch-bar').classList.contains('fd-open'), true, '清空选择保留展开态');
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-toggle-mode"]');
+  assert.equal(h.view.getState().batch, false);
+  assert.equal(h.view.getState().batchExpanded, false, '退出批量时重置折叠态');
+  assert.equal(h.hostEl.querySelector('.fd-ws-batch-bar'), null);
+
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-toggle-mode"]');
+  assert.equal(q(h.hostEl, '.fd-ws-batch-bar').classList.contains('fd-open'), false, '再次进入仍默认折叠');
+  assert.equal(h.view.getState().selected.length, 0);
+});
+
+test('批量管理 UI：零动作按原因反馈；删除官方条目不清空选择且提示本地自建限定', () => {
+  const h = makeViewHarness();
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="story"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="section"][data-fd-ws-fv="blueprints"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-toggle-mode"]');
+  clickEl(h.hostEl, '.fd-ws-batch-expand');
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-select-all"]');
+  const bpCount = h.view.getState().selected.length;
+  assert.ok(bpCount > 0);
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-apply-polarity"]');
+  let notice = q(h.hostEl, '.fd-ws-batch-notice').textContent;
+  assert.ok(notice.includes(`未执行：所选 ${bpCount} 条均无法修改极性`), `零动作提示应说明操作类型，实际：${notice}`);
+  assert.ok(notice.includes(`类型不支持修改极性 ×${bpCount}`), `应说明不支持原因与数量，实际：${notice}`);
+  assert.equal(h.view.getState().selected.length, bpCount, '零动作不得清空选择');
+
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-toggle-mode"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="track"][data-fd-ws-fv="daily"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-toggle-mode"]');
+  clickEl(h.hostEl, '.fd-ws-batch-expand');
+  const boxes = qa(h.hostEl, '.fd-ws-batch-check input');
+  boxes[0].checked = true;
+  dispatchClick(boxes[0]);
+  const boxes2 = qa(h.hostEl, '.fd-ws-batch-check input');
+  boxes2[1].checked = true;
+  dispatchClick(boxes2[1]);
+  assert.equal(h.view.getState().selected.length, 2);
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-delete-ask"]');
+  assert.equal(h.view.getState().batchConfirm, 'delete', '点击删除应进入确认态');
+  assert.ok(q(h.hostEl, '.fd-ws-batch-confirm'), '删除前应显示二次确认');
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-delete-confirm"]');
+  notice = q(h.hostEl, '.fd-ws-batch-notice').textContent;
+  assert.ok(notice.includes('未执行：没有可删除的本地自建条目'), notice);
+  assert.ok(notice.includes('非本地自建条目（官方/导入包/幽灵已保护） ×2'), notice);
+  assert.equal(h.view.getState().selected.length, 2, '受保护条目删除失败后保留选择');
+  assert.equal(h.hostEl.querySelector('.fd-ws-batch-confirm'), null, '执行后关闭删除确认');
+});
+
+test('批量保存失败：保留当前会话结果与选择，可重试成功落盘', () => {
+  let attempts = 0;
+  const committed = [];
+  const h = makeViewHarness({
+    control: {
+      commit: ({ gs: current }) => {
+        attempts += 1;
+        if (attempts === 1) return { ok: false, error: '磁盘已满' };
+        committed.push(JSON.parse(JSON.stringify(partsOf(current).disabled)));
+        return { ok: true };
+      },
+    },
+  });
+  h.mount();
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-toggle-mode"]');
+  clickEl(h.hostEl, '.fd-ws-batch-expand');
+  const boxes = qa(h.hostEl, '.fd-ws-batch-check input');
+  boxes[0].checked = true;
+  dispatchClick(boxes[0]);
+  const selectedBefore = h.view.getState().selected.slice();
+  assert.equal(selectedBefore.length, 1, '应已选中一张日常卡');
+  const disabledBefore = JSON.stringify(partsOf(h.gs).disabled);
+
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-disable"]');
+  assert.equal(attempts, 1, '第一次批量提交应已尝试');
+  assert.equal(committed.length, 0, '失败的提交不应记为落盘');
+  const notice = q(h.hostEl, '.fd-ws-batch-notice');
+  assert.ok(notice.classList.contains('fd-ws-batch-notice-err'), '失败提示应使用错误态');
+  assert.ok(notice.textContent.includes('保存失败：磁盘已满'), '失败提示应包含具体错误');
+  assert.ok(notice.textContent.includes('仅当前会话生效'), '失败提示应说明内存态结果保留');
+  assert.ok(notice.querySelector('[data-fd-ws-act="batch-retry"]'), '失败提示应提供重试按钮');
+  assert.deepEqual(h.view.getState().selected, selectedBefore, '保存失败后应保留选择');
+  assert.notEqual(JSON.stringify(partsOf(h.gs).disabled), disabledBefore, '批量屏蔽结果应已应用到当前会话');
+
+  clickEl(h.hostEl, '[data-fd-ws-act="batch-retry"]');
+  assert.equal(attempts, 2, '重试应再次提交');
+  assert.equal(committed.length, 1, '重试成功后应落盘一次');
+  assert.notEqual(JSON.stringify(committed[0]), disabledBefore, '重试落盘应包含已应用的屏蔽结果');
+  assert.equal(h.hostEl.querySelector('[data-fd-ws-act="batch-retry"]'), null, '成功后重试入口应消失');
+  assert.equal(h.view.getState().selected.length, 0, '成功后清理已处理项的选择');
+});
+
+test('编辑抽屉：保存失败保留草稿，继续编辑后重试不重复创建', async () => {
+  let mode = 'fail';
+  const snapshots = [];
+  const h = makeViewHarness({
+    control: {
+      commit: ({ gs: current }) => {
+        if (mode === 'fail') return { ok: false, error: '磁盘已满' };
+        snapshots.push(JSON.parse(JSON.stringify(partsOf(current).local.daily.cards)));
+        return { ok: true };
+      },
+    },
+  });
+  h.view.openEditor({ kind: 'dailyCard', mode: 'create', context: { moduleId: 'life_friction' } });
+  await Promise.resolve();
+  assert.ok(q(h.hostEl, '#fd_ws_editor_form'), '编辑抽屉应打开');
+  setInput(h.hostEl, '#fd_ws_f_title', '失败草稿');
+  setInput(h.hostEl, '#fd_ws_f_text', '第一次保存失败，但这份草稿必须完整保留。');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save"]');
+  await Promise.resolve();
+
+  let ed = h.view.getState().editor;
+  assert.equal(ed.saveError, '磁盘已满', '同步保存失败应写入错误状态');
+  assert.equal(ed.draft.text, '第一次保存失败，但这份草稿必须完整保留。', '失败后草稿正文不丢');
+  assert.ok(h.hostEl.querySelector('#fd_ws_editor_form'), '失败后编辑抽屉保持打开');
+  assert.ok(q(h.hostEl, '.fd-ws-save-error').textContent.includes('磁盘已满'), '界面应显示保存失败原因');
+  assert.equal(h.view.isEditorDirty(), true, '未落盘的失败草稿应视为脏');
+  assert.equal(partsOf(h.gs).local.daily.cards.filter((c) => c.title === '失败草稿').length, 1, '首次失败只保留一份内存草稿');
+  assert.equal(h.calls.stateChanged, 0, '失败不得通知宿主已保存成功');
+
+  // 失败后继续编辑：新正文/标题会生成新候选 id，但重试必须更新同一个内存条目。
+  setInput(h.hostEl, '#fd_ws_f_title', '修改后的重试草稿');
+  setInput(h.hostEl, '#fd_ws_f_text', '第二次仍然失败，但修改后的新草稿不能丢。');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save-retry"]');
+  await Promise.resolve();
+  ed = h.view.getState().editor;
+  assert.equal(ed.saveError, '磁盘已满', '重试再次失败仍保留错误');
+  assert.equal(ed.draft.text, '第二次仍然失败，但修改后的新草稿不能丢。', '再次失败后新草稿仍在');
+  assert.equal(partsOf(h.gs).local.daily.cards.filter((c) => c.title === '修改后的重试草稿').length, 1, '修改后重试仍只有一条');
+  assert.equal(partsOf(h.gs).local.daily.cards.filter((c) => c.title === '失败草稿').length, 0, '同一 id 的旧草稿被替换而非追加');
+  assert.equal(h.calls.commit, 2, '每次点击保存才发起一次提交');
+
+  mode = 'ok';
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save-retry"]');
+  await tick();
+  assert.equal(h.calls.commit, 3, '成功后不再额外提交');
+  assert.equal(snapshots.length, 1, '成功落盘一次');
+  assert.equal(snapshots[0].length, 1, '落盘快照只有一份重试草稿');
+  assert.equal(snapshots[0][0].title, '修改后的重试草稿');
+  assert.equal(snapshots[0][0].text, '第二次仍然失败，但修改后的新草稿不能丢。');
+  assert.equal(partsOf(h.gs).local.daily.cards.filter((c) => c.title === '修改后的重试草稿').length, 1, '最终自建词库只有一份');
+  assert.equal(h.hostEl.querySelector('#fd_ws_editor_form'), null, '新建成功后抽屉关闭');
+});
+
+test('编辑抽屉：异步保存中阻止重复提交与关闭，失败后可重试，成功后关闭', async () => {
+  const resolvers = [];
+  const h = makeViewHarness({
+    control: {
+      commit: () => new Promise((resolve) => resolvers.push(resolve)),
+    },
+  });
+  h.view.openEditor({ kind: 'dailyCard', mode: 'create', context: { moduleId: 'life_friction' } });
+  await Promise.resolve();
+  setInput(h.hostEl, '#fd_ws_f_title', '异步草稿');
+  setInput(h.hostEl, '#fd_ws_f_text', '异步保存期间既不能重复提交，也不能被关闭丢草稿。');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save"]');
+  await Promise.resolve();
+
+  let ed = h.view.getState().editor;
+  assert.equal(ed.saving, true, '等待 Promise 时应为保存中');
+  assert.equal(h.calls.commit, 1, '首次保存只提交一次');
+  assert.match(h.hostEl.querySelector('#fd_ws_editor_save')?.textContent || '', /保存中/);
+  // 保存中再次触发保存/关闭，不得产生第二个提交或把待保存抽屉关掉。
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save"]');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-cancel"]');
+  await Promise.resolve();
+  assert.equal(h.calls.commit, 1, '保存中重复点击不重复提交');
+  assert.equal(h.view.getState().editor, ed, '保存中关闭请求不生效');
+  assert.equal(ed.pendingClose, undefined, '保存中关闭不应挂起待关状态');
+
+  resolvers[0]({ ok: false, error: '网络中断' });
+  await tick();
+  ed = h.view.getState().editor;
+  assert.ok(ed, '异步失败后抽屉留在现场');
+  assert.equal(ed.saving, false);
+  assert.equal(ed.saveError, '网络中断');
+  assert.equal(ed.draft.text, '异步保存期间既不能重复提交，也不能被关闭丢草稿。', '异步失败后草稿不丢');
+
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save-retry"]');
+  await Promise.resolve();
+  assert.equal(resolvers.length, 2, '重试发起第二次提交');
+  assert.equal(h.view.getState().editor.saving, true);
+  resolvers[1]({ ok: true });
+  await tick();
+  assert.equal(h.hostEl.querySelector('#fd_ws_editor_form'), null, '异步成功后按流程关闭新建抽屉');
+  assert.equal(partsOf(h.gs).local.daily.cards.filter((c) => c.title === '异步草稿').length, 1);
+  assert.equal(h.calls.stateChanged, 1, '只有成功提交通知一次宿主');
+});
+
+test('编辑抽屉：未保存关闭就地确认，Escape 先收确认条，放弃不写入', async () => {
+  const h = makeViewHarness();
+  h.view.openEditor({ kind: 'dailyCard', mode: 'create', context: { moduleId: 'life_friction' } });
+  await Promise.resolve();
+  setInput(h.hostEl, '#fd_ws_f_text', '尚未保存的草稿，不应在 Escape 或放弃时丢失/写入。');
+  assert.equal(h.view.isEditorDirty(), true);
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-cancel"]');
+  let ed = h.view.getState().editor;
+  assert.ok(ed, '有未保存修改时点关闭应先确认');
+  assert.equal(ed.pendingClose, true);
+  assert.ok(q(h.hostEl, '[data-fd-ws-act="editor-save-continue"]'), '应显示保存并继续按钮');
+  assert.ok(q(h.hostEl, '[data-fd-ws-act="editor-discard"]'), '应显示放弃修改按钮');
+  assert.equal(h.view.getState().editor.draft.text, '尚未保存的草稿，不应在 Escape 或放弃时丢失/写入。');
+
+  dispatchKeydown(h.dom.document, 'Escape');
+  await tick();
+  ed = h.view.getState().editor;
+  assert.ok(ed, '第一次 Escape 只撤回确认条，不应关闭编辑抽屉');
+  assert.equal(ed.pendingClose, false, 'Escape 应撤销待确认状态');
+  assert.equal(ed.draft.text, '尚未保存的草稿，不应在 Escape 或放弃时丢失/写入。', 'Escape 后草稿仍在');
+
+  dispatchKeydown(h.dom.document, 'Escape');
+  await tick();
+  assert.equal(h.view.getState().editor.pendingClose, true, '再次 Escape 重新进入未保存确认');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-discard"]');
+  assert.equal(h.view.getState().editor, null, '确认放弃后抽屉关闭');
+  assert.equal(h.calls.commit, 0, '放弃不得触发提交');
+  assert.equal(partsOf(h.gs).local.daily.cards.length, 0, '放弃不得写入自建词库');
+});
+
+test('Escape LIFO：上层弹层优先关闭，之后才轮到工坊编辑抽屉', async () => {
+  const h = makeViewHarness();
+  h.view.openEditor({ kind: 'dailyCard', mode: 'create', context: { moduleId: 'life_friction' } });
+  await tick();
+  setInput(h.hostEl, '#fd_ws_f_text', 'Escape 层级测试草稿。');
+  let topClosed = 0;
+  let releaseTop = null;
+  releaseTop = registerEscapeLayer('test-topmost-layer', () => {
+    topClosed += 1;
+    releaseTop?.();
+  });
+  dispatchKeydown(h.dom.document, 'Escape');
+  await tick();
+  assert.equal(topClosed, 1, '顶层弹层应先收到 Escape');
+  assert.ok(h.view.getState().editor, '顶层关闭时不得连带关闭工坊编辑抽屉');
+  assert.notEqual(h.view.getState().editor.pendingClose, true, '底层编辑器不应被提前置为待确认');
+
+  dispatchKeydown(h.dom.document, 'Escape');
+  await tick();
+  assert.equal(h.view.getState().editor?.pendingClose, true, '顶层出栈后，下一次 Escape 才进入编辑器未保存确认');
+});
+
+test('槽位词表：solo 安全标记来自真实词条，禁用/幽灵词表不出现在编辑器推荐芯片', async () => {
+  const h = makeViewHarness();
+  const suffix = String(Date.now());
+  const safeName = `独处安全芯片词表${suffix}`;
+  const unsafeName = `多人同行芯片词表${suffix}`;
+  const disabledName = `已屏蔽安全芯片词表${suffix}`;
+  for (const [name, words] of [
+    [safeName, ['雨声', '伞骨', '路灯', '潮汐']],
+    [unsafeName, ['同伴低语', '众人目光', '多人同行', '路人经过']],
+    [disabledName, ['窗影', '茶香', '钟摆', '纸页']],
+  ]) {
+    assert.equal(applyWorkshopAction(h.gs, { type: 'saveSlotTable', name, words, source: 'new' }).ok, true);
+  }
+  let tables = collectAllSlotTables(fullLex(h.gs), h.gs);
+  assert.equal(tables.find((t) => t.name === safeName)?.soloSafe, true, '全为单人词条的词表应派生 soloSafe=true');
+  assert.equal(tables.find((t) => t.name === unsafeName)?.soloSafe, false, '含同伴/众人的词表不得标记 soloSafe');
+  assert.equal(applyWorkshopAction(h.gs, { type: 'disable', kind: 'slotTable', item: { name: disabledName } }).ok, true);
+  tables = collectAllSlotTables(fullLex(h.gs), h.gs);
+  assert.equal(tables.find((t) => t.name === disabledName)?._disabled, true);
+  const bank = h.gs.workshop;
+  const beforeWorkshop = JSON.stringify(bank);
+  h.view.openEditor({ kind: 'slot', mode: 'create' });
+  await tick();
+  const chips = qa(h.hostEl, '.fd-ws-chip-btn');
+  const safeChip = chips.find((el) => el.getAttribute('data-fd-ws-fv') === safeName);
+  assert.ok(safeChip, '启用的独处安全词表应出现在推荐芯片');
+  assert.ok(safeChip.textContent.includes('👤'), '独处安全词表应显示 👤');
+  const unsafeChip = chips.find((el) => el.getAttribute('data-fd-ws-fv') === unsafeName);
+  assert.ok(unsafeChip, '启用但非独处安全的词表仍可作为普通芯片');
+  assert.equal(unsafeChip.textContent.includes('👤'), false, '非独处安全词表不得冒用 👤');
+  assert.equal(chips.find((el) => el.getAttribute('data-fd-ws-fv') === disabledName), undefined, '已屏蔽词表不得作为推荐芯片出现');
+  h.view.closeEditor();
+  assert.equal(JSON.stringify(h.gs.workshop), beforeWorkshop, '仅关闭编辑器不应改写已提交的词表状态');
+});
+
+test('Escape LIFO：编辑器内展开菜单优先于未保存确认，关闭后仍能继续拦截 Escape', async () => {
+  const h = makeViewHarness();
+  h.view.openEditor({ kind: 'dailyCard', mode: 'create', context: { moduleId: 'life_friction' } });
+  await tick();
+  setInput(h.hostEl, '#fd_ws_f_text', '有未保存内容时，Escape 应先收局部菜单。');
+  const details = q(h.hostEl, 'details.fw-ws-drawer-more');
+  details.open = true;
+  details.setAttribute('open', '');
+  dispatchKeydown(h.dom.document, 'Escape');
+  await tick();
+  assert.equal(details.open, false, '首次 Escape 应先关闭编辑器局部菜单');
+  assert.ok(h.view.getState().editor, '局部菜单关闭时编辑器保持打开');
+  assert.notEqual(h.view.getState().editor.pendingClose, true, '收局部菜单不应提前弹出未保存确认');
+  details.removeAttribute('open');
+  dispatchKeydown(h.dom.document, 'Escape');
+  await tick();
+  assert.equal(h.view.getState().editor?.pendingClose, true, '局部菜单关闭后，下一次 Escape 仍进入未保存确认');
+
+  h.view.getState().editor.pendingDeleteConfirm = true;
+  dispatchKeydown(h.dom.document, 'Escape');
+  await tick();
+  assert.equal(h.view.getState().editor.pendingDeleteConfirm, false, '删除确认优先于未保存确认被撤销');
+  assert.equal(h.view.getState().editor.pendingClose, true, '撤销删除确认不应顺带撤销未保存确认');
+});
+
+test('编辑保存失败后放弃：确认关闭时回滚尚未落盘的 workshop 内存修改', async () => {
+  const h = makeViewHarness({
+    control: { commit: () => ({ ok: false, error: '磁盘已满' }) },
+  });
+  const before = JSON.stringify(partsOf(h.gs));
+  h.view.openEditor({ kind: 'dailyCard', mode: 'create', context: { moduleId: 'life_friction' } });
+  await tick();
+  setInput(h.hostEl, '#fd_ws_f_title', '失败后放弃的回滚草稿');
+  setInput(h.hostEl, '#fd_ws_f_text', '保存失败会先进入当前会话，放弃时必须撤回，不能留在内存里。');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save"]');
+  await Promise.resolve();
+  assert.equal(h.view.getState().editor?.saveError, '磁盘已满');
+  assert.notEqual(JSON.stringify(partsOf(h.gs)), before, '失败前内存已应用该草稿');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-cancel"]');
+  assert.equal(h.view.getState().editor?.pendingClose, true);
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-discard"]');
+  assert.equal(h.view.getState().editor, null);
+  assert.equal(JSON.stringify(partsOf(h.gs)), before, '放弃保存后必须还原到打开抽屉前的内存快照');
+  assert.equal(h.calls.stateChanged, 0, '失败保存不得通知宿主成功');
+});
+
+test('词表编辑保存失败后放弃：内存词表回滚且不残留草稿变更', async () => {
+  const h = makeViewHarness({
+    control: { commit: () => ({ ok: false, error: '写入失败' }) },
+  });
+  const before = JSON.stringify(partsOf(h.gs));
+  h.view.openEditor({
+    kind: 'slotTable', mode: 'create',
+    draft: { tableName: '回滚验证词表', tableWords: '雨声\n伞骨\n路灯\n潮汐', tableSource: 'new' },
+  });
+  await tick();
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save"]');
+  await Promise.resolve();
+  assert.equal(h.view.getState().editor?.saveError, '写入失败');
+  assert.notEqual(JSON.stringify(partsOf(h.gs)), before, '失败前内存已新增词表');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-cancel"]');
+  assert.equal(h.view.getState().editor?.pendingClose, true);
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-discard"]');
+  assert.equal(h.view.getState().editor, null);
+  assert.equal(JSON.stringify(partsOf(h.gs)), before, '词表保存失败后放弃应回滚内存词表');
+});
+
+test('词表编辑器：未保存关闭确认后保存并关闭，数据落盘且抽屉真正退出', async () => {
+  const h = makeViewHarness();
+  const name = `关闭后保存词表${Date.now()}`;
+  h.view.openEditor({
+    kind: 'slotTable', mode: 'create',
+    draft: { tableName: name, tableWords: '雨声\n伞骨\n路灯\n潮汐', tableSource: 'new' },
+  });
+  await tick();
+  setInput(h.hostEl, '#fd_ws_f_tableWords', '雨声\n伞骨\n路灯\n潮汐\n晚风');
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-cancel"]');
+  assert.equal(h.view.getState().editor?.pendingClose, true);
+  clickEl(h.hostEl, '[data-fd-ws-act="editor-save-continue"]');
+  await tick();
+  assert.equal(h.view.getState().editor, null, '确认保存并关闭后编辑器应退出');
+  const table = collectAllSlotTables(fullLex(h.gs), h.gs).find((t) => t.name === name);
+  assert.ok(table, '关闭确认不应吞掉词表保存');
+  assert.equal(table.soloSafe, true);
+  assert.deepEqual(table.words, ['雨声', '伞骨', '路灯', '潮汐', '晚风'], '应保存确认前的最后草稿');
+  assert.equal(h.calls.commit, 1, '词表保存应只提交一次');
+  assert.equal(h.calls.stateChanged, 1, '成功提交应通知宿主状态变更');
 });

@@ -320,6 +320,13 @@ function syncEscapeGlobalListener() {
   const doc = getDoc();
   if (!doc || typeof doc.addEventListener !== 'function') return;
   const shouldBind = escapeLayers.length > 0;
+  // 文档上下文发生变化（例如窗口重建或测试中的新 document）时，把唯一的捕获监听迁到新文档，
+  // 避免旧的 escapeListenerBound 把 Escape 永久留在已卸载的 document 上。
+  if (escapeListenerBound && escapeListenerDoc !== doc) {
+    try { escapeListenerDoc?.removeEventListener?.('keydown', onGlobalEscapeKeyDown, true); } catch { /* noop */ }
+    escapeListenerBound = false;
+    escapeListenerDoc = null;
+  }
   if (shouldBind && !escapeListenerBound) {
     doc.addEventListener('keydown', onGlobalEscapeKeyDown, true);
     escapeListenerBound = true;

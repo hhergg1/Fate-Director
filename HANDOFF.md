@@ -913,3 +913,19 @@ node scripts/build-daily-readable.mjs --check
 - 新增 `scripts/test-workshop-v2-prefs.mjs`（26）与 `scripts/test-workshop-v2-browse.mjs`（7）；全量 `node --test scripts/test-*.mjs` 为 **470 / 470** 通过（47 个文件）；`node scripts/check-imports.mjs` 为 `IMPORT CHECK OK: 63 modules`。
 - 一次性的无头 Chrome CDP 验收脚本（临时目录 `.tmp/audit151/`，验完即删）覆盖 375×667、375×500、620px 窄工作台、768、1280×800 深/浅主题、1920×1080、85%/135% 字号，及列表/网格/刷新记忆/滚动保活/全工坊中文搜索/复制到自建/编辑/故事链/抽屉/Escape/焦点归还/对比度：最终 **110 / 110** 通过，0 页面或控制台错误；无 `position: fixed` 的 `bottom:0`/`inset:0`。
 - 未升版（仍为 v1.5.2）、未触及模型通道 API 配置、品牌、`homePage` / `auto_update`，旧 Wave 1/2 防回退单测与现有编辑器/复制/导入导出能力保持全绿。
+
+## 23. 2026-12-29 创意工坊 2.0 Wave 2：故事链统一、批量操作、可靠保存与词表校验
+
+### 23.1 故事链工坊统一平台
+- `src/ui/workshopView.js` 将故事链视角、题材、骨架、蓝图、暗线、尾声与叙事维度统一到左目录 + 单行工具栏 + 卡片列表/网格；窄屏目录收进内容区顶部全宽抽屉。工具栏支持极性、启用状态、门控状态筛选，`◀/▶` 可在搜索过滤后前后移动焦点，字段筛选变化保持 scroll key 与滚动位置。
+- `src/core/workshopBatch.js` 提供纯函数批量目标计算、类型能力判断与计划校验；批量条支持全选可见/清空、启用、屏蔽、恢复、打标签、删除与结果报告。删除二次确认，自建限制与不可用动作有明确原因；批量动作经快照机制原子回滚（任一写入失败不会留下半批数据）。`src/core/workshopSlots.js` 提供槽位插入、去重提取、模板校验/格式化和伏笔分支稿纸 metadata；`soloSafe` 从真实词条派生，禁用/幽灵词表不进入推荐芯片也不冒用 👤。
+
+### 23.2 编辑抽屉、保存与安全边界
+- 编辑抽屉在宽屏与列表并排（`.fd-ws-editor-layout`），窄屏切换全宽覆盖；支持真实保存/失败保留并重试、`Ctrl/⌘+S`、输入防抖与草稿回填、未保存关闭确认与转储确认、取消/放弃时内存快照回滚、重开恢复。故事链字段（相位、极性、题材域、伏笔分支等）在编辑器按卡种呈现真实选项，模板槽位 chip 与 `{{slot:…}}`/`{{branch:…}}` 校验共用词表清单；校验错误阻止保存。
+
+### 23.3 Escape 栈、焦点与幂等同步
+- `src/ui/dom.js` 提供可重排的全局 layer 栈（LIFO）；`src/ui/workbenchModal.js` 用 `captureFocusTrap` 管理焦点循环与关闭后归还，Escape 可按顶层层逐级关闭弹层/抽屉/确认；`closeTopWorkshopOverlay` 统一处理编辑器、批量、词表管理器、删除/未保存确认与局部菜单；关闭后焦点回到触发元素（或 reopen 预定的目标），编辑抽屉关闭后能继续编辑下一条。Toast 与保存错误只在真实成功后提示，失败不通知宿主成功且保留现场供重试。
+
+### 23.4 验证与文档
+- 新增 `scripts/test-workshop-batch.mjs`（8）与 `scripts/test-workshop-slots.mjs`（24），扩展 `scripts/test-workshop-ui.mjs` 至 54；全量 49 个测试文件共 **511** 项通过，`node scripts/check-imports.mjs` 为 `IMPORT CHECK OK: 65 modules`。无头 Chrome DOM/布局/对比度/移动端审计与 Wave 1 审查均已覆盖 375/620/768/1280/1920 视口，所有页面内 `window.__errors` 为空。
+- 文档同步更新 README 与 HANDOFF；测试/浏览器临时文件在验收后清理并重建，仅保留正式测试脚本。未升版、未改模型通道/品牌/设置文件及运行时目录。

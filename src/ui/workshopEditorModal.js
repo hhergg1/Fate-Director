@@ -11,6 +11,14 @@
 import { escapeHtml } from './dom.js';
 import { lintCardDraft } from '../core/workshopValidator.js';
 import { composeDirectorPrompt } from '../promptComposer.js';
+import { getSoloSafeBankEntries } from '../constants.js';
+import {
+  insertSlotTokenAtCursor,
+  rankSlotTables,
+  validateTemplateSlots,
+  formatSlotValidationMessage,
+  foreshadowingBranchLabels,
+} from '../core/workshopSlots.js';
 
 // ---------- 公共常量 ----------
 
@@ -237,7 +245,15 @@ export function collectAllSlotTables(lex, gs) {
       const list = Array.isArray(words) ? words.filter(Boolean) : [];
       if (!list.length || customMap.has(name)) continue;
       const off = disabled.has(`slotTable:${name}`) || disabled.has(name) || pack.enabled === false;
-      customMap.set(name, { name, words: list, source: packId === 'local_user_pack' ? 'custom' : packId, packId, _disabled: off, _ghost: false });
+      customMap.set(name, {
+        name,
+        words: list,
+        source: packId === 'local_user_pack' ? 'custom' : packId,
+        packId,
+        _disabled: off,
+        _ghost: false,
+        soloSafe: getSoloSafeBankEntries(list).length > 0,
+      });
     }
   }
   for (const [name, words] of Object.entries(banks)) {
@@ -245,11 +261,12 @@ export function collectAllSlotTables(lex, gs) {
     if (!list.length) continue;
     const custom = customMap.get(name);
     if (custom) {
-      out.push({ ...custom, words: custom.words.length ? custom.words : list });
+      const words = custom.words.length ? custom.words : list;
+      out.push({ ...custom, words, soloSafe: getSoloSafeBankEntries(words).length > 0 });
       customMap.delete(name);
     } else {
       const off = disabled.has(`slotTable:${name}`) || disabled.has(name);
-      out.push({ name, words: list, source: 'official', packId: '', _disabled: off, _ghost: false });
+      out.push({ name, words: list, source: 'official', packId: '', _disabled: off, _ghost: false, soloSafe: getSoloSafeBankEntries(list).length > 0 });
     }
     seen.add(name);
   }
@@ -264,7 +281,7 @@ export function collectAllSlotTables(lex, gs) {
     if (!m) continue;
     const name = m[1].trim();
     if (!name || seen.has(name)) continue;
-    out.push({ name, words: [], source: 'official', packId: '', _disabled: true, _ghost: true });
+    out.push({ name, words: [], source: 'official', packId: '', _disabled: true, _ghost: true, soloSafe: false });
     seen.add(name);
   }
   return out;
@@ -694,24 +711,17 @@ export function applyEditorInput(editor, el, ctx) {
   }
   if (/^groups\.\d+\.(action|image)$/.test(f)) value = normalizeBatchText(value);
   setPath(editor.draft, f, value);
-  return { handled: true, changed: true, field: f };
+  return { handled: true, changed: true, field: f, rerenderForm: editor.kind === 'foreshadowing' && f === 'polarity' };
 }
 
 function insertSlotToken(editor, name, root) {
-  const token = `{{slot:${name}}}`;
   const ta = root?.querySelector?.('#fd_ws_f_template') || null;
   const start = typeof ta?.selectionStart === 'number' ? ta.selectionStart : null;
   const end = typeof ta?.selectionEnd === 'number' ? ta.selectionEnd : start;
   const cur = String(editor.draft.template ?? '');
-  let next;
-  let caret;
-  if (start !== null && end !== null) {
-    next = cur.slice(0, start) + token + cur.slice(end);
-    caret = start + token.length;
-  } else {
-    next = cur + token;
-    caret = next.length;
-  }
+  const inserted = insertSlotTokenAtCursor(cur, start, end, name);
+  const next = inserted.text;
+  const caret = inserted.caret;
   editor.draft.template = next;
   if (ta) {
     ta.value = next;
@@ -1395,6 +1405,13 @@ export function buildEditorPayload(editor, ctx) {
       const template = str(d.template, 500);
       if (!name) errors.push('请填写槽位模板名称。');
       if (!template) errors.push('请填写槽位正文（可用 {{slot:表名}} 引用词表）。');
+      if (template) {
+        const tableNames = collectAllSlotTables(ctx?.lex, ctx?.gs)
+          .filter((t) => !t._ghost && t.words.length)
+          .map((t) => t.name);
+        const validation = validateTemplateSlots(template, tableNames);
+        if (!validation.ok) errors.push(formatSlotValidationMessage(validation));
+      }
       const domains = (d.domains || []).filter(Boolean);
       const base = { name, template, domains, allowSolo: d.allowSolo === true, sentence: str(d.sentence, 40), polarity: draftPolarity(d.polarity, '*'), audience: draftAudience(d.audience, 'need_duo') };
       if (mode === 'create') value = { id: uniqueId(`sl_${slugify(name)}`, existing), ...base };
@@ -1844,14 +1861,16 @@ function renderKindForm(editor, ctx) {
       ].join('');
     }
     case 'slot': {
-      const tables = collectAllSlotTables(ctx?.lex, ctx?.gs).filter((t) => !t._ghost && t.words.length);
-      const chips = tables.map((t) => `<button type="button" class="fd-ws-chip-btn${t.source === 'official' ? '' : ' fd-ws-chip-custom'}${t._disabled ? ' fd-ws-chip-off' : ''}" data-fd-ws-act="ed:insert-slot" data-fd-ws-fv="${escapeHtml(t.name)}" title="${escapeHtml(t.source === 'official' ? '官方词表' : '自建/扩展包词表')} · ${t.words.length} 词">${escapeHtml(t.name)}<span class="fd-ws-chip-count">${t.words.length}</span></button>`).join('');
+  const tables = rankSlotTables(collectAllSlotTables(ctx?.lex, ctx?.gs).filter((t) => !t._ghost && !t._disabled && t.words.length), { allowSolo: d.allowSolo === true });
+      const names = tables.map((t) => t.name);
+      const validation = validateTemplateSlots(d.template, names);
+      const chips = tables.map((t) => `<button type="button" class="fd-ws-chip-btn${t.source === 'official' ? '' : ' fd-ws-chip-custom'}${t._disabled ? ' fd-ws-chip-off' : ''}${t.soloSafe ? ' fd-ws-chip-solo' : ''}" data-fd-ws-act="ed:insert-slot" data-fd-ws-fv="${escapeHtml(t.name)}" title="${escapeHtml(t.source === 'official' ? '官方词表' : '自建/扩展包词表')} · ${t.words.length} 词${t.soloSafe ? ' · 👤 独处安全' : ''}">${t.soloSafe ? '👤 ' : ''}${escapeHtml(t.name)}<span class="fd-ws-chip-count">${t.words.length}</span></button>`).join('');
       return [
         `<div class="fd-ws-row fd-ws-row-2">${textField('模板名称', 'name', d.name, { required: true, maxlength: 60, placeholder: '如：三段式茶室暗涌' })}<div>${checkField('单人独处也可用', 'allowSolo', d.allowSolo, { hint: '单人场景下只抽允许独处的模板。' })}</div></div>`,
         domainChips(d.domains),
         polarityAudienceRow(d),
         areaField('槽位正文（必填）', 'template', d.template, { rows: 4, required: true, maxlength: 500, placeholder: '例如：{{slot:动作}}，随后{{slot:反转}}，最后{{slot:余韵}}。' }),
-        `<div class="fd-ws-field"><span class="fd-ws-label">全部可用词表芯片（官方 20 + 自建 + 扩展包）· 点击在光标处插入</span><div class="fd-ws-chips fd-ws-slot-chips" id="fd_ws_slot_chips">${chips || '<span class="fd-ws-hint">暂无可用词表，请在「填空词库」页签新建。</span>'}</div></div>`,
+        `<div class="fd-ws-field"><span class="fd-ws-label">全部可用词表芯片（官方 20 + 自建 + 扩展包）· 点击在光标处插入${d.allowSolo ? ' · 👤 独处安全词表优先' : ''}</span><div class="fd-ws-chips fd-ws-slot-chips" id="fd_ws_slot_chips">${chips || '<span class="fd-ws-hint">暂无可用词表，请在「填空词库」页签新建。</span>'}</div><div class="fd-ws-slot-validation${validation.ok ? ' is-valid' : ' is-invalid'}" id="fd_ws_slot_validation" role="status" aria-live="polite">${escapeHtml(formatSlotValidationMessage(validation))}</div></div>`,
         `<details class="fd-ws-advanced"><summary>高级选项</summary>${textField('句式风格（可选）', 'sentence', d.sentence, { maxlength: 40, placeholder: '如：因果式 / 递进式' })}</details>`,
       ].join('');
     }
@@ -1897,10 +1916,11 @@ function renderKindForm(editor, ctx) {
     case 'foreshadowing':
       {
         const pol = d.polarity === 'negative' ? 'negative' : d.polarity === 'positive' ? 'positive' : '*';
-        const posBranches = `<div class="fd-ws-row fd-ws-row-2">${areaField('温情顺滑（warm）', 'warm', d.warm, { rows: 2, maxlength: 160, placeholder: '关系升温时如何顺滑回收。' })}${areaField('滑稽乌龙（comedic）', 'comedic', d.comedic, { rows: 2, maxlength: 160, placeholder: '轻松氛围下如何歪打正着。' })}</div>
-        ${areaField('轻悬念暗流（suspense）', 'suspense', d.suspense, { rows: 2, maxlength: 160, placeholder: '紧张氛围下如何把疑点放大。' })}`;
-        const negBranches = `<div class="fd-ws-row fd-ws-row-2">${areaField('暗涌发酵回收（ferment）', 'ferment', d.ferment, { rows: 2, maxlength: 160, placeholder: '负面伏笔在暗处发酵后如何回收。' })}${areaField('露馅僵局回收（stalemate）', 'stalemate', d.stalemate, { rows: 2, maxlength: 160, placeholder: '负面伏笔露馅后如何陷入僵局。' })}</div>
-        ${areaField('正面引爆回收（erupt）', 'erupt', d.erupt, { rows: 2, maxlength: 160, placeholder: '负面伏笔被正面引爆后如何回收。' })}`;
+        const labels = foreshadowingBranchLabels(pol);
+        const posBranches = `<div class="fd-ws-row fd-ws-row-2">${areaField(`${labels.warm}（warm）`, 'warm', d.warm, { rows: 2, maxlength: 160, placeholder: '关系升温时如何顺滑回收。' })}${areaField(`${labels.comedic}（comedic）`, 'comedic', d.comedic, { rows: 2, maxlength: 160, placeholder: '轻松氛围下如何歪打正着。' })}</div>
+        ${areaField(`${labels.suspense}（suspense）`, 'suspense', d.suspense, { rows: 2, maxlength: 160, placeholder: '紧张氛围下如何把疑点放大。' })}`;
+        const negBranches = `<div class="fd-ws-row fd-ws-row-2">${areaField(`${labels.ferment}（ferment）`, 'ferment', d.ferment, { rows: 2, maxlength: 160, placeholder: '负面伏笔在暗处发酵后如何回收。' })}${areaField(`${labels.stalemate}（stalemate）`, 'stalemate', d.stalemate, { rows: 2, maxlength: 160, placeholder: '负面伏笔露馅后如何陷入僵局。' })}</div>
+        ${areaField(`${labels.erupt}（erupt）`, 'erupt', d.erupt, { rows: 2, maxlength: 160, placeholder: '负面伏笔被正面引爆后如何回收。' })}`;
         const branchBlock = pol === 'negative'
           ? `<div class="fd-ws-note">⚡ 负面伏笔：三分支标签为「暗涌发酵回收 / 露馅僵局回收 / 正面引爆回收」（键仍为 ferment / stalemate / erupt）。</div>${negBranches}`
           : pol === 'positive'
@@ -2103,6 +2123,15 @@ export function renderWorkshopEditor(editor, ctx) {
         </div>
       </div>`
     : '';
+  const deleteConfirm = editor.pendingDeleteConfirm
+    ? `<div class="fd-ws-confirm" role="alertdialog" aria-label="删除自建条目确认">
+        <span>确定删除这个自建条目？删除后需重新创建。</span>
+        <div class="fd-ws-confirm-actions">
+          <button type="button" class="fd-btn fd-btn-danger" data-fd-ws-act="editor-delete-confirm">确认删除</button>
+          <button type="button" class="fd-btn fd-btn-ghost" data-fd-ws-act="editor-delete-cancel">取消</button>
+        </div>
+      </div>`
+    : '';
   const randomNotes = preview.randomNotes?.length
     ? `<div class="fd-ws-random-notes">🎲 ${preview.randomNotes.map((n) => escapeHtml(n)).join(' · ')}</div>`
     : '';
@@ -2121,7 +2150,7 @@ export function renderWorkshopEditor(editor, ctx) {
     </div>
     <div class="fd-ws-editor-body">
       <div class="fd-ws-editor-form" id="fd_ws_editor_form">
-        ${confirmBar}${errors}${notice}
+        ${confirmBar}${deleteConfirm}${errors}${notice}
         ${renderKindForm(editor, ctx)}
       </div>
       <aside class="fd-ws-editor-preview" aria-label="实时总令预览">
@@ -2151,6 +2180,16 @@ export function syncEditorLive(root, editor, ctx) {
   if (!root || !editor) return;
   const preview = buildDraftPreview(editor, ctx);
   const lint = buildDraftLint(editor, ctx);
+  if (editor.kind === 'slot') {
+    const box = root.querySelector?.('#fd_ws_slot_validation');
+    if (box) {
+      const tables = collectAllSlotTables(ctx?.lex, ctx?.gs).filter((t) => !t._ghost && t.words.length);
+      const validation = validateTemplateSlots(editor.draft.template, tables.map((t) => t.name));
+      box.textContent = formatSlotValidationMessage(validation);
+      box.classList.toggle('is-valid', validation.ok);
+      box.classList.toggle('is-invalid', !validation.ok);
+    }
+  }
   const pv = root.querySelector?.('#fd_ws_editor_preview_body');
   if (pv) pv.innerHTML = renderPreviewHtml(preview);
   const lintBody = root.querySelector?.('#fd_ws_editor_lint_body');
@@ -2174,4 +2213,108 @@ export function syncEditorLive(root, editor, ctx) {
       el.textContent = `${splitInlineWords(g[side]).length} 词`;
     }
   }
+}
+
+/**
+ * Wave 2：右侧滑出编辑抽屉。表单、校验、预览与旧编辑器共用同一套内核，
+ * 只替换外壳与头部/底部操作区。
+ */
+export function renderWorkshopEditorDrawer(editor, ctx, meta = {}) {
+  if (!editor || !editor.kind) return '';
+  const title = editorTitle(editor);
+  const preview = buildDraftPreview(editor, ctx);
+  const lint = buildDraftLint(editor, ctx);
+  const errors = Array.isArray(editor.errors) && editor.errors.length
+    ? `<div class="fd-ws-errors" role="alert">${editor.errors.map((e) => `<div>❌ ${escapeHtml(e)}</div>`).join('')}</div>`
+    : '';
+  const notice = editor.notice ? `<div class="fd-ws-notice">${escapeHtml(editor.notice)}</div>` : '';
+  const saveError = editor.saveError
+    ? `<div class="fd-ws-save-error" role="alert"><span>💾 保存失败：${escapeHtml(editor.saveError)}。修改仍留在草稿中，尚未写入磁盘。</span><button type="button" class="fd-btn fd-btn-primary" data-fd-ws-act="editor-save-retry"${editor.saving ? ' disabled' : ''}>重试保存</button></div>`
+    : '';
+  const confirmBar = editor.pendingClose
+    ? `<div class="fd-ws-confirm" role="alertdialog" aria-label="未保存修改确认">
+        <span>有未保存的修改，确定离开当前条目？</span>
+        <div class="fd-ws-confirm-actions">
+          <button type="button" class="fd-btn fd-btn-primary" data-fd-ws-act="editor-save-continue">保存并继续</button>
+          <button type="button" class="fd-btn fd-btn-danger" data-fd-ws-act="editor-discard">放弃修改</button>
+          <button type="button" class="fd-btn fd-btn-ghost" data-fd-ws-act="editor-keep">留在当前</button>
+        </div>
+      </div>`
+    : '';
+  const deleteConfirm = editor.pendingDeleteConfirm
+    ? `<div class="fd-ws-confirm" role="alertdialog" aria-label="删除自建条目确认">
+        <span>确定删除这个自建条目？删除后需重新创建。</span>
+        <div class="fd-ws-confirm-actions">
+          <button type="button" class="fd-btn fd-btn-danger" data-fd-ws-act="editor-delete-confirm">确认删除</button>
+          <button type="button" class="fd-btn fd-btn-ghost" data-fd-ws-act="editor-delete-cancel">取消</button>
+        </div>
+      </div>`
+    : '';
+  const randomNotes = preview.randomNotes?.length
+    ? `<div class="fd-ws-random-notes">🎲 ${preview.randomNotes.map((n) => escapeHtml(n)).join(' · ')}</div>`
+    : '';
+  const total = Number(meta.total) || 0;
+  const index = Number.isInteger(meta.index) && meta.index >= 0 ? meta.index : -1;
+  const pos = total && index >= 0 ? `${index + 1} / ${total}` : '';
+  const hasPrev = meta.hasPrev === true;
+  const hasNext = meta.hasNext === true;
+  const canCopy = editor.mode === 'edit' && !!editor.item && editor.kind !== 'slotTable';
+  return `<aside class="fw-ws-drawer${meta.overlay ? ' fw-ws-drawer-overlay' : ''}${editor.saving ? ' is-saving' : ''}" role="dialog" aria-modal="${meta.overlay ? 'true' : 'false'}" tabindex="-1" aria-label="${escapeHtml(`编辑抽屉：${title}`)}" aria-busy="${editor.saving ? 'true' : 'false'}" data-fd-ws-drawer>
+    <div class="fw-ws-drawer-head">
+      <div class="fw-ws-drawer-title-wrap">
+        <span class="fw-ws-drawer-kicker">${editor.mode === 'create' ? '＋ 新建' : (editor.source === 'official' ? '✏️ 改写官方' : '✏️ 编辑自建')}</span>
+        <strong class="fw-ws-drawer-title">${escapeHtml(title)}</strong>
+        <span class="fd-ws-badge${editor.source === 'official' ? ' fd-ws-badge-official' : ' fd-ws-badge-custom'}">${editor.source === 'official' ? '官方' : '自建'}</span>
+        ${meta.overridden ? '<span class="fd-ws-badge fd-ws-badge-rewritten">已改写</span>' : ''}
+      </div>
+      <div class="fw-ws-drawer-nav" role="group" aria-label="连续编辑">
+        <button type="button" class="fd-icon-btn fw-ws-drawer-step" data-fd-ws-act="editor-prev" aria-label="上一条" title="Alt+↑ 上一条"${hasPrev && !editor.saving ? '' : ' disabled'}>↑</button>
+        <span class="fw-ws-drawer-pos" aria-live="polite">${escapeHtml(pos || '— / —')}</span>
+        <button type="button" class="fd-icon-btn fw-ws-drawer-step" data-fd-ws-act="editor-next" aria-label="下一条" title="Alt+↓ 下一条"${hasNext && !editor.saving ? '' : ' disabled'}>↓</button>
+      </div>
+      <div class="fw-ws-drawer-head-actions"${editor.saving ? ' inert' : ''}>
+        ${meta.overridden ? '<button type="button" class="fd-btn fd-btn-ghost fw-ws-drawer-restore" data-fd-ws-act="editor-restore" title="还原官方原版">↺ 还原原版</button>' : ''}
+        <details class="fw-ws-drawer-more">
+          <summary class="fd-icon-btn" aria-label="更多操作" title="更多操作">⋯</summary>
+          <div class="fw-ws-drawer-menu" role="menu">
+            ${canCopy ? '<button type="button" role="menuitem" class="fd-btn fd-btn-ghost" data-fd-ws-act="editor-copy">✨ 复制为新自建卡</button>' : ''}
+            ${editor.mode === 'edit' && editor.kind !== 'slotTable' ? `<button type="button" role="menuitem" class="fd-btn fd-btn-ghost" data-fd-ws-act="editor-toggle">${meta.disabled ? '✓ 启用' : '⊘ 屏蔽'}</button>` : ''}
+            ${meta.canDelete ? '<button type="button" role="menuitem" class="fd-btn fd-btn-danger" data-fd-ws-act="editor-delete">🗑️ 删除自建</button>' : ''}
+          </div>
+        </details>
+        <button type="button" class="fd-btn fd-btn-ghost fd-icon-btn fw-ws-drawer-close" data-fd-ws-act="editor-cancel" aria-label="关闭编辑抽屉" title="关闭（Esc）"${editor.saving ? ' disabled' : ''}>✕</button>
+      </div>
+    </div>
+    <div class="fw-ws-drawer-body fd-ws-editor-body"${editor.saving ? ' inert' : ''}>
+      <div class="fd-ws-editor-form" id="fd_ws_editor_form">
+        ${confirmBar}${deleteConfirm}${saveError}${errors}${notice}
+        ${renderKindForm(editor, ctx)}
+      </div>
+      <aside class="fd-ws-editor-preview" aria-label="实时总令预览">
+        <div class="fd-ws-pv-head">
+          <strong>👁 实时模拟总令</strong>
+          ${editor.kind === 'slot' ? '<button type="button" class="fd-btn fd-btn-ghost" data-fd-ws-act="ed:reroll-slot">🎲 换一组词</button>' : ''}
+          <button type="button" class="fd-btn fd-btn-primary fd-ws-random-btn" data-fd-ws-act="ed:randomize">🎲 随机联调一次</button>
+        </div>
+        ${editor.kind === 'foreshadowing' ? `<div class="fd-ws-trial-modes" role="group" aria-label="伏笔模拟模式">
+          <button type="button" class="fd-ws-mode-btn${(editor.draft.foreshadowMode || 'plant') === 'plant' ? ' fd-on' : ''}" data-fd-ws-act="ed:foreshadow-mode" data-fd-ws-fv="plant" aria-pressed="${(editor.draft.foreshadowMode || 'plant') === 'plant' ? 'true' : 'false'}">🌱 埋笔预览</button>
+          <button type="button" class="fd-ws-mode-btn${editor.draft.foreshadowMode === 'recover' ? ' fd-on' : ''}" data-fd-ws-act="ed:foreshadow-mode" data-fd-ws-fv="recover" aria-pressed="${editor.draft.foreshadowMode === 'recover' ? 'true' : 'false'}">🌾 回收预览</button>
+        </div>` : ''}
+        ${randomNotes}
+        <div class="fd-ws-pv-body" id="fd_ws_editor_preview_body">${renderPreviewHtml(preview)}</div>
+        <div class="fd-ws-pv-hint">只读模拟，不改引擎状态。${editor.random ? ' <button type="button" class="fd-link-btn" data-fd-ws-act="ed:clear-random">清除随机联调</button>' : ''}</div>
+        <div class="fd-ws-lint" id="fd_ws_editor_lint">
+          <div class="fd-ws-lint-head">🩺 温柔体检 <span class="fd-ws-hint">（实时提示，不阻断保存）</span></div>
+          <div class="fd-ws-lint-body" id="fd_ws_editor_lint_body">${buildLintHtml(lint)}</div>
+        </div>
+      </aside>
+    </div>
+    <div class="fw-ws-drawer-foot">
+      <span class="fw-ws-drawer-hint">Ctrl/Cmd+Enter 保存 · Alt+↑/↓ 切换</span>
+      <div class="fw-ws-drawer-foot-actions">
+        <button type="button" class="fd-btn" data-fd-ws-act="editor-save" id="fd_ws_editor_save"${editor.saving ? ' disabled' : ''}>${editor.saving ? '保存中…' : '💾 保存'}</button>
+        <button type="button" class="fd-btn fd-btn-primary" data-fd-ws-act="editor-save-next"${editor.saving ? ' disabled' : ''}>${editor.saving ? '保存中…' : (hasNext ? '保存并编辑下一条 ⏭' : '保存并完成')}</button>
+      </div>
+    </div>
+  </aside>`;
 }
